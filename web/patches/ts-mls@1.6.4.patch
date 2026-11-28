@@ -1,0 +1,252 @@
+diff --git a/dist/src/clientState.js b/dist/src/clientState.js
+index 45af97faf0d8094090fe5fdca57ef40bb90480b2..a35b0bca8cebcd0eaab5cc746d2a2c21930ea835 100644
+--- a/dist/src/clientState.js
++++ b/dist/src/clientState.js
+@@ -27,7 +27,7 @@ import { protocolVersions } from "./protocolVersion.js";
+ import { decodeRequiredCapabilities } from "./requiredCapabilities.js";
+ import { verifyParentHashes } from "./parentHash.js";
+ import { defaultClientConfig } from "./clientConfig.js";
+-import { decodeExternalSender } from "./externalSender.js";
++import { decodeExternalSenderExtension } from "./externalSender.js";
+ import { arraysEqual } from "./util/array.js";
+ import { contramapBufferEncoders, encode } from "./codec/tlsEncoder.js";
+ import { bigintMapEncoder, decodeBigintMap, decodeVarLenData, varLenDataEncoder } from "./codec/variableLength.js";
+@@ -227,7 +227,7 @@ async function validateProposals(p, committerLeafIndex, groupContext, config, au
+ async function validateExternalSenders(extensions, authService) {
+     const externalSenders = extensions.filter((e) => e.extensionType === "external_senders");
+     for (const externalSender of externalSenders) {
+-        const decoded = decodeExternalSender(externalSender.extensionData, 0);
++        const decoded = decodeExternalSenderExtension(externalSender.extensionData, 0);
+         if (decoded === undefined)
+             return new CodecError("Could not decode external_senders");
+         const validCredential = await authService.validateCredential(decoded[0].credential, decoded[0].signaturePublicKey);
+diff --git a/dist/src/createCommit.js b/dist/src/createCommit.js
+index 59ab06c6ed558a54f0c900e888d32de1e97d4519..d0cc07aaadf4445cc4cf2a36e3d676af0f9ec9de 100644
+--- a/dist/src/createCommit.js
++++ b/dist/src/createCommit.js
+@@ -21,6 +21,7 @@ import { CryptoVerificationError, InternalError, UsageError, ValidationError } f
+ import { defaultClientConfig } from "./clientConfig.js";
+ import { extensionsSupportedByCapabilities } from "./extension.js";
+ import { encode } from "./codec/tlsEncoder.js";
++import { decodeVarLenData, varLenDataEncoder } from "./codec/variableLength.js";
+ /** @public */
+ export async function createCommit(context, options) {
+     const { state, pskIndex = makePskIndex(state, {}), cipherSuite } = context;
+@@ -141,7 +142,7 @@ export async function createGroupInfoWithRatchetTree(groupContext, confirmationT
+ export async function createGroupInfoWithExternalPub(state, extensions, cs) {
+     const externalKeyPair = await cs.hpke.deriveKeyPair(state.keySchedule.externalSecret);
+     const externalPub = await cs.hpke.exportPublicKey(externalKeyPair.publicKey);
+-    const gi = await createGroupInfo(state.groupContext, state.confirmationTag, state, [...extensions, { extensionType: "external_pub", extensionData: externalPub }], cs);
++    const gi = await createGroupInfo(state.groupContext, state.confirmationTag, state, [...extensions, { extensionType: "external_pub", extensionData: encode(varLenDataEncoder)(externalPub) }], cs);
+     return gi;
+ }
+ /** @public */
+@@ -151,7 +152,7 @@ export async function createGroupInfoWithExternalPubAndRatchetTree(state, extens
+     const externalPub = await cs.hpke.exportPublicKey(externalKeyPair.publicKey);
+     const gi = await createGroupInfo(state.groupContext, state.confirmationTag, state, [
+         ...extensions,
+-        { extensionType: "external_pub", extensionData: externalPub },
++        { extensionType: "external_pub", extensionData: encode(varLenDataEncoder)(externalPub) },
+         { extensionType: "ratchet_tree", extensionData: encodedTree },
+     ], cs);
+     return gi;
+@@ -188,6 +189,19 @@ export async function applyUpdatePathSecret(tree, privatePath, senderLeafIndex,
+     }
+     throw new InternalError("No overlap between provided private keys and update path");
+ }
++/**
++ * The key an external_pub extension holds. RFC 9420 section 12.4.3.2 makes its
++ * data `struct { HPKEPublicKey external_pub; }`, the key with its length, as
++ * other implementations (mls-rs, ts-mls 2) write it and as this version now
++ * does; ts-mls 1.6 wrote the bare key. Only the RFC's form is read, as ts-mls 2
++ * reads it: a bare key can look like a shorter key with its length. (RiverMind's patch.)
++ */
++function externalPubKey(data) {
++    const prefixed = decodeVarLenData(data, 0);
++    if (prefixed === undefined || prefixed[1] !== data.length)
++        throw new ValidationError("Could not decode external_pub extension");
++    return prefixed[0];
++}
+ /** @public */
+ export async function joinGroupExternal(groupInfo, keyPackage, privateKeys, resync, cs, tree, clientConfig = defaultClientConfig, authenticatedData = new Uint8Array()) {
+     const externalPub = groupInfo.extensions.find((ex) => ex.extensionType === "external_pub");
+@@ -196,7 +210,7 @@ export async function joinGroupExternal(groupInfo, keyPackage, privateKeys, resy
+     const allExtensionsSupported = extensionsSupportedByCapabilities(groupInfo.groupContext.extensions, keyPackage.leafNode.capabilities);
+     if (!allExtensionsSupported)
+         throw new UsageError("client does not support every extension in the GroupContext");
+-    const { enc, secret: initSecret } = await exportSecret(externalPub.extensionData, cs);
++    const { enc, secret: initSecret } = await exportSecret(externalPubKey(externalPub.extensionData), cs);
+     const ratchetTree = ratchetTreeFromExtension(groupInfo) ?? tree;
+     if (ratchetTree === undefined)
+         throw new UsageError("No RatchetTree passed and no ratchet_tree extension");
+diff --git a/dist/src/externalProposal.js b/dist/src/externalProposal.js
+index aebabab189ba3ed185af5f622a45ce2217fbf0e8..ce2e878edf8cabc9ee84902368d8b730faffaea5 100644
+--- a/dist/src/externalProposal.js
++++ b/dist/src/externalProposal.js
+@@ -1,5 +1,5 @@
+ import { extensionsSupportedByCapabilities } from "./extension.js";
+-import { decodeExternalSender } from "./externalSender.js";
++import { decodeExternalSenderExtension } from "./externalSender.js";
+ import { protectExternalProposalPublic } from "./messageProtectionPublic.js";
+ import { UsageError, ValidationError } from "./mlsError.js";
+ import { constantTimeEqual } from "./util/constantTimeCompare.js";
+@@ -26,7 +26,7 @@ export async function proposeExternal(groupInfo, proposal, signaturePublicKey, s
+     const externalSenderExtensionIndex = groupInfo.groupContext.extensions.findIndex((ex) => {
+         if (ex.extensionType !== "external_senders")
+             return false;
+-        const decoded = decodeExternalSender(ex.extensionData, 0);
++        const decoded = decodeExternalSenderExtension(ex.extensionData, 0);
+         if (decoded === undefined)
+             throw new ValidationError("Could not decode external_sender extension");
+         return constantTimeEqual(decoded[0].signaturePublicKey, signaturePublicKey);
+diff --git a/dist/src/externalSender.d.ts b/dist/src/externalSender.d.ts
+index f8d1e65d848b6b7b4a5233befdedf42e11de50c7..6d7faa9183711e1fb06f10b308f5d35ce66f6b19 100644
+--- a/dist/src/externalSender.d.ts
++++ b/dist/src/externalSender.d.ts
+@@ -11,3 +11,5 @@ export declare const externalSenderEncoder: BufferEncoder<ExternalSender>;
+ export declare const encodeExternalSender: Encoder<ExternalSender>;
+ /** @public */
+ export declare const decodeExternalSender: Decoder<ExternalSender>;
++/** @public The first sender an external_senders extension names, in RFC 9420's vector form or ts-mls 1.6's single one. */
++export declare const decodeExternalSenderExtension: Decoder<ExternalSender>;
+diff --git a/dist/src/externalSender.js b/dist/src/externalSender.js
+index 69b788724bc6ef7a0dcb65fb3630510d92d91802..4602f8d36470143641f9cf781de79250ee48a3dd 100644
+--- a/dist/src/externalSender.js
++++ b/dist/src/externalSender.js
+@@ -1,10 +1,28 @@
+ import { mapDecoders } from "./codec/tlsDecoder.js";
+ import { contramapBufferEncoders, encode } from "./codec/tlsEncoder.js";
+-import { decodeVarLenData, varLenDataEncoder } from "./codec/variableLength.js";
++import { decodeVarLenData, decodeVarLenType, varLenDataEncoder } from "./codec/variableLength.js";
+ import { decodeCredential, credentialEncoder } from "./credential.js";
+ export const externalSenderEncoder = contramapBufferEncoders([varLenDataEncoder, credentialEncoder], (e) => [e.signaturePublicKey, e.credential]);
+ /** @public */
+ export const encodeExternalSender = encode(externalSenderEncoder);
+ /** @public */
+ export const decodeExternalSender = mapDecoders([decodeVarLenData, decodeCredential], (signaturePublicKey, credential) => ({ signaturePublicKey, credential }));
++/**
++ * The first sender an external_senders extension names. RFC 9420 section
++ * 12.1.8.1 makes its data a vector, `ExternalSender external_senders<V>`, as
++ * other implementations (mls-rs, ts-mls 2) write it; ts-mls 1.6 wrote one
++ * ExternalSender without the vector. Both are read. (RiverMind's patch.)
++ * @public
++ */
++export function decodeExternalSenderExtension(data, offset = 0) {
++    try {
++        const all = decodeVarLenType(decodeExternalSender)(data, offset);
++        if (all !== undefined && offset + all[1] === data.length && all[0].length > 0)
++            return [all[0][0], all[1]];
++    }
++    catch {
++        // Not the vector: ts-mls 1.6's single sender.
++    }
++    return decodeExternalSender(data, offset);
++}
+ //# sourceMappingURL=externalSender.js.map
+\ No newline at end of file
+diff --git a/dist/src/pathSecrets.js b/dist/src/pathSecrets.js
+index 310f67eb3eff6991f0241e3112e2e3853bb83053..180be21052c5ec2b866cc0eba2bccc9e51f11697 100644
+--- a/dist/src/pathSecrets.js
++++ b/dist/src/pathSecrets.js
+@@ -1,7 +1,5 @@
+ import { deriveSecret } from "./crypto/kdf.js";
+-import { InternalError } from "./mlsError.js";
+-import { findFirstNonBlankAncestor } from "./ratchetTree.js";
+-import { root, leafWidth } from "./treemath.js";
++import { directPath, leafWidth } from "./treemath.js";
+ export function pathToPathSecrets(pathSecrets) {
+     return pathSecrets.reduce((acc, cur) => ({
+         ...acc,
+@@ -9,23 +7,27 @@ export function pathToPathSecrets(pathSecrets) {
+     }), {});
+ }
+ export async function getCommitSecret(tree, nodeIndex, pathSecret, kdf) {
+-    const rootIndex = root(leafWidth(tree.length));
+-    const path = await pathToRoot(tree, nodeIndex, pathSecret, kdf);
+-    const rootSecret = path[rootIndex];
+-    if (rootSecret === undefined)
+-        throw new InternalError("Could not find secret for root");
+-    return deriveSecret(rootSecret, "path", kdf);
++    return (await derivePathSecrets(tree, nodeIndex, pathSecret, kdf)).commitSecret;
+ }
+ export async function pathToRoot(tree, nodeIndex, pathSecret, kdf) {
+-    const rootIndex = root(leafWidth(tree.length));
+-    let currentIndex = nodeIndex;
++    return (await derivePathSecrets(tree, nodeIndex, pathSecret, kdf)).pathSecrets;
++}
++/**
++ * The path secrets from a node up its filtered direct path, and the commit
++ * secret one step past the last of them (RFC 9420 sections 7.4 and 12.4.2).
++ * ts-mls 1.6 walked on to a root that the filtered direct path leaves out (its
++ * copath child has an empty resolution), one derivation too many, so it did
++ * not agree with mls-rs there. This is ts-mls 2's derivation. (RiverMind's patch.)
++ */
++export async function derivePathSecrets(tree, nodeIndex, pathSecret, kdf) {
+     const pathSecrets = { [nodeIndex]: pathSecret };
+-    while (currentIndex != rootIndex) {
+-        const nextIndex = findFirstNonBlankAncestor(tree, currentIndex);
+-        const nextSecret = await deriveSecret(pathSecrets[currentIndex], "path", kdf);
+-        pathSecrets[nextIndex] = nextSecret;
+-        currentIndex = nextIndex;
++    let lastPathSecret = pathSecret;
++    for (const ancestor of directPath(nodeIndex, leafWidth(tree.length))) {
++        if (tree[ancestor] === undefined)
++            continue;
++        lastPathSecret = await deriveSecret(lastPathSecret, "path", kdf);
++        pathSecrets[ancestor] = lastPathSecret;
+     }
+-    return pathSecrets;
++    return { pathSecrets, commitSecret: await deriveSecret(lastPathSecret, "path", kdf) };
+ }
+ //# sourceMappingURL=pathSecrets.js.map
+\ No newline at end of file
+diff --git a/dist/src/processMessages.js b/dist/src/processMessages.js
+index 22712f849db9dcfdb77ed0d4f6416ff6c8ed6c3a..618313754318b95cee3cab13452875d61a2eda44 100644
+--- a/dist/src/processMessages.js
++++ b/dist/src/processMessages.js
+@@ -7,7 +7,7 @@ import { initializeEpoch } from "./keySchedule.js";
+ import { unprotectPrivateMessage } from "./messageProtection.js";
+ import { unprotectPublicMessage } from "./messageProtectionPublic.js";
+ import { CryptoVerificationError, InternalError, ValidationError } from "./mlsError.js";
+-import { pathToRoot } from "./pathSecrets.js";
++import { derivePathSecrets } from "./pathSecrets.js";
+ import { mergePrivateKeyPaths, toPrivateKeyPath } from "./privateKeyPath.js";
+ import { emptyPskIndex } from "./pskIndex.js";
+ import { findBlankLeafNodeIndex, addLeafNode } from "./ratchetTree.js";
+@@ -220,13 +220,8 @@ async function applyTreeUpdate(path, sender, tree, cs, state, groupContext, excl
+ }
+ async function updatePrivateKeyPath(tree, state, leafNodeIndex, groupContext, path, excludeNodes, cs) {
+     const secret = await applyUpdatePathSecret(tree, state.privatePath, leafNodeIndex, groupContext, path, excludeNodes, cs);
+-    const pathSecrets = await pathToRoot(tree, toNodeIndex(secret.nodeIndex), secret.pathSecret, cs.kdf);
++    const { pathSecrets, commitSecret } = await derivePathSecrets(tree, toNodeIndex(secret.nodeIndex), secret.pathSecret, cs.kdf);
+     const newPkp = mergePrivateKeyPaths(state.privatePath, await toPrivateKeyPath(pathSecrets, state.privatePath.leafIndex, cs));
+-    const rootIndex = root(leafWidth(tree.length));
+-    const rootSecret = pathSecrets[rootIndex];
+-    if (rootSecret === undefined)
+-        throw new InternalError("Could not find secret for root");
+-    const commitSecret = await deriveSecret(rootSecret, "path", cs.kdf);
+     return [newPkp, commitSecret];
+ }
+ /** @public */
+diff --git a/dist/src/publicMessage.js b/dist/src/publicMessage.js
+index 72b5beb98e52823ed91ac1026beb9fd901b623b3..a78e9a97f24840b77d7eacbc25b0695979dd283c 100644
+--- a/dist/src/publicMessage.js
++++ b/dist/src/publicMessage.js
+@@ -1,7 +1,7 @@
+ import { flatMapDecoder, mapDecoder, mapDecoders, succeedDecoder } from "./codec/tlsDecoder.js";
+ import { contramapBufferEncoders, encode, encVoid } from "./codec/tlsEncoder.js";
+ import { decodeVarLenData, varLenDataEncoder } from "./codec/variableLength.js";
+-import { decodeExternalSender } from "./externalSender.js";
++import { decodeExternalSenderExtension } from "./externalSender.js";
+ import { decodeFramedContent, decodeFramedContentAuthData, framedContentEncoder, framedContentAuthDataEncoder, } from "./framedContent.js";
+ import { CodecError, ValidationError } from "./mlsError.js";
+ import { getSignaturePublicKeyFromLeafIndex } from "./ratchetTree.js";
+@@ -66,7 +66,7 @@ export function senderFromExtension(extensions, senderIndex) {
+     const externalSenderExtensions = extensions.filter((ex) => ex.extensionType === "external_senders");
+     const externalSenderExtension = externalSenderExtensions[senderIndex];
+     if (externalSenderExtension !== undefined) {
+-        const externalSender = decodeExternalSender(externalSenderExtension.extensionData, 0);
++        const externalSender = decodeExternalSenderExtension(externalSenderExtension.extensionData, 0);
+         if (externalSender === undefined)
+             throw new CodecError("Could not decode ExternalSender");
+         return externalSender[0];

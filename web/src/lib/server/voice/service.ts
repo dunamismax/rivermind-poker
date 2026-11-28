@@ -1,6 +1,6 @@
 // The voice service's rooms (P4C.4): one for each table with people in voice,
 // each a mediasoup Router for its audio and the MLS delivery service for its
-// group (delivery.ts), behind voice signalling v1 (src/lib/voice/signalling.ts).
+// group (delivery.ts), behind voice signalling v2 (src/lib/voice/signalling.ts).
 //
 // A socket's first message is `hello`, with a voice token from the table
 // server (tokens.ts). Everything a room does happens in that room's order: its
@@ -379,7 +379,7 @@ export class VoiceService {
 				tokens -= 1;
 				const message = parse(text);
 				if (!message || (!joined && !hello && message.type !== 'hello')) {
-					shut(CLOSE.protocol, 'not voice signalling v1');
+					shut(CLOSE.protocol, 'not voice signalling v2');
 					return;
 				}
 				const done = queue.then(() => handle(message));

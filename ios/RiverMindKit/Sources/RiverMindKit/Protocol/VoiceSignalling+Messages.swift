@@ -1,6 +1,6 @@
 import Foundation
 
-// The envelopes of voice signalling v1 (web/src/lib/voice/signalling.ts): a request
+// The envelopes of voice signalling v2 (web/src/lib/voice/signalling.ts): a request
 // carries an `id` and its `type` beside its fields, and the service answers each with
 // the same `id`, `ok` and either the request's response or an error. The types inside
 // them are written by `pnpm protocol:swift`; these envelopes are written by hand

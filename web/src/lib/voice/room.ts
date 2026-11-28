@@ -1,4 +1,4 @@
-// One page in a table's voice room, over voice signalling v1 (P4C.4): it joins
+// One page in a table's voice room, over voice signalling v2 (P4C.4): it joins
 // the table's MLS group (group.ts), keys its frames from each epoch
 // (group-keys.ts) and carries the audio through mediasoup-client, every frame
 // sealed or opened in the page's worker (sframe-client.ts). What the table

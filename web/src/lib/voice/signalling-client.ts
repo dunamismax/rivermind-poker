@@ -1,4 +1,4 @@
-// A page's end of voice signalling v1 (signalling.ts): requests answered by
+// A page's end of voice signalling v2 (signalling.ts): requests answered by
 // id, and notices handed on as they come, in order.
 import type {
 	Answer,

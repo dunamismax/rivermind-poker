@@ -1,4 +1,4 @@
-// Voice signalling v1 on `/voice` (P5D.2).
+// Voice signalling v2 on `/voice` (P5D.2).
 // Written by `pnpm protocol:swift` (web/scripts/protocol-swift.ts) from
 // web/src/lib/voice/signalling.ts. Do not edit: change the TypeScript and run it again.
 
@@ -6,7 +6,11 @@ import Foundation
 
 /// Voice signalling's constants.
 public enum VoiceSignalling {
-    public static let protocolVersion = 1
+    /// 2 since P5D.9: the group's extensions are written as RFC 9420 has them, which
+    /// mls-rs (the iPhone app) reads and a page of v1 cannot (group.ts,
+    /// docs/voice.md). The service speaks 2 alone, so a page of v1 is refused with
+    /// `unsupported-version` rather than joining a group it would misread.
+    public static let protocolVersion = 2
 
     public static let path = "/voice"
 

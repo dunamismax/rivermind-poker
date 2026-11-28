@@ -1,7 +1,7 @@
 // The voice service's check page (`pnpm voice:check`, P4C.4): one person in a
 // table's voice room on the real service (voice/server.ts), through the
 // site's VoiceRoom (src/lib/voice/room.ts): the MLS group over voice
-// signalling v1, each epoch's keys in the worker, and audio through
+// signalling v2, each epoch's keys in the worker, and audio through
 // mediasoup. `window.room` is what room.check.ts drives.
 import type { Identity } from '../../src/lib/voice/group.ts';
 import { VoiceRoom, type Heard as Stream } from '../../src/lib/voice/room.ts';

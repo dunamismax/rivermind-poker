@@ -10,7 +10,7 @@ import { resetDatabase, testDatabaseUrl } from '../db/testing.ts';
 import { TableStore } from '../table/store.ts';
 import { Player, SECRET, TestServer, quietLog } from '../api/tables.testing.ts';
 import { Voice } from '../api/voice.ts';
-import { CLOSE, type ServerMessage } from '../../voice/signalling.ts';
+import { CLOSE, VOICE_PROTOCOL, type ServerMessage } from '../../voice/signalling.ts';
 import { Media } from './media.ts';
 import { VoiceService } from './service.ts';
 import { voiceKey } from './tokens.ts';
@@ -79,7 +79,7 @@ describe.skipIf(!url)('table voice across a restart of the table server', () => 
 					session.closed();
 				}
 			});
-			session.receive(JSON.stringify({ id: 1, type: 'hello', v: 1, table, token }));
+			session.receive(JSON.stringify({ id: 1, type: 'hello', v: VOICE_PROTOCOL, table, token }));
 			return { sent, closed: () => closed, session };
 		};
 		const token = async (player: Player, tableId: string) => {

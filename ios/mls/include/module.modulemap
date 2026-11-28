@@ -1,0 +1,4 @@
+module RiverMindMLSCore {
+    header "rivermind_mls.h"
+    export *
+}

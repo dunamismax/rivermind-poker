@@ -1,4 +1,4 @@
-// Voice signalling v1 (P4C.4): what a page and the voice service
+// Voice signalling v2 (P4C.4): what a page and the voice service
 // (rivermind-poker-voice) say to each other over the `/voice` WebSocket. It is
 // apart from table protocol v2, which voice never changes, and carries a
 // version from its first message: `hello` names it, and the service answers
@@ -30,7 +30,11 @@
 // what it receives to mediasoup, which checks it.
 import type { types as msc } from 'mediasoup-client';
 
-export const VOICE_PROTOCOL = 1;
+// 2 since P5D.9: the group's extensions are written as RFC 9420 has them, which
+// mls-rs (the iPhone app) reads and a page of v1 cannot (group.ts,
+// docs/voice.md). The service speaks 2 alone, so a page of v1 is refused with
+// `unsupported-version` rather than joining a group it would misread.
+export const VOICE_PROTOCOL = 2;
 export const VOICE_PATH = '/voice';
 
 // The largest frame either side sends. A GroupInfo for a table of nine whose

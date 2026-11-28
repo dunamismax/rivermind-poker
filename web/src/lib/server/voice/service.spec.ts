@@ -1,5 +1,5 @@
 // The voice service (P4C.4) with a real mediasoup worker, driven over voice
-// signalling v1 by pages that hold real MLS members (group.ts): who it lets
+// signalling v2 by pages that hold real MLS members (group.ts): who it lets
 // in, how it carries the group, how it carries audio, and what it logs.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guestName, publicRef } from '../api/auth.ts';
@@ -9,6 +9,7 @@ import { Member, type Identity } from '../../voice/group.ts';
 import {
 	CLOSE,
 	MAX_MESSAGE_BYTES,
+	VOICE_PROTOCOL,
 	fromBase64,
 	toBase64,
 	type Answer,
@@ -126,7 +127,7 @@ class Page {
 	}
 
 	async hello(token = this.token(), table = TABLE): Promise<Answer<'hello'>> {
-		const answer = await this.ask('hello', { v: 1, table, token });
+		const answer = await this.ask('hello', { v: VOICE_PROTOCOL, table, token });
 		if (answer.ok) this.welcome = answer as unknown as Requests['hello']['response'];
 		return answer;
 	}
@@ -220,7 +221,7 @@ describe('who the voice service lets in', () => {
 		expect(answer.ok).toBe(true);
 		const welcome = page.welcome!;
 		expect(welcome).toMatchObject({
-			v: 1,
+			v: VOICE_PROTOCOL,
 			seat: 2,
 			player: who(2).player,
 			groupInfo: null,
@@ -283,13 +284,16 @@ describe('who the voice service lets in', () => {
 
 	it('speaks one version, and nothing before hello', async () => {
 		const voice = service();
-		const old = new Page(voice, 0);
-		expect(await old.ask('hello', { v: 2, table: TABLE, token: old.token() })).toEqual({
-			id: 1,
-			ok: false,
-			error: 'unsupported-version'
-		});
-		expect(old.closed?.code).toBe(CLOSE.protocol);
+		// A page of v1 writes the group's extensions as ts-mls 1.6 did (P5D.9).
+		for (const v of [1, VOICE_PROTOCOL + 1]) {
+			const old = new Page(voice, 0);
+			expect(await old.ask('hello', { v, table: TABLE, token: old.token() })).toEqual({
+				id: 1,
+				ok: false,
+				error: 'unsupported-version'
+			});
+			expect(old.closed?.code).toBe(CLOSE.protocol);
+		}
 		const early = new Page(voice, 0);
 		early.raw(JSON.stringify({ id: 1, type: 'transport.create', direction: 'send' }));
 		expect(early.closed?.code).toBe(CLOSE.protocol);

@@ -162,6 +162,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  ts-mls@1.6.4: 9178890ecbabcea16a9150fa92cdbf09bc038c7803dc2797306e54dbbaf7a23d
+
 importers:
 
   .:
@@ -240,7 +243,7 @@ importers:
         version: 4.3.5
       ts-mls:
         specifier: 1.6.4
-        version: 1.6.4(@noble/ciphers@2.1.1)
+        version: 1.6.4(patch_hash=9178890ecbabcea16a9150fa92cdbf09bc038c7803dc2797306e54dbbaf7a23d)(@noble/ciphers@2.1.1)
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -3720,7 +3723,7 @@ snapshots:
     dependencies:
       typescript: 6.0.3
 
-  ts-mls@1.6.4(@noble/ciphers@2.1.1):
+  ts-mls@1.6.4(patch_hash=9178890ecbabcea16a9150fa92cdbf09bc038c7803dc2797306e54dbbaf7a23d)(@noble/ciphers@2.1.1):
     dependencies:
       '@hpke/core': 1.9.0
       '@noble/ciphers': 2.1.1

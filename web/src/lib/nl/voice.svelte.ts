@@ -96,6 +96,8 @@ function closedWhy(code: number): string | null {
 			return 'You were taken out of the voice group. Join again to come back.';
 		case CLOSE.unauthorised:
 			return 'The voice service did not accept this page. Join again to try once more.';
+		case CLOSE.protocol:
+			return 'Table voice has been updated since this page loaded. Reload the page to use it.';
 		default:
 			return 'The connection to voice was lost. Join again to come back.';
 	}

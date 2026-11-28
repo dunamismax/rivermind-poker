@@ -75,6 +75,12 @@ jobs:
       # 250 requests each (seating, holds, the waitlist, hands, clocks and
       # snapshot round trips), every answer, event and snapshot by digest.
       - run: pnpm table:parity
+      # The iPhone app's MLS member (mls-rs, ios/mls) against the site's
+      # (ts-mls, group.ts) in one voice group under the service's delivery
+      # rules: scripted and seeded rooms, every member's epoch, tree, pending
+      # removals, authenticator and SFrame base key compared at every step.
+      # cargo comes with the runner; ios/mls/rust-toolchain.toml pins Rust.
+      - run: pnpm voice:mls
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm e2e
@@ -120,6 +126,11 @@ jobs:
         working-directory: web
       - run: pnpm build
         working-directory: web
+      # The app's MLS member (P5D.9): mls-rs built for an iPhone, the Simulator
+      # and the Mac, and its Swift wrapper's tests through the C interface.
+      - run: ios/mls/build-apple.sh
+      - run: swift test -Xswiftc -warnings-as-errors
+        working-directory: ios/mls/swift
       - run: ios/test.sh
       - if: failure()
         uses: actions/upload-artifact@v7

@@ -68,7 +68,7 @@ Requests stay within the API's and Caddy's rate limits; P5D.2 checks each route 
 
 **Protocol v2 on `/ws`**, a WebSocket that the session cookie authenticates at the handshake. The app sends `hello`, `join_table`, `leave_table`, `sit`, `sit_out`, `sit_in`, `rebuy`, `act`, `refresh` and `react`, and reads `welcome`, `table` (a view and its events), `left_table`, `table_closed`, `reaction` and `error`. `web/src/lib/protocol-v2.ts` is the source; P5D.2 generates the Swift types from it.
 
-**Voice signalling v1 on `/voice`**, a second WebSocket, which a 60-second voice token from the API admits (D-15, [docs/voice.md](voice.md)): `hello`, `group.create`, `group.commit`, the transport, producer and consumer requests, `status`, the notices, and the close codes in `CLOSE`. `web/src/lib/voice/signalling.ts` is the source.
+**Voice signalling v2 on `/voice`**, a second WebSocket, which a 60-second voice token from the API admits (D-15, [docs/voice.md](voice.md)): `hello`, `group.create`, `group.commit`, the transport, producer and consumer requests, `status`, the notices, and the close codes in `CLOSE`. `web/src/lib/voice/signalling.ts` is the source.
 
 **The types are generated** (P5D.2). `pnpm protocol:swift` (`web/scripts/protocol-swift.ts`) reads `protocol-v2.ts` and `signalling.ts` with TypeScript's parser and writes `ProtocolV2.swift` and `VoiceSignalling.swift` into RiverMindKit's `Protocol/`:
 

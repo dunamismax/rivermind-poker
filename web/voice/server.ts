@@ -1,6 +1,6 @@
 // rivermind-poker-voice, the table voice service (P4C.4, D-15): mediasoup for
 // the audio and the MLS delivery service for each table's group, behind voice
-// signalling v1 on a loopback WebSocket that Caddy carries as /voice.
+// signalling v2 on a loopback WebSocket that Caddy carries as /voice.
 // docs/voice.md is the design; src/lib/server/voice/ holds the parts.
 //
 //   node build/voice/voice.js           after `pnpm build`, which bundles this

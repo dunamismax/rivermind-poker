@@ -145,7 +145,7 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
   src/lib/voice/                 table voice (Phase 4C): SFrame (sframe.ts), its encoded-transform worker and
                                  the page's handle on it (P4C.2); the MLS group (group.ts), the service's
                                  delivery rules (delivery.ts), each epoch's keys (group-keys.ts) and the
-                                 voice code (P4C.3); voice signalling v1 (signalling.ts), shared with the
+                                 voice code (P4C.3); voice signalling v2 (signalling.ts), shared with the
                                  service, and a page's side of it (signalling-client.ts, room.ts: P4C.4);
                                  the ts-mls design check (P4C.1); a page's microphone, RNNoise, playback
                                  and kept settings (microphone.ts, denoise.ts, playback.ts, settings.ts:
@@ -179,7 +179,10 @@ ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMi
                                  Sources/RiverMindKit/Protocol/ holds the generated protocol types,
                                  Look/ the site's look as SwiftUI (P5D.5), and Fixtures/ what the
                                  TypeScript writes for the tests and the kit's snapshots),
-                                 Config/Debug-Info.plist, and test.sh, the app's checks
+                                 Config/Debug-Info.plist, and test.sh, the app's checks;
+                                 mls/ is the app's voice MLS member (P5D.9): a Rust crate on mls-rs with a
+                                 C interface (src/ffi.rs, include/), the driver the interop check runs
+                                 (src/bin/peer.rs), build-apple.sh, and swift/, the Swift package over it
 poker_ai/                        short-deck prototype, terminal client, legacy serve (until P7.6)
 test/                            engine/, server/ (table model and parity fixture), unit/, functional/, fixtures/
 deploy/                          systemd units (web, voice), Caddy site, setup-database.sh, update.sh
@@ -275,6 +278,8 @@ The journey tests (`journey.e2e.ts`) share one database-backed server and empty 
 
 `pnpm voice:app` (P5D.9) puts the iPhone app, running the site's voice code in a web view, and a person in Chromium in one voice room and measures it; it needs `VOICE_APP_DEVICE`, a booted simulator of your own with a debug build installed, and is run by hand, never in CI ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
 
+`pnpm voice:mls` (P5D.9) builds the app's MLS member (`ios/mls`, with cargo) and puts mls-rs and ts-mls members in one group under the voice service's delivery rules, comparing every member's epoch, tree, pending removals, authenticator and SFrame base key at every step of scripted and seeded rooms (`-- --rooms 60 --steps 40 --seed N` for more). CI runs it; run it after a change to `group.ts`, `delivery.ts`, the ts-mls patch or `ios/mls/src`.
+
 `pnpm voice:proto` runs the voice prototype's checks (P4C.1) against a mediasoup service it starts itself; it is not part of `pnpm e2e` or CI, has its own `test-results-voice`, and is for changes under `web/voice/` ([CONTRIBUTING.md](CONTRIBUTING.md#table-voice)).
 
 `pnpm format` is the quickest way to satisfy the Prettier half of `pnpm lint`. Pass `--project chromium` to `pnpm e2e` for a quick run.
@@ -288,9 +293,11 @@ ios/test.sh            # RiverMindKit's tests, then the app's UI tests, against 
                        # and the seeded site on 4381; with RIVERMIND_TEST_DATABASE_URL also the restart check on 4382
 ios/test.sh package    # swift test alone, warnings as errors
 ios/test.sh app        # xcodebuild test alone, in the simulator "RiverMind Test" (made if missing)
+ios/mls/build-apple.sh # the app's MLS member for an iPhone, the Simulator and the Mac (adds Rust's iOS targets)
+(cd ios/mls/swift && swift test -Xswiftc -warnings-as-errors)   # its Swift wrapper, through the C interface
 ```
 
-`RIVERMIND_SERVER` points the checks at a server already running, and `RIVERMIND_TEST_PORT` moves the one the script starts. To look at the app, build it, then launch it in the script's simulator with `SIMCTL_CHILD_RIVERMIND_SERVER=http://127.0.0.1:4380 xcrun simctl launch <udid> com.rivermindpoker.app`. Run `ios/test.sh` before committing a change under `ios/`, and after a change to `web/` that the app reads (the API, protocol v2, voice signalling or a ported file).
+`RIVERMIND_SERVER` points the checks at a server already running, and `RIVERMIND_TEST_PORT` moves the one the script starts. To look at the app, build it, then launch it in the script's simulator with `SIMCTL_CHILD_RIVERMIND_SERVER=http://127.0.0.1:4380 xcrun simctl launch <udid> com.rivermindpoker.app`. Run `ios/test.sh` before committing a change under `ios/` (and `build-apple.sh` with the MLS package's `swift test` for one under `ios/mls/`), and after a change to `web/` that the app reads (the API, protocol v2, voice signalling or a ported file).
 
 ### Database, art and protocol
 
@@ -409,6 +416,8 @@ ios/test.sh app        # xcodebuild test alone, in the simulator "RiverMind Test
 - The voice service logs counts, durations and errors, never a table, a player, a handle, a token or an address; `service.spec.ts` reads a session's log for each. Rooms are numbered by the process.
 - Voice signalling outlives a site deploy: `update.sh` restarts the voice service only when `build/voice/` changed, and pages from the release before stay connected. A change a page or service of the other version would misread gets a new protocol version and a reader for the old one. An answer's `id` and `ok` come last in its envelope, and no response names a field `id`, `ok` or `error`.
 - `build/voice/` is bundled on its own (`vite.voice.config.ts`), sharing no chunk with the site's server, so that it changes only when voice does. mediasoup in that bundle finds its directory through `__dirname`, which the bundle's banner defines: without it the service fails wherever no `node_modules` sits above the release, and works on this Mac because one does.
+- ts-mls 1.6.4 is patched (`web/patches/ts-mls@1.6.4.patch`, pnpm's `patchedDependencies`) where it departs from RFC 9420 and mls-rs does not: `external_pub` is written and read with its length, both forms of `external_senders` are read, and the commit secret is one derivation past the last path secret of the filtered direct path, as ts-mls 2 has it ([docs/voice.md](docs/voice.md#mls-rs-and-ts-mls-in-one-group)). Keep the patch until the site moves to ts-mls 2, and write `external_senders` as RFC 9420's vector (`serviceExtension` in `group.ts`), never as one sender: the iPhone app's mls-rs cannot read that. To change the patch, `pnpm patch ts-mls@1.6.4`, edit, `pnpm patch-commit`, then run the voice tests (the working group's vectors among them) and `pnpm voice:mls`.
+- The app's MLS member (`ios/mls/src/lib.rs`) follows `group.ts` rule for rule, as the bots follow their Python: a change to what a member creates, joins from, applies, commits or exports lands in both in the same commit, and `pnpm voice:mls` must agree. A change either side of the group a page of the other version would misread is a new voice signalling version, as v2 was.
 - Import ts-mls by subpath (`ts-mls/createCommit.js`), never from `'ts-mls'`: its root loads a provider that needs `@noble/hashes`, which it does not declare, and the import fails under pnpm.
 - Never call `joinGroupExternal` with `resync` set for a member whose signature key may not be in the group. ts-mls 1.6.4 finds the old leaf by signature key alone and never returns when there is none. A reloaded page joins as a newcomer, and the service proposes its stale leaf's removal.
 - A ts-mls state is never changed in place: every call returns the next one. Keep the state a commit was made from until the service has accepted that commit.
@@ -460,7 +469,7 @@ The site has one look (D-18), drawn in CSS and SVG. Its tokens are in `web/src/s
 
 [docs/ios.md](docs/ios.md) is the design (Phase 5D, D-19).
 
-- **One server, one game.** The app speaks protocol v2 on `/ws`, the HTTP API and voice signalling v1 on `/voice`, as a page does, and decides nothing about cards, turns or chips (D-2). Every settled decision holds in it: no purchase and no ads (D-1), bots labelled with their evaluations (D-7), guests (D-12), voice end-to-end encrypted with no unencrypted path (D-15), no free text (Q-4), no third-party SDK (Q-6).
+- **One server, one game.** The app speaks protocol v2 on `/ws`, the HTTP API and voice signalling v2 on `/voice`, as a page does, and decides nothing about cards, turns or chips (D-2). Every settled decision holds in it: no purchase and no ads (D-1), bots labelled with their evaluations (D-7), guests (D-12), voice end-to-end encrypted with no unencrypted path (D-15), no free text (Q-4), no third-party SDK (Q-6).
 - **A newer server must never break an older build.** Decode every server message so that unknown fields are ignored and an unknown kind or code decodes as itself (every string union in `ProtocolV2.swift` is an open type with `known` and `isKnown`, and `ServerMessage` and `VoiceNotice` have an `unknown` case), never as a closed `enum` that fails.
 - **The protocol types are generated.** `ios/RiverMindKit/Sources/RiverMindKit/Protocol/ProtocolV2.swift` and `VoiceSignalling.swift` are written by `pnpm protocol:swift` (`web/scripts/protocol-swift.ts`) from `protocol-v2.ts` and `signalling.ts`; never edit them, and run it after changing either source (Vitest fails while they are stale). A new `number` field is an `Int` unless the generator's `FRACTIONAL` lists it. An optional field that may be null (`x?: T | null`) is written as null only when its struct's `nulls` names it: the server reads a missing `bots` as the default bot and a null one as no bots. `ios/RiverMindKit/Fixtures/protocol.json` is every message and body of the two recorded sessions, written by `pnpm ios:fixtures` (Vitest fails while it is stale), and the Swift tests decode each and encode it back to the same JSON.
 - **The look is generated** (P5D.5, [docs/ios.md](docs/ios.md#the-look-p5d5)). `Look/Tokens.swift`, `Look/ArtLibrary.swift` and `RiverMind/Assets.xcassets` are written by `pnpm art` from `theme.css`, `kit.css` and `scripts/art/`; never edit them, and colour and size everything in the app from them, never from a hex or a number typed in a view. After a change to the art, run `pnpm ios:fixtures` too, so `ArtParityTests` compares with the new reference. The kit's snapshots are compared only on the macOS they were recorded on: after a deliberate change, record them with `RIVERMIND_RECORD_SNAPSHOTS=1 swift test --filter KitSnapshotTests` and look at every image that changed before committing it. A new test that draws goes under `LookRendering`, which runs them one at a time: drawing holds the main actor, and run together they starved the table connection's two-second waits until those tests crashed.
@@ -575,7 +584,8 @@ Every version is exact: `web/package.json` pins each dependency (at the host's b
 | TypeScript, Vite, Vitest | 6.0.3, 8.3.8, 5.1.1 | |
 | Playwright | 1.65.1 | Chromium, Firefox and WebKit |
 | Drizzle ORM, drizzle-kit, pg | 0.45.4, 0.31.11, 8.23.1 | |
-| mediasoup, mediasoup-client, ts-mls | 3.32.2, 3.26.0, 1.6.4 | table voice (Phase 4C); mediasoup's worker binary comes with its install script |
+| mediasoup, mediasoup-client, ts-mls | 3.32.2, 3.26.0, 1.6.4 | table voice (Phase 4C); mediasoup's worker binary comes with its install script; ts-mls patched (`web/patches/`) |
+| Rust, mls-rs, mls-rs-crypto-rustcrypto | 1.99.1, 0.58.0, 0.24.0 | the app's MLS member (P5D.9); `ios/mls/rust-toolchain.toml` and `Cargo.lock`, built with `--locked` |
 | PostgreSQL | 18 | the host cluster on ubuntu-vm, and the `postgres:18` service in CI |
 | Xcode, Swift | 27.2 with Swift 6.4 on this Mac; 26.6 with Swift 6.2 in CI | the app (Phase 5D); `DEVELOPER_DIR` in the CI workflow, `swift-tools-version: 6.2` in `ios/RiverMindKit/Package.swift` |
 | iOS | 26.0 and later (`IPHONEOS_DEPLOYMENT_TARGET`); simulators on iOS 27.2 here and 26.5 in CI | [docs/ios.md](docs/ios.md#the-oldest-ios-26) says why 26 |

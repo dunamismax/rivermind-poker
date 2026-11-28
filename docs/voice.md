@@ -37,7 +37,7 @@ browser                                     ubuntu-vm
 table page ── /ws (table protocol v2) ───▶ Caddy ─▶ rivermind-poker-web (Node, 127.0.0.1:4320)
    │                                                      │ issues a short-lived voice token
    │                                                      │ tells the voice service who is seated
-   ├── /voice (voice signalling v1, wss) ─▶ Caddy ─▶ rivermind-poker-voice (Node, 127.0.0.1:4323)
+   ├── /voice (voice signalling v2, wss) ─▶ Caddy ─▶ rivermind-poker-voice (Node, 127.0.0.1:4323)
    │      join, MLS messages, transports                  │ room per table, MLS delivery service
    │                                                      │ mediasoup Router per room
    └── WebRTC audio (DTLS-SRTP over UDP 3478, ─────────▶ mediasoup WebRtcServer (public UDP/TCP 3478)
@@ -258,15 +258,15 @@ ts-mls is the one part of voice’s encryption this project did not write and no
 
 ## The voice service as built (P4C.4)
 
-`rivermind-poker-voice` is [`web/voice/server.ts`](../web/voice/server.ts) on the parts in [`web/src/lib/server/voice/`](../web/src/lib/server/voice/), and speaks voice signalling v1 ([`signalling.ts`](../web/src/lib/voice/signalling.ts)) with pages. A page's side is [`VoiceRoom`](../web/src/lib/voice/room.ts). No table offers voice yet: P4C.5 issues the tokens and puts `VoiceRoom` at the table, and P4C.9 gives Caddy the `/voice` route.
+`rivermind-poker-voice` is [`web/voice/server.ts`](../web/voice/server.ts) on the parts in [`web/src/lib/server/voice/`](../web/src/lib/server/voice/), and speaks voice signalling v2 ([`signalling.ts`](../web/src/lib/voice/signalling.ts)) with pages. A page's side is [`VoiceRoom`](../web/src/lib/voice/room.ts). No table offers voice yet: P4C.5 issues the tokens and puts `VoiceRoom` at the table, and P4C.9 gives Caddy the `/voice` route.
 
-**Voice signalling v1**
+**Voice signalling** (v1 from P4C.4; v2 from P5D.9, below)
 
 One JSON text frame a message, 32 KiB at most. A page's requests carry an `id`, and each is answered with the same `id`, in the order asked; notices carry none.
 
 | Request | What it does |
 | --- | --- |
-| `hello` | The first message, with `v: 1`, the table and a voice token. The answer has the page's seat and player as the token names them, the service's signature key and the group id for `Member.create` and `Member.join`, the GroupInfo to join from (or none, to create the group), the Router's capabilities without the audio-level extension, and who else is in the room. |
+| `hello` | The first message, with `v: 2` (`v: 1` until P5D.9; [why](#mls-rs-and-ts-mls-in-one-group)), the table and a voice token. The answer has the page's seat and player as the token names them, the service's signature key and the group id for `Member.create` and `Member.join`, the GroupInfo to join from (or none, to create the group), the Router's capabilities without the audio-level extension, and who else is in the room. |
 | `group.create`, `group.commit` | The delivery rules of [`delivery.ts`](../web/src/lib/voice/delivery.ts). A refusal carries the GroupInfo to start again from: none to create the group, else join it. |
 | `transport.create`, `transport.connect` | A send and a receive WebRTC transport, one of each. |
 | `transport.restart` | New ICE credentials for a transport that lost its path ([P4C.7](#recovery)). |
@@ -738,7 +738,7 @@ Each check below is one criterion of P7.1b in BUILD.md. None needs a change to t
 
 ## Voice in the app: the design check (P5D.9)
 
-P5D.9 chooses how the iPhone app does table voice under D-15, by building and measuring two candidates against a local voice service and a browser peer: **(a) native**, WebRTC's framework with `libmediasoupclient`, SFrame in Swift and an MLS library that interoperates with ts-mls; and **(b) the site's own voice code** (mediasoup-client, ts-mls, `sframe.ts` and its worker) in a web view, with native controls over a message bridge. It is not decided yet: (b) is built and measured, and of (a) only SFrame so far. This section is kept as the check goes on.
+P5D.9 chooses how the iPhone app does table voice under D-15, by building and measuring two candidates against a local voice service and a browser peer: **(a) native**, WebRTC's framework with `libmediasoupclient`, SFrame in Swift and an MLS library that interoperates with ts-mls; and **(b) the site's own voice code** (mediasoup-client, ts-mls, `sframe.ts` and its worker) in a web view, with native controls over a message bridge. It is not decided yet: (b) is built and measured, and of (a) SFrame and MLS so far. This section is kept as the check goes on.
 
 **How (b) is checked.** A debug build launched with `RIVERMIND_VOICE_CHECK` set to a voice check page opens that page in a `WKWebView` and nothing else ([`VoiceCheckView.swift`](../ios/RiverMind/VoiceCheckView.swift); a release build has none of it). The pages run unattended: `/?run&call=tone` runs the vectors, the key check, the cost and a call, and `room.html#join=…` joins a table's room and posts its report every two seconds to the check server, which keeps them for `GET /results`. `pnpm voice:app` ([`app.tool.ts`](../web/voice/check/app.tool.ts), run by hand with `VOICE_APP_DEVICE` naming a booted simulator with the debug build installed) puts a person in Chromium and the app in one room, checks that each hears the other, samples the web view's processes for a minute, then puts the Settings app in front for twenty seconds and brings the app back; what it finds goes to `artifacts/voice-app/`. `RIVERMIND_VOICE_CHECK_ROOT` serves the pages from the app's own files through a `WKURLSchemeHandler` (`rivermind-check://app/`), as bundled voice code would be served.
 
@@ -761,10 +761,32 @@ P5D.9 chooses how the iPhone app does table voice under D-15, by building and me
 
 **What (a) has so far.** [`SFrame.swift`](../ios/RiverMindKit/Sources/RiverMindKit/Voice/SFrame.swift) in RiverMindKit is the RFC's part of `sframe.ts` on CryptoKit: the header, the key and salt, the nonce, sealing and opening, and the site's key id layout. `SFrameTests` holds it to the same `sframe-vectors.json` the TypeScript is held to: all 289 headers and the 0x0004 vector with every value in between, so a frame either side seals the other opens. A seal costs about 5 µs and an open 4 µs in a debug build on this Mac. Unlike WebCrypto, CryptoKit keeps a key as bytes the process can read; a native client would keep each epoch's key only in its key store.
 
-**Still to measure for (a)**, each needing a download (pre-approved, D-22):
+The MLS member is [`ios/mls`](../ios/mls/), a Rust crate on mls-rs 0.58.0 with its RustCrypto provider, the design of `group.ts` line for line: create naming the service as the one external sender, join by external commit, apply only the service's removals, a member's commit of them and a newcomer's external commit, commit as a candidate the member moves to only once the service accepts it, the commit rank, the SFrame base key from the exporter and the epoch authenticator for the voice code. Its C interface (`src/ffi.rs`, `include/rivermind_mls.h`) is wrapped for Swift by the package in [`ios/mls/swift`](../ios/mls/swift/) (`VoiceMember`), which [`build-apple.sh`](../ios/mls/build-apple.sh) links to an XCFramework built for an iPhone, the Simulator and the Mac. It is not yet a dependency of RiverMindKit: P5D.10 makes it one.
 
-- **WebRTC for iOS with `libmediasoupclient`.** The frame encryptor and decryptor (`SetFrameEncryptor`, `SetFrameDecryptor`) are on WebRTC's C++ `RtpSenderInterface` and `RtpReceiverInterface`, which `libmediasoupclient` hands back for each producer and consumer, so they are reached through a C++ bridge rather than the Objective-C SDK. That needs a WebRTC build whose headers match `libmediasoupclient`'s, either a prebuilt framework that ships both or a build of WebRTC from source (a checkout of tens of gigabytes and hours of compiling).
-- **MLS.** No Swift MLS library is mature; the likely choice is Rust's `mls-rs` (Apache 2.0 or MIT) through its Swift bindings, built for the iOS targets, which needs Rust's iOS targets and the crates. It must interoperate with ts-mls on ciphersuite 0x0001 for external commits, the external sender's removals and the exporter, proven by the working group's vectors and by a group shared with ts-mls.
+### mls-rs and ts-mls in one group
+
+`pnpm voice:mls` ([`scripts/mls-native.ts`](../web/scripts/mls-native.ts), in CI's web job) builds the crate's driver and puts its members and ts-mls members (`group.ts`) in one group under the voice service's own [`Delivery`](../web/src/lib/voice/delivery.ts): scripted rooms in which each kind creates, joins, commits, loses a race of two commits from one epoch, is removed and refuses another room's removal, then seeded random rooms of up to nine. After every step each member, of either kind, must hold the same epoch, tree, pending removals, epoch authenticator and SFrame base key, the service's roster must match, and the member the design names must be the one to commit. Eight seeds of 60 rooms and 40 steps (2,493 steps and about 1,700 epochs each, some 20,000 steps in all, about 17 s a seed) agreed at every step, with mls-rs and ts-mls each creating, joining, committing and being removed hundreds of times.
+
+It did not agree at first. ts-mls 1.6.4 departs from RFC 9420 in three places where mls-rs follows it, and each broke the group:
+
+| | RFC 9420 | ts-mls 1.6.4 | What happened |
+| --- | --- | --- | --- |
+| `external_senders` (12.1.8.1) | a vector, `ExternalSender external_senders<V>` | one `ExternalSender`, no vector | Neither could read the other's group. |
+| `external_pub` (12.4.3.2) | `HPKEPublicKey external_pub`, the key with its length | the bare key | Neither could join from the other's GroupInfo. |
+| The commit secret (12.4.1, 12.4.2) | one derivation past the last path secret of the filtered direct path | derived on up to the root, even where the filtered direct path leaves the root out (its copath child has an empty resolution) | Every commit in which one half of the tree had emptied gave each side a different epoch (“invalid confirmation tag”). Groups of pages alone agreed, since every page made the same mistake. |
+
+ts-mls 2 (still a release candidate) fixes all three. Until the site moves to it, [`web/patches/ts-mls@1.6.4.patch`](../web/patches/ts-mls@1.6.4.patch) (pnpm's `patchedDependencies`) gives 1.6.4 the same fixes: it writes and reads `external_pub` with its length (strictly, as ts-mls 2 does: a bare key can be misread as a shorter one with a length), reads either form of `external_senders`, and derives the commit secret as ts-mls 2 does. `group.ts` writes `external_senders` as the vector. The working group's vectors still pass (411), as do the voice tests. A page of the release before cannot read these groups, so voice signalling became v2 and the service refuses `v: 1` with `unsupported-version` (close code 4400), for which the table now says to reload. Rooms are short-lived and every page reloads to a v2 one, so no reader of v1 groups was kept on the service.
+
+| | Native (a), MLS |
+| --- | --- |
+| Interop with ts-mls | As above, for creating, external commits, the external sender's removals and their commits, races and the exporter. |
+| On the Simulator | `VoiceMember`'s tests pass in the iOS 27.2 Simulator and on the Mac (`xcodebuild test`, `swift test`, warnings as errors). |
+| Size | 1.9 MB added to an arm64 iPhone binary after dead-stripping (0.57 MB compressed), against an empty one, with every entry point used. The static library is 35 MB before the linker strips it. |
+| Licenses | Everything linked is MIT, Apache-2.0, BSD-3-Clause (the dalek curves and `subtle`) or Unicode-3.0, all permissive (Q-14). They go into `licenses/` when the app ships the crate (P5D.10). |
+
+**Still to measure for (a):**
+
+- **WebRTC for iOS with `libmediasoupclient`.** The frame encryptor and decryptor (`SetFrameEncryptor`, `SetFrameDecryptor`) are on WebRTC's C++ `RtpSenderInterface` and `RtpReceiverInterface`, which `libmediasoupclient` hands back for each producer and consumer (`Producer::GetRtpSender`, `Consumer::GetRtpReceiver`), so they are reached through a C++ bridge rather than the Objective-C SDK. That needs a WebRTC build whose headers match `libmediasoupclient`'s. libmediasoupclient (ISC) supports WebRTC M140 alone (`branch-heads/7339`, built with `use_custom_libcxx=false` and `use_rtti=true`, its installation page says), and VLprojects' mediasoup-client-swift (MIT) keeps M140 and a patched libmediasoupclient 3.5.0 prebuilt as XCFrameworks with the `build.sh` that makes them. Its release 0.13.2 (July 2026) holds `WebRTC.xcframework` with only the Objective-C SDK's 192 headers and `mediasoupclient.xcframework` with only the static library, so the C++ headers would come from elsewhere. The order to try: those binaries with headers from a checkout of `branch-heads/7339` and of its libmediasoupclient fork, if their build options match; otherwise its `build.sh` from source (a checkout of tens of gigabytes and hours of compiling, at `nice -n 19`). Downloads are pre-approved (D-22).
 - Then the same measurements as (b): a room with a browser, delay by `pnpm voice:measure`'s method, cost, the audio session and interruptions, the background, size and licenses.
 
 **Where it leans.** (b) passes everything measured but the background, which Q-16 asks for and a call app is expected to do; WebKit stops a page's capture and audio when the app leaves the screen, by design. Native WebRTC with the `audio` background mode keeps a call going, as call apps do, so (a) is the likely choice if its pieces interoperate. The decision is recorded here once (a) is measured.

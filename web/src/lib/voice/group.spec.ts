@@ -5,9 +5,16 @@
 // and nobody who left can follow.
 import { describe, expect, it } from 'vitest';
 import type { ClientState } from 'ts-mls/clientState.js';
+import { encode } from 'ts-mls/codec/tlsEncoder.js';
+import { decodeVarLenType, varLenTypeEncoder } from 'ts-mls/codec/variableLength.js';
 import { createCommit, joinGroupExternal } from 'ts-mls/createCommit.js';
 import { defaultCapabilities } from 'ts-mls/defaultCapabilities.js';
 import { proposeExternal } from 'ts-mls/externalProposal.js';
+import {
+	decodeExternalSender,
+	encodeExternalSender,
+	externalSenderEncoder
+} from 'ts-mls/externalSender.js';
 import { generateKeyPackage } from 'ts-mls/keyPackage.js';
 import { defaultLifetime } from 'ts-mls/lifetime.js';
 import { encodeMlsMessage } from 'ts-mls/message.js';
@@ -19,6 +26,8 @@ import {
 	decodeIdentity,
 	decodePublicMessage,
 	encodeIdentity,
+	externalSenders,
+	namesOnlyService,
 	serviceExtension,
 	suite,
 	type Identity
@@ -696,5 +705,45 @@ describe('what the service will not pass on', () => {
 		});
 		expect(await room.delivery.remove(0)).toBeNull();
 		expect(room.delivery.roster()).toEqual([]);
+	});
+});
+
+// The group's extensions as RFC 9420 has them, which mls-rs (the iPhone app)
+// reads; `pnpm voice:mls` checks the whole group against it (P5D.9).
+describe('the extensions an app can read', () => {
+	const service = new Uint8Array(32).fill(7);
+
+	it('names the service in a vector of external senders, and reads the old single form too', () => {
+		const extension = serviceExtension(service);
+		const decoded = decodeVarLenType(decodeExternalSender)(extension.extensionData, 0)!;
+		expect(decoded[1]).toBe(extension.extensionData.length);
+		expect(decoded[0].map((one) => hex(one.signaturePublicKey))).toEqual([hex(service)]);
+		expect(namesOnlyService([extension], service)).toBe(true);
+		const single = encodeExternalSender({
+			signaturePublicKey: service,
+			credential: { credentialType: 'basic', identity: text.encode('rivermind-poker-voice') }
+		});
+		const old = { extensionType: 'external_senders' as const, extensionData: single };
+		expect(externalSenders([old]).map(hex)).toEqual([hex(service)]);
+		// Two senders in one vector are two, not the one the service is.
+		const pair = encode(varLenTypeEncoder(externalSenderEncoder))([
+			decoded[0][0],
+			{ ...decoded[0][0], signaturePublicKey: new Uint8Array(32).fill(9) }
+		]);
+		expect(
+			namesOnlyService([{ extensionType: 'external_senders', extensionData: pair }], service)
+		).toBe(false);
+	});
+
+	it('gives the GroupInfo an external_pub with its length, which a newcomer joins from', async () => {
+		const { member, groupInfo } = await Member.create(who(0), text.encode('table-x'), service);
+		const pub = decodeGroupInfo(groupInfo).extensions.find(
+			(one) => one.extensionType === 'external_pub'
+		)!;
+		expect(pub.extensionData.length).toBe(33);
+		expect(pub.extensionData[0]).toBe(32);
+		const joined = await Member.join(who(1), groupInfo, service);
+		expect(await member.receive(joined.commit)).toEqual({ kind: 'commit', epoch: 1n });
+		expect(hex(await member.baseKey())).toBe(hex(await joined.member.baseKey()));
 	});
 });

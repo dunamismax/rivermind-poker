@@ -24,8 +24,14 @@ import {
 import { getCiphersuiteFromName, type CiphersuiteImpl } from 'ts-mls/crypto/ciphersuite.js';
 import { getCiphersuiteImpl } from 'ts-mls/crypto/getCiphersuiteImpl.js';
 import { defaultCapabilities } from 'ts-mls/defaultCapabilities.js';
+import { encode } from 'ts-mls/codec/tlsEncoder.js';
+import { decodeVarLenType, varLenTypeEncoder } from 'ts-mls/codec/variableLength.js';
 import type { Extension } from 'ts-mls/extension.js';
-import { decodeExternalSender, encodeExternalSender } from 'ts-mls/externalSender.js';
+import {
+	decodeExternalSender,
+	externalSenderEncoder,
+	type ExternalSender
+} from 'ts-mls/externalSender.js';
 import type { GroupInfo } from 'ts-mls/groupInfo.js';
 import type { IncomingMessageCallback } from 'ts-mls/incomingMessageAction.js';
 import { generateKeyPackage } from 'ts-mls/keyPackage.js';
@@ -91,29 +97,52 @@ export function rosterOf(tree: RatchetTree): Leaf[] {
 	return leaves;
 }
 
-// The extension that names the voice service as the group's only external sender.
+// The extension that names the voice service as the group's only external
+// sender. Its data is RFC 9420's vector, `ExternalSender external_senders<V>`
+// (section 12.1.8.1), as mls-rs and the iPhone app read it. ts-mls 1.6 wrote
+// one ExternalSender without the vector, which mls-rs cannot read, so the site
+// wrote that until P5D.9; `patches/ts-mls@1.6.4.patch` lets ts-mls's own
+// checks read both, and `externalSenders` here does too.
+const encodeSenders = encode(varLenTypeEncoder(externalSenderEncoder));
+const decodeSenders = decodeVarLenType(decodeExternalSender);
+const decodeOne = (data: Uint8Array, offset: number): [ExternalSender[], number] | undefined => {
+	const one = decodeExternalSender(data, offset);
+	return one && [[one[0]], one[1]];
+};
+
 export function serviceExtension(servicePublicKey: Uint8Array): Extension {
 	return {
 		extensionType: 'external_senders',
-		extensionData: encodeExternalSender({
-			signaturePublicKey: servicePublicKey,
-			credential: { credentialType: 'basic', identity: text.encode(SERVICE_NAME) }
-		})
+		extensionData: encodeSenders([
+			{
+				signaturePublicKey: servicePublicKey,
+				credential: { credentialType: 'basic', identity: text.encode(SERVICE_NAME) }
+			}
+		])
 	};
 }
 
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
 	a.length === b.length && a.every((byte, at) => byte === b[at]);
 
+// The senders an external_senders extension names, in either form.
+function sendersOf(data: Uint8Array): ExternalSender[] {
+	for (const decode of [decodeSenders, decodeOne]) {
+		try {
+			const decoded = decode(data, 0);
+			if (decoded && decoded[1] === data.length) return decoded[0];
+		} catch {
+			// ts-mls's decoders throw on a length past the end: try the other form.
+		}
+	}
+	throw new Error('an external sender that does not decode');
+}
+
 // The keys of the external senders a group names. The design has exactly one.
 export function externalSenders(extensions: Extension[]): Uint8Array[] {
 	return extensions
 		.filter((one) => one.extensionType === 'external_senders')
-		.map((one) => {
-			const decoded = decodeExternalSender(one.extensionData, 0);
-			if (!decoded) throw new Error('an external sender that does not decode');
-			return decoded[0].signaturePublicKey;
-		});
+		.flatMap((one) => sendersOf(one.extensionData).map((sender) => sender.signaturePublicKey));
 }
 
 export const namesOnlyService = (

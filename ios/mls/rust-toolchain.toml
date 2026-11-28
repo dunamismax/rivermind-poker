@@ -1,0 +1,5 @@
+# The Rust that builds the app's MLS member (P5D.9). The iOS targets are added
+# by build-apple.sh; the interop check (pnpm voice:mls) needs only the host's.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"

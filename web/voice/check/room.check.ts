@@ -1,6 +1,6 @@
 // People in a table's voice room on the real voice service (P4C.4), one
 // engine a project: they make and join the table's MLS group over voice
-// signalling v1, key every frame from its epochs, and hear each other through
+// signalling v2, key every frame from its epochs, and hear each other through
 // mediasoup, on a page built as the site's client is and served under its CSP.
 import { expect, test, type Browser } from '@playwright/test';
 import { WebSocket } from 'ws';

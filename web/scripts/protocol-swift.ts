@@ -1,5 +1,5 @@
 // Writes the iPhone app's protocol types (P5D.2): Swift `Codable` types for
-// protocol v2 from `src/lib/protocol-v2.ts` and for voice signalling v1 from
+// protocol v2 from `src/lib/protocol-v2.ts` and for voice signalling v2 from
 // `src/lib/voice/signalling.ts`, into RiverMindKit. The TypeScript files are
 // the source; never edit the Swift by hand. `protocol-swift.spec.ts` fails
 // while the committed Swift is stale.
@@ -631,7 +631,7 @@ function protocolV2(): string {
 	return lines.join('\n').trimEnd() + '\n';
 }
 
-// Voice signalling v1 -------------------------------------------------------
+// Voice signalling v2 -------------------------------------------------------
 
 function evaluate(node: ts.Expression): number | string {
 	if (ts.isNumericLiteral(node)) return Number(node.text);
@@ -773,7 +773,7 @@ function voiceSignalling(): string {
 		}
 	}
 
-	const lines = header('src/lib/voice/signalling.ts', 'Voice signalling v1 on `/voice` (P5D.2).');
+	const lines = header('src/lib/voice/signalling.ts', 'Voice signalling v2 on `/voice` (P5D.2).');
 	lines.push("/// Voice signalling's constants.");
 	lines.push('public enum VoiceSignalling {');
 	lines.push(...constants);

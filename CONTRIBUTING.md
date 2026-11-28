@@ -378,11 +378,11 @@ To move to a newer commit of the working group's files, change `commit` in `sour
 
 ### The voice service (P4C.4)
 
-`rivermind-poker-voice` relays each table's encrypted audio through mediasoup and carries its MLS group, behind voice signalling v1 on `127.0.0.1:4323` at `/voice`. [docs/voice.md](docs/voice.md#the-voice-service-as-built-p4c4) says how it works, what it refuses and what it logs.
+`rivermind-poker-voice` relays each table's encrypted audio through mediasoup and carries its MLS group, behind voice signalling v2 on `127.0.0.1:4323` at `/voice`. [docs/voice.md](docs/voice.md#the-voice-service-as-built-p4c4) says how it works, what it refuses and what it logs.
 
 | File | What it holds |
 | --- | --- |
-| [`signalling.ts`](web/src/lib/voice/signalling.ts) | Voice signalling v1, the one module the page and the service share: every request, answer, notice, error and close code. |
+| [`signalling.ts`](web/src/lib/voice/signalling.ts) | Voice signalling v2, the one module the page and the service share: every request, answer, notice, error and close code. |
 | [`signalling-client.ts`](web/src/lib/voice/signalling-client.ts), [`room.ts`](web/src/lib/voice/room.ts) | A page's side: `VoiceSocket`, and `VoiceRoom`, which joins the group, takes each epoch's key, commits removals in its turn and carries the audio through mediasoup-client. P4C.5 puts it at the table. |
 | [`server/voice/service.ts`](web/src/lib/server/voice/service.ts) | The rooms: tokens, one socket a seat, the delivery rules on the wire, transports, producers and consumers, limits. |
 | [`server/voice/media.ts`](web/src/lib/server/voice/media.ts) | The mediasoup worker, its one `WebRtcServer` and the Opus settings. |
@@ -531,6 +531,16 @@ RIVERMIND_RECORD_APP_SESSION=1 ios/test.sh package
 **Hands, the bots and fairness (P5D.8).** “Your hands”, the replayer, the review at the table, the bots and the fairness screen read only what a page reads: `GET /api/hands`, `GET /api/hands/{id}` and `GET /api/config`, whose trained bots now name the published report their results come from (`report`, a path in the repository). The words the site's `/fairness` and `/bots` pages and the app both show (the table rules, how bots play, the simple bots, the caveats, how a model was measured) are in `web/src/lib/nl/content.ts`, which the pages render as they are; `ContentWords.swift` ports them and `pnpm ios:fixtures` holds the two together.
 
 **Invite links open the app (P5D.8).** The Node server serves `/.well-known/apple-app-site-association`, which tells iOS that the app opens a private table's invite (`/?invite=`) and no other link, when `RIVERMIND_APPLE_APP_IDS` names the app's ids (`<team id>.com.rivermindpoker.app`, comma-separated). The app has no team until Q-13 is answered, so the variable is unset everywhere and the path is an ordinary 404; once there is a team, set it in the web unit and add the Associated Domains entitlement (`applinks:rivermindpoker.com`) to the app, then check an invite opened from Messages in the Simulator.
+
+**Voice's MLS in the app (P5D.9).** The app's member of a table's voice group is [`ios/mls`](ios/mls/), a Rust crate on mls-rs that follows `web/src/lib/voice/group.ts` rule for rule, with a C interface for Swift and the Swift package [`ios/mls/swift`](ios/mls/swift/) (`VoiceMember`) over it. It needs Rust (rustup.rs); `ios/mls/rust-toolchain.toml` pins the version, which rustup installs on first use. `pnpm voice:mls` from `web/` builds the crate's driver and checks it against ts-mls in one group; `ios/mls/build-apple.sh` adds Rust's iOS targets and builds the XCFramework the Swift package links, whose tests then run on the Mac or in a simulator:
+
+```sh
+ios/mls/build-apple.sh
+cd ios/mls/swift && swift test -Xswiftc -warnings-as-errors
+xcodebuild test -scheme RiverMindMLS -destination 'platform=iOS Simulator,name=RiverMind Test'
+```
+
+The site's ts-mls 1.6.4 carries a patch (`web/patches/ts-mls@1.6.4.patch`) for the three places it departed from RFC 9420, which the check found ([docs/voice.md](docs/voice.md#mls-rs-and-ts-mls-in-one-group)); `pnpm install` applies it.
 
 The app names itself to the server in a `RiverMind-Client: ios/<build>` header on every request and on the `/ws` handshake, and the server counts sessions, new guests, sockets and deletions by kind of client (`web/src/lib/server/api/clients.ts`) for P7.1. The header identifies nobody: every copy of a build sends the same value.
 

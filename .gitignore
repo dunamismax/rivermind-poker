@@ -23,3 +23,6 @@ server.gz
 .env.*
 !.env.example
 node_modules/
+/ios/mls/target/
+/ios/mls/swift/Frameworks/
+/ios/mls/swift/.build/
