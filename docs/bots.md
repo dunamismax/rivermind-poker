@@ -581,6 +581,32 @@ Medium's interval holds halfway against all five opponents. It also won against 
 
 Every format is four orders of magnitude inside the 200 ms budget. With all three held, as the server holds them, the process had 1,351 MB of array buffers and 1,612 MB resident: the nine-seat model adds nothing measurable to the six-seat bundle it plays on. The unit's peak, page cache included, was 2.6 GB, under the 3 GB `MemoryHigh` and the 4 GB `MemoryMax`. The live web unit, serving heads-up and six seats since 2026-11-24 02:03 UTC, peaked at 1.6 GB.
 
+## Stronger bots (Phase 9)
+
+Research done on 2026-11-28 for [Phase 9](../BUILD.md#phase-9--much-stronger-bots-after-10), the phase after 1.0 that makes the bots much stronger. It says where the bots stand, what the field has shown works, and why the phase comes in its order.
+
+**Where the bots stand.** Every champion is a blueprint alone, an MCCFR average strategy played with no search. Each was measured against RiverMind Easy, the calling station, random, the min-bet probe and earlier champions, and nothing else. There is no measure of exploitability and no result against an outside bot.
+
+- **Heads-up** (`hu-m1`) has 1,000 buckets a street and a medium tree. Training has plateaued at this abstraction: 1.28 billion iterations was +0.72 bb/100 (−4.01 to +5.44) over 1.024 billion.
+- **Six seats** (`6max-s1`) have 200 buckets, one ¾-pot bet after the flop, a pot-sized raise and then all-in. Its merged graph forgets who raised.
+- **Nine seats** reuse the six-seat bundle with a small table for the first seats' first decision, and RiverMind Easy plays the hands that fit neither.
+- **Medium** plays each hand as Hard or as Easy, at even odds.
+- **The trainer** is Python on this Mac's ten cores. Pluribus's blueprint took 12,400 core-hours in C++.
+
+**What the field has shown.**
+
+- **Abstraction bots without search are far from equilibrium.** Local best response (LBR) is a cheap lower bound on exploitability. With it, the best bots of the 2016 computer poker competition proved exploitable by several big blinds a hand, some of them by more than folding every hand would lose, though they differed from each other by tiny fractions of a blind. The paper put more of the error down to card abstraction than to betting abstraction (Lisý and Bowling, 2017).
+- **Search is what closes the gap, and it needs little compute.** Depth-limited solving with continuation strategies at the leaves let Modicum, on a 4-core CPU with 16 GB of memory, beat Slumbot, which had taken about 250,000 core-hours and 2 TB of memory to compute. Its blueprint alone lost to Slumbot (Brown, Sandholm and Amos, 2018). Libratus's nested, safe subgame solving answers off-tree bets at the size they were made, which removes the translation leak that action mapping leaves (Brown and Sandholm, 2017). Pluribus used depth-limited search at six seats over a 200-bucket blueprint (Brown and Sandholm, 2019).
+- **Learned values go further.** ReBeL (Brown et al., 2020) and Student of Games (Schmid et al., 2023) combine self-play learning with search over public belief states. Student of Games beat Slumbot2019, which was then the strongest openly available heads-up agent. Both take far more compute than a blueprint, so for this project they are a stretch, kept only if they win.
+- **Training schemes.** Discounted CFR and predictive CFR+ converge faster than CFR+ when the game is traversed in full. Under sampling, linear CFR does well where CFR+ and DCFR do poorly (Brown and Sandholm, 2019, "Solving imperfect-information games via discounted regret minimization"; Farina, Kroer and Sandholm, 2021). The trainer already uses linear CFR, so its speed and the abstraction are the levers, not the update rule.
+- **Card abstraction.** Potential-aware buckets, which cluster histograms over the next street's buckets by earth mover's distance, beat distribution-aware ones like today's in the published comparisons (Ganzfried and Sandholm, 2014).
+- **Measuring with fewer hands.** AIVAT is an unbiased variance-reduction estimator for poker matches (Burch et al., 2018). The GTO Wizard Benchmark reports it cuts the standard deviation threefold, about ten times fewer hands for the same interval.
+- **Outside benchmarks.** Slumbot, the 2018 competition champion, has a public API. The GTO Wizard Benchmark (Solinas et al., 2026) is a public heads-up API with AIVAT built in. Its opponent beat Slumbot by 19.4 ± 4.1 bb/100 over 150,000 hands, and the paper puts strong professionals' win rates around 5 bb/100. It plays 200 big blind stacks, a minimum of 2,500 hands to rank and at most 100,000 a month. Published results against Slumbot run from about +4 to +19 bb/100 for the agents listed. They mix hand counts, stack depths and variance reduction, so they compare only roughly.
+- **Human-like levels.** KL-regularized search toward a model of human play (piKL) gave agents that were both stronger and more human-like in chess, Go, Diplomacy and Hanabi, with a variant for imperfect information (Jacob et al., 2022). The regularization's weight works as a skill dial (Hu et al., 2022). No poker application was found, so for Easy and Medium this is a design to try and measure, not a known result.
+- **Open-source code to learn from.** `robopoker` (Rust, MIT) describes MCCFR, optimal-transport abstraction and safe, depth-limited subgame solving for no-limit hold'em. `postflop-solver` (Rust, AGPL-3.0, development suspended in 2023) is a DCFR post-flop solver with no abstraction. Neither has been checked for quality. Any code taken from either has its license recorded (AGENTS.md section 12), and AGPL code stays out of anything the site serves unless its terms are met.
+
+**Why this order.** Measurement comes first (P9.1, P9.2), so that every later change is judged by exploitability and an outside opponent, not by beating Easy. A Rust trainer (P9.3) comes next, because Python's speed limits every abstraction worth training, and at heads-up training has already plateaued. Finer abstractions (P9.4) give search a better blueprint to start from. Search (P5.8, P9.5) is the largest expected gain, and the published results reach it on modest hardware, which fits serving on ubuntu-vm. Easy and Medium (P9.7, P9.8) come last, because the best way to make good weaker players is from a strong searching bot pulled toward how people actually play.
+
 ## References
 
 - Ganzfried, S. and Sandholm, T. (2013). *Action translation in extensive-form games with large action spaces: axioms, paradoxes, and the pseudo-harmonic mapping.* IJCAI.
@@ -588,3 +614,16 @@ Every format is four orders of magnitude inside the 200 ms budget. With all thre
 - Lanctot, M., Waugh, K., Zinkevich, M. and Bowling, M. (2009). *Monte Carlo sampling for regret minimization in extensive games.* NeurIPS.
 - Waugh, K. (2013). *A fast and optimal hand isomorphism algorithm.* AAAI Workshop on Computer Poker and Incomplete Information.
 - Brown, N. and Sandholm, T. (2019). *Superhuman AI for multiplayer poker.* Science 365(6456). (Pluribus: linear CFR, pruning and imperfect-recall abstractions.)
+- Brown, N. and Sandholm, T. (2017). *Safe and nested subgame solving for imperfect-information games.* NeurIPS. (Libratus's search.)
+- Brown, N., Sandholm, T. and Amos, B. (2018). *Depth-limited solving for imperfect-information games.* NeurIPS. (Modicum.)
+- Brown, N. and Sandholm, T. (2019). *Solving imperfect-information games via discounted regret minimization.* AAAI.
+- Brown, N., Bakhtin, A., Lerer, A. and Gong, Q. (2020). *Combining deep reinforcement learning and search for imperfect-information games.* NeurIPS. (ReBeL.)
+- Burch, N., Schmid, M., Moravčík, M., Morrill, D. and Bowling, M. (2018). *AIVAT: a new variance reduction technique for agent evaluation in imperfect information games.* AAAI.
+- Farina, G., Kroer, C. and Sandholm, T. (2021). *Faster game solving via predictive Blackwell approachability: connecting regret matching and mirror descent.* AAAI.
+- Ganzfried, S. and Sandholm, T. (2014). *Potential-aware imperfect-recall abstraction with earth mover's distance in imperfect-information games.* AAAI.
+- Ganzfried, S. and Sandholm, T. (2015). *Safe opponent exploitation.* ACM Transactions on Economics and Computation.
+- Hu, H., Wu, D. J., Lerer, A., Foerster, J. and Brown, N. (2022). *Human-AI coordination via human-regularized search and learning.* arXiv:2210.05125.
+- Jacob, A. P., Wu, D. J., Farina, G., Lerer, A., Hu, H., Bakhtin, A., Andreas, J. and Brown, N. (2022). *Modeling strong and human-like gameplay with KL-regularized search.* ICML. (piKL.)
+- Lisý, V. and Bowling, M. (2017). *Equilibrium approximation quality of current no-limit poker bots.* AAAI Workshop on Computer Poker and Imperfect Information Games. (Local best response.)
+- Schmid, M. et al. (2023). *Student of Games: a unified learning algorithm for both perfect and imperfect information games.* Science Advances 9(46).
+- Solinas, M., Provost, A., Ilenic, P. and Beardsell, M. (2026). *GTO Wizard Benchmark.* arXiv:2603.23660.

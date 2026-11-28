@@ -4,19 +4,19 @@ What is left to do before and after 1.0, and where it stands. Start with **Now**
 
 **Finished work is not kept here.** Once a step or phase is done and recorded, it moves word for word to [docs/build-history.md](docs/build-history.md), with older handoffs. Agents do not read that file: what still applies is here, in AGENTS.md and in the other docs (see [How to keep this file](#how-to-keep-this-file)).
 
-**Jump to:** [Now](#now) · [How to keep this file](#how-to-keep-this-file) · [Settled decisions](#settled-decisions) · [Open questions](#open-questions) · [Phase overview](#phase-overview) · [Phase 5D](#phase-5d--native-ios-app) · [Phase 6](#phase-6--full-featured-site) · [Phase 7](#phase-7--hardening-and-10-release) · [Release checklist](#10-release-checklist) · [Phase 8](#phase-8--after-10-not-gating) · [Handoff log](#handoff-log)
+**Jump to:** [Now](#now) · [How to keep this file](#how-to-keep-this-file) · [Settled decisions](#settled-decisions) · [Open questions](#open-questions) · [Phase overview](#phase-overview) · [Phase 5D](#phase-5d--native-ios-app) · [Phase 6](#phase-6--full-featured-site) · [Phase 7](#phase-7--hardening-and-10-release) · [Release checklist](#10-release-checklist) · [Phase 8](#phase-8--after-10-not-gating) · [Phase 9](#phase-9--much-stronger-bots-after-10) · [Handoff log](#handoff-log)
 
 ## Now
 
 | | |
 | --- | --- |
-| **Current phase** | [Phase 5D · Native iOS app](#phase-5d--native-ios-app) (D-19, owner, 2026-11-27), which goes ahead of the rest of Phase 6. Phases 0 to 5C are complete: Phase 5C closed on 2026-11-27 with the clean look the default on the live site, and the pixel look has since been removed, on the live site too (D-18). Phase 6 is partly done and resumes after Phase 5D, as its introduction says. Phase 5B's stretch step P5.8 moved to Phase 8 (owner, 2026-11-28). |
+| **Current phase** | [Phase 5D · Native iOS app](#phase-5d--native-ios-app) (D-19, owner, 2026-11-27), which goes ahead of the rest of Phase 6. Phases 0 to 5C are complete: Phase 5C closed on 2026-11-27 with the clean look the default on the live site, and the pixel look has since been removed, on the live site too (D-18). Phase 6 is partly done and resumes after Phase 5D, as its introduction says. Phase 5B's stretch step P5.8 moved to Phase 8 (owner, 2026-11-28), and from there into Phase 9, the phase after 1.0 for much stronger bots (owner, 2026-11-28). |
 | **Next step** | **P5D.9**'s native WebRTC with `libmediasoupclient` (its MLS is built and interoperates), a download pre-approved (D-22), then **P5D.10**. After Phase 5D, Phase 6 resumes at **P6.0d** (the table on a phone held sideways). Waiting on the owner: enrolling in the Apple Developer Program as an individual (D-20), whose team id unblocks P5D.8a and P5D.15; reading the App Store permission's draft (`licenses/App-Store-permission.txt`) before P5D.15; and P7.1b's first three criteria (their own test with real phones and a mobile network, [docs/voice.md](docs/voice.md#real-phones-a-second-network-and-the-stranger-warning-p71b)). |
 | **In progress** | **P5D.9** (2026-11-28): voice in the app, the design check. The web view candidate is measured and fails the background; native SFrame passes the vectors and native MLS (mls-rs) agrees with ts-mls; native WebRTC is next. **P7.1b** (2026-11-24): its fourth criterion is done; its first three wait on the owner. |
 | **Background run** | None. The old run folders under `artifacts/blueprints/` and `artifacts/nine/` were deleted on 2026-11-28 with the owner's approval (about 26 GB); every promoted run's checkpoint and bundle are in `artifacts/models/`, which `blueprint champions --verify` checked before and after. |
 | **Blockers** | None. Standing conditions: (1) heavy work (training, table builds, evaluations) may run on this Mac beside the owner's other projects at `nice -n 19` (owner, 2026-11-22), since each is byte for byte a function of its inputs, but load slows it, raises memory use (32 GB here; use fewer workers if it swaps) and breaks timing-sensitive browser tests, so judge a failure by the load. (2) This Mac's disk is short of room (34 GB free on 2026-11-23); a checkpoint is 0.5 GB and a bundle 0.45 GB. (3) Every `pnpm install --frozen-lockfile` runs mediasoup's install script, which downloads its worker from GitHub (or compiles one): CI and the host's build need GitHub's release downloads. (4) The iOS Simulator's microphone gives Safari no audio on this Mac, and other sessions use simulators too (AGENTS.md). (5) `ssh root@ubuntu-vm` can stop at Tailscale SSH's check in a browser, which is the owner's to pass. Due later: the card sprites' source and license at P7.7 (Q-8). |
 | **Live site** | https://rivermindpoker.com runs `673dd41` (release `20261128T204936Z-673dd41f6788`, deployed 2026-11-28 under D-21; `/healthz` and `web-live` report the commit), on the D-14 stack: one Node service, `rivermind-poker-web` on 127.0.0.1:4320, serving the pages, the API and the tables on `/ws` from PostgreSQL 18 (`rivermind_poker`), behind Caddy, and `rivermind-poker-voice` beside it (127.0.0.1:4323, media on UDP and TCP 3478; `673dd41`'s release, speaking voice signalling v2). What players get: no-limit hold'em at 2 to 9 seats against people and labelled bots (random, calling station, RiverMind Easy, Medium and Hard, Hard playing `hu-m1-s0-1024m` heads-up, `6max-s1-s0-3600m` at three to six and `9max-o1-s0` at seven to nine), guests with play-chip wallets, the lobby with quick seat, waitlists and private invites, safety controls, the fairness pages, replay, one-click practice, deleting one's guest and its data (P5D.11), end-to-end encrypted table voice (at most 8 rooms and 72 people), and one look, the clean one (D-18). It has the visual pass (`4cc7fc5`). Models are in `/srv/rivermind-poker/models/`; the web unit's limits are 3 GB and 4 GB (D-17). [CONTRIBUTING.md](CONTRIBUTING.md#deploy-rivermindpokercom) has the rest. |
-| **`main`** | Pushed to GitHub and Codeberg on 2026-11-28 through P5D.9's MLS (`673dd41`) and this record, under D-21; `673dd41` is deployed. |
+| **`main`** | Pushed to GitHub and Codeberg on 2026-11-28 through P5D.9's MLS (`673dd41`), its deploy record and Phase 9's plan, under D-21; `673dd41` is deployed. |
 | **Last updated** | 2026-11-28 |
 
 ## The 1.0 product
@@ -101,6 +101,8 @@ Use each default until the owner decides otherwise. **Needed by** names the step
 | Q-14 | The App Store's terms add restrictions that GPL-3.0 does not allow on other people's GPL code. How is the app licensed? | **Decided** (D-20, owner, 2026-11-28): the app holds only the owner's code and permissively licensed libraries, its source stays GPL-3.0-or-later, and the owner grants an additional permission under section 7 to distribute it through the App Store. The draft wording is `licenses/App-Store-permission.txt`, for the owner to read before P5D.15. | P5D.1, P5D.15 |
 | Q-15 | Can a guest carry their wallet and history from a browser into the app, or from the app to a browser? | **Decided** (owner, 2026-11-28): no for 1.0 (D-12): the app is a new guest with its own wallet, as a second browser is, and says so. A one-time transfer code, or sign-in, can follow in Phase 8. | P5D.6 |
 | Q-16 | Does table voice keep going when the app goes to the background? | **Decided** (owner, 2026-11-28): yes while the person is in voice: the app keeps voice and its table connected in the background, as a call app does (the `audio` background mode, the system's microphone indicator showing). Out of voice, the app lets go when it is suspended and rejoins the table when it comes back. | P5D.10 |
+| Q-17 | Phase 9's compute: rent machines (CPUs or a GPU) for training, or stay on this Mac? Renting costs money. | This Mac at low priority for training and ubuntu-vm for serving (Q-5). Each Phase 9 step records the measured shortfall, so the owner can decide with numbers. | P9.3–P9.6 |
+| Q-18 | May the site's stored hands train the model of how people play (P9.7)? | No: only hand histories whose license allows training. If allowed later, the terms say so first, the data never leaves the host, and no bundle carries a hand or identifies a player. | P9.7 |
 
 ## Phase overview
 
@@ -118,6 +120,7 @@ Use each default until the owner decides otherwise. **Needed by** names the step
 - [ ] **Phase 6 · Full-featured site.** After Phase 5B, finish replay sharing, friend invites, stats, leaderboards, sit-and-go tournaments, settings, accessibility, content pages and installability.
 - [ ] **Phase 7 · Hardening and 1.0.** Monitoring, backups, load tests, fast restarts, a security review, cleanup and the release.
 - Phase 8 · After 1.0. Voluntary mucking at private tables and other work that does not gate the release.
+- Phase 9 · Much stronger bots, after 1.0. Measurement by local best response and outside benchmarks, a Rust trainer, finer abstractions, real-time search at every format, and Easy and Medium rebuilt as coherent, calibrated players.
 
 ---
 
@@ -313,22 +316,101 @@ Use each default until the owner decides otherwise. **Needed by** names the step
   - [ ] The server owns the choice, the deadline and the payout. If the clock expires, use the automatic showdown rules for that player's turn. Explain the choices and the timeout in the private table rules. Keep the betting actions and the showdown rules for public tables, practice and tournaments as defined for those modes.
   - [ ] Verify cross-play between a browser and the iOS app. Use seeded hands to cover a called river bluff, a player mucking the best hand, multiway show order, an all-in, a timeout and a reconnect. Check the table feed, hand histories and shared replays from another seat and as a spectator to verify that only the player who mucked can see those cards.
 
-- [ ] **P5.8 · Real-time search (after 1.0; moved from Phase 5B by the owner, 2026-11-28)** · Depends on: P5.9
-  - [ ] Depth-limited subgame solving for heads-up runs within the serving budget, and its evaluation shows a significant gain over the blueprint alone.
-
 ### Other post-release ideas
+
+Real-time search, a Rust training core and the research write-ups on the bots are now steps of [Phase 9](#phase-9--much-stronger-bots-after-10).
 
 - multi-table tournaments;
 - other games such as pot-limit Omaha, with short-deck back as a variant;
-- real-time search for every format;
-- a Rust engine core if training needs it;
 - richer spectator features and table chat with moderation (basic spectating shipped in P4.3);
 - video at the table and spectator listening, on the Phase 4C voice service and its encryption;
 - optional sign-in, such as passkeys that claim a guest identity so chips and history follow a player across devices (D-12);
 - a native Android app, on the same server as the iOS app (the iOS app itself is Phase 5D, D-19);
 - notifications for an app player, such as their turn while the app is in the background, which need a push service and are left out of Phase 5D;
-- public research write-ups on the bots.
 - a shareable weekly practice hand that asks the player to solve a worked example from the rules, such as awarding a side pot. After the answer, show the reasoning and a link to play against a bot.
+
+## Phase 9 · Much stronger bots (after 1.0)
+
+The owner asked on 2026-11-28 for a phase after 1.0 given over to making the bots much stronger at every level, Hard above all, by whatever means work. The research behind it, with its sources, is in [docs/bots.md](docs/bots.md#stronger-bots-phase-9). In short:
+
+- Today's bots are blueprints alone. They are measured only against the site's own simple bots and each other, on abstractions coarser than the published systems' (one bet size after the flop at six seats), and trained in Python.
+- Every bot that has beaten strong players searches in real time on top of its blueprint. Bots built on abstraction alone, with no search, were measured exploitable by several big blinds a hand (Lisý and Bowling, 2017). Modicum beat Slumbot with search on a 4-core machine, where its blueprint alone lost to it.
+- So the order is: measure, make training fast, refine the abstractions, add search, and then rebuild Easy and Medium as coherent players of their own.
+
+**Entry:** 1.0 is released (P7.7). Training, table builds and long evaluations follow AGENTS.md section 5 and run on this Mac (Q-5) unless Q-17 decides otherwise.
+
+**Rules for every step.**
+
+- A strength claim needs a published, reproducible evaluation (D-7).
+- Every new Hard goes through the promotion gate (P5.5), with the gate as raised by P9.1.
+- The site plays what was evaluated: either one implementation shared by evaluation and serving, or two held to each other by a parity check, as the bots are now.
+- Live play keeps D-8.
+- No player's data leaves the host, and none trains a bot unless Q-18 allows it.
+
+**Exit criteria:**
+
+- [ ] Hard at every format, 2 to 9 seats, plays with real-time search. It was promoted through the raised gate, and its published LBR exploitability is below that of the blueprint champion it replaced.
+- [ ] Heads-up Hard beats Slumbot with a 95% interval wholly above zero, and its GTO Wizard Benchmark result is published, whatever it is (P9.2).
+- [ ] Easy, Medium and Hard are each one coherent player, never a mix of two others. They are strictly ordered by measured head-to-head results at every format, and calibrated against people (P9.8).
+- [ ] The bots page and the app show each level's evaluations, LBR included, and docs/bots.md describes how each level is built.
+
+- [ ] **P9.1 · Measure exploitability: local best response and AIVAT** · Depends on: P7.7
+  - [ ] `blueprint lbr <checkpoint or bundle>` computes a local best response (Lisý and Bowling, 2017) against a heads-up policy. It tracks the policy's range from its served probabilities. At each of its own decisions it chooses among fold, call and at least half pot, pot and all-in, by equity against that range, assuming the hand is checked or called to the end. On a game small enough for an exact best response (Kuhn or Leduc), its value is never above the exact one, and the test records both.
+  - [ ] AIVAT (Burch et al., 2018) reduces the variance of duplicate matches. A test checks that its estimate is unbiased on a game whose value is known. The reduction it gives on `hu-m1` matches is measured and recorded, and reports show the AIVAT and plain results side by side.
+  - [ ] Every current champion has a published LBR report in `docs/evaluations/`, with the LBR's settings and seed, and the registry records it. Six and nine seats get the nearest measure that can be computed, such as LBR in one seat while the champion plays the others, with the method written down.
+  - [ ] The promotion gate adds LBR: a replacement's exploitability may not be above the incumbent's interval. `blueprint gate` and docs/models.md say so. This raises the gate; it lowers nothing.
+
+- [ ] **P9.2 · Outside benchmarks** · Depends on: P9.1 · **Owner gate:** an account or API key with each service, and publishing results anywhere beyond this repository
+  - [ ] A client plays a served bundle against Slumbot's public API and the GTO Wizard Benchmark API (2026, AIVAT built in; GTO Wizard AI beat Slumbot by 19.4 ± 4.1 bb/100). It sends only the hand's actions, never anything about a player. It keeps each service's terms and limits (the GTO Wizard Benchmark allows 100,000 hands a month and ranks from 2,500), and resumes a run where it stopped.
+  - [ ] The heads-up champion's results against both are published in `docs/evaluations/` with their intervals, as the baseline for every later step. Both play deeper stacks than `hu-m1`'s trees: the GTO Wizard Benchmark plays 200 big blinds, and Slumbot's depth is to be checked. The report says what that costs, and P9.4 adds the depth.
+
+- [ ] **P9.3 · Fast training in Rust** · Depends on: P9.1
+  - [ ] A Rust crate holds the engine, the card-table lookups and an MCCFR trainer that read the same trees, card tables, settings and checkpoints as Python. The engine is held to `rivermind/engine` byte for byte by the differential fuzz (100,000 hands at 2 to 9 seats), as the TypeScript engine is.
+  - [ ] A run is byte for byte a function of its settings, trees and card tables, whatever the worker count or where it was stopped and resumed. On Kuhn poker it reaches the Python trainer's exploitability. On `hu-m1` it either reproduces the Python trainer's checkpoint exactly, or is a new trainer version whose 1-billion-iteration checkpoint is no worse than `hu-m1-s0-1024m` head to head and by LBR.
+  - [ ] Its speed on `hu-m1` and `6max-s1` is measured on this Mac and recorded in docs/bots.md. It reaches at least ten times the Python trainer's iterations a second on the same cores.
+  - [ ] Linear CFR stays the default, because it works well with sampling where CFR+ and DCFR do not. Other schemes (DCFR's discounting, predictive CFR+) are tried on small games and kept only where measured better.
+  - [ ] The card tables build in Rust too, if Python's build is what limits P9.4's finer abstractions.
+
+- [ ] **P9.4 · Finer abstractions, chosen by measurement** · Depends on: P9.3
+  - [ ] Potential-aware flop and turn buckets (Ganzfried and Sandholm, 2014) are built as a candidate table set and compared with today's buckets at equal training, by LBR and head to head; the better one is kept. LBR found card abstraction the larger source of exploitability.
+  - [ ] Heads-up gets a larger tree: at least P5.1's "large" candidate, with more bet and raise sizes and overbets after the flop, and a 200 big blind depth class beside 50 and 100. Deep stacks and the outside benchmarks then play a tree built for them. More than 1,000 buckets a street are measured where memory allows.
+  - [ ] Six seats get a graph with at least two bet sizes on every street after the flop and a raise short of all-in (today there is one ¾-pot bet), keeping as much of the betting history as memory allows, such as who raised before the flop. Its size, memory and run time are counted before training, and either fit this Mac or are recorded as Q-17's shortfall.
+  - [ ] Nine seats get a blueprint of their own (P5.6's option 2 or 3), if the Rust trainer makes one fit. It replaces option 1's early table once it wins head to head.
+  - [ ] Each new blueprint is promoted through the raised gate before anything is built on it.
+
+- [ ] **P5.8 · Real-time search, heads-up** (moved from Phase 5B to Phase 8, then into this phase, 2026-11-28) · Depends on: P5.9, P9.1, P9.3
+  - [ ] Depth-limited subgame solving for heads-up runs within the serving budget, and its evaluation shows a significant gain over the blueprint alone.
+  - [ ] The method is depth-limited solving with several continuation strategies at the leaves (Brown, Sandholm and Amos, 2018): the blueprint, and copies of it biased toward folding, calling and raising. It re-solves with safe, nested subgame solving (Brown and Sandholm, 2017), so an opponent's off-tree bet is solved at the size it was made, not mapped to a nearby size. The min-bet probe and LBR show the translation leak closed.
+  - [ ] The serving budget is measured on ubuntu-vm. Every decision's search finishes within its time limit, at most two seconds at the 95th percentile, with as many tables searching at once as P7.3's load test seats. When a search runs out of time the bot plays the blueprint, and reports count how often. Its memory fits the web unit's limits, or the limits are changed and recorded (D-17).
+  - [ ] The site plays what was evaluated. The search is one Rust implementation, called from Python for evaluation and from the Node server (a native addon, or a local service the web unit talks to), with the same results seed for seed in both. Otherwise, two implementations are held to each other by `pnpm bots:parity`.
+  - [ ] It is promoted as heads-up Hard through the raised gate: it beats the blueprint champion head to head with a 95% interval above zero, and its LBR exploitability is lower. Its Slumbot and GTO Wizard Benchmark results (P9.2) are published.
+
+- [ ] **P9.5 · Real-time search at six and nine seats** · Depends on: P5.8, P9.4
+  - [ ] Pluribus's approach for three to nine seats: depth-limited search from the multi-seat blueprint, with continuation strategies at the leaves. It runs from the flop on, or once few enough players are left, and keeps the same serving budget at a nine-seat table where several bots search.
+  - [ ] Each format's searching bot is promoted as Hard through the gate, against its blueprint champion (five or eight copies at a table), RiverMind Easy and the calling station.
+
+- [ ] **P9.6 · Learned values: self-play with search** · Depends on: P5.8 · A stretch step, kept only if it wins
+  - [ ] A value network over public belief states replaces the continuation strategies at the depth limit, trained by self-play with search, as ReBeL (Brown et al., 2020) and Student of Games (Schmid et al., 2023) did. It trains on this Mac's GPU, or on compute Q-17 allows, reproducibly from recorded settings and seeds. Its inference runs on ubuntu-vm's CPUs within the serving budget.
+  - [ ] It is kept only if it beats P5.8's search head to head, lowers LBR exploitability, and does at least as well against the outside benchmarks. Otherwise its measurements are recorded and the search stays as it was.
+
+- [ ] **P9.7 · A model of how people play** · Depends on: P9.1 · Uses Q-18
+  - [ ] Training data comes only from hand histories whose license allows it, recorded in `licenses/`, and from the site's own stored hands only if Q-18 allows it, with the terms updated first. No bundle carries a hand or anything that identifies a player.
+  - [ ] A policy that predicts people's actions, by behaviour cloning, is trained with position and stack depth (and a skill measure where the data has one). Its prediction accuracy on held-out hands is published beside simple baselines: the blueprint and RiverMind Easy.
+
+- [ ] **P9.8 · Easy and Medium as coherent players** · Depends on: P5.8, and P9.7 where it is available
+  - [ ] Each level is one consistent player, never a per-hand mix of two bots, as Medium is now. With P9.7's model, a level is search regularized toward the human model (piKL: Jacob et al., 2022; Hu et al., 2022 used the regularization's weight as a skill dial), with the weight chosen per level. Without the model, the levels are a measured ladder of weaker settings of the same bot: an earlier checkpoint, a coarser abstraction, a softened strategy, shallower search, and deliberate human leaks such as calling too often and bluffing too little.
+  - [ ] The levels are strictly ordered at every format. Hard beats Medium, and Medium beats Easy, head to head with 95% intervals above zero, and each level does better than the one below it against the calling station and random.
+  - [ ] Tests over many hands check that no level folds when it could check, or folds the best possible hand on the river.
+  - [ ] Each level is calibrated against people with server-side aggregate counts only (Q-6). Over at least 10,000 hands at each level, people as a whole win against Easy, are near break-even against Medium and lose to Hard. The numbers are published, and the dials are adjusted until they hold.
+  - [ ] A playtest, as at P7.1a, finds that Easy and Medium play like people of their level, not like a broken machine, and the findings are recorded.
+  - [ ] The bots page and the app describe each level and link its evaluations (D-7, `content.ts`).
+
+- [ ] **P9.9 · A Hard that adapts, safely** · Depends on: P9.5 · Optional
+  - [ ] During a session, Hard models the people at its table and shifts toward exploiting them only within a safe-exploitation bound (Ganzfried and Sandholm, 2015). Against an opponent who plays the equilibrium it gives up no more than a stated amount, measured against an adaptive exploiter as well as the fixed bots.
+  - [ ] It is kept only if it wins measurably more than the static Hard from RiverMind Easy, the calling station and P9.7's human model, and the bots page says it adapts.
+
+- [ ] **P9.10 · Publish the research** · Depends on: P5.8 · **Owner gate:** each publication
+  - [ ] A write-up of the methods and every measured result (LBR, the outside benchmarks, and what each step gained or failed to gain), reproducible from the repository and the recorded evaluations.
 
 ---
 
@@ -336,8 +418,8 @@ Use each default until the owner decides otherwise. **Needed by** names the step
 
 Newest first. Keep three entries and move older ones to [docs/build-history.md](docs/build-history.md), at its marker line. Each entry gives the date, the step IDs, what changed, the checks actually run and the next concrete action.
 
+**2026-11-28 · Phase 9 planned: much stronger bots after 1.0.** The owner asked how strong the bots are, then for research into making them much stronger at Easy, Medium and above all Hard, and for a phase after 1.0 to do it. **Found:** every champion is a blueprint without search, measured only against the site's own simple bots and earlier champions, with no exploitability measure or outside result; heads-up training has plateaued at `hu-m1`; six seats has one bet size after the flop; Medium is a per-hand coin flip between Easy and Hard. **Added:** Phase 9 (P9.1 to P9.10): LBR and AIVAT in the evaluations and the gate, Slumbot and the GTO Wizard Benchmark (owner gate for accounts and publishing), a Rust trainer, finer abstractions with a 200 big blind depth, real-time search at every format, learned values as a stretch, a model of human play, coherent and calibrated Easy and Medium, a safely adapting Hard, and the research write-up. P5.8 moved from Phase 8 into Phase 9 with its criterion kept and new ones added; Phase 8's ideas for search, a Rust core and write-ups point there. New open questions Q-17 (renting compute; default this Mac) and Q-18 (training on the site's hands; default no). The research and its sources are a new section of docs/bots.md, "Stronger bots (Phase 9)", and the roadmap names the phase. No code changed. **Checked:** pytest. **Not deployed:** nothing the release builds changed. **Next:** unchanged, P5D.9's native WebRTC.
+
 **2026-11-28 · P5D.9: the app's MLS on mls-rs, held to ts-mls; three ts-mls departures from RFC 9420 mended; voice signalling v2.** The owner asked for as much of the build as could be done. **Built:** `ios/mls`, a Rust crate on mls-rs 0.58.0 that is `group.ts`'s member rule for rule, its C interface, a driver, `build-apple.sh` (an XCFramework for an iPhone, the Simulator and the Mac) and the Swift package `ios/mls/swift` (`VoiceMember`); `pnpm voice:mls` (`scripts/mls-native.ts`), which puts mls-rs and ts-mls members in one group under the service's `Delivery` and compares them at every step, in CI's web job, and the Swift package's tests in CI's iOS job. **Found:** ts-mls 1.6.4 writes `external_senders` without its vector and `external_pub` without its length, and derives the commit secret on to a root the filtered direct path leaves out; mls-rs follows RFC 9420 in all three, and ts-mls 2 (a release candidate) fixes them. **Changed:** `web/patches/ts-mls@1.6.4.patch` backports the fixes, `group.ts` writes the vector, and voice signalling is v2: the service refuses v1 pages, which cannot read the new groups, and the table tells such a page to reload. **Checked:** as in P5D.9's evidence. **Deployed** `673dd41` under D-21 (the voice service restarted; `pnpm e2e:live` 21 passed). Pages of the previous release lose voice until reloaded. **Next:** P5D.9's native WebRTC: try mediasoup-client-swift's prebuilt M140 WebRTC with `branch-heads/7339`'s headers, else its `build.sh` (docs/voice.md).
 
 **2026-11-28 · D-22: technical decisions, downloads and installs are pre-approved.** Answering P5D.9's question about downloading WebRTC with `libmediasoupclient`, Rust's iOS targets and `mls-rs`, the owner said such questions need not be asked: whatever decision is best, and anything that must be downloaded, installed or used, is approved. **Recorded:** D-22 here and in AGENTS.md section 3, and the P5D.9 lines and docs/voice.md no longer wait on the owner. No code changed. **Next:** P5D.9's native candidate: fetch a WebRTC build with `libmediasoupclient` (prebuilt from its official source, or built from Google's source if none matches), add `aarch64-apple-ios` and `aarch64-apple-ios-sim` with rustup and build `mls-rs` with its Swift bindings, prove MLS interop with ts-mls on 0x0001, then put the native app in a room with a browser and measure it as `pnpm voice:app` measured the web view (docs/voice.md, "Voice in the app: the design check").
-
-**2026-11-28 · P5D.9, first part: the site's voice code in the app's web view, and SFrame in Swift.** The owner asked for as much of the build as could be done. **Built** (`5e39662`): a debug-only `VoiceCheckView` that runs the voice check pages in a `WKWebView`, from the check server or from the app's own files over a custom scheme; unattended modes for the check pages (`/?run&call=…`, `room.html#join=…`, and the check server keeping posted results for `GET /results`); `pnpm voice:app`, which puts the app and a person in Chromium in one room and measures it; and `SFrame.swift` with `SFrameTests` on RFC 9605's vectors. **Found:** the web view passes everything measured but the background (Q-16): WebKit interrupts the page's `AudioContext` and ends its microphone track when the app leaves the screen, and a web view in no window never runs (AGENTS.md section 9 records both). So the native candidate decides P5D.9, and its WebRTC and MLS need downloads. **Checked:** as in P5D.9's evidence. **Not deployed:** nothing the release builds changed. **Next:** the native candidate's WebRTC with `libmediasoupclient` and `mls-rs`.
