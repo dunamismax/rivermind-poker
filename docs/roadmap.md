@@ -4,7 +4,7 @@ This page explains where the project is going and why the phases come in this or
 
 ## Where it is going
 
-RiverMind Poker 1.0 is a free, self-hosted poker website at rivermindpoker.com, played with play money only. Anyone can sit at no-limit Texas hold’em tables of 2 to 9 seats, against anonymous people, strong AI bots or both. The site keeps balances, hand histories and stats, and runs single-table tournaments. People seated together talk over live table voice, end-to-end encrypted so that not even the site can listen. The bots are trained and measured in the open and always labelled as bots.
+RiverMind Poker 1.0 is a free, self-hosted poker website at rivermindpoker.com, played with play money only. Anyone can sit at no-limit Texas hold’em tables of 2 to 9 seats, against anonymous people, strong AI bots or both. The site keeps balances, hand histories and basic stats. Tournaments, leaderboards and other features that do not make the working game come after 1.0 (D-24), so that the much stronger bots of Phase 9 can start sooner. People seated together talk over live table voice, end-to-end encrypted so that not even the site can listen. The bots are trained and measured in the open and always labelled as bots.
 
 ## Target architecture
 
@@ -30,7 +30,7 @@ The stack is SvelteKit 3 · Svelte 5 · TypeScript · Tailwind CSS 4 · PostgreS
 6. **Table voice (Phase 4C), alongside Phase 5A.** Voice is the site’s headline feature (D-15), so it must be working and tested before 1.0. Its prototype, encryption and media service touch no table code and start at once; joining voice to tables waits for the TypeScript table server, so it is built once, and it goes live after the cutover. It needs nothing from the bot or replay work, so the two run side by side, and voice goes first when both have a step ready.
 7. **Practice, heads-up opponent and replay (Phase 5A).** One click gets a guest into a hand at any balance. Heads-up is the cheapest format in which to train, evaluate and serve the first opponent. Replay then lets the guest revisit a decision from the table and play another hand. The three features must work together on the live site before the build expands.
 8. **Multi-seat bots and difficulty levels (Phase 5B).** These wait for both Phase 5A and table voice. Extend the measured heads-up pipeline to six seats, then nine, and verify the difficulty levels and serving budgets for each format.
-9. **Site features, then hardening (Phases 6 and 7).** Replay sharing, stats, tournaments and polish build on the working game. Monitoring, backups, load tests and a security review precede the 1.0 release.
+9. **Site features, then hardening (Phases 6 and 7).** Basic stats, settings, accessibility, content pages and invites finish the working game; D-24 moved tournaments, leaderboards and shared replays after 1.0. Monitoring, backups, load tests and a security review precede the 1.0 release.
 
 ## What Phase 0 established
 

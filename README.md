@@ -21,7 +21,7 @@ The live site has no-limit hold’em at 2 to 9 seats against labelled bots: rand
 
 **Now:** RiverMind Poker comes to the iPhone as a native app (decision D-19 in [BUILD.md](BUILD.md#settled-decisions)), written in Swift and SwiftUI and sharing every table, invite and voice room with people in browsers. Its design is in [docs/ios.md](docs/ios.md). Its protocol, table connection, the site's look, drawn natively from the site's own art, its lobby, its table, and its hands and replay are built; table voice is next: its design check has begun, and the app's end-to-end encryption, SFrame in Swift and MLS on mls-rs, already agrees with the site's. The site has one clean, professional look, drawn in CSS and SVG (D-18).
 
-**Next:** after the app, the full-featured site (Phase 6): replay sharing, friend invites, stats, leaderboards, sit-and-go tournaments, settings, accessibility, content pages and installability. Then hardening and the 1.0 release (Phase 7).
+**Next:** after the app, the rest of the site (Phase 6): basic stats, settings, accessibility, content pages and friend invites. Then hardening and the 1.0 release (Phase 7), and after it much stronger bots (Phase 9). Tournaments and leaderboards come after 1.0.
 
 ## What RiverMind is
 
@@ -56,8 +56,8 @@ The live site has no-limit hold’em at 2 to 9 seats against labelled bots: rand
 | 5B | 6-max and 9-max bots, difficulty levels | Done |
 | 5C | A clean, professional look, now the site's only one | Done |
 | 5D | A native iPhone app on the App Store, with cross-play | In progress |
-| 6 | Full-featured site: replay sharing, stats, leaderboards, sit-and-go tournaments, accessibility | |
-| 7 | Hardening and the 1.0 release: monitoring, backups, load tests, a security review | |
+| 6 | The rest of the site: stats, settings, accessibility, content pages, invites | |
+| 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | |
 
 ## How it works
 
