@@ -1,21 +1,74 @@
 import RiverMindKit
 import SwiftUI
 
-/// The felt and everything on it: the seats around the tall map (`Layout`, ported from
+/// The felt and everything on it: the seats around the map (`TableLayout`, ported from
 /// layout.ts), their bets, the pot, the board and each pot's winner, with the guest's own
-/// seat at the bottom centre and the others clockwise in seat order.
+/// seat at the bottom centre and the others clockwise in seat order. A felt taller than wide
+/// takes the tall map, as a phone or tablet held upright does on the site; one clearly wider
+/// than tall (an iPad or an iPhone held sideways, P5D.12) takes the wide oval.
 struct TableArena: View {
     let view: TableView
     let model: TableModel
     let table: TableConnection
+    /// A phone held sideways (P5D.12): its felt is barely wider than tall, but only the wide
+    /// map fits nine seats in so little height.
+    var sideways = false
     let onSelect: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What hangs below the felt for the guest's own seat.
     static let hang = 44.0
-    /// The lengths the page writes as CSS variables, for a phone (`phone:` in NlTable.svelte).
-    static func length(_ length: TableLayout.Length) -> Double {
+    /// The map a felt of this size takes: the wide oval once it is clearly wider than tall.
+    static func shape(_ stage: CGSize, sideways: Bool = false) -> TableLayout.Shape {
+        sideways || stage.width > stage.height * 1.3 ? .wide : .tall
+    }
+
+    /// How much larger or smaller than their own size the other seats are drawn: on the wide
+    /// map of a small felt (a phone held sideways) they shrink, never below three quarters, to
+    /// fit nine; on a tablet's tall felt they grow, up to 1.4 times, so they read at its size.
+    static func podScale(_ stage: CGSize, shape: TableLayout.Shape) -> Double {
+        guard shape == .wide else { return min(1.4, max(1, min(stage.width / 700, stage.height / 700))) }
+        return min(1, max(0.75, min(stage.width / 640, stage.height / 400)))
+    }
+
+    /// A length measured from a seat grows and shrinks with the seats; one measured from the
+    /// board's cards does not.
+    static func length(_ length: TableLayout.Length, shape: TableLayout.Shape, scale: Double) -> Double {
         switch length {
+        case .boardBelow, .boardAbove, .points: Self.length(length, shape: shape)
+        default: Self.length(length, shape: shape) * scale
+        }
+    }
+
+    /// Where a spot of the map stands on the felt. The wide map puts seats on the rail itself,
+    /// so its spots are inset by half a pod, which keeps every pod on the screen.
+    static func point(_ spot: TableLayout.Spot, stage: CGSize, shape: TableLayout.Shape) -> CGPoint {
+        guard shape == .wide else {
+            return CGPoint(x: spot.left / 100 * stage.width, y: spot.top / 100 * stage.height)
+        }
+        let scale = podScale(stage, shape: shape)
+        // A pod stands 71 points tall with the cards' tag above it.
+        let inset = CGSize(width: PodView.size.width * scale / 2 + 2, height: (PodView.size.height + 8) * scale / 2 + 6)
+        return CGPoint(
+            x: inset.width + spot.left / 100 * (stage.width - 2 * inset.width),
+            y: inset.height + spot.top / 100 * (stage.height - 2 * inset.height))
+    }
+
+    /// The lengths the page writes as CSS variables: for a phone (`phone:` in NlTable.svelte)
+    /// on the tall map, and on the wide one the same rules measured for the app's pods, which
+    /// are smaller than the site's wide seats.
+    static func length(_ length: TableLayout.Length, shape: TableLayout.Shape = .tall) -> Double {
+        if shape == .wide {
+            switch length {
+            case .seatDrop: return PodView.size.height / 2 + 22
+            case .tagLevel: return PodView.size.height / 2 + 10
+            case .tagSide: return PodView.size.width / 2 + 34
+            case .boardBelow: return CardView.height * 0.7 / 2 + 24
+            case .boardAbove: return -(CardView.height * 0.7 / 2 + 24)
+            default: break
+            }
+        }
+        return switch length {
         case .podDrop: 56
         case .podLift: -40
         case .seatDrop: 88
@@ -33,23 +86,29 @@ struct TableArena: View {
             let stage = CGSize(width: width, height: max(200, geometry.size.height - Self.hang))
             let count = view.settings.seatCount
             let mine = view.you.seat
-            let spots = TableLayout.places(count, .tall)
-            let mySeat = MySeatView.size(width: width)
+            let shape = Self.shape(stage, sideways: sideways)
+            let spots = TableLayout.places(count, shape)
+            let scale = Self.podScale(stage, shape: shape)
+            // On the wide map the guest's seat stands between the two lowest seats.
+            let mySeat = MySeatView.size(width: shape == .wide ? min(width, 336) : width)
             ZStack(alignment: .topLeading) {
                 TableFelt(unit: 1.5)
                     .frame(width: width, height: stage.height)
-                centre(stage: stage)
+                centre(stage: stage, shape: shape)
                 ForEach(Array(view.seats.enumerated()), id: \.offset) { seat, info in
                     let place = TableLayout.placeOf(seat, anchor: mine, count: count)
                     if place < spots.count {
                         let spot = spots[place]
-                        let point = CGPoint(x: spot.left / 100 * stage.width, y: spot.top / 100 * stage.height)
+                        let point = Self.point(spot, stage: stage, shape: shape)
                         if let info {
-                            seatView(info, seat: seat, place: place, spot: spot, at: point, stage: stage, mine: mySeat)
+                            seatView(
+                                info, seat: seat, place: place, spot: spot, at: point, stage: stage, mine: mySeat,
+                                shape: shape, scale: scale)
                         } else {
                             EmptySeatView(kind: TableWords.emptySeat(view, seat), seat: seat, busy: model.busy) {
                                 Task { await model.holdSeat(seat) }
                             }
+                            .scaleEffect(scale)
                             .position(point)
                         }
                     }
@@ -63,10 +122,16 @@ struct TableArena: View {
 
     // MARK: The centre
 
-    @ViewBuilder private func centre(stage: CGSize) -> some View {
+    @ViewBuilder private func centre(stage: CGSize, shape: TableLayout.Shape) -> some View {
         let hand = view.hand
         let result = hand?.result
-        let k = min(0.95, (stage.width - 28) / (5 * CardView.width + 4 * 4))
+        // The wide map leaves the board the felt's middle: narrower than the felt, and on a
+        // phone held sideways short enough to clear the seats above and below it.
+        let room = shape == .wide ? min(stage.width * 0.52, 400) : stage.width - 28
+        // On a tablet's large felt the board grows with the seats (`podScale`).
+        let k = min(
+            0.95 * max(1, Self.podScale(stage, shape: shape)), room / (5 * CardView.width + 4 * 4),
+            shape == .wide ? stage.height * 0.3 / CardView.height : 1)
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 if let hand, result == nil {
@@ -111,7 +176,7 @@ struct TableArena: View {
             .accessibilityHidden(result == nil)
             .accessibilityIdentifier("table.result")
         }
-        .position(x: stage.width / 2, y: stage.height * 0.5)
+        .position(x: stage.width / 2, y: stage.height * (shape == .wide ? 0.46 : 0.5))
     }
 
     private var boardLabel: String {
@@ -122,7 +187,8 @@ struct TableArena: View {
     // MARK: A seat
 
     @ViewBuilder private func seatView(
-        _ info: SeatInfo, seat: Int, place: Int, spot: TableLayout.Spot, at point: CGPoint, stage: CGSize, mine: CGSize
+        _ info: SeatInfo, seat: Int, place: Int, spot: TableLayout.Spot, at point: CGPoint, stage: CGSize, mine: CGSize,
+        shape: TableLayout.Shape, scale: Double
     ) -> some View {
         let hand = view.hand
         let result = hand?.result
@@ -143,21 +209,39 @@ struct TableArena: View {
                 won: won, reaction: reaction, relation: relation
             )
             .seatVoice(seat)
+            .scaleEffect(scale)
             .position(point)
             .onTapGesture { if info.kind == .human { onSelect(seat) } }
             .accessibilityAddTraits(info.kind == .human ? .isButton : [])
             .accessibilityAction { if info.kind == .human { onSelect(seat) } }
         }
         if info.bet > 0 && result == nil {
-            let bet = TableLayout.betSpot(spot, place: place, shape: .tall)
-            let y = bet.top / 100 * stage.height + (bet.shift.map(Self.length) ?? 0)
-            let x = bet.left / 100 * stage.width
+            let bet = TableLayout.betSpot(spot, place: place, shape: shape)
+            let at = Self.point(TableLayout.Spot(left: bet.left, top: bet.top), stage: stage, shape: shape)
+            let y = at.y + (bet.shift.map { Self.length($0, shape: shape, scale: scale) } ?? 0)
+            let x = Self.betLeft(bet, at: at.x, seat: point.x, shape: shape, scale: scale)
             // The guest's bet stands clear of their own cards, which are larger than a pod.
             let top = place == 0 ? min(y, stage.height + Self.hang - mine.height - 16) : y
             BetChip(amount: info.bet, bigBlind: view.settings.bigBlind)
+                .scaleEffect(scale)
                 .position(x: x, y: top)
                 .transition(reduceMotion ? .identity : .scale(scale: 0.6).combined(with: .opacity))
                 .accessibilityIdentifier("table.bet.\(seat)")
+        }
+    }
+}
+
+extension TableArena {
+    /// A bet's left edge as layout.ts writes it: kept clear of its seat's side, or moved
+    /// `aside` of a top-rail seat's tags.
+    static func betLeft(
+        _ bet: TableLayout.BetSpot, at x: Double, seat: Double, shape: TableLayout.Shape, scale: Double
+    ) -> Double {
+        let clear = (PodView.size.width / 2 + 34) * scale
+        switch bet.beside {
+        case .right?: return max(x, seat + clear)
+        case .left?: return min(x, seat - clear)
+        default: return x + (bet.aside.map { length($0, shape: shape, scale: scale) } ?? 0)
         }
     }
 }

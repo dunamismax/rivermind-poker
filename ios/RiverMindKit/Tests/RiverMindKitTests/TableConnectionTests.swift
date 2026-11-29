@@ -21,8 +21,12 @@ final class FakeSocket: TableSocket, @unchecked Sendable {
 
     func open() async throws {}
 
+    /// A closed socket sends nothing, as a cancelled `URLSessionWebSocketTask` does.
     func send(_ text: String) async throws {
-        lock.withLock { _sent.append(text) }
+        try lock.withLock {
+            if _closed { throw URLError(.cancelled) }
+            _sent.append(text)
+        }
     }
 
     func receive() async throws -> String {
@@ -332,8 +336,10 @@ final class Harness {
         await h.joined()
         let socket = h.socket
         h.connection.leave()
-        await eventually { socket.types.last == "leave_table" }
-        #expect(socket.closed)
+        // The leave goes out before the socket closes: closed first, the server never heard
+        // it and kept the guest seated with their chips (found at P5D.12).
+        await eventually { socket.closed }
+        #expect(socket.types.last == "leave_table")
         #expect(h.connection.tableID == nil)
         #expect(h.connection.status == .idle)
         #expect(h.memory.load() == nil)

@@ -40,6 +40,15 @@ enum TableMetrics {
     static let zone = 184.0
     static let main = 60.0
     static let gap = 8.0
+    /// On a screen wider than tall (an iPad, or an iPhone held sideways: P5D.12) the bar and
+    /// the zone are a column at the right, the zone's foot where it is on a phone, so the felt
+    /// has the whole height. Narrower on a phone, whose felt needs every point.
+    static func side(_ width: Double) -> Double { width >= 1000 ? 340 : 280 }
+
+    /// Whether a screen of this size puts the zone at the side.
+    /// The felt keeps 420 points beside the column: a smaller window wider than tall keeps
+    /// the zone at the foot, and its short felt takes the wide map by its own shape.
+    nonisolated static func wide(_ size: CGSize) -> Bool { size.width > size.height && size.width >= 700 }
 }
 
 struct TableContent: View {
@@ -64,13 +73,15 @@ struct TableContent: View {
     @State private var voicePage: VoicePage?
     @State private var voiceAudio: VoiceAudio?
     @State private var showingVoice = false
+    /// The screen is wider than tall: the bar and the zone stand at the side (P5D.12).
+    @State private var wide = false
+    @State private var screenWidth = 0.0
 
     var body: some View {
         VStack(spacing: 0) {
-            TableBar(lobby: lobby, model: model, table: table, showingLog: $showingLog)
-                .frame(height: TableMetrics.bar)
+            if !wide { bar }
             if let view = table.view {
-                TableArena(view: view, model: model, table: table) { seat in
+                TableArena(view: view, model: model, table: table, sideways: wide && screenWidth < 1000) { seat in
                     model.forgetReport()
                     menuSeat = seat
                 }
@@ -95,17 +106,39 @@ struct TableContent: View {
             }
         }
         // The zone is pinned to the foot of the safe area, and the table takes what is left,
-        // so the main buttons stand in the same place whatever the table holds.
+        // so the main buttons stand in the same place whatever the table holds. On a wide
+        // screen the zone is a column at the right, its foot at the same foot.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let view = table.view {
-                TableZone(
-                    lobby: lobby, model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
-                    showingVoice: $showingVoice
-                )
-                .frame(height: TableMetrics.zone)
+            if !wide { zone }
+        }
+        .safeAreaInset(edge: .trailing, spacing: 8) {
+            if wide {
+                VStack(spacing: 0) {
+                    bar
+                    Spacer(minLength: 0)
+                    zone
+                }
+                .frame(width: TableMetrics.side(screenWidth))
             }
         }
         .padding(.horizontal, 4)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            wide = TableMetrics.wide(size)
+            screenWidth = size.width
+        }
+        // A hardware keyboard's voice keys, as the page's (P5D.12): M mutes and D deafens,
+        // only while in voice, as shortcuts that need no focus. (The page's V held to talk needs
+        // the key's release, which a shortcut does not give: the talk button does that.)
+        .background {
+            if voice.state?.inVoice == true {
+                Group {
+                    Button("Mute") { voice.send(.toggleSelfMute) }.keyboardShortcut("m", modifiers: [])
+                    Button("Deafen") { voice.send(.toggleDeafen) }.keyboardShortcut("d", modifiers: [])
+                }
+                .opacity(0)
+                .accessibilityHidden(true)
+            }
+        }
         // The table's layout is fixed: its buttons keep their size whatever Dynamic Type says.
         .environment(\.kitFixedType, true)
         // The keyboard covers the zone rather than moving the table; the amount it edits is
@@ -167,6 +200,21 @@ struct TableContent: View {
             // The menu closes when its player leaves the seat.
             if let seat = menuSeat, table.view?.seats[safe: seat]??.kind != .human { menuSeat = nil }
             _ = refs
+        }
+    }
+
+    private var bar: some View {
+        TableBar(lobby: lobby, model: model, table: table, showingLog: $showingLog)
+            .frame(height: TableMetrics.bar)
+    }
+
+    @ViewBuilder private var zone: some View {
+        if let view = table.view {
+            TableZone(
+                lobby: lobby, model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
+                showingVoice: $showingVoice
+            )
+            .frame(height: TableMetrics.zone)
         }
     }
 

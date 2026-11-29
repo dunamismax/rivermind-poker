@@ -559,7 +559,13 @@ RIVERMIND_RECORD_APP_SESSION=1 ios/test.sh package
 ios/release.sh
 ```
 
-**The listing and its screenshots (P5D.15).** `ios/AppStore/metadata/` holds the listing's fields as App Store Connect names them, and `ios/screenshots.sh` makes the screenshots into `ios/AppStore/screenshots/en-US/`: `ScreenshotUITests` against a fresh seeded site (`web/e2e/seeded-server.ts`, port 4390), in an iPhone 17 Pro Max simulator of its own (“RiverMind Screenshots”) with the status bar at 9:41 and full, checked to be 1320 × 2868. It needs a built `web/`.
+**The listing and its screenshots (P5D.15).** `ios/AppStore/metadata/` holds the listing's fields as App Store Connect names them, and `ios/screenshots.sh` makes the screenshots into `ios/AppStore/screenshots/en-US/`: `ScreenshotUITests` against a fresh seeded site (`web/e2e/seeded-server.ts`, port 4390), in an iPhone 17 Pro Max simulator of its own (“RiverMind Screenshots”) with the status bar at 9:41 and full, checked to be 1320 × 2868, then in an iPad Pro 13-inch one (“RiverMind Screenshots iPad”) into `en-US/ipad/`, checked to be 2064 × 2752 (P5D.12), each against a fresh seeded site. It needs a built `web/`.
+
+**iPad and landscape (P5D.12).** The table lays itself out by the size it is given ([docs/ios.md](docs/ios.md#ipad-and-landscape-p5d12)). `LayoutUITests` checks a nine-seat table upright and sideways with the app's other UI tests; to run them on an iPad, name a simulator of one (made if missing):
+
+```sh
+RIVERMIND_SIMULATOR="RiverMind iPad" RIVERMIND_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB ios/test.sh app
+```
 
 ```sh
 ios/screenshots.sh

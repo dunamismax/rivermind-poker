@@ -70,18 +70,23 @@ struct HandReplayView: View {
     private func controls(count: Int) -> some View {
         let last = count - 1
         return HStack(spacing: 6) {
-            control("First", "first", disabled: index == 0) { go(0, count: count) }
-            control("Back", "back", disabled: index == 0) { go(index - 1, count: count) }
-            control("Next", "next", disabled: index == last) { go(index + 1, count: count) }
-            control("Last", "last", disabled: index == last) { go(last, count: count) }
+            // A hardware keyboard has the site's keys (`stepForKey`, P5D.12): Home, the
+            // arrows and End, as each button's shortcut.
+            control("First", "first", .home, disabled: index == 0) { go(0, count: count) }
+            control("Back", "back", .leftArrow, disabled: index == 0) { go(index - 1, count: count) }
+            control("Next", "next", .rightArrow, disabled: index == last) { go(index + 1, count: count) }
+            control("Last", "last", .end, disabled: index == last) { go(last, count: count) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Steps of the hand")
     }
 
-    private func control(_ title: String, _ name: String, disabled: Bool, perform: @escaping () -> Void) -> some View {
+    private func control(
+        _ title: String, _ name: String, _ key: KeyEquivalent, disabled: Bool, perform: @escaping () -> Void
+    ) -> some View {
         Button(title, action: perform)
             .buttonStyle(.kit(small: true, wide: true))
+            .keyboardShortcut(key, modifiers: [])
             .disabled(disabled)
             .accessibilityIdentifier("replay.\(name)")
     }

@@ -48,6 +48,21 @@ struct RiverMindApp: App {
             } else if let (url, hidden) = VoiceCheckView.fromEnvironment {
                 // Voice's design check (P5D.9): the site's voice code in a web view.
                 VoiceCheckView(url: url, hidden: hidden)
+            } else if let size = Self.window {
+                // `RIVERMIND_WINDOW=WxH` gives the app a window of that size inside the screen,
+                // as split view and Stage Manager do, for the layout's UI test (P5D.12).
+                RootView(model: lobby, table: table)
+                    .frame(width: size.width, height: size.height)
+                    .background {
+                        // Where the window is, for the test: an element of its own, so the
+                        // screens inside keep their identifiers.
+                        Rectangle().fill(Color.black.opacity(0.01))
+                            .accessibilityElement()
+                            .accessibilityLabel("Window")
+                            .accessibilityIdentifier("debug.window")
+                    }
+                    .border(Color.gray)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 RootView(model: lobby, table: table)
             }
@@ -55,6 +70,14 @@ struct RiverMindApp: App {
             RootView(model: lobby, table: table)
         #endif
     }
+
+    #if DEBUG
+        static var window: CGSize? {
+            let parts = (ProcessInfo.processInfo.environment["RIVERMIND_WINDOW"] ?? "").split(separator: "x")
+            guard parts.count == 2, let width = Double(parts[0]), let height = Double(parts[1]) else { return nil }
+            return CGSize(width: width, height: height)
+        }
+    #endif
 
     /// This build's number, or in a debug build the older one `RIVERMIND_PRETEND_BUILD`
     /// names, for the UI test of the update screen (P5D.11).

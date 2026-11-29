@@ -81,8 +81,11 @@ public struct KitButtonFace<Label: View>: View {
             .minimumScaleFactor(wraps ? 1 : 0.75)
             .frame(maxWidth: wide ? .infinity : nil)
             .foregroundStyle(colours.label.color)
-            // kit.css: a border of three steps at the sides and four above and below.
-            .padding(.horizontal, 6 * Metrics.step)
+            // kit.css: a border of three steps at the sides and four above and below. A small
+            // button sharing a row (the turn's presets) keeps one step: its label is centred
+            // whatever the padding, and in the column of a phone held sideways (P5D.12) the
+            // button is 47 points wide, too narrow for “All-in” inside the full border.
+            .padding(.horizontal, (small && wide ? 2 : 6) * Metrics.step)
             .padding(.vertical, 4 * Metrics.step)
             .frame(minHeight: small ? ButtonPalette.smallHeight : ButtonPalette.height)
             .background {

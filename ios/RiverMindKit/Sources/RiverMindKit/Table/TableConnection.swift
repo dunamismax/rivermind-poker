@@ -132,6 +132,8 @@ public final class TableConnection {
     private struct AutoSit { var buyIn: Int? }
     /// Frames go out one after another, in the order they were sent.
     private var sending: Task<Void, Never>?
+    /// Messages queued on the socket and not yet sent: the socket closes only after them.
+    private var unsent = 0
 
     public init(
         client: APIClient,
@@ -333,9 +335,11 @@ public final class TableConnection {
 
     private func enqueue(_ text: String, on socket: any TableSocket) {
         let previous = sending
+        unsent += 1
         sending = Task {
             await previous?.value
             try? await socket.send(text)
+            unsent -= 1
         }
     }
 
@@ -391,11 +395,24 @@ public final class TableConnection {
         cancelRetry?()
         cancelRetry = nil
         let closing = socket
+        let flushing = sending
         socket = nil
         sending = nil
         reader?.cancel()
         reader = nil
-        closing?.close()
+        // What was queued goes out first, as a page's socket sends what it buffered before it
+        // closes: closed at once, a leave was never sent, and the server kept the guest seated
+        // with their chips (found at P5D.12).
+        if let closing {
+            if let flushing, unsent > 0 {
+                Task {
+                    await flushing.value
+                    closing.close()
+                }
+            } else {
+                closing.close()
+            }
+        }
         connected = false
         pending = false
         retries = 0
