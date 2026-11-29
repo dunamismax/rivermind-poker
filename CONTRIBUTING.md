@@ -343,17 +343,13 @@ xcrun simctl privacy "$UDID" grant microphone com.rivermindpoker.app
 cd web && VOICE_APP_DEVICE="$UDID" pnpm voice:app      # VOICE_APP_SOURCE=capture, VOICE_APP_HIDDEN=1 or 2
 ```
 
-**Voice in the app (P5D.10).** The app's voice page is built from `web/voice/app/` with `pnpm voice:bundle`, into `ios/RiverMind/Voice.bundle` (ignored by Git; `ios/test.sh` and `ios/crossplay.sh` build it first). A build without it offers no voice. To try voice between the app and a browser by hand, start a voice service that allows the app's origin and a Node server that offers it, put a person in Firefox at a table with `e2e/app-voice.crossplay.ts`, and seat the app there:
+**Voice in the app (P5D.10).** The app's voice page is built from `web/voice/app/` with `pnpm voice:bundle`, into `ios/RiverMind/Voice.bundle` (ignored by Git; `ios/test.sh`, `ios/crossplay.sh` and `ios/voice-crossplay.sh` build it first). A build without it offers no voice. `ios/voice-crossplay.sh` checks voice between the app and every engine, with a built `web/` (`pnpm build`) and the simulator “RiverMind Test”:
 
 ```sh
-cd web
-HOST=127.0.0.1 PORT=4398 RIVERMIND_SECRET=s VOICE_ORIGINS=http://127.0.0.1:4387,rivermind-voice://app VOICE_MEDIA_PORT=0 VOICE_LISTEN_IPS=127.0.0.1,$(ipconfig getifaddr en0) node voice/server.ts &
-HOST=127.0.0.1 PORT=4387 ORIGIN=http://127.0.0.1:4387 RIVERMIND_API=1 RIVERMIND_SECRET=s RIVERMIND_VOICE_URL=http://127.0.0.1:4398 RIVERMIND_VOICE_OFFER=1 RIVERMIND_VOICE_PROXY=http://127.0.0.1:4398 node build/start.js &
-CROSSPLAY_URL=http://127.0.0.1:4387 CROSSPLAY_TABLE_FILE=/tmp/t.json CROSSPLAY_RESULTS=/tmp/r.json CROSSPLAY_DONE_FILE=/tmp/done pnpm exec playwright test --config playwright.crossplay.config.ts app-voice &
-SIMCTL_CHILD_RIVERMIND_SERVER=http://127.0.0.1:4387 SIMCTL_CHILD_RIVERMIND_JOIN_TABLE=<the table in /tmp/t.json> xcrun simctl launch "$UDID" com.rivermindpoker.app
+ios/voice-crossplay.sh
 ```
 
-The browser's diagnostics (its phase, voice code and who it hears) go to `/tmp/r.json` every two seconds until `/tmp/done` exists.
+It starts the voice service from the source as its test build with a keyless listener at the SFU (`web/voice/check/tap-server.ts`, on 127.0.0.1:4388 and 4389) and a Node server from `web/build` that offers voice (4387), and runs `web/e2e/app-voice.crossplay.ts` (the cross-play config), which seats people in Firefox and WebKit, whose fake microphones send tones, and one in Chromium, which cannot capture on a Mac and listens, at a table with no bots and puts them in voice. It then installs the app afresh and runs `VoiceCrossPlayUITests` there: the app joins voice on a 733 Hz tone (`RIVERMIND_VOICE_TONE`, a debug build's stand-in for the Simulator's silent microphone), runs RFC 9605's vectors in its own voice page (`RIVERMIND_VOICE_VECTORS=1`, read from a debug line in the panel), checks the card, the panel and the people in it, and records every voice code it shows while WebKit leaves voice; then it mutes, unmutes and leaves. The browsers' side checks that Firefox heard the app speak and that the group moved to a new code each time someone left, and what the listener kept: every packet a sealed SFrame frame, no audio level, and no tone at the app's pitch in any producer's copy decoded by Chromium's Opus decoder (beside a control, the same tone in the clear, which must stand out). The script checks that the app showed the codes the browsers shared, in order. Logs are in `ios/DerivedData/logs/voice-crossplay-*.log`; without the script, `VoiceCrossPlayUITests` skips.
 
 `pnpm voice:app -g mouth-to-ear` alone measures the delay between the app and Chromium both ways, by `pnpm voice:measure`'s method, with the app's web view on the delay page (`delay.html#join=…`, which joins and posts its marks by itself), raw and as a table plays; `MEASURE_SECONDS` sets the window (40). Run it on a quiet machine: under load the jitter buffers grow and the figures with them.
 

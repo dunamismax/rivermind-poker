@@ -55,6 +55,19 @@ import {
 import { buildReplay, describeAction, shortCard, stageOf, stepForKey } from '../../nl/replay.ts';
 import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from '../../nl/safety.ts';
 import {
+	BITRATE_TEXT,
+	LEVEL_SEGMENTS,
+	QUALITY_TEXT,
+	SEAT_VOICE_TEXT,
+	VOICE_ABOUT,
+	VOICE_CODE_HINT,
+	VOICE_RECONNECTING,
+	VOICE_STRANGERS,
+	litSegments,
+	seatVoiceText,
+	silencedText
+} from '../../nl/voice-words.ts';
+import {
 	BOT_CAVEATS,
 	BOT_RULES,
 	BOTS_LEAD,
@@ -949,6 +962,34 @@ describe('the iPhone app display fixture', () => {
 				].map(([index, count]) => ({ key, index, count, to: stepForKey(key, index, count) }))
 			),
 			cards: DECK.map((card) => ({ card, name: cardName(card), short: shortCard(card) })),
+			voice: {
+				about: VOICE_ABOUT,
+				reconnecting: VOICE_RECONNECTING,
+				codeHint: VOICE_CODE_HINT,
+				strangers: VOICE_STRANGERS,
+				silenced: silencedText('Tue 9:41 PM'),
+				quality: QUALITY_TEXT,
+				bitrate: Object.entries(BITRATE_TEXT).map(([rate, text]) => ({ rate: Number(rate), text })),
+				seatStates: SEAT_VOICE_TEXT,
+				seatTexts: (['talking', 'muted', 'deafened', 'listening', 'out'] as const).flatMap(
+					(state) =>
+						[
+							[false, false],
+							[true, false],
+							[false, true],
+							[true, true]
+						].map(([speaking, mutedByMe]) => ({
+							state,
+							speaking,
+							mutedByMe,
+							text: seatVoiceText({ state, speaking, mutedByMe })
+						}))
+				),
+				segments: LEVEL_SEGMENTS,
+				levels: [
+					0, 1e-9, 0.001, 0.0011, 0.002, 0.01, 0.0316, 0.05, 0.1, 0.3162, 0.5, 0.9, 1, 1.5
+				].map((level) => ({ level, lit: litSegments(level) }))
+			},
 			safety: {
 				reactions: REACTIONS,
 				reportReasons: REPORT_REASONS,

@@ -209,6 +209,35 @@ struct DisplayFixture: Decodable {
     let layout: LayoutCases
     let table: TableCases
     let content: ContentCases
+    let voice: VoiceCases
+
+    struct VoiceCases: Decodable {
+        struct Rate: Decodable {
+            let rate: Int
+            let text: String
+        }
+        struct SeatText: Decodable {
+            let state: String
+            let speaking: Bool
+            let mutedByMe: Bool
+            let text: String
+        }
+        struct Level: Decodable {
+            let level: Double
+            let lit: Int
+        }
+        let about: String
+        let reconnecting: String
+        let codeHint: String
+        let strangers: String
+        let silenced: String
+        let quality: [String: String]
+        let bitrate: [Rate]
+        let seatStates: [String: String]
+        let seatTexts: [SeatText]
+        let segments: Int
+        let levels: [Level]
+    }
 
     struct ContentCases: Decodable {
         struct Measured: Decodable {
@@ -566,6 +595,32 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             ContentWords.reportURL("docs/evaluations/hu-m1-s0-1024m-served.md")?.absoluteString
                 == "\(content.repository)/docs/evaluations/hu-m1-s0-1024m-served.md")
         #expect(ContentWords.reportURL("../secret") == nil)
+    }
+
+    @Test func theVoiceWordsMatchThePage() {
+        let voice = fixture.voice
+        #expect(VoiceWords.about == voice.about)
+        #expect(VoiceWords.reconnecting == voice.reconnecting)
+        #expect(VoiceWords.codeHint == voice.codeHint)
+        #expect(VoiceWords.strangers == voice.strangers)
+        #expect(VoiceWords.silenced(until: "Tue 9:41 PM") == voice.silenced)
+        for (quality, text) in voice.quality {
+            #expect(VoiceWords.quality(quality) == text)
+        }
+        #expect(VoiceWords.bitrates.map(\.rate) == voice.bitrate.map(\.rate))
+        #expect(VoiceWords.bitrates.map(\.text) == voice.bitrate.map(\.text))
+        for (state, text) in voice.seatStates {
+            #expect(VoiceWords.seatState(state) == text)
+        }
+        for case_ in voice.seatTexts {
+            #expect(
+                VoiceWords.seatText(state: case_.state, speaking: case_.speaking, mutedByMe: case_.mutedByMe)
+                    == case_.text)
+        }
+        #expect(VoiceWords.levelSegments == voice.segments)
+        for case_ in voice.levels {
+            #expect(VoiceWords.lit(case_.level) == case_.lit, "level \(case_.level)")
+        }
     }
 
     @Test func aNewerServerReadsPlainly() throws {

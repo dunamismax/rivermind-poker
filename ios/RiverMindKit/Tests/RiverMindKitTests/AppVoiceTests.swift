@@ -79,6 +79,25 @@ import Testing
         #expect(voice.state?.phase == "in", "a message it cannot read changes nothing")
     }
 
+    @Test func theVectorsAnswerIsRead() {
+        let voice = AppVoice()
+        #expect(AppVoice.commandScript(.vectors) == #"window.rivermind.command({"name":"vectors"})"#)
+        voice.receive(Data(#"{"kind":"vectors","check":{"headers":289,"frames":1,"otherSuites":4,"failures":[]}}"#.utf8))
+        #expect(voice.vectors == .checked(VectorCheck(headers: 289, frames: 1, otherSuites: 4, failures: [])))
+        #expect(voice.vectors?.text == "SFrame vectors: 289 headers, 1 frames, 0 failures")
+        voice.receive(Data(#"{"kind":"vectors","error":"TypeError"}"#.utf8))
+        #expect(voice.vectors == .failed("TypeError"))
+    }
+
+    @Test func theMicrophonesLevelIsReadForTheMeter() {
+        let voice = AppVoice()
+        voice.receive(Data(#"{"kind":"level","level":0.1}"#.utf8))
+        #expect(voice.level == 0.1)
+        #expect(VoiceWords.lit(voice.level) == 8)
+        voice.reloaded()
+        #expect(voice.level == 0)
+    }
+
     @Test func theBackgroundLeavesVoiceAndSaysSo() {
         let voice = AppVoice()
         var scripts: [String] = []

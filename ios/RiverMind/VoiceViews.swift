@@ -115,12 +115,10 @@ struct VoiceSheet: View {
             Text(failure).font(.system(size: Metrics.textS)).foregroundStyle(Palette.redLight.color)
                 .accessibilityIdentifier("voice.failure")
         }
-        Text(
-            "Talk with the people at this table. Voice is end-to-end encrypted: not even this site can listen, and nothing is recorded. Voice is for adults (18+)."
-        )
-        .font(.system(size: Metrics.textS))
-        .foregroundStyle(Palette.mist.color)
-        .accessibilityIdentifier("voice.about")
+        Text(VoiceWords.about)
+            .font(.system(size: Metrics.textS))
+            .foregroundStyle(Palette.mist.color)
+            .accessibilityIdentifier("voice.about")
         HStack(spacing: 10) {
             Button("Join voice") { voice.send(.choose("join")) }
                 .buttonStyle(.kit(.amber))
@@ -144,23 +142,22 @@ struct VoiceSheet: View {
 
     @ViewBuilder private func panel(_ state: VoiceState) -> some View {
         if state.phase == "reconnecting" {
-            line("Voice was cut off. Coming back…", Palette.gold)
+            line(VoiceWords.reconnecting, Palette.gold)
         } else if let quality = state.quality {
             HStack(spacing: 6) {
                 Circle().fill(VoiceButtons.lamp(quality).color).frame(width: 8, height: 8)
-                line(Self.qualityText(quality), Palette.mist)
+                line(VoiceWords.quality(quality), Palette.mist)
             }
             .accessibilityIdentifier("voice.quality")
         }
         if let until = state.silencedUntil {
             warning(
-                "Other players reported what was said in voice, so nobody hears your microphone until \(Date(timeIntervalSince1970: until / 1000).formatted(.dateTime.weekday(.abbreviated).hour().minute())). You can still listen."
-            )
+                VoiceWords.silenced(
+                    until: Date(timeIntervalSince1970: until / 1000).formatted(
+                        .dateTime.weekday(.abbreviated).hour().minute())))
         }
         if state.strangers {
-            warning(
-                "Someone who is not seated at this table is in the voice group. Your microphone is off until they are gone."
-            )
+            warning(VoiceWords.strangers)
             .accessibilityIdentifier("voice.strangers")
         }
         if state.needsGesture {
@@ -170,7 +167,7 @@ struct VoiceSheet: View {
         if let problem = state.micProblem { line(problem, Palette.redLight) }
         if let code = state.code {
             VStack(alignment: .leading, spacing: 4) {
-                line("Voice code. Read it aloud: everyone here should see the same four words.", Palette.paperShade)
+                line(VoiceWords.codeHint, Palette.paperShade)
                 Text(code.joined(separator: " · "))
                     .font(.system(size: Metrics.textM, weight: .semibold))
                     .foregroundStyle(Palette.goldLight.color)
@@ -202,6 +199,7 @@ struct VoiceSheet: View {
                 .accessibilityIdentifier("voice.leave")
         }
         if state.mode == "talk" {
+            LevelMeter(lit: VoiceWords.lit(voice.level))
             Toggle(
                 "Push to talk (hold the talk button)",
                 isOn: Binding(get: { state.pushToTalk }, set: { voice.send(.setPushToTalk($0)) })
@@ -213,8 +211,22 @@ struct VoiceSheet: View {
                 isOn: Binding(get: { state.denoise }, set: { voice.send(.setDenoise($0)) })
             )
             .font(.system(size: Metrics.textS))
+            .accessibilityIdentifier("voice.denoise")
+            Picker(
+                "Quality",
+                selection: Binding(get: { state.bitrate }, set: { voice.send(.setBitrate($0)) })
+            ) {
+                ForEach(VoiceWords.bitrates, id: \.rate) { Text($0.text).tag($0.rate) }
+            }
+            .font(.system(size: Metrics.textS))
+            .accessibilityIdentifier("voice.bitrate")
         }
         people(state)
+        #if DEBUG
+            if let vectors = voice.vectors {
+                line(vectors.text, Palette.paperShade).accessibilityIdentifier("voice.vectors")
+            }
+        #endif
     }
 
     @ViewBuilder private func people(_ state: VoiceState) -> some View {
@@ -244,8 +256,31 @@ struct VoiceSheet: View {
             .background(Palette.redDeep.color, in: .rect(cornerRadius: 6))
     }
 
-    static func qualityText(_ quality: String) -> String {
-        ["good": "Good connection", "fair": "Fair connection", "poor": "Poor connection"][quality] ?? quality
+}
+
+/// The input meter: twelve lamps on a scale of decibels, as the site's panel draws them.
+struct LevelMeter: View {
+    let lit: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Input").font(.system(size: Metrics.textS)).foregroundStyle(Palette.paper.color)
+            HStack(spacing: 2) {
+                ForEach(0 ..< VoiceWords.levelSegments, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1).fill(Self.colour(i, lit: lit).color).frame(width: 10, height: 8)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Microphone level")
+        .accessibilityValue("\(lit) of \(VoiceWords.levelSegments)")
+        .accessibilityIdentifier("voice.level")
+    }
+
+    static func colour(_ i: Int, lit: Int) -> RGB {
+        let segments = VoiceWords.levelSegments
+        guard i < lit else { return Palette.deepSlate }
+        return i >= segments - 2 ? Palette.redLight : i >= segments - 4 ? Palette.warn : Palette.greenLight
     }
 }
 
@@ -260,7 +295,7 @@ struct PersonRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(name).font(.system(size: Metrics.textS, weight: .semibold)).foregroundStyle(Palette.paper.color)
-                Text(Self.stateText(person.state)).font(.system(size: Metrics.textXS)).foregroundStyle(Palette.mist.color)
+                Text(VoiceWords.seatState(person.state)).font(.system(size: Metrics.textXS)).foregroundStyle(Palette.mist.color)
                 Spacer()
                 Button(person.mutedByMe ? "Unmute" : "Mute") { voice.send(.toggleMute(ref: person.ref)) }
                     .buttonStyle(.kit(person.mutedByMe ? .red : .slate, small: true))
@@ -279,10 +314,6 @@ struct PersonRow: View {
         .accessibilityIdentifier("voice.person.\(person.seat)")
     }
 
-    static func stateText(_ state: String) -> String {
-        ["talking": "In voice", "muted": "Muted", "deafened": "Deafened", "listening": "Listening", "out": "Not in voice"][
-            state] ?? state
-    }
 }
 
 /// Buttons that wrap onto the next line when the row is full.
@@ -388,7 +419,8 @@ struct SeatVoiceMark: ViewModifier {
             .overlay(alignment: .topLeading) {
                 if let voice, let glyph = Self.glyph(voice) {
                     ArtView(named: glyph).frame(width: 14, height: 14).offset(x: -4, y: -4)
-                        .accessibilityLabel(PersonRow.stateText(voice.state))
+                        .accessibilityLabel(
+                            VoiceWords.seatText(state: voice.state, speaking: voice.speaking, mutedByMe: voice.mutedByMe))
                         .accessibilityIdentifier("voice.seat.\(seat)")
                 }
             }

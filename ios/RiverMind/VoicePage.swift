@@ -33,6 +33,15 @@ import WebKit
         // site does, in its storage, which stays on the phone.
         configuration.websiteDataStore = .default()
         let messages = WKUserContentController()
+        #if DEBUG
+            // The Simulator's microphone gives no audio on a Mac, so a debug build's UI tests
+            // speak with a tone (`RIVERMIND_VOICE_TONE`, in Hz) instead. A release build has
+            // no such script: the page always asks for the real microphone there.
+            if let tone = ProcessInfo.processInfo.environment["RIVERMIND_VOICE_TONE"].flatMap(Double.init) {
+                messages.addUserScript(
+                    WKUserScript(source: Self.toneScript(hz: tone), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            }
+        #endif
         configuration.userContentController = messages
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
         #if DEBUG
@@ -63,7 +72,19 @@ import WebKit
     fileprivate func received(_ body: Any) {
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         voice.receive(data)
+        #if DEBUG
+            // `RIVERMIND_VOICE_VECTORS=1`: RFC 9605's vectors in this page once it is ready,
+            // for the UI tests, which read the answer in the panel.
+            if voice.ready, !askedVectors, ProcessInfo.processInfo.environment["RIVERMIND_VOICE_VECTORS"] == "1" {
+                askedVectors = true
+                voice.send(.vectors)
+            }
+        #endif
     }
+
+    #if DEBUG
+        private var askedVectors = false
+    #endif
 
     // The microphone, for the app's own page alone: the person chose to join voice, and
     // iOS asks once for the app itself.
@@ -87,6 +108,35 @@ import WebKit
         voice.reloaded()
         webView.reload()
     }
+
+    #if DEBUG
+        /// A microphone that sends a tone, pulsed like speech so that noise suppression lets
+        /// it through: what `getUserMedia` gives the page in a debug build's UI tests.
+        static func toneScript(hz: Double) -> String {
+            """
+            (() => {
+              const devices = navigator.mediaDevices;
+              if (!devices) return;
+              devices.getUserMedia = async (asked) => {
+                if (!asked || !asked.audio) throw new DOMException('only a microphone', 'NotSupportedError');
+                const context = new AudioContext({ sampleRate: 48000 });
+                const tone = new OscillatorNode(context, { frequency: \(hz) });
+                const pulse = new GainNode(context, { gain: 0 });
+                const at = context.currentTime + 0.05;
+                for (let i = 0; i < 1200; i++) {
+                  pulse.gain.setValueAtTime(0.3, at + i * 0.5);
+                  pulse.gain.setValueAtTime(0, at + i * 0.5 + 0.35);
+                }
+                const out = new MediaStreamAudioDestinationNode(context, { channelCount: 1 });
+                tone.connect(pulse).connect(out);
+                tone.start();
+                await context.resume().catch(() => {});
+                return out.stream;
+              };
+            })();
+            """
+        }
+    #endif
 
     static func log(_ line: String) {
         print("[voice] \(line)")

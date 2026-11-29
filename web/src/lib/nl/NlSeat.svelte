@@ -4,6 +4,7 @@
 	import { avatarClass, botLabel, podName, seatLabel, seatStatus } from './faces.ts';
 	import { clockLeft } from './layout.ts';
 	import type { SeatVoice } from './voice.svelte.ts';
+	import { SEAT_VOICE_TEXT, seatVoiceText } from './voice-words.ts';
 
 	let {
 		info,
@@ -106,18 +107,14 @@
 		'mt-1 bg-ink px-3 text-s leading-10 whitespace-nowrap rounded-[4px] phone:px-2 phone:text-xs phone:leading-7 tab:text-s tab:leading-10';
 	/** The glyph and the words for this person's place in table voice. */
 	const VOICE: Record<SeatVoice['state'], { glyph: string; text: string }> = {
-		talking: { glyph: 'voice-mic', text: 'In voice' },
-		muted: { glyph: 'voice-mic-muted', text: 'Muted' },
-		deafened: { glyph: 'voice-phones-muted', text: 'Deafened' },
-		listening: { glyph: 'voice-phones', text: 'Listening only' },
-		out: { glyph: 'voice-out', text: 'Not in voice' }
+		talking: { glyph: 'voice-mic', text: SEAT_VOICE_TEXT.talking },
+		muted: { glyph: 'voice-mic-muted', text: SEAT_VOICE_TEXT.muted },
+		deafened: { glyph: 'voice-phones-muted', text: SEAT_VOICE_TEXT.deafened },
+		listening: { glyph: 'voice-phones', text: SEAT_VOICE_TEXT.listening },
+		out: { glyph: 'voice-out', text: SEAT_VOICE_TEXT.out }
 	};
 	const voiceTag = $derived(voice ? VOICE[voice.state] : null);
-	const voiceText = $derived(
-		voice && voiceTag
-			? `${voiceTag.text}${voice.speaking ? ', speaking' : ''}${voice.mutedByMe ? ', muted by you' : ''}`
-			: ''
-	);
+	const voiceText = $derived(voice && voiceTag ? seatVoiceText(voice) : '');
 	const lamp = $derived(
 		clock?.bank
 			? 'fill-red-light'

@@ -5,33 +5,26 @@
 	// table from the bar, never pushing the table or the action panel.
 	import { BITRATES, type Bitrate } from '../voice/settings.ts';
 	import type { TableVoice } from './voice.svelte.ts';
+	import {
+		BITRATE_TEXT,
+		LEVEL_SEGMENTS as SEGMENTS,
+		QUALITY_TEXT,
+		VOICE_ABOUT,
+		VOICE_CODE_HINT,
+		VOICE_RECONNECTING,
+		VOICE_STRANGERS,
+		litSegments,
+		silencedText
+	} from './voice-words.ts';
 
 	let { voice }: { voice: TableVoice } = $props();
 
 	const open = $derived(
 		voice.phase === 'offer' || voice.phase === 'failed' || (voice.inVoice && voice.panelOpen)
 	);
-	const BITRATE_TEXT: Record<Bitrate, string> = {
-		32000: 'Saver (32 kbps)',
-		64000: 'Standard (64 kbps)',
-		96000: 'High (96 kbps)'
-	};
-	const QUALITY_TEXT = {
-		good: 'Good connection',
-		fair: 'Fair connection',
-		poor: 'Poor connection'
-	};
-	const SEGMENTS = 12;
 	const segments = Array.from({ length: SEGMENTS }, (_, i) => i);
 	// The input's level on a scale of decibels, from -60 dB to 0.
-	const lit = $derived(
-		voice.level > 0
-			? Math.max(
-					0,
-					Math.min(SEGMENTS, Math.round(((20 * Math.log10(voice.level) + 60) / 60) * SEGMENTS))
-				)
-			: 0
-	);
+	const lit = $derived(litSegments(voice.level));
 	const micGlyph = $derived(
 		voice.deafened ? 'voice-phones-muted' : voice.live ? 'voice-mic' : 'voice-mic-muted'
 	);
@@ -209,10 +202,7 @@
 
 		{#if !voice.inVoice}
 			{#if voice.failure}<p class="text-s text-red-light" role="alert">{voice.failure}</p>{/if}
-			<p class="text-s">
-				Talk with the people at this table. Voice is end-to-end encrypted: not even this site can
-				listen, and nothing is recorded. Voice is for adults (18+).
-			</p>
+			<p class="text-s">{VOICE_ABOUT}</p>
 			<div class="flex flex-wrap gap-4" role="group" aria-label="Join table voice">
 				<button type="button" class="ui-btn amber" onclick={() => voice.choose('join')}>
 					Join voice
@@ -235,24 +225,24 @@
 			</label>
 		{:else}
 			{#if voice.phase === 'reconnecting'}
-				<p class="text-s text-gold" role="status">Voice was cut off. Coming back…</p>
+				<p class="text-s text-gold" role="status">{VOICE_RECONNECTING}</p>
 			{:else if voice.quality}
 				<p class="text-s" role="status">{QUALITY_TEXT[voice.quality]}</p>
 			{/if}
 			{#if voice.silencedUntil !== null}
 				<p class="ui-danger p-3 text-s text-paper" role="alert" data-voice="silenced">
-					Other players reported what was said in voice, so nobody hears your microphone until
-					{new Date(voice.silencedUntil).toLocaleString([], {
-						weekday: 'short',
-						hour: 'numeric',
-						minute: '2-digit'
-					})}. You can still listen.
+					{silencedText(
+						new Date(voice.silencedUntil).toLocaleString([], {
+							weekday: 'short',
+							hour: 'numeric',
+							minute: '2-digit'
+						})
+					)}
 				</p>
 			{/if}
 			{#if voice.strangers}
 				<p class="ui-danger p-3 text-s text-paper" role="alert">
-					Someone who is not seated at this table is in the voice group. Your microphone is off
-					until they are gone.
+					{VOICE_STRANGERS}
 				</p>
 			{/if}
 			{#if voice.needsGesture}
@@ -271,7 +261,7 @@
 			{#if voice.code}
 				<div class="code grid gap-1">
 					<p class="text-s text-paper-shade">
-						Voice code. Read it aloud: everyone here should see the same four words.
+						{VOICE_CODE_HINT}
 					</p>
 					<p
 						class="voice-code text-m text-gold-light"

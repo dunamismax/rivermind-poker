@@ -48,7 +48,8 @@ export type Command =
 	| { name: 'toggleMute'; ref: string }
 	| { name: 'setVolume'; ref: string; volume: number }
 	| { name: 'setPushToTalk' | 'setDenoise'; value: boolean }
-	| { name: 'setBitrate'; value: Bitrate };
+	| { name: 'setBitrate'; value: Bitrate }
+	| { name: 'vectors' };
 
 type Handler = { postMessage(message: unknown): void };
 
@@ -124,6 +125,13 @@ window.rivermind = {
 				return voice.set('denoise', command.value);
 			case 'setBitrate':
 				return voice.set('bitrate', command.value);
+			case 'vectors':
+				// RFC 9605's vectors in this page, as the voice checks' page runs them (a debug
+				// build's UI tests ask): loaded only when asked for.
+				return void import('../../src/lib/voice/sframe-vectors.ts')
+					.then(({ checkVectors }) => checkVectors())
+					.then((check) => post({ kind: 'vectors', check }))
+					.catch((error) => post({ kind: 'vectors', error: String(error) }));
 			default:
 				return voice[command.name]();
 		}
@@ -131,7 +139,8 @@ window.rivermind = {
 };
 
 // Every change TableVoice makes reaches the app as one message, at most one a
-// frame. The microphone's level, which moves every 100 ms, is left out.
+// frame. The microphone's level, which moves every 100 ms, goes on its own, and
+// only while the panel's meter can show it: in voice, with the microphone.
 $effect.root(() => {
 	let queued: number | null = null;
 	$effect(() => {
@@ -141,6 +150,13 @@ $effect.root(() => {
 			queued = null;
 			post({ kind: 'state', state });
 		});
+	});
+	let last = -1;
+	$effect(() => {
+		const level = voice.inVoice && voice.mode === 'talk' ? voice.level : 0;
+		if (level === last) return;
+		last = level;
+		post({ kind: 'level', level });
 	});
 });
 

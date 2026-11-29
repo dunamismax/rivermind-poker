@@ -82,7 +82,7 @@ TEST_RUNNER_RIVERMIND_SERVER="$server" TEST_RUNNER_RIVERMIND_CROSSPLAY=1 \
 	TEST_RUNNER_RIVERMIND_JOIN_TABLE="$table" TEST_RUNNER_RIVERMIND_CROSSPLAY_NAMES="$names" \
 	TEST_RUNNER_RIVERMIND_CROSSPLAY_HANDS="$hands" xcodebuild test-without-building \
 	-project "$here/RiverMind.xcodeproj" -scheme RiverMind -destination "id=$udid" \
-	-derivedDataPath "$here/DerivedData" -only-testing:RiverMindUITests/CrossPlayUITests \
+	-derivedDataPath "$here/DerivedData" -collect-test-diagnostics never -only-testing:RiverMindUITests/CrossPlayUITests \
 	>"$logs/crossplay-app.log" 2>&1 || status=$?
 web_status=0
 wait "$web_pid" || web_status=$?

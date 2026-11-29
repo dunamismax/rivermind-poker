@@ -72,6 +72,8 @@ public enum VoiceCommand: Equatable, Sendable {
     case setPushToTalk(Bool)
     case setDenoise(Bool)
     case setBitrate(Int)
+    /// Run RFC 9605's vectors in the page (a debug build's UI tests).
+    case vectors
 
     /// The command as the page reads it.
     public var json: [String: any Sendable] {
@@ -91,6 +93,29 @@ public enum VoiceCommand: Equatable, Sendable {
         case let .setPushToTalk(value): ["name": "setPushToTalk", "value": value]
         case let .setDenoise(value): ["name": "setDenoise", "value": value]
         case let .setBitrate(value): ["name": "setBitrate", "value": value]
+        case .vectors: ["name": "vectors"]
+        }
+    }
+}
+
+/// What the page's run of RFC 9605's vectors found (`sframe-vectors.ts`'s `VectorCheck`).
+public struct VectorCheck: Decodable, Sendable, Equatable {
+    public var headers: Int
+    public var frames: Int
+    public var otherSuites: Int
+    public var failures: [String]
+}
+
+public enum VectorResult: Sendable, Equatable {
+    case checked(VectorCheck)
+    case failed(String)
+
+    /// One line, for a debug build's panel.
+    public var text: String {
+        switch self {
+        case let .checked(check):
+            "SFrame vectors: \(check.headers) headers, \(check.frames) frames, \(check.failures.count) failures"
+        case let .failed(error): "SFrame vectors failed: \(error)"
         }
     }
 }
@@ -110,6 +135,11 @@ public enum VoiceEnding: String, Sendable, Equatable {
     /// Voice ended by itself, and the table says so until the person joins again or
     /// dismisses it.
     public private(set) var ended: VoiceEnding?
+    /// The microphone's level as the page measures what it sends, 0 to 1, while in voice
+    /// with the microphone; the panel's meter lights `VoiceWords.lit(level)` lamps.
+    public private(set) var level = 0.0
+    /// What RFC 9605's vectors gave in the page, once asked (`VoiceCommand.vectors`).
+    public private(set) var vectors: VectorResult?
 
     /// Runs a script in the page; the web view's host sets it.
     @ObservationIgnored public var run: (@MainActor (String) -> Void)?
@@ -150,6 +180,10 @@ public enum VoiceEnding: String, Sendable, Equatable {
             }
         case "state":
             if let next = message.state { state = next }
+        case "vectors":
+            vectors = message.check.map { .checked($0) } ?? .failed(message.error ?? "no answer")
+        case "level":
+            level = message.level ?? 0
         case "error":
             problem = message.message
         default:
@@ -164,6 +198,7 @@ public enum VoiceEnding: String, Sendable, Equatable {
         waiting = sent ?? waiting
         sent = nil
         state = nil
+        level = 0
     }
 
     /// The app went to the background, or a call took the audio: WebKit stops the page's
@@ -211,5 +246,8 @@ public enum VoiceEnding: String, Sendable, Equatable {
         var kind: String
         var state: VoiceState?
         var message: String?
+        var level: Double?
+        var check: VectorCheck?
+        var error: String?
     }
 }
