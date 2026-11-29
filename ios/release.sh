@@ -77,9 +77,11 @@ xcodebuild archive \
 	CODE_SIGN_STYLE=Automatic \
 	>"$logs/archive.log" 2>&1 || { tail -40 "$logs/archive.log" >&2; exit 1; }
 
-destination=export
-if [ "$what" = upload ]; then destination=upload; fi
-cat >"$out/ExportOptions.plist" <<PLIST
+# Export to an .ipa first, always, so the checks below read the distribution-signed app
+# itself (the archive's copy carries only a development signature); `upload` then sends
+# the same archive to App Store Connect.
+write_options() {
+	cat >"$out/ExportOptions-$1.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -87,7 +89,7 @@ cat >"$out/ExportOptions.plist" <<PLIST
 	<key>method</key>
 	<string>app-store-connect</string>
 	<key>destination</key>
-	<string>$destination</string>
+	<string>$1</string>
 	<key>teamID</key>
 	<string>$team</string>
 	<key>signingStyle</key>
@@ -99,21 +101,30 @@ cat >"$out/ExportOptions.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-
-echo "Exporting for App Store Connect ($destination)"
-xcodebuild -exportArchive \
-	-archivePath "$archive" \
-	-exportPath "$exported" \
-	-exportOptionsPlist "$out/ExportOptions.plist" \
-	"${auth[@]}" \
-	>"$logs/export.log" 2>&1 || {
-	grep -E 'error:|Failed to load credentials' "$logs/export.log" "$logs/archive.log" >&2 || tail -40 "$logs/export.log" >&2
-	echo "The export needs the developer account: sign in again in Xcode (Settings, Accounts), or set the RIVERMIND_ASC_* key (docs/ios.md)" >&2
-	exit 1
 }
+export_as() {
+	write_options "$1"
+	echo "Exporting for App Store Connect ($1)"
+	xcodebuild -exportArchive \
+		-archivePath "$archive" \
+		-exportPath "$exported${2:-}" \
+		-exportOptionsPlist "$out/ExportOptions-$1.plist" \
+		"${auth[@]}" \
+		>"$logs/$1.log" 2>&1 || {
+		grep -E 'error:|Failed to load credentials' "$logs/$1.log" >&2 || tail -40 "$logs/$1.log" >&2
+		echo "The $1 needs the developer account: sign in again in Xcode (Settings, Accounts), or set the RIVERMIND_ASC_* key (docs/ios.md)" >&2
+		exit 1
+	}
+}
+export_as export
 
-# What a release must be. The archive's app is what the exported .ipa holds.
-app="$archive/Products/Applications/RiverMind.app"
+# What a release must be, read from the exported .ipa's app.
+ipa=$(ls "$exported"/*.ipa 2>/dev/null | head -1)
+[ -n "$ipa" ] || { echo "release check failed: no .ipa exported" >&2; exit 1; }
+rm -rf "$out/ipa"
+mkdir -p "$out/ipa"
+unzip -q "$ipa" -d "$out/ipa"
+app="$out/ipa/Payload/RiverMind.app"
 plist="$app/Info.plist"
 fail() { echo "release check failed: $1" >&2; exit 1; }
 read_plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
@@ -132,11 +143,11 @@ authority=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=\(Apple Distributio
 [ -n "$authority" ] || fail "not signed for distribution: $(codesign -dvv "$app" 2>&1 | grep Authority | head -1)"
 codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p - >"$out/entitlements.txt" || true
 grep -q '"get-task-allow" => false' "$out/entitlements.txt" || fail "the build can be debugged (get-task-allow)"
-if [ "$what" = export ]; then
-	ipa=$(ls "$exported"/*.ipa 2>/dev/null | head -1)
-	[ -n "$ipa" ] || fail "no .ipa exported"
-	size=$(du -h "$ipa" | cut -f1)
-	echo "RiverMind Poker $version ($build), signed by $authority: $ipa ($size)"
-else
-	echo "RiverMind Poker $version ($build), signed by $authority: uploaded to App Store Connect"
+# Invite links open the app (P5D.8a).
+grep -q 'applinks:rivermindpoker.com' "$out/entitlements.txt" || fail "no Associated Domains entitlement for the site"
+size=$(du -h "$ipa" | cut -f1)
+echo "RiverMind Poker $version ($build), signed by $authority: $ipa ($size)"
+if [ "$what" = upload ]; then
+	export_as upload -upload
+	echo "RiverMind Poker $version ($build): uploaded to App Store Connect"
 fi
