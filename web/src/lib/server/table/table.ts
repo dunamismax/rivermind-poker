@@ -1,7 +1,7 @@
 // A no-limit cash table: seats, buy-ins and hands on the TypeScript engine.
-// A port of rivermind/server/table.py (P4B.5b), which stays the reference
-// until the cutover: scripts/table-parity.ts replays Python's tables and
-// compares every event and snapshot.
+// Ported from the Python table model (P4B.5b), retired at P7.6a: this is now
+// the only table, and parity.spec.ts replays the sessions recorded from the
+// Python one (parity.json).
 //
 // `Table` is synchronous and deterministic. It owns the seats and the hand in
 // progress, applies every change and records each one as a public `TableEvent`

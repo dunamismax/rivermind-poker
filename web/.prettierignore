@@ -23,7 +23,7 @@ bun.lockb
 /src/lib/server/api/contract.json
 /src/lib/server/api/table-contract.json
 
-# Recorded from the Python table (test/server/table_differential.py)
+# Recorded from the Python table model, retired at P7.6a: a fixed fixture now
 /src/lib/server/table/parity.json
 
 # The site's extract of the model registry (rivermind-poker blueprint promote)

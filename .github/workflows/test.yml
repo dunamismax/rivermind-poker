@@ -71,10 +71,6 @@ jobs:
       # bots on fuzz deals, 2,000 blueprint decisions and bucket lookups on a
       # synthetic serving bundle (the real trees, random strategies and tables).
       - run: pnpm bots:parity
-      # The TypeScript table against the Python one: 100 fuzzed sequences of
-      # 250 requests each (seating, holds, the waitlist, hands, clocks and
-      # snapshot round trips), every answer, event and snapshot by digest.
-      - run: pnpm table:parity
       # The iPhone app's MLS member (mls-rs, ios/mls) against the site's
       # (ts-mls, group.ts) in one voice group under the service's delivery
       # rules: scripted and seeded rooms, every member's epoch, tree, pending

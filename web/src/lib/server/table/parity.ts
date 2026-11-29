@@ -1,7 +1,7 @@
-// Replays the fuzzed tables of test/server/table_differential.py against the
-// TypeScript table and reports where its documents differ from Python's
-// (P4B.5b). `scripts/table-parity.ts` runs the long check; `parity.spec.ts`
-// replays the small committed set.
+// Replays the fuzzed tables recorded in parity.json from the retired Python
+// table model against the TypeScript table, and reports where its documents
+// differ (P4B.5b). The Python model and its long check left at P7.6a;
+// `parity.spec.ts` replays the recorded set, now a fixed fixture.
 
 import { createHash } from 'node:crypto';
 import { PythonRandom } from '../bots/mt.ts';

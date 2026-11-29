@@ -1,6 +1,6 @@
-// Versioned JSON snapshots of whole tables (D-4): a port of
-// rivermind/server/snapshot.py (P4B.5b), reading and writing the same
-// documents, so tables saved by serve-nl load here and the other way round.
+// Versioned JSON snapshots of whole tables (D-4): ported from the Python
+// table model's snapshot.py (P4B.5b, retired at P7.6a), reading and writing
+// the same documents, so tables saved by serve-nl still load here.
 //
 // `tableToDict` captures everything a `Table` needs to carry on after a
 // restart: its configuration, every seated player, the hand in progress (or

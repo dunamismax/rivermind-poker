@@ -245,7 +245,6 @@ build)
     pnpm run test
     pnpm run engine:parity
     pnpm run bots:parity
-    pnpm run table:parity
     pnpm run build
     for built in start.js migrate.js moderation.js handler.js client voice/voice.js voice/mediasoup-worker; do
         [[ -e build/$built ]] || die "the build has no $built"

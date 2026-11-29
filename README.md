@@ -122,10 +122,10 @@ rivermind-poker/
 ├── rivermind/
 │   ├── engine/             The reference no-limit engine, fuzzing and benchmarks
 │   ├── bots/               Simple bots, card tables, blueprint training, evaluation, serving bundles
-│   └── server/             The Python table model, the reference for `pnpm table:parity`
+│   └── server/             The short-deck protocol's TypeScript generator (until P7.6)
 ├── ios/                    The iPhone app: SwiftUI screens and the RiverMindKit package
 ├── poker_ai/               The short-deck prototype and the terminal client (legacy)
-├── test/                   pytest: engine, table model, unit and functional tests
+├── test/                   pytest: engine, unit and functional tests
 ├── deploy/                 systemd units, the Caddy site, database setup and the update script
 ├── docs/                   Rules, bots, design, roadmap, evaluations and build history
 └── artifacts/              Generated card tables, checkpoints and bundles (ignored by Git)
@@ -149,7 +149,6 @@ The database tests need a disposable PostgreSQL database whose name contains `te
 | Bots, card tables, blueprint training and evaluation | [rivermind/bots](rivermind/bots/) and [docs/bots.md](docs/bots.md) |
 | Published bot evaluations | [docs/evaluations](docs/evaluations/) |
 | Champions and promotion decisions | [docs/models.md](docs/models.md) |
-| Python table server, protocol v2 and safety controls | [rivermind/server](rivermind/server/) |
 | SvelteKit client, Node server and TypeScript ports | [web](web/) |
 | The look and the design kit | [docs/design.md](docs/design.md) and [web/scripts/art](web/scripts/art/) |
 | Live site operations | [deploy](deploy/) and [CONTRIBUTING.md](CONTRIBUTING.md#deploy-rivermindpokercom) |

@@ -104,7 +104,7 @@ The stack is SvelteKit 3 · Svelte 5 · TypeScript · Tailwind CSS 4 · PostgreS
 | Pages and assets | SvelteKit on Node (`rivermind-poker-web`, 127.0.0.1:4320) |
 | Table API and `/ws` | The same Node server (`web/src/lib/server/table`, `api`) |
 | Engine and bots on the site | TypeScript (`web/src/lib/server/engine`, `bots`), kept in step with the Python references (`rivermind/engine`, `rivermind/bots`) |
-| Table model | TypeScript (`web/src/lib/server/table`), kept in step with the Python reference `rivermind/server/table.py` and `snapshot.py` by `pnpm table:parity` |
+| Table model | TypeScript (`web/src/lib/server/table`), the only one since P7.6a, held by its Vitest tests and the sessions recorded from the retired Python model (`parity.json`) and `serve-nl` (`table-contract.json`) |
 | Table voice | `rivermind-poker-voice` (`web/voice/server.ts`, `web/src/lib/server/voice`), a second Node service on 127.0.0.1:4323 with media on UDP and TCP 3478; built and checked by every deploy; pages reach its signalling at `/voice` through Caddy (P4C.9) |
 | Schema and migrations | Drizzle (`web/drizzle/`), run by `deploy/update.sh` |
 | Styling | Tailwind CSS 4 utilities on the theme in `src/styles/theme.css` (P4B.2), over the kit in `kit.css` |
@@ -112,7 +112,7 @@ The stack is SvelteKit 3 · Svelte 5 · TypeScript · Tailwind CSS 4 · PostgreS
 **Where new code goes.**
 
 - Write new site, API, table, engine-serving and database code in TypeScript in `web/`, with server-only code under `web/src/lib/server/`.
-- Python stays for offline work: `rivermind/engine` is the reference engine, `rivermind/bots` builds card tables, trains, evaluates and exports serving bundles, and `rivermind/server` keeps only the table model (`table.py`, `snapshot.py`) that the table parity check compares the TypeScript table with, and the short-deck protocol's TypeScript generator.
+- Python stays for offline work: `rivermind/engine` is the reference engine, `rivermind/bots` builds card tables, trains, evaluates and exports serving bundles, and `rivermind/server` keeps only the short-deck protocol's TypeScript generator, until P7.6. The Python table model was retired at P7.6a.
 - `poker_ai/` is the short-deck prototype and the terminal client: fixed but not extended until P7.6.
 - The iPhone app's logic goes in the `RiverMindKit` package (`ios/RiverMindKit/`), and only its screens in the app target (`ios/RiverMind/`). The app is a client of the same server: never give it a rule, table or wallet of its own (D-19).
 - Keep protocol v2, session cookies, table snapshots and hand histories readable by the next release, so open tables, stored hands and guests survive every deploy. A format change gets a version bump and a reader for the old version.
@@ -172,8 +172,7 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
 rivermind/engine/                reference no-limit engine, fuzz, bench, differential reference writer
 rivermind/bots/                  simple bots, cards/ (card tables), blueprint/ (training, policy, bundles),
                                  match.py (evaluation), differential.py (bot parity reference)
-rivermind/server/                the Python table model (table.py, snapshot.py), the table parity reference;
-                                 typescript.py writes the short-deck protocol.ts
+rivermind/server/                typescript.py, which writes the short-deck protocol.ts (until P7.6)
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
                                  RiverMindUITests/ (XCUITest), RiverMindKit/ (a Swift package with
@@ -186,7 +185,7 @@ ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMi
                                  C interface (src/ffi.rs, include/), the driver the interop check runs
                                  (src/bin/peer.rs), build-apple.sh, and swift/, the Swift package over it
 poker_ai/                        short-deck prototype, terminal client, legacy serve (until P7.6)
-test/                            engine/, server/ (table model and parity fixture), unit/, functional/, fixtures/
+test/                            engine/, unit/, functional/, fixtures/
 deploy/                          systemd units (web, voice), Caddy site, setup-database.sh, update.sh
                                  (fix-forward deploy with release candidates), smoke.sh (the site's smoke check)
 docs/                            rules, bots, design, roadmap, ios, voice, evaluations/, build-history
@@ -311,8 +310,6 @@ ios/mls/build-apple.sh # the app's MLS member for an iPhone, the Simulator and t
 | Regenerate the short-deck `protocol.ts` | `pnpm protocol` |
 | Write the iPhone app's protocol types (P5D.2), and the fixtures its tests read: the protocol's, the display logic's (P5D.4) and the art's reference sheets, drawn in Chromium (P5D.5) | `pnpm protocol:swift`, `pnpm ios:fixtures` |
 | Review reports and collusion signals, give a player a new handle, or list and lift speaking suspensions | `DATABASE_URL=… pnpm moderation reports`, `signals`, `rename PLAYER_ID`, `suspensions` or `lift PLAYER_ID`; `build/moderation.js` in a release |
-| Rewrite the table parity fixture (from the root) | `uv run --locked python -m test.server.table_differential --fixture` |
-| Check the TypeScript table against the Python one | `pnpm table:parity`, or `-- --sequences 400 --ops 300` for the long run |
 
 ## 8. Conventions and invariants
 
@@ -354,7 +351,7 @@ ios/mls/build-apple.sh # the app's MLS member for an iPhone, the Simulator and t
 
 ### The TypeScript table server
 
-- `web/src/lib/server/table` must behave as the Python table model in `rivermind/server/table.py` and `snapshot.py` does. A change to the table lands in both in the same commit: run `pnpm table:parity`, rewrite `parity.json` (pytest fails while it is stale) and make both agree. `table-contract.json`, the session recorded from the retired `serve-nl`, is now a fixed fixture that Vitest replays; a deliberate change to the table server's behaviour updates it by hand, with the reason in BUILD.md. Prettier must not touch either file.
+- `web/src/lib/server/table` is the only table since P7.6a, which retired the Python table model it was ported from. Two recordings hold it to how it played then, and Vitest replays both: `parity.json`, fuzzed requests recorded from the Python model with a digest of every answer, event and snapshot and two tables saved mid-hand in snapshot formats 1 and 2, and `table-contract.json`, a session recorded from the retired `serve-nl`. Both are fixed fixtures: a deliberate change to the table's behaviour updates them by hand, with the reason in BUILD.md. Prettier must not touch either file.
 - Every runner request goes through `TableRunner.change`, never a bare `lock.run` around a table call: the change is applied, saved and published as one unit, and the loop wakes only afterwards. Nothing cancels it part-way; a caller that went away only stops reading the answer.
 - `sit` and `rebuy` refuse once the runner is closed, and their callers refund. Practice tables never touch the wallet (`runner.practice`).
 - Someone seated is marked connected before their first view is sent (`Tables.join`), never after: sent first, the view showed their own seat as “Away” and their hand log opened with their own “reconnected”.
@@ -528,7 +525,7 @@ Keep the `poker_ai` Python namespace and the legacy `poker_ai` command. Existing
 
 The site runs on the owner’s ubuntu-vm under the web platform contract (`/home/sawyer/github/ubuntu-vm-backup/docs/web-platform.md`, which wins over this file where they differ). [CONTRIBUTING.md](CONTRIBUTING.md#deploy-rivermindpokercom) has the full description; the facts later steps rely on are in Phase 0 of BUILD.md.
 
-- **Deploy** (standing approval, D-21): after the push, run `ssh root@ubuntu-vm 'bash /home/sawyer/github/rivermind-poker/deploy/update.sh'`. It deploys `origin/main`, fix-forward: it builds `git archive` of the commit in `/home/sawyer/web-work/` as sawyer and runs the Python suite, the champion check and the web suite (check, lint, Vitest on the test database, the three parity checks, the build). Then, inside one `with-deploy-lock` process, it stages a release under `/srv/rivermindpoker.com/` with `REVISION`, dumps and migrates the database, starts the release as a candidate on a port in 4400-4499 and checks it, switches `current`, restarts the Node server (which restores the open tables, hands in progress included), checks that `/healthz` and `web-live` report the commit on Node 26, applies the Caddy fragment through `caddy-apply` if it changed, and smokes the public site. A failure before the switch leaves the old release serving; a failure after it is fixed by a new commit, never by pointing `current` back.
+- **Deploy** (standing approval, D-21): after the push, run `ssh root@ubuntu-vm 'bash /home/sawyer/github/rivermind-poker/deploy/update.sh'`. It deploys `origin/main`, fix-forward: it builds `git archive` of the commit in `/home/sawyer/web-work/` as sawyer and runs the Python suite, the champion check and the web suite (check, lint, Vitest on the test database, the engine and bot parity checks, the build). Then, inside one `with-deploy-lock` process, it stages a release under `/srv/rivermindpoker.com/` with `REVISION`, dumps and migrates the database, starts the release as a candidate on a port in 4400-4499 and checks it, switches `current`, restarts the Node server (which restores the open tables, hands in progress included), checks that `/healthz` and `web-live` report the commit on Node 26, applies the Caddy fragment through `caddy-apply` if it changed, and smokes the public site. A failure before the switch leaves the old release serving; a failure after it is fixed by a new commit, never by pointing `current` back.
 - **Check it live** with `bash deploy/smoke.sh https://rivermindpoker.com` on the host, and `pnpm e2e:live` from `web/`, which also puts guests in table voice through the site's `/voice` and the public media port (`voice.live.ts`). With `LIVE_RESTART_COMMAND="ssh root@ubuntu-vm systemctl restart rivermind-poker-web"` the latter also restarts the server mid-hand. What is live is what `/healthz` and `sudo /home/sawyer/github/ubuntu-vm-backup/bin/web-live rivermind-poker-web.service` report, never the checkout. Record the revision, the release and the results in BUILD.md.
 - **Models:** `/srv/rivermind-poker/models/champions/<name>/{checkpoint,bundle}` and `/srv/rivermind-poker/models/tables/hu-m1`, root-owned and world-readable. The web unit reads the champions through `RIVERMIND_MODELS`, and `update.sh` verifies them against the registry before the site changes. Copy a newly promoted champion there before deploying ([docs/bots.md](docs/bots.md#where-models-are-kept)).
 - **Services:** `rivermind-poker-web` (Node 26 from `/opt/node-26`, 127.0.0.1:4320, a dynamic user) behind [the Caddy site](deploy/rivermindpoker.com.caddy). There is no other table server. `rivermind-poker-voice` ([its unit](deploy/rivermind-poker-voice.service): 127.0.0.1:4323, media on UDP and TCP 3478, another dynamic user bound to those ports alone) runs beside it since P4C.4, and Caddy routes `/voice` to it since P4C.9; its key is `/var/lib/rivermind-poker/voice-key`, which `update.sh` derives from the session secret, `ufw` allows 3478, and the table `inet rivermind_voice` caps TCP connections to it at 32 an address. `update.sh voice-candidate RELEASE`, inside `with-deploy-lock`, checks a staged release's voice service alone. Port 4322 is fieldcadence.app's.

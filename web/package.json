@@ -40,7 +40,6 @@
 		"engine:parity": "node scripts/engine-parity.ts",
 		"engine:bench": "node scripts/engine-bench.ts",
 		"bots:parity": "node scripts/bots-parity.ts",
-		"table:parity": "node scripts/table-parity.ts",
 		"bots:bench": "node scripts/bots-bench.ts",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "node scripts/db-migrate.ts",

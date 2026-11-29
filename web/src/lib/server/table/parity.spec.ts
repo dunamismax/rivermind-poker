@@ -1,7 +1,9 @@
-// The TypeScript table against the Python one (P4B.5b): the fuzzed requests
-// recorded in parity.json by test/server/table_differential.py give the same
-// answers, events, departures, finished hands and snapshots here. The long
-// run is `pnpm table:parity`.
+// The TypeScript table against the Python one it was ported from (P4B.5b):
+// the fuzzed requests recorded in parity.json from the Python table model give
+// the same answers, events, departures, finished hands and snapshots here. The
+// model was retired at P7.6a, so the file is a fixed fixture, as
+// table-contract.json is: a deliberate change to the table's behaviour updates
+// it by hand, with the reason in BUILD.md.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { canonical, digest, Driver, replaySequence, type Sequence } from './parity.ts';

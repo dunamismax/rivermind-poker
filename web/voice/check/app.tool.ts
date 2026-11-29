@@ -13,9 +13,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { identity, join, joining, newTable, report, type Person } from './people.ts';
+import type { DelayOptions, DelayReport } from './delay.ts';
+import { delays, measured, reportOf, summarise } from './measure.ts';
+import { identity, join, joining, newTable, report, token, type Person } from './people.ts';
 import type { RoomReport } from './room.ts';
-import { ORIGIN } from './vite.config.ts';
+import { ORIGIN, VOICE_URL } from './vite.config.ts';
 
 const device = process.env.VOICE_APP_DEVICE;
 // 1: the web view in no window; 2: in the window as a transparent point.
@@ -23,10 +25,10 @@ const hidden = process.env.VOICE_APP_HIDDEN ?? '0';
 const app = 'com.rivermindpoker.app';
 const root = path.resolve(import.meta.dirname, '../../..');
 
-type Posted = { room?: string; at?: number; report?: RoomReport; error?: string };
+type Posted<R = RoomReport> = { room?: string; at?: number; report?: R; error?: string };
 
-async function appReport(name: string, since: number): Promise<RoomReport | null> {
-	const kept = (await (await fetch(`${ORIGIN}/results`)).json()) as Posted[];
+async function appReport<R = RoomReport>(name: string, since: number): Promise<R | null> {
+	const kept = (await (await fetch(`${ORIGIN}/results`)).json()) as Posted<R>[];
 	const mine = kept.filter((one) => one.room === name && (one.at ?? 0) >= since);
 	const failed = mine.find((one) => one.error);
 	if (failed) throw new Error(`the app's page: ${failed.error}`);
@@ -228,4 +230,100 @@ test('the app and a browser talk in one voice room', async ({ browser }) => {
 		expect(Object.values(tally.refused).every((n) => n === 0)).toBe(true);
 	}
 	quietly(() => simctl('terminate', device!, app));
+});
+
+// Mouth-to-ear delay between the app and a browser, by `pnpm voice:measure`'s
+// method (delay.ts): each side plays marks into the call and times the marks it
+// hears, both on the audio thread against the wall clock, which the simulator
+// shares with this Mac. Raw first (each track as it arrives), then as the site
+// sends and plays: RNNoise and the playback graph, on both sides.
+test('mouth-to-ear delay between the app and a browser', async ({ playwright }) => {
+	test.skip(!device, 'VOICE_APP_DEVICE names the simulator the app is installed on');
+	const seconds = Number(process.env.MEASURE_SECONDS ?? 40);
+	const everyMs = (seat: number) => 487 + 26 * seat;
+	const runs: Record<string, unknown>[] = [];
+	const variants: [string, Partial<DelayOptions>][] = [
+		['raw', {}],
+		[
+			'as the site: RNNoise and the playback graph',
+			{ playback: 'site', denoise: true, mark: 'voice' }
+		]
+	];
+	for (const [label, more] of variants) {
+		const table = newTable();
+		const name = `delay-${table}`;
+		const browser = await measured(playwright.chromium, table, 0, [0, 1], more);
+		const options: DelayOptions & { report: string } = {
+			url: VOICE_URL,
+			table,
+			token: token(table, 1),
+			seated: [0, 1].map(identity),
+			source: 'marks',
+			mark: 'tone',
+			everyMs: everyMs(1),
+			denoise: false,
+			playback: 'raw',
+			webAudio: true,
+			...more,
+			report: name
+		};
+		const url = `${ORIGIN}/delay.html#join=${encodeURIComponent(JSON.stringify(options))}`;
+		const started = Date.now();
+		quietly(() => simctl('terminate', device!, app));
+		execFileSync('xcrun', ['simctl', 'launch', device!, app], {
+			encoding: 'utf8',
+			env: { ...process.env, SIMCTL_CHILD_RIVERMIND_VOICE_CHECK: url }
+		});
+		await expect(async () => {
+			const mine = await appReport<DelayReport>(name, started);
+			expect(mine, 'the app has posted a report').not.toBeNull();
+			expect(mine!.stats[0]?.packetsReceived ?? 0).toBeGreaterThan(25);
+			const theirs = await reportOf(browser);
+			expect(theirs.stats[0]?.packetsReceived ?? 0).toBeGreaterThan(25);
+		}).toPass({ timeout: 60_000, intervals: [1000] });
+		// Let the jitter buffers settle, then count the marks of the window alone.
+		await new Promise((resolve) => setTimeout(resolve, 3000));
+		await browser.page.evaluate(() => window.delay.clear());
+		const from = Date.now();
+		await new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 2500));
+		const theirs = await reportOf(browser);
+		const mine = (await appReport<DelayReport>(name, from + seconds * 1000))!;
+		mine.sent = mine.sent.filter((one) => one.at >= from);
+		mine.heard = mine.heard.filter((one) => one.at >= from);
+		const site = more.playback === 'site';
+		const jitter = (one: DelayReport) => one.stats[0]?.jitterBufferMs ?? null;
+		const run = {
+			run: label,
+			appToBrowser: summarise(delays(mine, theirs, everyMs(1), site)),
+			browserToApp: summarise(delays(theirs, mine, everyMs(0), site)),
+			appOutput: mine.output,
+			appJitterBufferMs: jitter(mine),
+			browserJitterBufferMs: jitter(theirs),
+			appRoundTripMs: mine.roundTripMs,
+			appBaseLatencyMs: mine.baseLatencyMs,
+			appOutputLatencyMs: mine.outputLatencyMs,
+			appConcealed: mine.stats[0]
+				? mine.stats[0].concealedSamples / Math.max(1, mine.stats[0].totalSamplesReceived)
+				: null
+		};
+		console.log(`[delay] ${JSON.stringify(run)}`);
+		runs.push(run);
+		await browser.close();
+		quietly(() => simctl('terminate', device!, app));
+	}
+	const result = {
+		date: new Date().toISOString(),
+		seconds,
+		runtime: quietly(() => simctl('getenv', device!, 'SIMULATOR_RUNTIME_VERSION')),
+		runs
+	};
+	const out = path.join(root, 'artifacts', 'voice-app');
+	mkdirSync(out, { recursive: true });
+	const file = path.join(out, `${result.date.replace(/[:.]/g, '-')}-delay.json`);
+	writeFileSync(file, JSON.stringify(result, null, '\t'));
+	console.log(`written to ${file}`);
+	for (const run of runs) {
+		expect(run.appToBrowser, `${run.run}: the browser timed the app's marks`).not.toBeNull();
+		expect(run.browserToApp, `${run.run}: the app timed the browser's marks`).not.toBeNull();
+	}
 });

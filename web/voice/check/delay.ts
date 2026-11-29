@@ -333,4 +333,40 @@ window.delay = {
 	}
 };
 
+// A page nobody drives, such as the app's web view (P5D.9), joins from its
+// address, as room.ts does: `#join=` and the DelayOptions as JSON, with
+// `report`, a name for it, added. It then posts its report to the page's
+// server every two seconds, whole: the measure keeps the marks of its window.
+async function joinFromAddress(): Promise<void> {
+	const options = JSON.parse(
+		decodeURIComponent(location.hash.slice('#join='.length))
+	) as DelayOptions & { report: string };
+	const post = (body: Record<string, unknown>) =>
+		fetch('/result', {
+			method: 'POST',
+			body: JSON.stringify({
+				room: options.report,
+				agent: navigator.userAgent,
+				at: Date.now(),
+				...body
+			})
+		}).catch(() => {});
+	try {
+		await window.delay.join(options);
+	} catch (error) {
+		await post({ error: String(error) });
+		return;
+	}
+	for (;;) {
+		const report = await window.delay.report();
+		// The server keeps 200 kB a post: the last two minutes of marks are plenty.
+		const since = Date.now() - 120_000;
+		report.sent = report.sent.filter((one) => one.at >= since);
+		report.heard = report.heard.filter((one) => one.at >= since);
+		await post({ report });
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+	}
+}
+if (location.hash.startsWith('#join=')) void joinFromAddress();
+
 document.body.setAttribute('data-delay', 'ready');
