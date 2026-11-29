@@ -3,6 +3,7 @@
 	// the table rules where card rooms differ. docs/rules.md is the full text.
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import { BOT_RULES, CONDUCT, TABLE_RULES } from '#lib/nl/content.ts';
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
@@ -95,5 +96,6 @@
 			<h3 id="conduct" class={heading}>Playing fair</h3>
 			<p>{CONDUCT}</p>
 		</section>
+		<PolicyLinks />
 	</article>
 </main>

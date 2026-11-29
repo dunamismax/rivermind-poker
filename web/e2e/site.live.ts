@@ -178,3 +178,22 @@ test('continues a hand across a service restart', async ({ page }) => {
 	await playUntilHand(page, hand + 1, LIVE_HAND_MS);
 	await leave(page);
 });
+
+test('names the iPhone app for invites, and has the privacy policy, terms and support (P5D.8a, P5D.15)', async ({
+	request
+}) => {
+	const association = await request.get('/.well-known/apple-app-site-association', {
+		maxRedirects: 0
+	});
+	expect(association.status()).toBe(200);
+	expect(association.headers()['content-type']).toMatch(/^application\/json/);
+	expect(association.headers()['content-security-policy']).toBeUndefined();
+	const details = (await association.json()).applinks.details;
+	expect(details[0].appIDs).toEqual(['D9QMP3LP8H.com.rivermindpoker.app']);
+	expect(details[0].components).toEqual([
+		{ '/': '/', '?': { invite: '?*' }, comment: 'A private table’s invite' }
+	]);
+	for (const path of ['/privacy', '/terms', '/support']) {
+		expect((await request.get(path)).status(), path).toBe(200);
+	}
+});

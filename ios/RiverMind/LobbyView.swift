@@ -103,13 +103,17 @@ struct LobbyView: View {
                         .accessibilityIdentifier("lobby.settings")
                     }
                     #if DEBUG
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                showingGallery = true
-                            } label: {
-                                Label("Gallery", systemImage: "swatchpalette")
+                        // The App Store's screenshots (ScreenshotUITests) show the lobby as
+                        // a release build has it, without the gallery.
+                        if ProcessInfo.processInfo.environment["RIVERMIND_SCREENSHOTS"] == nil {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button {
+                                    showingGallery = true
+                                } label: {
+                                    Label("Gallery", systemImage: "swatchpalette")
+                                }
+                                .accessibilityIdentifier("lobby.gallery")
                             }
-                            .accessibilityIdentifier("lobby.gallery")
                         }
                     #endif
                 }
@@ -183,6 +187,7 @@ struct LobbyList: View {
     let table: TableConnection
     let config: ConfigResponse
     let guest: SessionResponse
+    @State private var reading: URL?
 
     var body: some View {
         List {
@@ -255,6 +260,7 @@ struct LobbyList: View {
                 Text("Protocol \(config.protocolVersion)")
             }
             DeleteGuestSection(model: model, table: table)
+            PoliciesSection(server: model.server, reading: $reading)
         }
         .refreshable {
             await model.refreshWallet()
@@ -263,8 +269,43 @@ struct LobbyList: View {
         .task { await model.refreshWallet() }
         // The list is read again every few seconds while the lobby shows, as a page's is.
         .task { await model.watchTables() }
+        // The privacy policy, terms and support, in Safari's view (P5D.15). A sheet on a
+        // section inside the list never presents, so it hangs from the list.
+        .sheet(item: $reading) { url in
+            SafariView(url: url).ignoresSafeArea()
+        }
         .accessibilityIdentifier("lobby.ready")
     }
+}
+
+// MARK: - Privacy, terms and support
+
+/// The site's privacy policy, terms and support page (P5D.15), read in Safari's own view
+/// without leaving the app. They are the site's pages, so the app and a browser say the same.
+struct PoliciesSection: View {
+    let server: Server
+    @Binding var reading: URL?
+
+    var body: some View {
+        Section {
+            ForEach(Self.pages, id: \.path) { page in
+                Button {
+                    reading = server.url(page.path)
+                } label: {
+                    Label(page.title, systemImage: page.symbol)
+                }
+                .accessibilityIdentifier("lobby\(page.path.replacingOccurrences(of: "/", with: "."))")
+            }
+        } footer: {
+            Text("No accounts, no ads and no trackers. Chips are for play only, forever.")
+        }
+    }
+
+    static let pages: [(path: String, title: String, symbol: String)] = [
+        ("/privacy", "Privacy", "hand.raised"),
+        ("/terms", "Terms", "doc.text"),
+        ("/support", "Support", "questionmark.circle"),
+    ]
 }
 
 // MARK: - Practice

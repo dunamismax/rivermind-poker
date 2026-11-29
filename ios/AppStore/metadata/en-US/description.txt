@@ -1,0 +1,21 @@
+RiverMind Poker is free no-limit Texas hold’em for play chips, at tables of 2 to 9 seats, against people, honest bots, or both. The same tables are on rivermindpoker.com, so people in the app and people in any browser play at one table and talk to each other.
+
+PLAY IN ONE TAP
+No account, no sign-in, no email. Open the app and you are a guest with play chips. Tap Practice to play heads-up against a bot at once, at any balance, without touching your chips.
+
+BOTS THAT SAY WHAT THEY ARE
+Every bot is labelled as a bot and never poses as a person. RiverMind Hard was trained offline by self-play, and every claim about how well it plays links to a published, reproducible evaluation.
+
+TALK AT THE TABLE
+The people seated at a table can talk over live table voice. It is end-to-end encrypted: the server passes on sound it cannot hear, and nothing said is recorded or stored. Voice is opt-in, for adults (18+), with mute, push to talk, each player’s volume and a voice code everyone can compare.
+
+FAIR DEALING
+The server shuffles every hand with the operating system’s cryptographic randomness and sends each player only their own cards. Step through any hand you played, card by card, from Your hands or from the table.
+
+PLAY WITH FRIENDS
+Start a private table and share its invite, or let quick seat find a game. Mute, block or report anyone from their seat.
+
+PLAY CHIPS ONLY, FOREVER
+Chips have no value. They can never be bought, sold or cashed out, and there is nothing to buy: no purchases, no ads and no trackers. Delete your guest and its data from the lobby whenever you like.
+
+RiverMind Poker is free software under the GNU GPL. Its source, its bots’ evaluations and how it works are public.

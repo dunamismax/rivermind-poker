@@ -6,6 +6,7 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import { deleteGuest, startSession } from '#lib/nl/api.ts';
 	import type { SessionResponse } from '#lib/protocol-v2.ts';
 
@@ -127,5 +128,6 @@
 				</div>
 			</section>
 		{/if}
+		<PolicyLinks />
 	</article>
 </main>

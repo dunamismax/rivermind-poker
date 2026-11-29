@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import PlayingCard from '../components/PlayingCard.svelte';
+	import PolicyLinks from '../components/PolicyLinks.svelte';
 	import type { ConfigResponse, TableSummary } from '../protocol-v2.ts';
 	import { fetchConfig, fetchInvite } from './api.ts';
 	import type { NlConnection } from './connection.svelte.ts';
@@ -252,6 +253,7 @@
 			<a class="ui-btn small" href={resolve('/bots')}>The bots</a>
 			<a class="ui-btn small" href={resolve('/guest')}>Your guest</a>
 		</nav>
+		<PolicyLinks inline />
 		{#if message}<p class="closed ui-panel px-5 py-3 text-mist" role="status">{message}</p>{/if}
 	</section>
 

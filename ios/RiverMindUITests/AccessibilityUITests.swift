@@ -44,6 +44,9 @@ final class AccessibilityUITests: XCTestCase {
     /// Audits what is on screen, failing with each issue but these, which docs/ios.md
     /// explains:
     ///
+    /// - Text clipping is left out by default (owner, 2026-11-29: large text is low priority);
+    ///   only the opt-in largest-size walk asks for it.
+    ///
     /// - Dynamic Type is left out: the audit reports text in the system's own forms and
     ///   lists as unable to grow when it does. `testTheScreensAtTheLargestTextSize` checks
     ///   it instead, at the largest accessibility size, with a screenshot of every screen.
@@ -65,7 +68,7 @@ final class AccessibilityUITests: XCTestCase {
     ///   pot (gold-light on the felt, 8.5:1) and the turn's clock (green-light or red-light
     ///   on the night, 10.8:1 and more), whose ink shadow the audit reads as their ground.
     private func audit(
-        _ app: XCUIApplication, _ screen: String, types: XCUIAccessibilityAuditType = .all.subtracting([.dynamicType, .contrast]),
+        _ app: XCUIApplication, _ screen: String, types: XCUIAccessibilityAuditType = .all.subtracting([.dynamicType, .contrast, .textClipped]),
         table: Bool = false, file: StaticString = #filePath, line: UInt = #line
     ) {
         // Let a scroll come to rest first: the audit reads a screenshot.
@@ -165,7 +168,13 @@ final class AccessibilityUITests: XCTestCase {
 
     /// Dynamic Type at its largest accessibility size, outside the table: every screen is
     /// kept as a screenshot for review, and no text is clipped.
+    ///
+    /// Opt-in (owner, 2026-11-29): large text is low priority, so this walk runs only with
+    /// `RIVERMIND_A11Y_LARGE_TEXT=1` in the runner's environment and never blocks the suite.
     func testTheScreensAtTheLargestTextSize() throws {
+        guard ProcessInfo.processInfo.environment["RIVERMIND_A11Y_LARGE_TEXT"] == "1" else {
+            throw XCTSkip("large text is opt-in: set RIVERMIND_A11Y_LARGE_TEXT=1 (owner, 2026-11-29)")
+        }
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]

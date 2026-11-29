@@ -33,7 +33,7 @@ test('serves pages and assets with the site headers', async ({ page, request, cs
 	expect(config.ok()).toBe(true);
 	expect((await config.json()).protocol).toBe(2);
 
-	for (const path of ['/hands', '/fairness', '/bots', '/style']) {
+	for (const path of ['/hands', '/fairness', '/bots', '/style', '/privacy', '/terms', '/support']) {
 		expect((await request.get(path)).status()).toBe(200);
 	}
 	await page.goto('/');
@@ -69,4 +69,36 @@ test('publishes the hash of every file its pages run, voice’s first, linked fr
 	await page.goto('/fairness');
 	const link = page.getByRole('link', { name: 'the hash of every file' });
 	await expect(link).toHaveAttribute('href', '/voice-files.json');
+});
+
+test('has the privacy policy, the terms and support, linked from the lobby and from each other (P5D.15)', async ({
+	page,
+	cspViolations
+}) => {
+	await page.goto('/');
+	const links = page.getByRole('navigation', { name: 'Privacy, terms and support' });
+	await links.getByRole('link', { name: 'Privacy' }).click();
+	await expect(page.getByRole('heading', { name: 'Privacy', level: 2 })).toBeVisible();
+	await expect(page.getByText('deleted after 7 days')).toBeVisible();
+	await page
+		.getByRole('navigation', { name: 'Privacy, terms and support' })
+		.getByRole('link', { name: 'Terms' })
+		.click();
+	await expect(page.getByRole('heading', { name: 'Play chips only, forever' })).toBeVisible();
+	await expect(page.getByText('reviews every open report within 7 days')).toBeVisible();
+	await page
+		.getByRole('navigation', { name: 'Privacy, terms and support' })
+		.getByRole('link', { name: 'Support' })
+		.click();
+	await expect(page.getByRole('heading', { name: 'Report a player' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+		'href',
+		'https://github.com/dunamismax/rivermind-poker/issues'
+	);
+	await expect(
+		page
+			.getByRole('navigation', { name: 'Privacy, terms and support' })
+			.getByRole('link', { name: 'Support' })
+	).toHaveAttribute('aria-current', 'page');
+	expect(cspViolations).toEqual([]);
 });

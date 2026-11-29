@@ -52,6 +52,9 @@ Environment=RIVERMIND_VOICE_OFFER=1
 # ProtectSystem=strict keeps them read-only to this service. Both bundles are
 # held in memory, about 1.35 GB together.
 Environment=RIVERMIND_MODELS=/srv/rivermind-poker/models/champions
+# The iPhone app (P5D.8a): /.well-known/apple-app-site-association names it, so an
+# invite (/?invite=) opens the app where it is installed. The team is the owner's (D-20).
+Environment=RIVERMIND_APPLE_APP_IDS=D9QMP3LP8H.com.rivermindpoker.app
 # DATABASE_URL for the rivermind_poker_web role, from deploy/setup-database.sh.
 EnvironmentFile=/etc/web-apps/rivermind_poker/web.env
 # The secret that signs session cookies, made by the first table server, so

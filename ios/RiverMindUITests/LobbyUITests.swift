@@ -31,6 +31,28 @@ final class LobbyUITests: XCTestCase {
         XCTAssertEqual(host.value as? String, "127.0.0.1")
     }
 
+    /// P5D.15: the lobby opens the site's privacy policy, terms and support page in Safari's
+    /// own view, from the server the app talks to.
+    func testTheLobbyOpensThePrivacyPolicyTermsAndSupport() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["RIVERMIND_SERVER"] = try server()
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["lobby.ready"].waitForExistence(timeout: 20))
+        for (id, words) in [("lobby.privacy", "everything it keeps"), ("lobby.terms", "Play chips only, forever"), ("lobby.support", "Report a player")] {
+            let link = app.buttons[id]
+            for _ in 0..<12 where !(link.exists && link.isHittable) { app.swipeUp() }
+            XCTAssertTrue(link.isHittable, "\(id) is not on screen")
+            link.tap()
+            let text = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 20), "\(id) did not show \(words)")
+            // Safari's view closes with its own button, named for the system's language.
+            let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["Done", "Close"])).firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 10), "Safari's view has no close button")
+            close.tap()
+            XCTAssertTrue(link.waitForExistence(timeout: 10))
+        }
+    }
+
     /// The session is kept in the Keychain (P5D.2): the app is the same guest after a relaunch.
     func testTheGuestSurvivesARelaunch() throws {
         let app = XCUIApplication()

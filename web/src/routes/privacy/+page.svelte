@@ -1,0 +1,164 @@
+<script lang="ts">
+	// The privacy policy (P5D.15, brought forward from P6.7): everything the site and the
+	// app keep, for how long and why, as docs/ios.md lists what the app sends. The facts
+	// it states are in policies.ts, which a test holds to the code.
+	import { resolve } from '$app/paths';
+	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
+	import { ACCESS_LOG_DAYS, POLICIES_UPDATED, SESSION_DAYS, SOURCE } from '#lib/nl/policies.ts';
+
+	const heading = 'mt-10 mb-3 text-m text-gold-light';
+	const list = 'list-disc pl-10 [&>li+li]:mt-3';
+</script>
+
+<svelte:head>
+	<title>Privacy · RiverMind Poker</title>
+	<meta
+		name="description"
+		content="What RiverMind Poker keeps about a guest, for how long and why: no accounts, no ads, no trackers, and voice that nobody but the table can hear."
+	/>
+</svelte:head>
+
+<SiteHeader>
+	<a class="ui-btn small" href={resolve('/')}>Play</a>
+</SiteHeader>
+
+<main class="page mx-auto max-w-[860px] p-8 lt-600:p-4">
+	<article class="ui-panel px-10 pt-8 pb-10 text-mist lt-600:px-6">
+		<h2 class="mb-5 text-l text-gold text-shadow-ink">Privacy</h2>
+		<p class="lead text-paper">
+			RiverMind Poker is a free game of no-limit hold’em for play chips, run by one person on a
+			server of their own. It has no accounts, no ads and no trackers, and it never sells or shares
+			what it keeps. This page lists everything it keeps, in the browser and in the iPhone app, for
+			how long, and why.
+		</p>
+		<p class="mt-4 text-s text-haze">Last changed {POLICIES_UPDATED}.</p>
+
+		<section aria-labelledby="guest">
+			<h3 id="guest" class={heading}>Your guest</h3>
+			<p>You play as a guest, with no sign-in, no email address and no password. The site keeps:</p>
+			<ul class="{list} my-4">
+				<li>
+					a random id for the guest, the name the site gave it, when it was made and last seen, its
+					play-chip balance and every change to that balance;
+				</li>
+				<li>
+					the hands it was dealt into: its cards, the board, every action and the hands shown at
+					showdown, so that you and the others at the table can replay them;
+				</li>
+				<li>
+					the people it muted or blocked, the reports it made and the reports made about it, with
+					the table and hand each one names;
+				</li>
+				<li>
+					for safety, a note when two guests sit at one table from the same network, and with each
+					report a note of the network it came from. Both hold a keyed hash of the network address,
+					never the address itself. They help spot people playing together against others and stop
+					one person reporting someone many times over.
+				</li>
+			</ul>
+			<p>
+				Your browser keeps a cookie that says which guest you are, signed so that nobody else can
+				make one. It lasts {SESSION_DAYS} days after your last visit. In the iPhone app the same value
+				is kept in the phone’s Keychain instead.
+			</p>
+		</section>
+
+		<section aria-labelledby="voice">
+			<h3 id="voice" class={heading}>Table voice</h3>
+			<ul class={list}>
+				<li>
+					Voice is opt-in. The microphone is asked for only when you choose to join voice at a
+					table, and used only while you are in it.
+				</li>
+				<li>
+					It is end-to-end encrypted: your browser or the app seals your audio before it leaves, and
+					only the people in voice at your table can open it. The voice server passes on sealed
+					audio it cannot decrypt, and is never told who is speaking or how loudly.
+				</li>
+				<li>
+					Nothing said in voice is recorded, transcribed or stored, by the site or anyone else it
+					works with. While you are in voice the voice server knows which seat you are in and your
+					network address, which it needs to deliver the audio; its log holds only counts, durations
+					and errors.
+				</li>
+			</ul>
+		</section>
+
+		<section aria-labelledby="logs">
+			<h3 id="logs" class={heading}>The server’s logs</h3>
+			<p>
+				The web server records each request’s network address, time, page and browser in its access
+				log, to keep the site running and to stop abuse. The log is deleted after {ACCESS_LOG_DAYS} days.
+				The game’s own logs hold no network addresses.
+			</p>
+		</section>
+
+		<section aria-labelledby="app">
+			<h3 id="app" class={heading}>In the iPhone app</h3>
+			<ul class={list}>
+				<li>
+					The app keeps what a browser keeps, and nothing more: the guest in the Keychain, and your
+					settings (card back, sounds, haptics, voice) on the phone.
+				</li>
+				<li>
+					It tells the server its build number, which is the same for every copy of that build, so
+					that the site can count how many people play from the app and keep older builds working.
+					It identifies nobody.
+				</li>
+				<li>
+					It contains no analytics, advertising, attribution or crash-reporting code from anyone. If
+					you choose to share crash reports with developers in your iPhone’s settings, Apple passes
+					them on.
+				</li>
+				<li>The app’s guest is not your browser’s: each has its own name and chips.</li>
+			</ul>
+		</section>
+
+		<section aria-labelledby="never">
+			<h3 id="never" class={heading}>What it never does</h3>
+			<ul class={list}>
+				<li>
+					No ads, no tracking across other sites or apps, and no third-party scripts, fonts or
+					images: every page is served by this site alone.
+				</li>
+				<li>Nothing is sold, and nothing is shared with anyone else.</li>
+				<li>
+					Chips can never be bought, so the site never asks for payment details. It never asks for
+					your real name, email address, phone number or location.
+				</li>
+			</ul>
+		</section>
+
+		<section aria-labelledby="keeping">
+			<h3 id="keeping" class={heading}>How long, and deleting it</h3>
+			<p>
+				Your guest and what it has are kept until you delete it.
+				<a class="text-gold-light" href={resolve('/guest')}>Your guest</a> (in the app, the lobby’s “Delete
+				this guest”) deletes it and everything it has, for good: its name, chips and their history, its
+				hands, mutes, blocks and reports. In the hands of the others who played with it, its seat shows
+				as “Former guest”, so they can still replay their own hands.
+			</p>
+		</section>
+
+		<section aria-labelledby="ages">
+			<h3 id="ages" class={heading}>Ages</h3>
+			<p>
+				Table voice is for adults (18 or older). RiverMind Poker is not meant for children and does
+				not knowingly keep anything about anyone under 13.
+			</p>
+		</section>
+
+		<section aria-labelledby="changes">
+			<h3 id="changes" class={heading}>Changes and questions</h3>
+			<p>
+				This page changes when the site does, and its date above says when. The site’s code is
+				public, with every change to this page in its
+				<a class="text-gold-light" href={SOURCE} rel="external">history</a>. For a question about
+				privacy, see <a class="text-gold-light" href={resolve('/support')}>Support</a>.
+			</p>
+		</section>
+
+		<PolicyLinks />
+	</article>
+</main>

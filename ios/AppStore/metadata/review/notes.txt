@@ -1,0 +1,15 @@
+No sign-in is needed: the app makes an anonymous guest with play chips on first launch. Chips are play money only. They can never be bought, sold or cashed out, and the app has no purchases and no ads.
+
+To play: tap “Practice vs bots” in the lobby for a heads-up hand against a labelled bot at once, or “Quick seat” for a table with other players and bots.
+
+Table voice needs two people at one table. To try it:
+1. In the app, under “Start a table”, choose 2 seats and no bots, and tap “Sit down”.
+2. At the table, open the seat tools’ “Invite” and share the link to a Mac or another device; open it in a browser (Safari, Chrome or Firefox) at rivermindpoker.com and sit down.
+3. In both, tap “Join voice”, accept the 18+ note and allow the microphone. Each shows the same voice code, and each hears the other. Mute, push to talk, deafen and each player’s volume are in the voice panel.
+Voice’s audio uses UDP or TCP port 3478 to rivermindpoker.com. On a network that blocks it the app says voice cannot connect and the table plays on.
+
+Voice is end-to-end encrypted (SFrame, RFC 9605, under MLS, RFC 9420): the server relays audio it cannot decrypt, and nothing is recorded or stored. The voice code runs in a web view from the app’s own files; every screen is native SwiftUI.
+
+Safety: tap a player’s name at the table to mute, block or report them. Reports are reviewed within 7 days. Delete your guest and its data with “Delete this guest” near the end of the lobby.
+
+Privacy: https://rivermindpoker.com/privacy · Terms: https://rivermindpoker.com/terms · Support: https://rivermindpoker.com/support

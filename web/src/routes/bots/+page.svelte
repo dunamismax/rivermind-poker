@@ -5,6 +5,7 @@
 	// (docs/models.md, src/lib/champions.json).
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import registry from '#lib/champions.json';
 	import {
 		BOT_CAVEATS,
@@ -315,5 +316,6 @@
 				<p>No trained bot has passed the promotion gate yet.</p>
 			</section>
 		{/each}
+		<PolicyLinks />
 	</article>
 </main>
