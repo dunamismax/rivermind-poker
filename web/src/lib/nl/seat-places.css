@@ -705,3 +705,29 @@
 		top: calc(100% + var(--pod-lift));
 	}
 }
+@media (min-width: 640px) and (max-width: 1099px) and (max-height: 500px) and (orientation: landscape) {
+	.bet-2-0 {
+		top: 66%;
+	}
+	.bet-3-0 {
+		top: 66%;
+	}
+	.bet-4-0 {
+		top: 66%;
+	}
+	.bet-5-0 {
+		top: 66%;
+	}
+	.bet-6-0 {
+		top: 66%;
+	}
+	.bet-7-0 {
+		top: 66%;
+	}
+	.bet-8-0 {
+		top: 66%;
+	}
+	.bet-9-0 {
+		top: 66%;
+	}
+}

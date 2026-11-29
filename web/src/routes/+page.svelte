@@ -78,7 +78,7 @@
 	class={[
 		'mx-auto p-8',
 		connection.tableId !== null
-			? 'at-table max-w-[1440px] lt-640:px-2 lt-640:pt-[max(4px,env(safe-area-inset-top))] lt-640:pb-0'
+			? 'at-table max-w-[1440px] lt-640:px-2 lt-640:pt-[max(4px,env(safe-area-inset-top))] lt-640:pb-0 side:pt-0 side:pb-0 side:pr-[max(8px,env(safe-area-inset-right))] side:pl-[max(8px,env(safe-area-inset-left))]'
 			: 'max-w-[1080px] lt-640:px-4 lt-640:pt-4 lt-640:pb-6'
 	]}
 >

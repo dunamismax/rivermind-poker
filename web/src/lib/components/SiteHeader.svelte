@@ -13,7 +13,7 @@
 <header
 	class={[
 		'topbar flex min-h-30 items-center justify-between gap-6 border-b-2 border-deep-slate bg-ink px-8 py-4 [box-shadow:0_2px_0_var(--color-night)] lt-640:min-h-26 lt-640:px-5 lt-640:py-3',
-		atTable && 'pocket:hidden'
+		atTable && 'pocket:hidden side:hidden'
 	]}
 >
 	<a class="brand flex items-center gap-5 text-inherit no-underline" href={resolve('/')}>

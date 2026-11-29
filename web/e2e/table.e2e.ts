@@ -81,6 +81,84 @@ for (const [seats, width, height] of [
 	});
 }
 
+// A phone held sideways (P6.0d): the table fills the screen's height on the left, with the bar,
+// the seat tools and the action panel in a column on the right, and no site header. The sizes
+// are what an iPhone 17 Pro and Pro Max leave sideways with Safari's toolbars showing, drawn at
+// their three device pixels to a CSS pixel, since the cards snap to whole device pixels.
+test.describe('sideways', () => {
+	test.use({ deviceScaleFactor: 3 });
+	for (const [seats, width, height] of [
+		[9, 874, 360],
+		[9, 956, 400],
+		[6, 874, 360],
+		[2, 956, 400]
+	]) {
+		test(`shows a ${seats}-seat table and the action panel on one sideways ${width} × ${height} screen`, async ({
+			page,
+			cspViolations
+		}, testInfo) => {
+			test.skip(!testInfo.project.name.endsWith('-phone'), 'the phone layout');
+			await page.setViewportSize({ width, height });
+			await sitDown(page, seats);
+			await expect(page.getByRole('group', { name: 'Your action' })).toBeVisible({
+				timeout: 15_000
+			});
+			await expect(page.locator('header.topbar')).toBeHidden();
+			await expect(page.locator('.bar .lamp')).toBeVisible();
+			const misplaced = () =>
+				page.evaluate(() => {
+					const out: string[] = [];
+					if (scrollY !== 0) out.push(`scrolled to ${scrollY}`);
+					const rect = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+					const panel = rect('.panel');
+					if (panel.bottom > innerHeight + 0.5) out.push('the panel is below the screen');
+					const felt = rect('.felt');
+					if (felt.right > panel.left) out.push('the felt runs under the panel');
+					const tools = rect('.tools');
+					if (tools.bottom > rect('.dock').top + 0.5) out.push('the seat tools run into the dock');
+					const parts =
+						'.bar, .felt, .board, .pot-line, .bet, .seat .plate, .seat .tags > *, .seat .clock, .seat.me .hand img, .seat .mini-cards';
+					const plates: DOMRect[] = [];
+					for (const part of document.querySelectorAll(parts)) {
+						const box = part.getBoundingClientRect();
+						if (box.width === 0 || box.height === 0) continue;
+						const name = `${part.closest('.seat')?.getAttribute('aria-label') ?? ''} ${part.classList[0]}`;
+						if (box.top < -0.5 || box.left < -0.5 || box.right > innerWidth + 0.5) {
+							out.push(`${name} is off the screen`);
+						}
+						if (box.bottom > innerHeight + 0.5) out.push(`${name} is below the screen`);
+						if (part.closest('.bar')) continue;
+						const under =
+							box.right > panel.left + 0.5 &&
+							box.left < panel.right - 0.5 &&
+							box.bottom > panel.top + 0.5 &&
+							box.top < panel.bottom - 0.5;
+						if (under) out.push(`${name} is under the panel`);
+						if (part.classList.contains('plate')) {
+							for (const other of plates) {
+								const overlap =
+									Math.min(box.right, other.right) - Math.max(box.left, other.left) > 0.5 &&
+									Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 0.5;
+								if (overlap) out.push(`${name} overlaps another seat`);
+							}
+							plates.push(box);
+						}
+					}
+					return out;
+				});
+			// Retried, while the panel fades into place and the bets land.
+			await expect.poll(misplaced).toEqual([]);
+			await noOverflow(page);
+			// The hand log and the play-money note are below, a scroll away.
+			const log = page.getByRole('region', { name: 'Hand log' });
+			await expect(log).not.toBeInViewport();
+			await log.scrollIntoViewIfNeeded();
+			await expect(log).toBeInViewport();
+			expect(cspViolations).toEqual([]);
+		});
+	}
+});
+
 test('bets with the presets and the slider', async ({ page, cspViolations }) => {
 	await sitDown(page, 6);
 	const panel = page.getByRole('group', { name: 'Your action' });

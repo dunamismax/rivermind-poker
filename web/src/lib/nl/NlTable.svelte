@@ -248,7 +248,7 @@
 	// A menu that opens from the bar lies over the table at every size, so opening one
 	// never moves the table or the seats under the pointer.
 	const popover =
-		'absolute top-[calc(100%+4px)] left-0 z-7 p-4 [box-shadow:0_0_0_1px_var(--edge),var(--elevation-3)] phone:inset-x-0 phone:w-auto';
+		'absolute top-[calc(100%+4px)] left-0 z-7 p-4 [box-shadow:0_0_0_1px_var(--edge),var(--elevation-3)] phone:inset-x-0 phone:w-auto side:left-auto side:w-[min(460px,calc(100vw_-_32px))]';
 	const bet =
 		'bet absolute z-2 flex -translate-1/2 animate-pop items-center gap-3 rounded-full bg-[rgb(12_13_21/0.94)] py-1 pr-4 pl-2 text-s whitespace-nowrap text-paper phone:gap-[3px] phone:py-0 phone:pr-2 phone:pl-1 phone:text-xs';
 	// A seat nobody is in: a dashed outline on the felt, and a button when the viewer may take it.
@@ -288,12 +288,12 @@
      play-money note follow below the first screen. A phone alone (`pocket:`) has no site header
      and shortens the bar's labels. -->
 <section
-	class="nl-table grid grid-cols-[minmax(0,1fr)_360px] grid-rows-[auto_auto_auto_1fr_auto] items-start gap-x-8 gap-y-6 lap:grid-cols-[minmax(0,1fr)_300px] tall:grid-cols-1 tall:grid-rows-none phone:gap-4 phone:[--above:132px] phone:[--zone:calc(176px_+_env(safe-area-inset-bottom))] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_56px)] pocket:[--zone:calc(172px_+_env(safe-area-inset-bottom))]"
+	class="nl-table grid grid-cols-[minmax(0,1fr)_360px] grid-rows-[auto_auto_auto_1fr_auto] items-start gap-x-8 gap-y-6 lap:grid-cols-[minmax(0,1fr)_300px] tall:grid-cols-1 tall:grid-rows-none phone:gap-4 side:grid-cols-[minmax(0,1fr)_256px] side:grid-rows-[auto_minmax(0,1fr)_auto_auto_auto] side:gap-x-4 side:gap-y-0 phone:[--above:132px] phone:[--zone:calc(176px_+_env(safe-area-inset-bottom))] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_56px)] pocket:[--zone:calc(172px_+_env(safe-area-inset-bottom))]"
 	class:my-turn={myTurn}
 	aria-label="Table"
 >
 	<div
-		class="bar relative z-6 col-span-full row-1 flex min-h-24 flex-wrap items-center gap-6 phone:min-h-20 phone:gap-4 pocket:gap-2"
+		class="bar relative z-6 col-span-full row-1 flex min-h-24 flex-wrap items-center gap-6 phone:min-h-20 phone:gap-4 pocket:gap-2 side:col-2 side:min-h-0 side:gap-x-3 side:gap-y-2 side:pt-[max(4px,env(safe-area-inset-top))] side:pb-2"
 	>
 		{#if me}
 			<button
@@ -302,7 +302,7 @@
 				onclick={() => connection.leave()}
 			>
 				<span aria-hidden="true">←</span>
-				<span>Leave<span class="pocket:sr-only">&#32;table</span></span>
+				<span>Leave<span class="pocket:sr-only side:sr-only">&#32;table</span></span>
 			</button>
 		{:else}
 			<button
@@ -335,19 +335,19 @@
 			</span>
 		{/if}
 		<div
-			class="meta flex-1 text-center text-mist capitalize text-shadow-ink phone:text-s pocket:min-w-0 pocket:truncate"
+			class="meta flex-1 text-center text-mist capitalize text-shadow-ink phone:text-s pocket:min-w-0 pocket:truncate side:order-last side:basis-[70%] side:truncate side:text-left"
 		>
 			{#if hand}<span class="pocket:sr-only">Hand&#32;</span>{/if}{handLine(view)}
 		</div>
 		<div
-			class="stakes ml-auto flex items-center gap-3 text-paper-shade text-shadow-ink phone:text-s"
+			class="stakes ml-auto flex items-center gap-3 text-paper-shade text-shadow-ink phone:text-s side:order-last"
 			aria-label="Blinds"
 		>
-			<span class="sprite chip chip-red size-7 pocket:hidden" aria-hidden="true"></span>{view
-				.settings.small_blind}/{view.settings.big_blind}
+			<span class="sprite chip chip-red size-7 pocket:hidden side:hidden" aria-hidden="true"
+			></span>{view.settings.small_blind}/{view.settings.big_blind}
 		</div>
-		<!-- A phone has no site header at a table, so its connection lamp is here. -->
-		<span class="lamp hidden pocket:inline-flex">
+		<!-- A phone, upright or sideways, has no site header at a table, so its connection lamp is here. -->
+		<span class="lamp hidden pocket:inline-flex side:ml-auto side:inline-flex">
 			<ConnectionStatus status={connection.status} />
 		</span>
 		{#if sharing && inviteLink}
@@ -471,14 +471,14 @@
 	<div
 		class="arena col-1 row-[2/5] px-37 pt-32 pb-54 seats-{count} lap:px-33 lap:pt-30 lap:pb-48 {review
 			? 'tall:row-4 phone:row-3'
-			: 'tall:row-3 phone:row-2'} phone:h-[calc(100svh_-_var(--above)_-_var(--zone))] phone:max-h-[calc((100vw_-_8px)_*_1.45_+_68px)] phone:min-h-[424px] phone:px-0 phone:pt-0 phone:pb-34 tab:pb-46"
+			: 'tall:row-3 phone:row-2'} phone:h-[calc(100svh_-_var(--above)_-_var(--zone))] phone:max-h-[calc((100vw_-_8px)_*_1.45_+_68px)] phone:min-h-[424px] phone:px-0 phone:pt-0 phone:pb-34 tab:pb-46 side:row-[1/4] side:h-svh side:max-h-none side:min-h-[300px] side:px-24 side:pt-[max(44px,env(safe-area-inset-top))] side:pb-[calc(56px_+_env(safe-area-inset-bottom))]"
 	>
 		<div
-			class="stage relative mx-auto aspect-[21/10] w-[min(100%,calc((100dvh-340px)*2.1))] min-h-[min(420px,calc(100dvh-350px))] min-w-[min(100%,560px)] [--seat-clear:calc(var(--seat-w)/2_+_50px)] [--board-above:82px] [--board-below:86px] [--seat-drop:88px] [--tag-level:64px] [--tag-side:92px] [--seat-w:clamp(176px,13.2vw,190px)] lap:aspect-[18/10] lap:[--board-above:63px] lap:[--board-below:67px] lap:[--seat-w:150px] lap:min-h-[min(400px,calc(100dvh-330px))] lap:w-[min(100%,calc((100dvh-330px)*1.8))] lap:min-w-[min(100%,480px)] tall:aspect-[16/10] tall:min-h-0 tall:w-[min(100%,calc((100dvh-520px)*1.6))] tall:min-w-[min(100%,520px)] phone:aspect-auto phone:h-full phone:w-full phone:min-w-0 phone:[--pod-drop:60px] phone:[--pod-lift:-34px] tab:[--pod-drop:78px] tab:[--pod-lift:-44px]"
+			class="stage relative mx-auto aspect-[21/10] w-[min(100%,calc((100dvh-340px)*2.1))] min-h-[min(420px,calc(100dvh-350px))] min-w-[min(100%,560px)] [--seat-clear:calc(var(--seat-w)/2_+_50px)] [--board-above:82px] [--board-below:86px] [--seat-drop:88px] [--tag-level:64px] [--tag-side:92px] [--seat-w:clamp(176px,13.2vw,190px)] lap:aspect-[18/10] lap:[--board-above:63px] lap:[--board-below:67px] lap:[--seat-w:150px] lap:min-h-[min(400px,calc(100dvh-330px))] lap:w-[min(100%,calc((100dvh-330px)*1.8))] lap:min-w-[min(100%,480px)] tall:aspect-[16/10] tall:min-h-0 tall:w-[min(100%,calc((100dvh-520px)*1.6))] tall:min-w-[min(100%,520px)] phone:aspect-auto phone:h-full phone:w-full phone:min-w-0 phone:[--pod-drop:60px] phone:[--pod-lift:-34px] tab:[--pod-drop:78px] tab:[--pod-lift:-44px] side:[--board-above:50px] side:[--board-below:52px] side:[--seat-clear:calc(var(--seat-w)/2_+_34px)] side:[--seat-drop:58px] side:[--seat-w:84px] side:[--tag-level:50px] side:[--tag-side:66px]"
 		>
 			<div class="felt ui-table absolute inset-0 lap:[--table-unit:2px]" aria-hidden="true"></div>
 			<div
-				class="centre absolute top-[48%] left-1/2 z-1 grid -translate-1/2 justify-items-center gap-4 text-center [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%]"
+				class="centre absolute top-[48%] left-1/2 z-1 grid -translate-1/2 justify-items-center gap-4 text-center [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.7]"
 			>
 				<div class="pot-line flex min-h-16 items-center gap-5">
 					{#if hand && !result}
@@ -562,6 +562,7 @@
 		class={[
 			'dock col-2 row-2 grid min-h-98 content-start tall:sticky tall:bottom-0 tall:z-5 tall:col-1 tall:min-h-0 tall:pb-[env(safe-area-inset-bottom)] phone:row-6',
 			review ? 'tall:row-5' : 'tall:row-4',
+			'side:static side:col-2 side:row-3 side:min-h-[calc(176px_+_env(safe-area-inset-bottom))] side:content-end',
 			myTurn && 'tall:bg-[linear-gradient(to_bottom,transparent,var(--color-night)_12px)]'
 		]}
 	>
@@ -705,7 +706,7 @@
 		<div
 			class="tools col-2 row-3 flex flex-wrap items-center justify-center gap-4 tall:col-1 tall:row-2 tall:justify-start phone:min-h-(--zone) phone:content-start phone:justify-center phone:gap-3 phone:pt-2 {review
 				? 'phone:row-4'
-				: 'phone:row-3'}"
+				: 'phone:row-3'} side:col-2 side:row-2 side:min-h-0 side:overflow-y-auto side:pt-0"
 		>
 			{#if view.you.sitting_out || view.you.sitting_out_next}
 				<button type="button" class="ui-btn small green" onclick={() => connection.sitIn()}>
@@ -713,7 +714,7 @@
 				</button>
 			{:else}
 				<button type="button" class="ui-btn small" onclick={() => connection.sitOut()}>
-					<span>Sit out<span class="pocket:sr-only">&#32;next hand</span></span>
+					<span>Sit out<span class="pocket:sr-only side:sr-only">&#32;next hand</span></span>
 				</button>
 			{/if}
 			{#if view.practice && opponents.length > 1}
@@ -814,14 +815,16 @@
 	{:else}
 		<!-- The zone is kept for someone watching too: the offer of a seat stands in it. -->
 		<div
-			class="zone hidden phone:block phone:min-h-(--zone) {review ? 'phone:row-4' : 'phone:row-3'}"
+			class="zone hidden phone:block phone:min-h-(--zone) {review
+				? 'phone:row-4'
+				: 'phone:row-3'} side:hidden"
 			aria-hidden="true"
 		></div>
 	{/if}
 
 	{#if review}
 		<section
-			class="review ui-inset col-2 row-4 grid content-start gap-4 self-start p-4 tall:col-1 tall:row-3 phone:row-2"
+			class="review ui-inset col-2 row-4 grid content-start gap-4 self-start p-4 tall:col-1 tall:row-3 phone:row-2 side:col-span-full side:row-4 side:mt-4"
 			aria-label="Hand review"
 			tabindex="-1"
 			bind:this={reviewPanel}
@@ -848,7 +851,7 @@
 		</section>
 	{:else}
 		<section
-			class="log ui-inset col-2 row-4 max-h-[440px] min-h-60 self-stretch overflow-auto p-4 lap:max-h-[360px] tall:col-1 tall:row-5 tall:max-h-[220px] phone:row-4 phone:max-h-none"
+			class="log ui-inset col-2 row-4 max-h-[440px] min-h-60 self-stretch overflow-auto p-4 lap:max-h-[360px] tall:col-1 tall:row-5 tall:max-h-[220px] phone:row-4 phone:max-h-none side:col-span-full side:mt-4"
 			aria-label="Hand log"
 		>
 			<div class="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -871,7 +874,9 @@
 			</ol>
 		</section>
 	{/if}
-	<p class="play-money col-span-full row-5 text-center text-s text-haze tall:row-6 phone:row-5">
+	<p
+		class="play-money col-span-full row-5 text-center text-s text-haze tall:row-6 phone:row-5 side:mt-4"
+	>
 		Play chips only: they can never be bought, sold or cashed out.
 	</p>
 </section>

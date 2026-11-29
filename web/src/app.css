@@ -24,9 +24,11 @@
 
 /*
  * The layouts' breakpoints, as the max-width queries the pages were drawn to.
- * Later ones win, so the narrowest comes last, and the table's five come after
+ * Later ones win, so the narrowest comes last, and the table's six come after
  * the pages'. `phone` is also a tablet held upright, where `tab` then adjusts it,
- * and `pocket` is a phone alone: the table that fills exactly one screen.
+ * and a phone held sideways, where `side` does (P6.0d): both keep the phone's
+ * compact seats. `pocket` is a phone alone, upright: the table that fills
+ * exactly one screen.
  */
 @custom-variant lt-800 (@media (max-width: 799px));
 @custom-variant lt-640 (@media (max-width: 639px));
@@ -41,12 +43,15 @@
 	}
 }
 @custom-variant phone {
-	@media (max-width: 639px), (max-width: 1099px) and (orientation: portrait) {
+	@media (max-width: 639px),
+		(max-width: 1099px) and (orientation: portrait),
+		(max-width: 1099px) and (max-height: 500px) and (orientation: landscape) {
 		@slot;
 	}
 }
 @custom-variant tab (@media (min-width: 640px) and (max-width: 1099px) and (orientation: portrait));
 @custom-variant pocket (@media (max-width: 639px));
+@custom-variant side (@media (min-width: 640px) and (max-width: 1099px) and (max-height: 500px) and (orientation: landscape));
 
 /* Hover on every device, as the kit's own buttons do; Tailwind's default skips touch screens. */
 @custom-variant hover (&:hover);

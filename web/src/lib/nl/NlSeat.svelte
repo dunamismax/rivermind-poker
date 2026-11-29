@@ -54,10 +54,11 @@
 	// adjusts it) the other players are compact pods centred on their place, with a
 	// small card-back badge; the cards they show sit by the pod, towards the
 	// middle. The viewer keeps a full seat with large cards, on a phone (`pocket:`)
-	// as wide as the pods on the bottom corners leave between them.
+	// as wide as the pods on the bottom corners leave between them. A phone held sideways
+	// (`side:`, P6.0d) has the pods on the wide oval and a smaller seat for the viewer.
 	const seat = $derived(
 		me
-			? 'z-2 w-[calc(var(--seat-w,176px)_+_32px)] [--k:1.4] lap:w-86 lap:[--k:1] phone:w-110 phone:-translate-y-[calc(50%_+_10px)] tab:w-120 tab:[--k:1.4] pocket:w-[min(220px,calc(75%-92px))]'
+			? 'z-2 w-[calc(var(--seat-w,176px)_+_32px)] [--k:1.4] lap:w-86 lap:[--k:1] phone:w-110 phone:-translate-y-[calc(50%_+_10px)] tab:w-120 tab:[--k:1.4] pocket:w-[min(220px,calc(75%-92px))] side:w-88 side:[--k:0.75]'
 			: 'z-1 w-[var(--seat-w,176px)] [--k:1] phone:w-42 phone:text-s phone:[--k:0.5] tab:w-75 tab:text-m'
 	);
 	/**
@@ -359,8 +360,11 @@
 
 	/* A pod's shown cards: at least 2 device pixels per card unit so the indices
 	   read, fanned tight and cut to a 74 × 50 window (the first card's index, a
-	   ten's included, and the second card's corner) so the pod stays small. */
-	@media (max-width: 639px), (max-width: 1099px) and (orientation: portrait) {
+	   ten's included, and the second card's corner) so the pod stays small. The
+	   query is the `phone` variant's in app.css, a phone held sideways included. */
+	@media (max-width: 639px),
+		(max-width: 1099px) and (orientation: portrait),
+		(max-width: 1099px) and (max-height: 500px) and (orientation: landscape) {
 		.seat:not(.me) .hand {
 			--k: 0.75;
 			--card-min: 2;

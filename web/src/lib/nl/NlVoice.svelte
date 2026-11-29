@@ -94,7 +94,7 @@
 				title="Hold to talk (or hold V)"
 			>
 				<span class="sprite voice-glyph {micGlyph} size-11" aria-hidden="true"></span>
-				<span class="pocket:sr-only">Hold to talk</span>
+				<span class="pocket:sr-only side:sr-only">Hold to talk</span>
 			</button>
 		{:else if voice.mode === 'talk'}
 			<button
@@ -107,12 +107,12 @@
 				onclick={() => voice.toggleSelfMute()}
 			>
 				<span class="sprite voice-glyph {micGlyph} size-11" aria-hidden="true"></span>
-				<span class="pocket:sr-only">Mute</span>
+				<span class="pocket:sr-only side:sr-only">Mute</span>
 			</button>
 		{/if}
 		<button
 			type="button"
-			class={['ui-btn small deafen phone:px-1 pocket:hidden', voice.deafened && 'red']}
+			class={['ui-btn small deafen phone:px-1 pocket:hidden side:hidden', voice.deafened && 'red']}
 			aria-pressed={voice.deafened}
 			aria-keyshortcuts="D"
 			title="Hear nobody (D)"
@@ -133,7 +133,7 @@
 			>
 				<span class="size-4 bg-red-light [box-shadow:0_0_0_2px_var(--color-ink)] rounded-full"
 				></span>
-				<span class="pocket:hidden" aria-hidden="true">Live</span>
+				<span class="pocket:hidden side:hidden" aria-hidden="true">Live</span>
 			</span>
 		{/if}
 	{/if}
@@ -147,17 +147,17 @@
 		onclick={togglePanel}
 	>
 		{#if voice.inVoice}
-			<!-- A phone's bar has room for one line: in voice, the button is its glyph alone. -->
+			<!-- A phone's bar, upright or sideways, has room for one line: in voice, the button is its glyph alone. -->
 			<span
 				class="sprite voice-glyph {voice.deafened
 					? 'voice-phones-muted'
-					: 'voice-phones'} hidden size-11 pocket:inline-block"
+					: 'voice-phones'} hidden size-11 pocket:inline-block side:inline-block"
 				aria-hidden="true"
 			></span>
 		{:else}
 			<span class="sprite voice-glyph voice-mic size-11 pocket:hidden" aria-hidden="true"></span>
 		{/if}
-		<span class={voice.inVoice ? 'pocket:sr-only' : ''}>
+		<span class={voice.inVoice ? 'pocket:sr-only side:sr-only' : ''}>
 			{voice.phase === 'joining' ? 'Voice…' : 'Voice'}
 		</span>
 		{#if voice.quality}<span
@@ -189,7 +189,7 @@
 {#if open}
 	<div
 		id="voice-popover"
-		class="voice-panel ui-inset absolute top-[calc(100%+4px)] left-0 z-7 grid [box-shadow:0_0_0_1px_var(--edge),var(--elevation-3)] max-h-[calc(100svh-120px)] phone:max-h-[calc(100svh_-_var(--above)_-_var(--zone)_-_8px)] w-[min(100%,460px)] gap-4 overflow-auto p-4 text-mist phone:inset-x-0 phone:w-auto"
+		class="voice-panel ui-inset absolute top-[calc(100%+4px)] left-0 z-7 grid [box-shadow:0_0_0_1px_var(--edge),var(--elevation-3)] max-h-[calc(100svh-120px)] phone:max-h-[calc(100svh_-_var(--above)_-_var(--zone)_-_8px)] w-[min(100%,460px)] gap-4 overflow-auto p-4 text-mist phone:inset-x-0 phone:w-auto side:left-auto side:max-h-[calc(100svh_-_96px)] side:w-[min(460px,calc(100vw_-_32px))]"
 		role="dialog"
 		aria-label="Table voice"
 		tabindex="-1"
