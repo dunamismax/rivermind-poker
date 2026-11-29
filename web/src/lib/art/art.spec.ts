@@ -298,7 +298,8 @@ test('the icons are the mark, drawn as their generator draws them, and the page 
 		'<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />'
 	);
 	expect(head).toContain(`<meta name="theme-color" content="${night}" />`);
-});
+	// Drawing the 1200 × 630 social card takes a few seconds, more on a busy host.
+}, 60_000);
 
 // The iPhone app's look (P5D.5): its tokens and art in Swift and its asset catalog are
 // what scripts/art/swift.js writes from the same sources, and the catalog holds nothing else.
