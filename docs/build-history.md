@@ -15,6 +15,11 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-11-29 · A handoff moved out of BUILD.md
+
+**2026-11-29 · P5D.10 built: voice in the app, over the site's own code.** The app runs `TableVoice` in a web view from its own files (`web/voice/app`, `pnpm voice:bundle`, `VoicePage.swift`) and draws it natively (`VoiceViews.swift`); `AppVoice` is the bridge's model. **Found:** WebKit sends a custom scheme's page's origin as `rivermind-voice://app`, which Node's URL parser makes `"null"`; `origins.ts` keeps it as written and never admits `"null"`, and the live voice unit lists it. **Checked:** by hand in the Simulator with a person in Firefox: one voice code, each heard the other, a clean departure in the background and one tap back in; the full suites as in P5D.10's evidence. **Deployed:** `7da6bb1` (P5D.9 and P7.6a), then `82a5f32`, whose voice service admits the app's origin; `pnpm e2e:live` passed 21. **Next:** P5D.10's UI tests and its remaining checks.
+
+
 ### 2026-11-29 · A handoff entry moved from BUILD.md
 
 **2026-11-29 · P5D.9 done: the web view, measured; P7.6a done: the Python table model retired.** The owner asked for as much of the build as could be done. **P5D.9:** the delay page joins from its address, so `pnpm voice:app -g mouth-to-ear` timed the app against Chromium by `pnpm voice:measure`'s method (raw 67 to 104 ms median; as a table plays, 128 to 197 ms, beside Chromium's own 170 to 189). The audio session is the app's, untouched by WebKit; the receiver, AirPods and a phone call need a phone, so P5D.16's criterion now names them. The voice code a release builds is 0.77 MB. docs/voice.md has the decision and the threat model's new point on the code the app holds. **P7.6a:** removed the model, its tests, `table_differential`, `pnpm table:parity` and its runs in CI and `update.sh`. Criterion reworded: `parity.json` stays as a fixed fixture, because Vitest replays it and it holds the only format 1 snapshot test. **Checked:** as in the two evidence lines. **Next:** P5D.10.
