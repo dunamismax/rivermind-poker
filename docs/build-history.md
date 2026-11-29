@@ -15,6 +15,10 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-11-29 · A handoff moved out of BUILD.md
+
+**2026-11-29 · P5D.13: accessibility, settings and the app's feel.** The owner asked for as much of the build as could be done. **Built** (`beb6926`): `AccessibilityUITests` (XCUITest's audit on every screen, and the screens outside the table at the largest text size with a screenshot each); `ContrastTests`, which hold every text colour to 4.5:1 from the palette, since the audit's own contrast reading is unreliable here; `kitFont` and growing, wrapping kit buttons outside the table, with `kitFixedType` keeping the table's; VoiceOver's announcements at the table from `spokenEvent` and `turnText` in `table.ts` (ported, held by the display fixture, ready for the site's P6.6); Increase Contrast's brighter secondary text; the settings screen (card back, haptics, sounds with their mute, and voice's settings through the voice page, with `setAsk` and `setSpatial` added to the bridge); the turn and win chimes drawn in code; debug launch and frame timing. **Found:** text outside the table ignored Dynamic Type; a settings button in the table's bar cut the hand line on an iPhone SE (moved into the hand log's toolbar); the server line's name was an address. **Checked:** as in P5D.13's evidence. **Deployed:** `beb6926` (release `20261129T172146Z-beb69262fb62`; the voice service unchanged); `pnpm e2e:live` passed 21. **Next:** P5D.15, or P5D.12 beside it; the release build's launch and frame rate wait for P5D.16.
+
 ### 2026-11-29 · P5D.15 and a handoff moved out of BUILD.md
 
 - [x] **P5D.15 · Ready for the App Store** · Depends on: P5D.8, P5D.10, P5D.11, P5D.13 · Agents answer Apple's questions from what docs/ios.md records (D-23)
