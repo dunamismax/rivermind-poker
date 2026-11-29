@@ -153,6 +153,26 @@ export interface HandListResponse {
 	more: boolean;
 }
 
+/**
+ * `GET /api/stats` (P6.2): the guest's competitive stats, from the hands they were
+ * dealt into at tables played for their wallet's chips. Practice hands never count.
+ * The rates are percentages, or null before the first hand.
+ */
+export interface StatsResponse {
+	/** Hands dealt into. */
+	hands: number;
+	/** Chips won less chips lost. */
+	net: number;
+	/** Voluntarily put chips in before the flop: the share of hands with a call, bet or raise. */
+	vpip: number | null;
+	/** Raised before the flop: the share of hands with a bet or raise. */
+	pfr: number | null;
+	/** Big blinds won per 100 hands, each hand counted at its own big blind. */
+	bb_per_100: number | null;
+	/** Practice hands, which the figures above leave out. */
+	practice_hands: number;
+}
+
 export interface HandResult {
 	pots: PotResult[];
 	/** An uncalled bet returned before the pots were formed. */

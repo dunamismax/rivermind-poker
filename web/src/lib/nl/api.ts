@@ -8,6 +8,7 @@ import type {
 	DeleteGuestResponse,
 	HandDetail,
 	HandListResponse,
+	StatsResponse,
 	HttpError,
 	NewTableRequest,
 	NewTableResponse,
@@ -331,6 +332,15 @@ export async function removeRelation(
 // Hand histories (P4.6): the hands this player was dealt into.
 
 /** This player's finished hands, newest first; `before` (a hand id) asks for the next page. */
+/** The guest's competitive stats (P6.2). */
+export async function fetchStats(fetcher: typeof fetch = fetch): Promise<StatsResponse> {
+	const value = await body(await fetcher('/api/stats', { credentials: 'same-origin' }));
+	if (!isRecord(value) || typeof value.hands !== 'number' || typeof value.net !== 'number') {
+		throw new ApiError('Unexpected /api/stats response', 200);
+	}
+	return value as unknown as StatsResponse;
+}
+
 export async function fetchHands(
 	before: string | null = null,
 	fetcher: typeof fetch = fetch

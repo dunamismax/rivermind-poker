@@ -882,6 +882,69 @@ public struct HandListResponse: Codable, Sendable, Hashable {
     }
 }
 
+/// `GET /api/stats` (P6.2): the guest's competitive stats, from the hands they were
+/// dealt into at tables played for their wallet's chips. Practice hands never count.
+/// The rates are percentages, or null before the first hand.
+public struct StatsResponse: Codable, Sendable, Hashable {
+    /// Hands dealt into.
+    public var hands: Int
+    /// Chips won less chips lost.
+    public var net: Int
+    /// Voluntarily put chips in before the flop: the share of hands with a call, bet or raise.
+    public var vpip: Double?
+    /// Raised before the flop: the share of hands with a bet or raise.
+    public var pfr: Double?
+    /// Big blinds won per 100 hands, each hand counted at its own big blind.
+    public var bbPer100: Double?
+    /// Practice hands, which the figures above leave out.
+    public var practiceHands: Int
+
+    public init(
+        hands: Int,
+        net: Int,
+        vpip: Double? = nil,
+        pfr: Double? = nil,
+        bbPer100: Double? = nil,
+        practiceHands: Int
+    ) {
+        self.hands = hands
+        self.net = net
+        self.vpip = vpip
+        self.pfr = pfr
+        self.bbPer100 = bbPer100
+        self.practiceHands = practiceHands
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case hands
+        case net
+        case vpip
+        case pfr
+        case bbPer100 = "bb_per_100"
+        case practiceHands = "practice_hands"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hands = try container.decode(Int.self, forKey: .hands)
+        net = try container.decode(Int.self, forKey: .net)
+        vpip = try container.decodeIfPresent(Double.self, forKey: .vpip)
+        pfr = try container.decodeIfPresent(Double.self, forKey: .pfr)
+        bbPer100 = try container.decodeIfPresent(Double.self, forKey: .bbPer100)
+        practiceHands = try container.decode(Int.self, forKey: .practiceHands)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(hands, forKey: .hands)
+        try container.encode(net, forKey: .net)
+        if let vpip { try container.encode(vpip, forKey: .vpip) } else { try container.encodeNil(forKey: .vpip) }
+        if let pfr { try container.encode(pfr, forKey: .pfr) } else { try container.encodeNil(forKey: .pfr) }
+        if let bbPer100 { try container.encode(bbPer100, forKey: .bbPer100) } else { try container.encodeNil(forKey: .bbPer100) }
+        try container.encode(practiceHands, forKey: .practiceHands)
+    }
+}
+
 public struct HandResult: Codable, Sendable, Hashable {
     public var pots: [PotResult]
     /// An uncalled bet returned before the pots were formed.

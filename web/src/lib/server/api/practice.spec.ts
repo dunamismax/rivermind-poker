@@ -83,6 +83,15 @@ describe('practice', () => {
 		const played = (await alice.json<p.HandListResponse>('GET', '/api/hands')).hands;
 		expect(played.length).toBeGreaterThanOrEqual(3);
 		expect(played.every((hand) => hand.practice)).toBe(true);
+		// Practice hands leave the stats (P6.2) empty, and are only counted as practice.
+		expect(await alice.json<p.StatsResponse>('GET', '/api/stats')).toEqual({
+			hands: 0,
+			net: 0,
+			vpip: null,
+			pfr: null,
+			bb_per_100: null,
+			practice_hands: played.length
+		});
 		expect(server.tables.practice.size).toBe(0);
 	});
 

@@ -10,6 +10,7 @@ import { resetDatabase, testDatabaseUrl } from '../db/testing.ts';
 import { replayRecord } from '../engine/history.ts';
 import { TableStore } from '../table/store.ts';
 import { checkOutcome, randomPlay } from './random-play.testing.ts';
+import { playerStats, STATS_HANDS } from './stats.ts';
 import { contractServer, Replay } from './table-contract.testing.ts';
 import { TestServer } from './tables.testing.ts';
 
@@ -95,6 +96,25 @@ describe.skipIf(!url)('the table server on PostgreSQL', () => {
 			);
 			expect(practice.rows[0].n).toBe(1);
 			await checkEveryLedger();
+			// The stats (P6.2) read the stored hands: every wallet hand counts, at its net, and
+			// practice hands only as practice.
+			const counted = await db.execute(sql`
+			SELECT hp.player_id AS id,
+				count(*) FILTER (WHERE NOT t.practice)::int AS hands,
+				coalesce(sum(hp.net) FILTER (WHERE NOT t.practice), 0)::int AS net,
+				count(*) FILTER (WHERE t.practice)::int AS practice
+			FROM hand_players hp JOIN hands h ON h.id = hp.hand_id JOIN poker_tables t ON t.id = h.table_id
+			WHERE hp.player_id IS NOT NULL GROUP BY hp.player_id`);
+			expect(counted.rows.length).toBeGreaterThan(1);
+			for (const row of counted.rows) {
+				const id = String(row.id);
+				const stats = playerStats(await server.site.hands.played(id, STATS_HANDS), id);
+				expect(stats, id).toMatchObject({
+					hands: row.hands,
+					net: row.net,
+					practice_hands: row.practice
+				});
+			}
 		}
 	);
 

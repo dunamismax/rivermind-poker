@@ -9,9 +9,10 @@
 	import { resolve } from '$app/paths';
 	import PlayingCard from '#lib/components/PlayingCard.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
-	import { ApiError, fetchHand, fetchHands, startSession } from '#lib/nl/api.ts';
+	import { ApiError, fetchHand, fetchHands, fetchStats, startSession } from '#lib/nl/api.ts';
 	import HandReplay from '#lib/nl/HandReplay.svelte';
-	import type { HandDetail, HandSummary } from '#lib/protocol-v2.ts';
+	import { NO_STATS, STATS_NOTE, STATS_TITLE, practiceLine, statLines } from '#lib/nl/stats.ts';
+	import type { HandDetail, HandSummary, StatsResponse } from '#lib/protocol-v2.ts';
 
 	let hands = $state<HandSummary[]>([]);
 	let more = $state(false);
@@ -19,6 +20,10 @@
 	let error = $state<string | null>(null);
 	let open = $state<HandDetail | null>(null);
 	let opening = $state<string | null>(null);
+	/** The competitive stats (P6.2), once loaded. */
+	let stats = $state<StatsResponse | null>(null);
+	const lines = $derived(stats ? statLines(stats) : []);
+	const practice = $derived(stats ? practiceLine(stats) : null);
 
 	const when = (at: number) =>
 		new Date(at * 1000).toLocaleString('en-US', {
@@ -49,6 +54,14 @@
 			}
 			hands = before ? [...hands, ...page.hands] : page.hands;
 			more = page.more;
+			if (!before) {
+				// The figures come after the list, which is what the page is for.
+				fetchStats()
+					.then((s) => (stats = s))
+					.catch(() => {
+						// The page works without them.
+					});
+			}
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -97,6 +110,27 @@
 			<a class="text-gold-light" href={resolve('/fairness')}>How dealing works</a>
 		</p>
 	</section>
+
+	{#if stats}
+		<section class="ui-panel stats {panel}" aria-label={STATS_TITLE}>
+			<h2 class="mb-4 text-m text-gold text-shadow-ink">{STATS_TITLE}</h2>
+			{#if stats.hands === 0}
+				<p class="text-s">{NO_STATS}</p>
+			{:else}
+				<dl class="grid grid-cols-5 gap-4 lt-600:grid-cols-3">
+					{#each lines as line (line.key)}
+						<div class="ui-inset grid gap-1 px-4 py-3 text-center" title={line.about}>
+							<dt class="text-s text-paper-shade">{line.label}</dt>
+							<dd class="stat-{line.key} text-l text-paper">{line.value}</dd>
+						</div>
+					{/each}
+				</dl>
+			{/if}
+			<p class="mt-4 text-s text-haze">
+				{practice ? `${STATS_NOTE} ${practice}` : STATS_NOTE}
+			</p>
+		</section>
+	{/if}
 
 	{#if open}
 		<section

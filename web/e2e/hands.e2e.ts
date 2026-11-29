@@ -17,6 +17,17 @@ test('a player reviews the hands they played', async ({ page, cspViolations }) =
 	await expect(rows.first()).toBeVisible();
 	expect(await rows.count()).toBeGreaterThanOrEqual(2);
 	await expect(rows.first()).toContainText(/hand #\d+/);
+	// The stats (P6.2) count these wallet hands. The table deals on after the page leaves it,
+	// and the figures are fetched just after the list, so they hold at least the hands listed.
+	const stats = page.getByRole('region', { name: 'Your stats' });
+	await expect(stats.locator('.stat-hands')).toHaveText(/^\d+$/);
+	const counted = Number(await stats.locator('.stat-hands').textContent());
+	expect(counted).toBeGreaterThanOrEqual(await rows.count());
+	await expect(stats.locator('.stat-net')).toHaveText(/^[+-]?[\d,]+$/);
+	await expect(stats.locator('.stat-vpip')).toHaveText(/^\d+\.\d%$/);
+	await expect(stats.locator('.stat-pfr')).toHaveText(/^\d+\.\d%$/);
+	await expect(stats.locator('.stat-bb')).toHaveText(/^[+-]?[\d,]+\.?\d*$/);
+	await expect(stats).toContainText('Practice hands do not count');
 	await noOverflow(page);
 
 	await rows.first().getByRole('button').click();

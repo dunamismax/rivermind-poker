@@ -468,5 +468,13 @@ describe('hand histories from the table', () => {
 		expect(bots.length).toBe(2);
 		expect(bots.every((s) => s.bot === 'random')).toBe(true);
 		expect(body.seats.reduce((total, s) => total + s.net, 0)).toBe(0); // chips are conserved
+		// The stats (P6.2) count every one of these wallet hands, and their net.
+		const stats = await alice.json<p.StatsResponse>('GET', '/api/stats');
+		const mine = (await handsOf(alice, '?limit=50')).hands;
+		expect(stats.hands).toBe(mine.length);
+		expect(stats.net).toBe(mine.reduce((total, h) => total + h.net, 0));
+		expect(stats.practice_hands).toBe(0);
+		expect(stats.vpip).not.toBeNull();
+		expect((await server.request('GET', '/api/stats')).status).toBe(401);
 	});
 });

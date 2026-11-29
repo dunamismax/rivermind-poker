@@ -29,6 +29,7 @@ import {
 import { CLIENT_HEADER, clientKind } from './clients.ts';
 import { HttpError } from './errors.ts';
 import { seatOf } from './hands.ts';
+import { playerStats, STATS_HANDS } from './stats.ts';
 import {
 	DeleteGuestRequest,
 	NewTableRequest,
@@ -307,6 +308,13 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return json(response);
 	};
 
+	/** The player's competitive stats, from their hands at wallet tables (P6.2). */
+	const stats: Route = async (request) => {
+		const player = await playerOf(request);
+		const played = await site.hands.played(player.playerId, STATS_HANDS);
+		return json(playerStats(played, player.playerId));
+	};
+
 	/** A hand the player was dealt into, with every card they may see. */
 	const hand: Route = async (request, [handId]) => {
 		const player = await playerOf(request);
@@ -366,6 +374,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/guest$/, methods: { DELETE: deleteGuest } },
 		{ pattern: /^\/api\/wallet$/, methods: { GET: wallet } },
 		{ pattern: /^\/api\/hands$/, methods: { GET: handList } },
+		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },
 		{ pattern: /^\/api\/hands\/([^/]+)$/, methods: { GET: hand } },
 		{ pattern: /^\/api\/relations$/, methods: { GET: relations } },
 		{ pattern: /^\/api\/relations\/([^/]+)$/, methods: { DELETE: removeRelation } }
