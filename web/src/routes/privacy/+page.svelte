@@ -4,6 +4,8 @@
 	// it states are in policies.ts, which a test holds to the code.
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import ContentLinks from '#lib/components/ContentLinks.svelte';
+	import PageMeta from '#lib/components/PageMeta.svelte';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import { ACCESS_LOG_DAYS, POLICIES_UPDATED, SESSION_DAYS, SOURCE } from '#lib/nl/policies.ts';
 
@@ -11,13 +13,7 @@
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
 </script>
 
-<svelte:head>
-	<title>Privacy · RiverMind Poker</title>
-	<meta
-		name="description"
-		content="What RiverMind Poker keeps about a guest, for how long and why: no accounts, no ads, no trackers, and voice that nobody but the table can hear."
-	/>
-</svelte:head>
+<PageMeta path="/privacy" />
 
 <SiteHeader>
 	<a class="ui-btn small" href={resolve('/')}>Play</a>
@@ -159,6 +155,7 @@
 			</p>
 		</section>
 
-		<PolicyLinks />
+		<ContentLinks />
+		<div class="mt-5"><PolicyLinks inline /></div>
 	</article>
 </main>

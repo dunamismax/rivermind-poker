@@ -3,6 +3,8 @@
 	// the table rules where card rooms differ. docs/rules.md is the full text.
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import ContentLinks from '#lib/components/ContentLinks.svelte';
+	import PageMeta from '#lib/components/PageMeta.svelte';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import { BOT_RULES, CONDUCT, TABLE_RULES } from '#lib/nl/content.ts';
 
@@ -10,13 +12,7 @@
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
 </script>
 
-<svelte:head>
-	<title>Rules and fair dealing · RiverMind Poker</title>
-	<meta
-		name="description"
-		content="How RiverMind Poker shuffles and deals, keeps every hand private, and runs its no-limit hold’em tables."
-	/>
-</svelte:head>
+<PageMeta path="/fairness" />
 
 <SiteHeader>
 	<a class="ui-btn small" href={resolve('/')}>Play</a>
@@ -96,6 +92,7 @@
 			<h3 id="conduct" class={heading}>Playing fair</h3>
 			<p>{CONDUCT}</p>
 		</section>
-		<PolicyLinks />
+		<ContentLinks />
+		<div class="mt-5"><PolicyLinks inline /></div>
 	</article>
 </main>

@@ -250,6 +250,40 @@ export function rasterise(
 	return { width: size, height: size, data };
 }
 
+/**
+ * The social card (P6.7), the image a shared link shows: the mark on night, at the
+ * 1200 × 630 that link previews ask for. The mark is drawn in a square the card's
+ * height, as an icon is, and the square is centred on the card.
+ */
+export const SOCIAL_CARD = {
+	path: 'static/social-card.png',
+	width: 1200,
+	height: 630,
+	icon: { size: 630, radius: 0, scale: 11 }
+};
+
+/** The social card as an RGBA image. Four samples a side keep it quick to draw: it is large. */
+export function renderSocialCard(c) {
+	const { width, height, icon } = SOCIAL_CARD;
+	const square = rasterise(icon, c, 4);
+	const night = [...rgb(c('night')), 255];
+	const data = new Uint8Array(width * height * 4);
+	const left = (width - icon.size) >> 1;
+	for (let y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++) {
+			const at = (y * width + x) * 4;
+			const inside = x >= left && x < left + icon.size;
+			if (inside)
+				data.set(
+					square.data.subarray((y * icon.size + x - left) * 4, (y * icon.size + x - left) * 4 + 4),
+					at
+				);
+			else data.set(night, at);
+		}
+	}
+	return { width, height, data };
+}
+
 /** Every icon, by its path under web/: the SVG as text, and each PNG as an RGBA image. */
 export function renderIcons(palette = readPalette()) {
 	const c = (name) => {
@@ -263,6 +297,7 @@ export function renderIcons(palette = readPalette()) {
 		if (path.endsWith('.svg')) svgs.set(path, iconSvg(icon, c));
 		else images.set(path, rasterise(icon, c));
 	}
+	images.set(SOCIAL_CARD.path, renderSocialCard(c));
 	return { svgs, images };
 }
 

@@ -5,6 +5,8 @@
 	// (docs/models.md, src/lib/champions.json).
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import ContentLinks from '#lib/components/ContentLinks.svelte';
+	import PageMeta from '#lib/components/PageMeta.svelte';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import registry from '#lib/champions.json';
 	import {
@@ -91,13 +93,7 @@
 		'px-3 py-2 text-right align-top whitespace-nowrap lt-460:px-2 lt-460:whitespace-normal';
 </script>
 
-<svelte:head>
-	<title>The bots · RiverMind Poker</title>
-	<meta
-		name="description"
-		content="The bots at RiverMind Poker’s tables, and the published evaluations behind RiverMind Hard, the trained heads-up bot, and RiverMind Medium."
-	/>
-</svelte:head>
+<PageMeta path="/bots" />
 
 <SiteHeader>
 	<a class="ui-btn small" href={resolve('/')}>Play</a>
@@ -316,6 +312,7 @@
 				<p>No trained bot has passed the promotion gate yet.</p>
 			</section>
 		{/each}
-		<PolicyLinks />
+		<ContentLinks />
+		<div class="mt-5"><PolicyLinks inline /></div>
 	</article>
 </main>

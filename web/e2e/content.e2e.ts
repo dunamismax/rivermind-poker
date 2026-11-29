@@ -1,0 +1,107 @@
+import { expect, noOverflow, seated, test } from './fixtures.ts';
+import { PUBLIC_PAGES, SITE_URL } from '../src/lib/nl/pages.ts';
+
+// The content pages (P6.7): rendered on the server with their title, description,
+// canonical address and social card, linked to each other and the lobby, listed in the
+// sitemap; a guest's own pages and invites kept out of search.
+
+const CONTENT = PUBLIC_PAGES.filter((page) => page.path !== '/');
+
+test('each content page arrives whole, with its metadata and social card', async ({ request }) => {
+	for (const page of CONTENT) {
+		const response = await request.get(page.path);
+		expect(response.status(), page.path).toBe(200);
+		expect(response.headers()['x-robots-tag'], page.path).toBeUndefined();
+		expect(response.headers()['content-security-policy'], page.path).toMatch(/script-src 'self'/);
+		const html = await response.text();
+		// Rendered on the server: the page's text is in the HTML, before any script runs.
+		expect(html, page.path).toMatch(/<h2[^>]*>[^<]+<\/h2>/);
+		expect(html.match(/<title>/g), page.path).toHaveLength(1);
+		expect(html).toContain(`<title>${page.title} · RiverMind Poker</title>`);
+		expect(html).toContain(`<link rel="canonical" href="${SITE_URL}${page.path}"`);
+		expect(html).toContain(`<meta property="og:image" content="${SITE_URL}/social-card.png"`);
+		expect(html).toContain('<meta name="twitter:card" content="summary_large_image"');
+		// Links a crawler can follow back to the lobby and to the learning pages
+		// (relative, as SvelteKit writes them).
+		expect(html).toMatch(/<a [^>]*href="\.\/"/);
+		expect(html).toContain('href="./learn"');
+		expect(html).not.toContain('%rivermind.head%');
+	}
+	const card = await request.get('/social-card.png');
+	expect(card.headers()['content-type']).toBe('image/png');
+});
+
+test('the lobby’s own head names it for link previews, and an invite’s stays generic and unlisted', async ({
+	request
+}) => {
+	const lobby = await request.get('/');
+	const html = await lobby.text();
+	expect(html).toContain('<title>Free no-limit hold’em · RiverMind Poker</title>');
+	expect(html).toContain(`<link rel="canonical" href="${SITE_URL}/"`);
+	expect(lobby.headers()['x-robots-tag']).toBeUndefined();
+
+	const invite = await request.get('/?invite=secret-code');
+	expect(invite.headers()['x-robots-tag']).toBe('noindex');
+	const shared = await invite.text();
+	expect(shared).toContain('<meta name="robots" content="noindex"');
+	expect(shared).toContain('og:title');
+	expect(shared).not.toContain('secret-code');
+	for (const path of ['/hands', '/guest', '/style']) {
+		const response = await request.get(path);
+		expect(response.headers()['x-robots-tag'], path).toBe('noindex');
+		expect(await response.text(), path).toContain('<meta name="robots" content="noindex"');
+	}
+});
+
+test('the sitemap lists every public page and nothing personal, and robots.txt names it', async ({
+	request
+}) => {
+	const sitemap = await request.get('/sitemap.xml');
+	expect(sitemap.status()).toBe(200);
+	expect(sitemap.headers()['content-type']).toMatch(/^application\/xml/);
+	const xml = await sitemap.text();
+	const listed = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+	expect(listed).toEqual(PUBLIC_PAGES.map((page) => `${SITE_URL}${page.path}`));
+	for (const path of listed) {
+		expect((await request.get(new URL(path).pathname)).status(), path).toBe(200);
+	}
+	expect(await (await request.get('/robots.txt')).text()).toContain(
+		`Sitemap: ${SITE_URL}/sitemap.xml`
+	);
+});
+
+test('from the guide, a visitor reaches the lobby and starts practice (P6.7)', async ({
+	page,
+	cspViolations
+}) => {
+	await page.goto('/learn');
+	await expect(page.getByRole('heading', { name: 'How to play no-limit hold’em' })).toBeVisible();
+	await expect(page.getByRole('group', { name: 'Your cards' })).toBeVisible();
+	await noOverflow(page);
+	for (const path of ['/hand-rankings', '/rules']) {
+		await page.goto(path);
+		await expect(page.getByRole('navigation', { name: 'Learn' })).toBeVisible();
+		await noOverflow(page);
+	}
+	await page
+		.getByRole('navigation', { name: 'Learn' })
+		.getByRole('link', { name: 'How to play' })
+		.click();
+	await expect(page).toHaveURL(/\/learn$/);
+	await page.getByRole('link', { name: 'Practice against bots' }).click();
+	await expect(page).toHaveURL(/\/$/);
+	await page.getByRole('button', { name: 'Practice vs bots' }).click();
+	await expect(seated(page)).toBeVisible();
+	await expect(page.getByText('Practice', { exact: true })).toBeVisible();
+	expect(cspViolations).toEqual([]);
+});
+
+test('the lobby links to the guide', async ({ page }) => {
+	await page.goto('/');
+	await page
+		.getByRole('navigation', { name: 'More' })
+		.getByRole('link', { name: 'How to play' })
+		.click();
+	await expect(page).toHaveURL(/\/learn$/);
+	await expect(page.getByRole('heading', { name: 'Four rounds of betting' })).toBeVisible();
+});

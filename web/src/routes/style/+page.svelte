@@ -71,7 +71,6 @@
 
 <svelte:head>
 	<title>Design reference · RiverMind Poker</title>
-	<meta name="robots" content="noindex" />
 </svelte:head>
 
 <SiteHeader />

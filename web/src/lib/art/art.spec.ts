@@ -17,6 +17,7 @@ import {
 	tableCardUrls
 } from '../card-assets.ts';
 import type { Suit } from '../protocol.ts';
+import { SOCIAL_CARD } from '../nl/pages.ts';
 
 type Deck = {
 	renderDeck: () => Map<string, string>;
@@ -220,6 +221,7 @@ const icons = (await import(
 	/* @vite-ignore */ new URL('../../../scripts/art/icons.js', import.meta.url).href
 )) as {
 	ICONS: Record<string, { size: number; radius: number; scale: number }>;
+	SOCIAL_CARD: { path: string; width: number; height: number };
 	renderIcons: () => { svgs: Map<string, string>; images: Map<string, Raster> };
 };
 const { decodePng } = (await import(
@@ -228,10 +230,16 @@ const { decodePng } = (await import(
 
 test('the icons are the mark, drawn as their generator draws them, and the page names them', () => {
 	const { svgs, images } = icons.renderIcons();
-	expect([...svgs.keys(), ...images.keys()].sort()).toEqual(Object.keys(icons.ICONS).sort());
+	const card = icons.SOCIAL_CARD.path;
+	expect([...svgs.keys(), ...images.keys()].sort()).toEqual(
+		[...Object.keys(icons.ICONS), card].sort()
+	);
 	// Nothing else is in static/ but robots.txt.
 	expect(readdirSync(new URL('static/', WEB)).sort()).toEqual(
-		[...Object.keys(icons.ICONS).map((p) => p.replace('static/', '')), 'robots.txt'].sort()
+		[...Object.keys(icons.ICONS), card]
+			.map((p) => p.replace('static/', ''))
+			.concat('robots.txt')
+			.sort()
 	);
 	const colours = new Set(palette.values());
 	for (const [path, svg] of svgs) {
@@ -252,6 +260,7 @@ test('the icons are the mark, drawn as their generator draws them, and the page 
 	for (const [path, image] of images) {
 		const committed = decodePng(new Uint8Array(readFileSync(new URL(path, WEB))));
 		expect(committed, `${path} is stale: run pnpm art`).toEqual(image);
+		if (path === card) continue;
 		const { size, radius } = icons.ICONS[path];
 		expect([image.width, image.height]).toEqual([size, size]);
 		const at = (x: number, y: number) => [
@@ -263,6 +272,19 @@ test('the icons are the mark, drawn as their generator draws them, and the page 
 		expect(at(Math.round(size * 0.34), Math.round(size * 0.66))).toEqual(rgba(gold));
 		expect(at(Math.round(size * 0.66), Math.round(size * 0.66))).toEqual(rgba(gold));
 	}
+	// The social card (P6.7): the size pages.ts names, night at its edges and gold in the mark.
+	const social = images.get(card)!;
+	expect(['/' + card.replace('static/', ''), social.width, social.height]).toEqual([
+		SOCIAL_CARD.path,
+		SOCIAL_CARD.width,
+		SOCIAL_CARD.height
+	]);
+	const pixel = (x: number, y: number) => [
+		...social.data.subarray((y * social.width + x) * 4, (y * social.width + x) * 4 + 4)
+	];
+	expect(pixel(0, 0)).toEqual(rgba(night));
+	expect(pixel(social.width - 1, social.height - 1)).toEqual(rgba(night));
+	expect(pixel(social.width >> 1, 250)).toEqual(rgba(gold));
 	// The page's head: the SVG first, the PNG for browsers without SVG icons, the home-screen
 	// icon, and a theme colour that is the palette's night.
 	const head = read('src/app.html');

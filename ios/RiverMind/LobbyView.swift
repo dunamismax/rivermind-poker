@@ -269,7 +269,8 @@ struct LobbyList: View {
         .task { await model.refreshWallet() }
         // The list is read again every few seconds while the lobby shows, as a page's is.
         .task { await model.watchTables() }
-        // The privacy policy, terms and support, in Safari's view (P5D.15). A sheet on a
+        // The guide, the rankings and the rules (P5D.8a), and the privacy policy, terms and
+        // support (P5D.15), in Safari's view. A sheet on a
         // section inside the list never presents, so it hangs from the list.
         .sheet(item: $reading) { url in
             SafariView(url: url).ignoresSafeArea()
@@ -278,10 +279,11 @@ struct LobbyList: View {
     }
 }
 
-// MARK: - Privacy, terms and support
+// MARK: - Learning pages, privacy, terms and support
 
-/// The site's privacy policy, terms and support page (P5D.15), read in Safari's own view
-/// without leaving the app. They are the site's pages, so the app and a browser say the same.
+/// The site's guide to playing, its hand rankings and table rules (P5D.8a, from P6.7), and
+/// its privacy policy, terms and support page (P5D.15), read in Safari's own view without
+/// leaving the app. They are the site's pages, so the app and a browser say the same.
 struct PoliciesSection: View {
     let server: Server
     @Binding var reading: URL?
@@ -302,6 +304,9 @@ struct PoliciesSection: View {
     }
 
     static let pages: [(path: String, title: String, symbol: String)] = [
+        ("/learn", "How to play", "book"),
+        ("/hand-rankings", "Hand rankings", "suit.spade"),
+        ("/rules", "Rules", "list.bullet"),
         ("/privacy", "Privacy", "hand.raised"),
         ("/terms", "Terms", "doc.text"),
         ("/support", "Support", "questionmark.circle"),

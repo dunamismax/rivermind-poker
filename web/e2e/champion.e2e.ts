@@ -258,7 +258,7 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 	await expect(nine.getByText('The strategy this site serves')).toBeVisible();
 	await expect(nine.getByText(/Its early table’s SHA-256/)).toBeVisible();
 	await noOverflow(page);
-	await page.getByRole('link', { name: 'Play' }).click();
+	await page.getByRole('link', { name: 'Play', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
 	expect(cspViolations).toEqual([]);
 });

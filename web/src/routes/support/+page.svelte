@@ -4,6 +4,8 @@
 	// Store listing's support URL.
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import ContentLinks from '#lib/components/ContentLinks.svelte';
+	import PageMeta from '#lib/components/PageMeta.svelte';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import { WALLET_HINT } from '#lib/nl/lobby.ts';
 	import { CONTACT, REPORT_REVIEW_DAYS } from '#lib/nl/policies.ts';
@@ -11,13 +13,7 @@
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
 </script>
 
-<svelte:head>
-	<title>Support · RiverMind Poker</title>
-	<meta
-		name="description"
-		content="Help with RiverMind Poker: chips, voice, the iPhone app, reporting a player and reaching the person who runs the site."
-	/>
-</svelte:head>
+<PageMeta path="/support" />
 
 <SiteHeader>
 	<a class="ui-btn small" href={resolve('/')}>Play</a>
@@ -97,6 +93,7 @@
 			</p>
 		</section>
 
-		<PolicyLinks />
+		<ContentLinks />
+		<div class="mt-5"><PolicyLinks inline /></div>
 	</article>
 </main>

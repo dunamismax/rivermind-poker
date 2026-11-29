@@ -90,7 +90,7 @@ test('a player reviews the hands they played', async ({ page, cspViolations }) =
 
 test('the lobby links to the hands and the rules', async ({ page }) => {
 	await page.goto('/');
-	await page.getByRole('link', { name: 'Rules and fair dealing' }).click();
+	await page.getByRole('link', { name: 'Fair dealing' }).click();
 	await expect(page).toHaveURL(/\/fairness$/);
 	await page.goBack();
 	await page.getByRole('link', { name: 'Your hands' }).click();

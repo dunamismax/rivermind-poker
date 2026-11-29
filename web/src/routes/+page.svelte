@@ -7,6 +7,7 @@
 	import { NlConnection } from '#lib/nl/connection.svelte.ts';
 	import NlLobby from '#lib/nl/NlLobby.svelte';
 	import NlTable from '#lib/nl/NlTable.svelte';
+	import { fullTitle, publicPage } from '#lib/nl/pages.ts';
 
 	// The no-limit table on protocol v2, served by `rivermind-poker serve-nl`.
 	// It replaced the short-deck prototype at the Phase 3 cutover (P3.7, D-11).
@@ -59,7 +60,7 @@
 </script>
 
 <svelte:head>
-	<title>No-limit hold’em · RiverMind Poker</title>
+	<title>{fullTitle(publicPage('/'))}</title>
 </svelte:head>
 
 <SiteHeader atTable={connection.tableId !== null}>

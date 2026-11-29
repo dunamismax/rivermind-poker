@@ -31,14 +31,15 @@ final class LobbyUITests: XCTestCase {
         XCTAssertEqual(host.value as? String, "127.0.0.1")
     }
 
-    /// P5D.15: the lobby opens the site's privacy policy, terms and support page in Safari's
-    /// own view, from the server the app talks to.
-    func testTheLobbyOpensThePrivacyPolicyTermsAndSupport() throws {
+    /// P5D.15 and P5D.8a: the lobby opens the site's guide, hand rankings and rules, and its
+    /// privacy policy, terms and support page, in Safari's own view, from the server the app
+    /// talks to.
+    func testTheLobbyOpensTheLearningPagesAndPolicies() throws {
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["lobby.ready"].waitForExistence(timeout: 20))
-        for (id, words) in [("lobby.privacy", "everything it keeps"), ("lobby.terms", "Play chips only, forever"), ("lobby.support", "Report a player")] {
+        for (id, words) in [("lobby.learn", "Four rounds of betting"), ("lobby.hand-rankings", "Ties and kickers"), ("lobby.rules", "Who shows first"), ("lobby.privacy", "everything it keeps"), ("lobby.terms", "Play chips only, forever"), ("lobby.support", "Report a player")] {
             let link = app.buttons[id]
             for _ in 0..<12 where !(link.exists && link.isHittable) { app.swipeUp() }
             XCTAssertTrue(link.isHittable, "\(id) is not on screen")

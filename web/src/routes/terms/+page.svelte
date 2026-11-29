@@ -3,6 +3,8 @@
 	// adults (Q-10), how reports are handled and how fast (Q-19), and the site as it is.
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import ContentLinks from '#lib/components/ContentLinks.svelte';
+	import PageMeta from '#lib/components/PageMeta.svelte';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import { POLICIES_UPDATED, REPORT_REVIEW_DAYS, SOURCE } from '#lib/nl/policies.ts';
 
@@ -10,13 +12,7 @@
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
 </script>
 
-<svelte:head>
-	<title>Terms · RiverMind Poker</title>
-	<meta
-		name="description"
-		content="The terms of play at RiverMind Poker: play chips only, forever; voice for adults; how reports are handled."
-	/>
-</svelte:head>
+<PageMeta path="/terms" />
 
 <SiteHeader>
 	<a class="ui-btn small" href={resolve('/')}>Play</a>
@@ -131,6 +127,7 @@
 			</ul>
 		</section>
 
-		<PolicyLinks />
+		<ContentLinks />
+		<div class="mt-5"><PolicyLinks inline /></div>
 	</article>
 </main>

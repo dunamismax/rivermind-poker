@@ -1,3 +1,5 @@
-# allow crawling everything by default
+# Crawl everything; a guest's own pages and invites answer with noindex (P6.7).
 User-agent: *
 Disallow:
+
+Sitemap: https://rivermindpoker.com/sitemap.xml
