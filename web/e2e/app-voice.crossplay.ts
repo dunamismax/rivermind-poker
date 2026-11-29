@@ -4,7 +4,7 @@ import { AUDIO_LEVEL_URI } from '../src/lib/server/voice/media.ts';
 import { LAYOUT, TAG_BYTES, decodeHeader, partsOf } from '../src/lib/voice/sframe.ts';
 import { fromBase64 } from '../src/lib/voice/signalling.ts';
 import type { TapCapture } from '../voice/check/tap-server.ts';
-import { row, seated, sitDown, tableIdOf, nameOf } from './fixtures.ts';
+import { handNumber, nameOf, playUntil, row, seated, sitDown, tableIdOf } from './fixtures.ts';
 import {
 	card,
 	closePanel,
@@ -84,7 +84,7 @@ function decodeTone(page: Page, frames: string[] | null, hz: number) {
 					}
 				});
 				encoder.configure({ ...config, bitrate: 64000 });
-				for (let i = 0; i < 100; i++) {
+				for (let i = 0; i < 200; i++) {
 					const samples = Float32Array.from(
 						{ length: 960 },
 						(_, n) => 0.25 * Math.sin((2 * Math.PI * at * (i * 960 + n)) / 48000)
@@ -141,19 +141,25 @@ function decodeTone(page: Page, frames: string[] | null, hz: number) {
 				for (const x of window) [s1, s2] = [x + 2 * Math.cos(w) * s1 - s2, s1];
 				return s1 * s1 + s2 * s2 - 2 * Math.cos(w) * s1 * s2;
 			};
-			const middle = (values: number[]) =>
-				values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
-			// Each second's prominence, and their median, so one loud stretch decides nothing.
+			const middle = (values: number[]) => {
+				const sorted = [...values].sort((a, b) => a - b);
+				const half = sorted.length / 2;
+				return Number.isInteger(half)
+					? (sorted[half - 1] + sorted[half]) / 2
+					: sorted[Math.floor(half)];
+			};
+			// Each half second's prominence, and their median, so one loud stretch decides
+			// nothing; with fewer than four windows there is too little sound to judge.
 			const each: number[] = [];
-			for (let start = 0; start + 48000 <= pcm.length; start += 48000) {
-				const window = pcm.slice(start, start + 48000);
+			for (let start = 0; start + 24000 <= pcm.length; start += 24000) {
+				const window = pcm.slice(start, start + 24000);
 				const band: number[] = [];
 				for (let f = 325; f <= 2975; f += 50) {
 					if (Math.abs(f - at) > 60) band.push(power(window, f));
 				}
 				each.push(10 * Math.log10((power(window, at) || 1e-12) / (middle(band) || 1e-12)));
 			}
-			if (!each.length) return { failed, samples: pcm.length, prominence: null };
+			if (each.length < 4) return { failed, samples: pcm.length, prominence: null };
 			return { failed, samples: pcm.length, prominence: middle(each) };
 		},
 		[frames, hz] as [string[] | null, number]
@@ -168,6 +174,7 @@ test('people in three browsers and the app talk in one voice group', async ({
 	const doneFile = process.env.CROSSPLAY_DONE_FILE;
 	const tapUrl = process.env.CROSSPLAY_TAP_URL;
 	test.skip(!tableFile || !resultsFile || !doneFile, 'run by ios/voice-crossplay.sh');
+	test.skip(!!process.env.CROSSPLAY_UNREACHABLE, 'the run where voice cannot connect');
 	const engines: [Engine, boolean][] = [
 		['firefox', true],
 		['webkit', true],
@@ -253,7 +260,7 @@ test('people in three browsers and the app talk in one voice group', async ({
 					packets: packets.length,
 					unsealed: frames.filter((one) => !one.sealed).length,
 					senders: [...new Set(frames.map((one) => one.sender))],
-					middle: frames.slice(Math.max(0, frames.length / 2 - 250)).slice(0, 500)
+					middle: frames.slice(Math.max(0, frames.length / 2 - 1500)).slice(0, 3000)
 				};
 			});
 			// The measure finds a tone at that pitch when there is one to find.
@@ -303,5 +310,43 @@ test('people in three browsers and the app talk in one voice group', async ({
 	} finally {
 		save();
 		await Promise.all(people.map((one) => one.close()));
+	}
+});
+
+// The run where voice cannot connect (`ios/voice-crossplay.sh unreachable`): the voice
+// service announces an address nothing answers at, as a network that blocks voice's port
+// leaves it. A person in Firefox sits at a table with no bots and stays out of voice, and
+// the table goes to CROSSPLAY_TABLE_FILE; the app joins, tries voice, and must say why it
+// cannot connect and play on. This side checks that the table kept dealing meanwhile.
+test('the app says when voice cannot connect, and the table plays on', async ({
+	baseURL
+}, testInfo) => {
+	const tableFile = process.env.CROSSPLAY_TABLE_FILE;
+	const resultsFile = process.env.CROSSPLAY_RESULTS;
+	const doneFile = process.env.CROSSPLAY_DONE_FILE;
+	test.skip(
+		!tableFile || !resultsFile || !doneFile || !process.env.CROSSPLAY_UNREACHABLE,
+		'run by ios/voice-crossplay.sh unreachable'
+	);
+	const fox = await person('firefox', testInfo, baseURL!, { mic: true });
+	const results: Record<string, unknown> = {};
+	try {
+		await sitDown(fox.page, 3, { bots: /No bots/ });
+		const tableId = await tableIdOf(fox.page);
+		writeFileSync(tableFile!, JSON.stringify({ tableId, names: [await nameOf(fox.page)] }));
+		// The card comes once the app sits down; this person stays out of voice.
+		await expect(card(fox.page)).toBeVisible({ timeout: 300_000 });
+		await card(fox.page).getByRole('button', { name: 'Not now' }).click();
+		results.handBefore = await handNumber(fox.page);
+		// Firefox checks or calls on its turns until the app is done, so the table never
+		// waits on it.
+		await playUntil(fox.page, async () => existsSync(doneFile!), 540_000);
+		results.handAfter = await handNumber(fox.page);
+		results.csp = fox.violations;
+		expect(results.handAfter as number).toBeGreaterThan(results.handBefore as number);
+		expect(fox.violations).toEqual([]);
+	} finally {
+		writeFileSync(resultsFile!, JSON.stringify(results, null, 1));
+		await fox.close();
 	}
 });

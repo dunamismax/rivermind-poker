@@ -8,12 +8,21 @@
 # that the app showed each voice code the browsers shared: with the app in, and after
 # WebKit left. The browsers' side checks what the listener kept.
 #
-#   ios/voice-crossplay.sh
+#   ios/voice-crossplay.sh              the call, as above
+#   ios/voice-crossplay.sh unreachable  the voice service announces an address nothing
+#                                       answers at (TEST-NET-1), as a network that blocks
+#                                       voice's port leaves it: the app's
+#                                       testSaysWhenVoiceCannotConnect must say why voice
+#                                       cannot connect while a person in Firefox and the
+#                                       app play on
 #
 # RIVERMIND_VOICE_CROSSPLAY_PORT  the Node server's port (4387); the voice service takes
 #                                 the next one and its listener the one after
 # RIVERMIND_SIMULATOR             the simulator ("RiverMind Test", as ios/test.sh makes it)
 set -euo pipefail
+
+mode=${1:-call}
+case "$mode" in call | unreachable) ;; *) echo "usage: ios/voice-crossplay.sh [call|unreachable]" >&2; exit 2 ;; esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -44,9 +53,15 @@ server="http://127.0.0.1:$port"
 secret="the app's voice cross-play"
 # Firefox's ICE fails against a media address on loopback alone (docs/voice.md).
 lan=$(ipconfig getifaddr en0 || ipconfig getifaddr en1 || true)
+media=(VOICE_LISTEN_IPS="127.0.0.1${lan:+,$lan}")
+if [ "$mode" = unreachable ]; then
+	# Listening on loopback alone and announcing an address no one answers at: signalling
+	# works, and no audio can reach the media server, over UDP or TCP.
+	media=(VOICE_LISTEN_IPS=127.0.0.1 VOICE_ANNOUNCED_ADDRESS=192.0.2.1)
+fi
 (cd "$root/web" && exec env HOST=127.0.0.1 PORT="$voice_port" TAP_PORT="$tap_port" \
 	RIVERMIND_SECRET="$secret" VOICE_ORIGINS="$server,rivermind-voice://app" VOICE_MEDIA_PORT=0 \
-	VOICE_LISTEN_IPS="127.0.0.1${lan:+,$lan}" node voice/check/tap-server.ts) \
+	"${media[@]}" node voice/check/tap-server.ts) \
 	>"$logs/voice-crossplay-voice.log" 2>&1 &
 voice_pid=$!
 (cd "$root/web" && exec env PORT="$port" HOST=127.0.0.1 ORIGIN="$server" RIVERMIND_API=1 \
@@ -82,7 +97,7 @@ xcodebuild build-for-testing -project "$here/RiverMind.xcodeproj" -scheme RiverM
 
 (cd "$root/web" && exec env CROSSPLAY_URL="$server" CROSSPLAY_TABLE_FILE="$work/table.json" \
 	CROSSPLAY_RESULTS="$work/results.json" CROSSPLAY_DONE_FILE="$work/done" \
-	CROSSPLAY_TAP_URL="http://127.0.0.1:$tap_port" \
+	CROSSPLAY_TAP_URL="http://127.0.0.1:$tap_port" CROSSPLAY_UNREACHABLE="$([ "$mode" = unreachable ] && echo 1)" \
 	pnpm exec playwright test --config playwright.crossplay.config.ts app-voice) \
 	>"$logs/voice-crossplay-web.log" 2>&1 &
 web_pid=$!
@@ -93,16 +108,23 @@ for _ in $(seq 1 360); do
 done
 table=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tableId"])' "$work/table.json")
 names=$(python3 -c 'import json, sys; print("|".join(json.load(open(sys.argv[1]))["names"]))' "$work/table.json")
-echo "table: $table, with $names in voice"
+echo "table: $table, with $names"
 
 # A fresh install each run: a new guest, and a voice page that remembers no choice.
 xcrun simctl uninstall "$udid" com.rivermindpoker.app 2>/dev/null || true
 status=0
-TEST_RUNNER_RIVERMIND_SERVER="$server" TEST_RUNNER_RIVERMIND_VOICE_CROSSPLAY=1 \
+if [ "$mode" = unreachable ]; then
+	test_flag=TEST_RUNNER_RIVERMIND_VOICE_UNREACHABLE=1
+	only=RiverMindUITests/VoiceCrossPlayUITests/testSaysWhenVoiceCannotConnect
+else
+	test_flag=TEST_RUNNER_RIVERMIND_VOICE_CROSSPLAY=1
+	only=RiverMindUITests/VoiceCrossPlayUITests/testTalksWithPeopleInBrowsers
+fi
+env "$test_flag" TEST_RUNNER_RIVERMIND_SERVER="$server" \
 	TEST_RUNNER_RIVERMIND_JOIN_TABLE="$table" TEST_RUNNER_RIVERMIND_CROSSPLAY_NAMES="$names" \
 	xcodebuild test-without-building \
 	-project "$here/RiverMind.xcodeproj" -scheme RiverMind -destination "id=$udid" \
-	-derivedDataPath "$here/DerivedData" -collect-test-diagnostics never -only-testing:RiverMindUITests/VoiceCrossPlayUITests \
+	-derivedDataPath "$here/DerivedData" -collect-test-diagnostics never -only-testing:"$only" \
 	>"$logs/voice-crossplay-app.log" 2>&1 || status=$?
 touch "$work/done"
 web_status=0
@@ -114,6 +136,16 @@ if [ "$status" -ne 0 ] || [ "$web_status" -ne 0 ]; then
 	[ -f "$work/results.json" ] && cat "$work/results.json" >&2
 	echo "voice cross-play failed: the app $status, the browsers $web_status" >&2
 	exit 1
+fi
+
+if [ "$mode" = unreachable ]; then
+	grep -E "^VOICE-(FAILURE|HANDS)" "$logs/voice-crossplay-app.log"
+	python3 - "$work/results.json" <<'EOF2'
+import json, sys
+r = json.load(open(sys.argv[1]))
+print(f"voice cross-play (unreachable): the app said why voice could not connect, and Firefox saw hands #{r['handBefore']} to #{r['handAfter']} meanwhile")
+EOF2
+	exit 0
 fi
 
 # The app showed the code all four shared, then the one the three left shared.

@@ -32,7 +32,7 @@ final class VoiceCrossPlayUITests: XCTestCase {
         // Voice is offered: the card, with what voice is and the 18+ note.
         let open = app.buttons["voice.open"]
         XCTAssertTrue(open.waitForExistence(timeout: 30), "voice is not offered")
-        open.tap()
+        Self.openVoice(app)
         XCTAssertTrue(any["voice.about"].waitForExistence(timeout: 10))
         XCTAssertTrue(any["voice.about"].label.contains("end-to-end encrypted"))
         XCTAssertTrue(any["voice.about"].label.contains("18+"))
@@ -87,6 +87,75 @@ final class VoiceCrossPlayUITests: XCTestCase {
         // moves on without the app first.
         sleep(5)
         app.buttons["table.leave"].tap()
+    }
+
+    /// `ios/voice-crossplay.sh unreachable`: the voice service announces an address nothing
+    /// answers at, as a network that blocks voice's port leaves it (and as an IPv6-only
+    /// network would, were WebKit unable to reach the voice service's IPv4 address through
+    /// NAT64). The app tries voice, says why it cannot connect, and the table plays on.
+    func testSaysWhenVoiceCannotConnect() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["RIVERMIND_VOICE_UNREACHABLE"] == "1", let id = environment["RIVERMIND_JOIN_TABLE"],
+              let server = environment["RIVERMIND_SERVER"]
+        else { throw XCTSkip("run by ios/voice-crossplay.sh unreachable") }
+        continueAfterFailure = false
+
+        let app = XCUIApplication()
+        app.launchEnvironment["RIVERMIND_SERVER"] = server
+        app.launchEnvironment["RIVERMIND_JOIN_TABLE"] = id
+        app.launchEnvironment["RIVERMIND_VOICE_TONE"] = "733"
+        app.launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["table.screen"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["voice.open"].waitForExistence(timeout: 30), "voice is not offered")
+        Self.openVoice(app)
+        XCTAssertTrue(app.buttons["voice.join"].waitForExistence(timeout: 10))
+        app.buttons["voice.join"].tap()
+
+        // Each try gives up on its own; after two whose audio never reached the media server,
+        // the room ends (4504) and the card says why, with the table still there.
+        let failure = any["voice.failure"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 120), "voice never said it could not connect")
+        print("VOICE-FAILURE \(failure.label)")
+        XCTAssertTrue(failure.label.contains("could not connect from this network"), failure.label)
+        XCTAssertTrue(failure.label.contains("The table plays as before."), failure.label)
+        app.buttons["voice.close"].tap()
+        XCTAssertTrue(any["voice.sheet"].waitForNonExistence(timeout: 10))
+
+        // The table plays on: a later hand is dealt, the app acting on its turns.
+        let hand = any["table.hand"]
+        func handNumber() -> Int? {
+            guard let match = hand.label.firstMatch(of: /Hand #(\d+)/) else { return nil }
+            return Int(match.1)
+        }
+        XCTAssertTrue(hand.waitForExistence(timeout: 30))
+        let first = handNumber() ?? 0
+        let call = app.buttons["table.call"]
+        let deadline = Date().addingTimeInterval(120)
+        while Date() < deadline, (handNumber() ?? 0) < first + 2 {
+            if call.exists, call.isEnabled, call.isHittable { call.tap() }
+            usleep(300_000)
+        }
+        XCTAssertGreaterThanOrEqual(handNumber() ?? 0, first + 2, "the table stopped at hand \(first)")
+        print("VOICE-HANDS \(first) to \(handNumber() ?? 0)")
+        app.buttons["table.leave"].tap()
+    }
+
+    /// Opens the voice card from the seat tools. On the guest's turn the action panel covers
+    /// them, as it does on the site, so the turn is taken first (check or call).
+    private static func openVoice(_ app: XCUIApplication) {
+        let sheet = app.descendants(matching: .any)["voice.sheet"]
+        let call = app.buttons["table.call"]
+        for _ in 0 ..< 20 where !sheet.exists {
+            if call.exists, call.isHittable {
+                call.tap()
+                usleep(500_000)
+                continue
+            }
+            app.buttons["voice.open"].tap()
+            _ = sheet.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(sheet.exists, "the voice card did not open")
     }
 
     private static func label(of element: XCUIElement, becomes text: String) -> Bool {
