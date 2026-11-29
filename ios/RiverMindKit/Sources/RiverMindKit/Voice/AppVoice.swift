@@ -74,6 +74,8 @@ public enum VoiceCommand: Equatable, Sendable {
     case setBitrate(Int)
     /// Run RFC 9605's vectors in the page (a debug build's UI tests).
     case vectors
+    /// What the page hears of each stream (a debug build's UI tests).
+    case diagnostics
 
     /// The command as the page reads it.
     public var json: [String: any Sendable] {
@@ -94,6 +96,7 @@ public enum VoiceCommand: Equatable, Sendable {
         case let .setDenoise(value): ["name": "setDenoise", "value": value]
         case let .setBitrate(value): ["name": "setBitrate", "value": value]
         case .vectors: ["name": "vectors"]
+        case .diagnostics: ["name": "diagnostics"]
         }
     }
 }
@@ -120,6 +123,20 @@ public enum VectorResult: Sendable, Equatable {
     }
 }
 
+/// One stream the page hears (`TableVoice.diagnostics()`'s `heard`): whose seat, the gain
+/// its person's volume gives it, and whether sound is arriving in it now.
+public struct HeardVoice: Decodable, Sendable, Equatable {
+    public var seat: Int?
+    public var gain: Double?
+    public var speaking: Bool
+
+    /// One line, for a debug build's panel: `seat 2 speaking gain 1.00`.
+    public var text: String {
+        let gain = gain.map { String(format: "%.2f", $0) } ?? "none"
+        return "seat \(seat.map(String.init) ?? "none") \(speaking ? "speaking" : "quiet") gain \(gain)"
+    }
+}
+
 /// Why voice ended without the person leaving it.
 public enum VoiceEnding: String, Sendable, Equatable {
     case background, interruption
@@ -140,6 +157,8 @@ public enum VoiceEnding: String, Sendable, Equatable {
     public private(set) var level = 0.0
     /// What RFC 9605's vectors gave in the page, once asked (`VoiceCommand.vectors`).
     public private(set) var vectors: VectorResult?
+    /// What the page hears of each stream, once asked (`VoiceCommand.diagnostics`).
+    public private(set) var heard: [HeardVoice]?
 
     /// Runs a script in the page; the web view's host sets it.
     @ObservationIgnored public var run: (@MainActor (String) -> Void)?
@@ -182,6 +201,8 @@ public enum VoiceEnding: String, Sendable, Equatable {
             if let next = message.state { state = next }
         case "vectors":
             vectors = message.check.map { .checked($0) } ?? .failed(message.error ?? "no answer")
+        case "diagnostics":
+            heard = message.heard ?? []
         case "level":
             level = message.level ?? 0
         case "error":
@@ -199,6 +220,7 @@ public enum VoiceEnding: String, Sendable, Equatable {
         sent = nil
         state = nil
         level = 0
+        heard = nil
     }
 
     /// The app went to the background, or a call took the audio: WebKit stops the page's
@@ -249,5 +271,6 @@ public enum VoiceEnding: String, Sendable, Equatable {
         var level: Double?
         var check: VectorCheck?
         var error: String?
+        var heard: [HeardVoice]?
     }
 }

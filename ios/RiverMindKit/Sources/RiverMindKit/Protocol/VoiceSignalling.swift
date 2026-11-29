@@ -140,28 +140,32 @@ public struct VoiceOffer: Codable, Sendable, Hashable {
 /// audio once they send it. Who a leaf is, a page reads from its own copy of
 /// the group, never from the service (docs/voice.md, threat model).
 ///
-/// `muted` and `deafened` are what that person last said of themself with
-/// `status` (P4C.6). A service from before P4C.6 leaves them out: read them as
-/// false.
+/// `muted`, `deafened` and `listening` are what that person last said of
+/// themself with `status` (P4C.6, P5D.10). A service from before P4C.6 leaves
+/// them out, and one from before P5D.10 leaves out `listening`, as it does
+/// whenever it is false: read them as false.
 public struct VoicePeerInfo: Codable, Sendable, Hashable {
     public var peer: String
     public var leaf: Int?
     public var producer: String?
     public var muted: Bool?
     public var deafened: Bool?
+    public var listening: Bool?
 
     public init(
         peer: String,
         leaf: Int? = nil,
         producer: String? = nil,
         muted: Bool? = nil,
-        deafened: Bool? = nil
+        deafened: Bool? = nil,
+        listening: Bool? = nil
     ) {
         self.peer = peer
         self.leaf = leaf
         self.producer = producer
         self.muted = muted
         self.deafened = deafened
+        self.listening = listening
     }
 
     enum CodingKeys: String, CodingKey {
@@ -170,6 +174,7 @@ public struct VoicePeerInfo: Codable, Sendable, Hashable {
         case producer
         case muted
         case deafened
+        case listening
     }
 
     public init(from decoder: any Decoder) throws {
@@ -179,6 +184,7 @@ public struct VoicePeerInfo: Codable, Sendable, Hashable {
         producer = try container.decodeIfPresent(String.self, forKey: .producer)
         muted = try container.decodeIfPresent(Bool.self, forKey: .muted)
         deafened = try container.decodeIfPresent(Bool.self, forKey: .deafened)
+        listening = try container.decodeIfPresent(Bool.self, forKey: .listening)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -188,39 +194,49 @@ public struct VoicePeerInfo: Codable, Sendable, Hashable {
         if let producer { try container.encode(producer, forKey: .producer) } else { try container.encodeNil(forKey: .producer) }
         try container.encodeIfPresent(muted, forKey: .muted)
         try container.encodeIfPresent(deafened, forKey: .deafened)
+        try container.encodeIfPresent(listening, forKey: .listening)
     }
 }
 
 /// What a person says of themself (`status`): their own microphone is muted,
-/// or they hear nobody. The service only passes it on; a muted page also
-/// pauses its producer, so its silence does not depend on this.
+/// they hear nobody, or (`listening`) they chose to listen only after joining
+/// with a microphone, whose producer stays, paused. The service only passes it
+/// on; a muted or listening page also pauses its producer, so its silence does
+/// not depend on this. A service from before P5D.10 ignores `listening`, and a
+/// page from before never sends it.
 public struct VoicePeerStatus: Codable, Sendable, Hashable {
     public var muted: Bool
     public var deafened: Bool
+    public var listening: Bool?
 
     public init(
         muted: Bool,
-        deafened: Bool
+        deafened: Bool,
+        listening: Bool? = nil
     ) {
         self.muted = muted
         self.deafened = deafened
+        self.listening = listening
     }
 
     enum CodingKeys: String, CodingKey {
         case muted
         case deafened
+        case listening
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         muted = try container.decode(Bool.self, forKey: .muted)
         deafened = try container.decode(Bool.self, forKey: .deafened)
+        listening = try container.decodeIfPresent(Bool.self, forKey: .listening)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(muted, forKey: .muted)
         try container.encode(deafened, forKey: .deafened)
+        try container.encodeIfPresent(listening, forKey: .listening)
     }
 }
 

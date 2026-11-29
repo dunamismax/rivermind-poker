@@ -49,7 +49,7 @@ export type Command =
 	| { name: 'setVolume'; ref: string; volume: number }
 	| { name: 'setPushToTalk' | 'setDenoise'; value: boolean }
 	| { name: 'setBitrate'; value: Bitrate }
-	| { name: 'vectors' };
+	| { name: 'vectors' | 'diagnostics' };
 
 type Handler = { postMessage(message: unknown): void };
 
@@ -132,6 +132,10 @@ window.rivermind = {
 					.then(({ checkVectors }) => checkVectors())
 					.then((check) => post({ kind: 'vectors', check }))
 					.catch((error) => post({ kind: 'vectors', error: String(error) }));
+			case 'diagnostics':
+				// What this page hears of each stream (a debug build's UI tests ask, to check
+				// what deafen, a person's mute and their volume do): never a key.
+				return post({ kind: 'diagnostics', heard: voice.diagnostics().heard });
 			default:
 				return voice[command.name]();
 		}

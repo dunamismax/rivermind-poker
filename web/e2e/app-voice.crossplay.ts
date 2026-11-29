@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { AUDIO_LEVEL_URI } from '../src/lib/server/voice/media.ts';
 import { LAYOUT, TAG_BYTES, decodeHeader, partsOf } from '../src/lib/voice/sframe.ts';
 import { fromBase64 } from '../src/lib/voice/signalling.ts';
+import { Relay } from '../voice/check/relay.ts';
 import type { TapCapture } from '../voice/check/tap-server.ts';
 import { handNumber, nameOf, playUntil, row, seated, sitDown, tableIdOf } from './fixtures.ts';
 import {
@@ -26,6 +28,9 @@ import {
 // SFU that holds no key (voice/check/tap-server.ts): once the app is done, whatever it
 // kept must be ciphertext, with no audio level on any packet and no tone in it.
 // Everything found goes to CROSSPLAY_RESULTS.
+
+// Which run of the script this is: `call`, `unreachable`, `controls` or `full`.
+const MODE = process.env.CROSSPLAY_MODE ?? 'call';
 
 // Between the harmonics of the 50 Hz frame rate (decodeTone).
 const TONE_HZ = Number(process.env.CROSSPLAY_TONE ?? 733);
@@ -174,7 +179,7 @@ test('people in three browsers and the app talk in one voice group', async ({
 	const doneFile = process.env.CROSSPLAY_DONE_FILE;
 	const tapUrl = process.env.CROSSPLAY_TAP_URL;
 	test.skip(!tableFile || !resultsFile || !doneFile, 'run by ios/voice-crossplay.sh');
-	test.skip(!!process.env.CROSSPLAY_UNREACHABLE, 'the run where voice cannot connect');
+	test.skip(MODE !== 'call', `the ${MODE} run`);
 	const engines: [Engine, boolean][] = [
 		['firefox', true],
 		['webkit', true],
@@ -325,7 +330,7 @@ test('the app says when voice cannot connect, and the table plays on', async ({
 	const resultsFile = process.env.CROSSPLAY_RESULTS;
 	const doneFile = process.env.CROSSPLAY_DONE_FILE;
 	test.skip(
-		!tableFile || !resultsFile || !doneFile || !process.env.CROSSPLAY_UNREACHABLE,
+		!tableFile || !resultsFile || !doneFile || MODE !== 'unreachable',
 		'run by ios/voice-crossplay.sh unreachable'
 	);
 	const fox = await person('firefox', testInfo, baseURL!, { mic: true });
@@ -348,5 +353,241 @@ test('the app says when voice cannot connect, and the table plays on', async ({
 	} finally {
 		writeFileSync(resultsFile!, JSON.stringify(results, null, 1));
 		await fox.close();
+	}
+});
+
+// People in Firefox, on its fake microphone, and Chromium, listening, sit at a table with no
+// bots and join voice, and the table goes to CROSSPLAY_TABLE_FILE.
+async function twoInVoice(testInfo: TestInfo, baseURL: string) {
+	const fox = await person('firefox', testInfo, baseURL, { mic: true });
+	const chrome = await person('chromium', testInfo, baseURL, { mic: false });
+	await sitDown(fox.page, 3, { bots: /No bots/ });
+	const tableId = await tableIdOf(fox.page);
+	await chrome.page.goto('/');
+	await row(chrome.page, tableId).getByRole('button', { name: 'Sit down' }).click();
+	await expect(seated(chrome.page)).toBeVisible();
+	const seats = await Promise.all(
+		[fox, chrome].map(async (one) => Number(await seated(one.page).getAttribute('data-seat')))
+	);
+	for (const one of [fox, chrome]) await join(one);
+	const before = await sharedCode([fox.page, chrome.page]);
+	const names = await Promise.all([fox, chrome].map((one) => nameOf(one.page)));
+	return { fox, chrome, tableId, seats, before, names };
+}
+
+// What Firefox shows of a seat in voice and hears of it, now.
+type Sample = { t: number; state: string | null; speaking: boolean; code: string | null };
+const sampleOf = (page: Page, seat: number): Promise<Sample> =>
+	page.evaluate((seat) => {
+		const shown = document.querySelector(`.seat[data-seat="${seat}"] .voice`);
+		const seen = (window as unknown as { rivermindVoice: () => Diagnostics }).rivermindVoice();
+		return {
+			t: Date.now(),
+			state: shown?.getAttribute('data-voice') ?? null,
+			speaking: seen.heard.some((one) => one.seat === seat && one.speaking),
+			code: seen.phase === 'in' ? (seen.code?.join(' ') ?? null) : null
+		};
+	}, seat);
+
+// `ios/voice-crossplay.sh controls`: once the app is in voice with Firefox and Chromium and
+// Firefox hears it, the voice service's media worker is killed (CROSSPLAY_VOICE_PID is the
+// service), and everyone must be back in a new group, the app included. From then until the
+// app is done, Firefox records what it shows of the app's seat and whether it hears the app,
+// every quarter second; the script matches that with the app's VOICE-STEP lines.
+test('the app comes back when the media worker dies, and its controls reach a browser', async ({
+	baseURL
+}, testInfo) => {
+	const tableFile = process.env.CROSSPLAY_TABLE_FILE;
+	const resultsFile = process.env.CROSSPLAY_RESULTS;
+	const doneFile = process.env.CROSSPLAY_DONE_FILE;
+	const service = process.env.CROSSPLAY_VOICE_PID;
+	test.skip(
+		!tableFile || !resultsFile || !doneFile || !service || MODE !== 'controls',
+		'run by ios/voice-crossplay.sh controls'
+	);
+	const results: Record<string, unknown> = {};
+	const save = () => writeFileSync(resultsFile!, JSON.stringify(results, null, 1));
+	const { fox, chrome, tableId, seats, before, names } = await twoInVoice(testInfo, baseURL!);
+	const timeline: Sample[] = [];
+	let sampling = true;
+	let sampler: Promise<void> = Promise.resolve();
+	try {
+		results.before = before;
+		writeFileSync(tableFile!, JSON.stringify({ tableId, names }));
+		const appSeat = async () =>
+			(await diagnostics(fox.page)).heard.find(
+				(one) => one.seat !== null && !seats.includes(one.seat)
+			) ?? null;
+		await expect.poll(appSeat, { timeout: 300_000, intervals: [500] }).not.toBeNull();
+		const seat = (await appSeat())!.seat!;
+		results.appSeat = seat;
+		results.withApp = await sharedCode([fox.page, chrome.page], before);
+		await expect
+			.poll(async () => (await appSeat())?.speaking ?? false, { timeout: 60_000 })
+			.toBe(true);
+		save();
+		sampler = (async () => {
+			while (sampling) {
+				timeline.push(await sampleOf(fox.page, seat));
+				await fox.page.waitForTimeout(250);
+			}
+		})();
+		await fox.page.waitForTimeout(3000);
+
+		// The media worker is the service's one mediasoup-worker child.
+		const worker = execFileSync('pgrep', ['-P', service!, '-f', 'mediasoup-worker'])
+			.toString()
+			.trim();
+		expect(worker).toMatch(/^\d+$/);
+		results.killedAt = Date.now();
+		process.kill(Number(worker), 'SIGKILL');
+		results.afterKill = await sharedCode([fox.page, chrome.page], results.withApp as string);
+		await expect
+			.poll(async () => (await appSeat())?.speaking ?? false, { timeout: 60_000 })
+			.toBe(true);
+		results.heardAgainAt = Date.now();
+		save();
+
+		// The app works its controls, then leaves.
+		const started = Date.now();
+		while (!existsSync(doneFile!) && Date.now() - started < 540_000) {
+			await fox.page.waitForTimeout(1000);
+		}
+		sampling = false;
+		await sampler;
+		results.timeline = timeline;
+		results.csp = [fox, chrome].flatMap((one) => one.violations);
+		save();
+		expect(results.csp).toEqual([]);
+	} finally {
+		sampling = false;
+		await sampler.catch(() => {});
+		results.timeline = timeline;
+		save();
+		await Promise.all([fox, chrome].map((one) => one.close()));
+	}
+});
+
+// `ios/voice-crossplay.sh full`: the voice service takes two people (VOICE_MAX_PEOPLE), and
+// Firefox and Chromium are in voice before the app joins. The app is refused and says so;
+// here, the two stay in their group, on the code they had, and the table deals on.
+test('a full voice service refuses the app, and the people in voice stay in it', async ({
+	baseURL
+}, testInfo) => {
+	const tableFile = process.env.CROSSPLAY_TABLE_FILE;
+	const resultsFile = process.env.CROSSPLAY_RESULTS;
+	const doneFile = process.env.CROSSPLAY_DONE_FILE;
+	test.skip(
+		!tableFile || !resultsFile || !doneFile || MODE !== 'full',
+		'run by ios/voice-crossplay.sh full'
+	);
+	const results: Record<string, unknown> = {};
+	const { fox, chrome, tableId, before, names } = await twoInVoice(testInfo, baseURL!);
+	try {
+		results.before = before;
+		writeFileSync(tableFile!, JSON.stringify({ tableId, names }));
+		results.handBefore = await handNumber(fox.page);
+		// Both play their turns until the app is done, so the table never waits on them.
+		await Promise.all(
+			[fox, chrome].map((one) => playUntil(one.page, async () => existsSync(doneFile!), 540_000))
+		);
+		results.handAfter = await handNumber(fox.page);
+		results.after = await sharedCode([fox.page, chrome.page]);
+		results.csp = [fox, chrome].flatMap((one) => one.violations);
+		expect(results.after).toBe(before);
+		expect(results.handAfter as number).toBeGreaterThan(results.handBefore as number);
+		expect(results.csp).toEqual([]);
+	} finally {
+		writeFileSync(resultsFile!, JSON.stringify(results, null, 1));
+		await Promise.all([fox, chrome].map((one) => one.close()));
+	}
+});
+
+// `ios/voice-crossplay.sh network`: the voice service listens on loopback and announces this
+// Mac's LAN address, where a relay (voice/check/relay.ts, CROSSPLAY_RELAY) passes the audio
+// on. Once the app is in voice with Firefox and Chromium and Firefox hears it, the network
+// goes for CROSSPLAY_GAP_MS (6 s) and comes back as another: every page then reaches the
+// service from an address it has not seen. Nobody is told the network changed (the
+// Simulator never tells the app), so each page finds out from ICE: it starts ICE again, and
+// makes a new session if that does not connect in time. Firefox records whether it hears the
+// app every quarter second; the script checks that the app came back into the group the
+// browsers are in.
+test('the app comes back by itself after the network goes and returns as another', async ({
+	baseURL
+}, testInfo) => {
+	const tableFile = process.env.CROSSPLAY_TABLE_FILE;
+	const resultsFile = process.env.CROSSPLAY_RESULTS;
+	const doneFile = process.env.CROSSPLAY_DONE_FILE;
+	const relayAt = process.env.CROSSPLAY_RELAY;
+	test.skip(
+		!tableFile || !resultsFile || !doneFile || !relayAt || MODE !== 'network',
+		'run by ios/voice-crossplay.sh network'
+	);
+	const [address, port] = relayAt!.split(':');
+	const relay = await Relay.start(
+		{ address, port: Number(port) },
+		{ address: '127.0.0.1', port: Number(port) }
+	);
+	const results: Record<string, unknown> = {};
+	const save = () => writeFileSync(resultsFile!, JSON.stringify(results, null, 1));
+	const timeline: Sample[] = [];
+	let sampling = true;
+	let sampler: Promise<void> = Promise.resolve();
+	const { fox, chrome, tableId, seats, before, names } = await twoInVoice(testInfo, baseURL!);
+	try {
+		results.before = before;
+		writeFileSync(tableFile!, JSON.stringify({ tableId, names }));
+		const appSeat = async () =>
+			(await diagnostics(fox.page)).heard.find(
+				(one) => one.seat !== null && !seats.includes(one.seat)
+			) ?? null;
+		await expect.poll(appSeat, { timeout: 300_000, intervals: [500] }).not.toBeNull();
+		const seat = (await appSeat())!.seat!;
+		results.appSeat = seat;
+		results.withApp = await sharedCode([fox.page, chrome.page], before);
+		await expect
+			.poll(async () => (await appSeat())?.speaking ?? false, { timeout: 60_000 })
+			.toBe(true);
+		sampler = (async () => {
+			while (sampling) {
+				timeline.push(await sampleOf(fox.page, seat));
+				await fox.page.waitForTimeout(250);
+			}
+		})();
+		await fox.page.waitForTimeout(5000);
+		// Everything went through the relay, both ways.
+		results.relayed = { ...relay.counts };
+		expect(relay.counts.up).toBeGreaterThan(100);
+		expect(relay.counts.down).toBeGreaterThan(100);
+
+		const gap = Number(process.env.CROSSPLAY_GAP_MS ?? 6000);
+		results.gapMs = gap;
+		results.goneAt = Date.now();
+		relay.gap(gap);
+		await fox.page.waitForTimeout(gap);
+		await expect
+			.poll(async () => (await appSeat())?.speaking ?? false, {
+				timeout: 90_000,
+				intervals: [250]
+			})
+			.toBe(true);
+		results.heardAgainAt = Date.now();
+		results.after = await sharedCode([fox.page, chrome.page]);
+		results.relayedAfter = { ...relay.counts };
+		save();
+
+		const started = Date.now();
+		while (!existsSync(doneFile!) && Date.now() - started < 540_000) {
+			await fox.page.waitForTimeout(1000);
+		}
+		results.csp = [fox, chrome].flatMap((one) => one.violations);
+		expect(results.csp).toEqual([]);
+	} finally {
+		sampling = false;
+		await sampler.catch(() => {});
+		results.timeline = timeline;
+		save();
+		relay.close();
+		await Promise.all([fox, chrome].map((one) => one.close()));
 	}
 });

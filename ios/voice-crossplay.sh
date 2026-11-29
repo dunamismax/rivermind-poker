@@ -15,6 +15,24 @@
 #                                       testSaysWhenVoiceCannotConnect must say why voice
 #                                       cannot connect while a person in Firefox and the
 #                                       app play on
+#   ios/voice-crossplay.sh controls     people in Firefox and Chromium are in voice when the
+#                                       app joins; the browsers' side kills the voice
+#                                       service's media worker, and the app must be back in
+#                                       a new group by itself; then the app's
+#                                       testControlsReachTheBrowser works mute, deafen,
+#                                       Firefox's mute and volume, listen only and push to
+#                                       talk, and this script matches each with what Firefox
+#                                       showed of the app's seat and heard of it
+#   ios/voice-crossplay.sh network      the audio goes through a relay on this Mac's LAN
+#                                       address (web/voice/check/relay.ts); once Firefox
+#                                       hears the app, the network goes for six seconds and
+#                                       comes back as another, and the app's
+#                                       testComesBackAfterTheNetworkChanges must end back
+#                                       in the browsers' group, heard and hearing
+#   ios/voice-crossplay.sh full         the voice service takes two people, Firefox and
+#                                       Chromium; the app's testSaysWhenVoiceIsFull must say
+#                                       voice is full (4503's word) and play on, and the two
+#                                       keep their group
 #
 # RIVERMIND_VOICE_CROSSPLAY_PORT  the Node server's port (4387); the voice service takes
 #                                 the next one and its listener the one after
@@ -22,7 +40,7 @@
 set -euo pipefail
 
 mode=${1:-call}
-case "$mode" in call | unreachable) ;; *) echo "usage: ios/voice-crossplay.sh [call|unreachable]" >&2; exit 2 ;; esac
+case "$mode" in call | unreachable | controls | network | full) ;; *) echo "usage: ios/voice-crossplay.sh [call|unreachable|controls|network|full]" >&2; exit 2 ;; esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -58,6 +76,15 @@ if [ "$mode" = unreachable ]; then
 	# Listening on loopback alone and announcing an address no one answers at: signalling
 	# works, and no audio can reach the media server, over UDP or TCP.
 	media=(VOICE_LISTEN_IPS=127.0.0.1 VOICE_ANNOUNCED_ADDRESS=192.0.2.1)
+fi
+if [ "$mode" = full ]; then media+=(VOICE_MAX_PEOPLE=2); fi
+relay=
+if [ "$mode" = network ]; then
+	# The media port on loopback alone, and the relay in front of it on the LAN address,
+	# which the service announces: every packet of audio goes through the relay.
+	if [ -z "$lan" ]; then echo "the network run needs a LAN address" >&2; exit 1; fi
+	relay="$lan:$((port + 3))"
+	media=(VOICE_LISTEN_IPS=127.0.0.1 VOICE_MEDIA_PORT=$((port + 3)) VOICE_ANNOUNCED_ADDRESS="$lan")
 fi
 (cd "$root/web" && exec env HOST=127.0.0.1 PORT="$voice_port" TAP_PORT="$tap_port" \
 	RIVERMIND_SECRET="$secret" VOICE_ORIGINS="$server,rivermind-voice://app" VOICE_MEDIA_PORT=0 \
@@ -97,7 +124,7 @@ xcodebuild build-for-testing -project "$here/RiverMind.xcodeproj" -scheme RiverM
 
 (cd "$root/web" && exec env CROSSPLAY_URL="$server" CROSSPLAY_TABLE_FILE="$work/table.json" \
 	CROSSPLAY_RESULTS="$work/results.json" CROSSPLAY_DONE_FILE="$work/done" \
-	CROSSPLAY_TAP_URL="http://127.0.0.1:$tap_port" CROSSPLAY_UNREACHABLE="$([ "$mode" = unreachable ] && echo 1)" \
+	CROSSPLAY_TAP_URL="http://127.0.0.1:$tap_port" CROSSPLAY_MODE="$mode" CROSSPLAY_VOICE_PID="$voice_pid" CROSSPLAY_RELAY="$relay" \
 	pnpm exec playwright test --config playwright.crossplay.config.ts app-voice) \
 	>"$logs/voice-crossplay-web.log" 2>&1 &
 web_pid=$!
@@ -113,13 +140,28 @@ echo "table: $table, with $names"
 # A fresh install each run: a new guest, and a voice page that remembers no choice.
 xcrun simctl uninstall "$udid" com.rivermindpoker.app 2>/dev/null || true
 status=0
-if [ "$mode" = unreachable ]; then
+case "$mode" in
+unreachable)
 	test_flag=TEST_RUNNER_RIVERMIND_VOICE_UNREACHABLE=1
 	only=RiverMindUITests/VoiceCrossPlayUITests/testSaysWhenVoiceCannotConnect
-else
+	;;
+controls)
+	test_flag=TEST_RUNNER_RIVERMIND_VOICE_CONTROLS=1
+	only=RiverMindUITests/VoiceCrossPlayUITests/testControlsReachTheBrowser
+	;;
+network)
+	test_flag=TEST_RUNNER_RIVERMIND_VOICE_NETWORK=1
+	only=RiverMindUITests/VoiceCrossPlayUITests/testComesBackAfterTheNetworkChanges
+	;;
+full)
+	test_flag=TEST_RUNNER_RIVERMIND_VOICE_FULL=1
+	only=RiverMindUITests/VoiceCrossPlayUITests/testSaysWhenVoiceIsFull
+	;;
+*)
 	test_flag=TEST_RUNNER_RIVERMIND_VOICE_CROSSPLAY=1
 	only=RiverMindUITests/VoiceCrossPlayUITests/testTalksWithPeopleInBrowsers
-fi
+	;;
+esac
 env "$test_flag" TEST_RUNNER_RIVERMIND_SERVER="$server" \
 	TEST_RUNNER_RIVERMIND_JOIN_TABLE="$table" TEST_RUNNER_RIVERMIND_CROSSPLAY_NAMES="$names" \
 	xcodebuild test-without-building \
@@ -130,8 +172,9 @@ touch "$work/done"
 web_status=0
 wait "$web_pid" || web_status=$?
 web_pid=
+if [ -f "$work/results.json" ]; then cp "$work/results.json" "$logs/voice-crossplay-results.json"; fi
 if [ "$status" -ne 0 ] || [ "$web_status" -ne 0 ]; then
-	grep -E "error:|failed|VOICE-CODE" "$logs/voice-crossplay-app.log" >&2 || true
+	grep -E "error:|failed|VOICE-" "$logs/voice-crossplay-app.log" >&2 || true
 	tail -40 "$logs/voice-crossplay-web.log" >&2
 	[ -f "$work/results.json" ] && cat "$work/results.json" >&2
 	echo "voice cross-play failed: the app $status, the browsers $web_status" >&2
@@ -144,6 +187,95 @@ if [ "$mode" = unreachable ]; then
 import json, sys
 r = json.load(open(sys.argv[1]))
 print(f"voice cross-play (unreachable): the app said why voice could not connect, and Firefox saw hands #{r['handBefore']} to #{r['handAfter']} meanwhile")
+EOF2
+	exit 0
+fi
+
+if [ "$mode" = full ]; then
+	grep -E "^VOICE-(FAILURE|HANDS)" "$logs/voice-crossplay-app.log"
+	python3 - "$work/results.json" <<'EOF2'
+import json, sys
+r = json.load(open(sys.argv[1]))
+print(f"voice cross-play (full): the app was refused and said so; Firefox and Chromium kept “{r['after']}” "
+      f"and the table dealt hands #{r['handBefore']} to #{r['handAfter']}")
+EOF2
+	exit 0
+fi
+
+if [ "$mode" = network ]; then
+	python3 - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF2'
+import json, sys
+web = json.load(open(sys.argv[1]))
+log = open(sys.argv[2]).read().splitlines()
+codes = json.loads(next(l for l in log if l.startswith("VOICE-CODES "))[len("VOICE-CODES "):])
+if not codes or codes[-1] != web["after"]:
+    sys.exit(f"the app ended on another code than the browsers' {web['after']}: {codes}")
+if web["withApp"] not in codes:
+    sys.exit(f"the app never showed the code it joined with, {web['withApp']}: {codes}")
+back = (web["heardAgainAt"] - web["goneAt"] - web["gapMs"]) / 1000
+rung = ("ICE again on the same session: the group and its code stood" if web["after"] == web["withApp"]
+        else "a new session: the group moved to a new code")
+cut = [l for l in log if l.startswith("VOICE-RECONNECTING ")]
+print(f"voice cross-play (network): {web['gapMs'] / 1000:.0f} s without a network, then another; "
+      f"Firefox heard the app again {back:.1f} s after it came back, by {rung}; the app showed {codes}"
+      f"{' and said it was cut off' if cut else ''}; relayed {web['relayedAfter']}")
+EOF2
+	exit 0
+fi
+
+if [ "$mode" = controls ]; then
+	python3 - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF2'
+import json, sys
+web = json.load(open(sys.argv[1]))
+log = open(sys.argv[2]).read().splitlines()
+codes = json.loads(next(l for l in log if l.startswith("VOICE-CODES "))[len("VOICE-CODES "):])
+# The app showed the group's code with it in, then the new one after the worker died.
+for key in ("withApp", "afterKill"):
+    if web[key] not in codes:
+        sys.exit(f"the app never showed the code the browsers shared ({key}): {web[key]}; the app: {codes}")
+if codes.index(web["withApp"]) > codes.index(web["afterKill"]):
+    sys.exit(f"the app showed the codes out of order: {codes}")
+back = (web["heardAgainAt"] - web["killedAt"]) / 1000
+at = {" ".join(l.split()[1:5]): int(l.split()[5]) for l in log if l.startswith("VOICE-CODE ")}
+app_back = (at[web["afterKill"]] - web["killedAt"]) / 1000
+steps = [(l.split()[1], int(l.split()[2])) for l in log if l.startswith("VOICE-STEP ")]
+timeline = web["timeline"]
+# What Firefox must see of the app in each step, judged from two seconds after the step
+# began, for the change to reach it, until the app's eight seconds in it end (the next
+# control is worked after them): whether it hears the app, and what the seat shows (None:
+# anything).
+want = {
+    "talking": (True, "talking"),
+    "muted": (False, "muted"),
+    "deafened": (False, "deafened"),
+    "mutedFirefox": (True, "talking"),
+    "quietFirefox": (True, "talking"),
+    "listening": (False, "listening"),
+    "pushIdle": (False, None),
+    "pushHeld": (True, "talking"),
+    "pushReleased": (False, None),
+}
+problems = []
+for (name, start), (_, end) in zip(steps, steps[1:]):
+    end = min(end, start + 8000)
+    seen = [s for s in timeline if start + 2000 <= s["t"] <= end]
+    if not seen:
+        problems.append(f"{name}: Firefox recorded nothing")
+        continue
+    hears, state = want[name]
+    heard = sum(s["speaking"] for s in seen)
+    states = sorted({str(s["state"]) for s in seen})
+    if hears and heard == 0:
+        problems.append(f"{name}: Firefox never heard the app")
+    if not hears and heard:
+        problems.append(f"{name}: Firefox heard the app in {heard} of {len(seen)} samples")
+    if state and states != [state]:
+        problems.append(f"{name}: Firefox showed the app's seat as {states}")
+    print(f"  {name:13} {(end - start) / 1000:4.1f} s: Firefox heard the app in {heard:2} of {len(seen):2} samples, seat {', '.join(states)}")
+if problems:
+    sys.exit("voice cross-play (controls): " + "; ".join(problems))
+print(f"voice cross-play (controls): after the media worker died, the app showed the new code “{web['afterKill']}” "
+      f"{app_back:.1f} s later and Firefox heard it again after {back:.1f} s; each control did to Firefox what it does on the site")
 EOF2
 	exit 0
 fi

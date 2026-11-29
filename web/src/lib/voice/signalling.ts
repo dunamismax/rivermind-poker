@@ -59,21 +59,26 @@ export type VoiceOffer = { offered: boolean };
 // audio once they send it. Who a leaf is, a page reads from its own copy of
 // the group, never from the service (docs/voice.md, threat model).
 //
-// `muted` and `deafened` are what that person last said of themself with
-// `status` (P4C.6). A service from before P4C.6 leaves them out: read them as
-// false.
+// `muted`, `deafened` and `listening` are what that person last said of
+// themself with `status` (P4C.6, P5D.10). A service from before P4C.6 leaves
+// them out, and one from before P5D.10 leaves out `listening`, as it does
+// whenever it is false: read them as false.
 export type PeerInfo = {
 	peer: string;
 	leaf: number | null;
 	producer: string | null;
 	muted?: boolean;
 	deafened?: boolean;
+	listening?: boolean;
 };
 
 // What a person says of themself (`status`): their own microphone is muted,
-// or they hear nobody. The service only passes it on; a muted page also
-// pauses its producer, so its silence does not depend on this.
-export type PeerStatus = { muted: boolean; deafened: boolean };
+// they hear nobody, or (`listening`) they chose to listen only after joining
+// with a microphone, whose producer stays, paused. The service only passes it
+// on; a muted or listening page also pauses its producer, so its silence does
+// not depend on this. A service from before P5D.10 ignores `listening`, and a
+// page from before never sends it.
+export type PeerStatus = { muted: boolean; deafened: boolean; listening?: boolean };
 
 // A WebRTC transport, for mediasoup-client's createSendTransport and
 // createRecvTransport (which call `transport` its `id`).

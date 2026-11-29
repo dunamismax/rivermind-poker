@@ -141,7 +141,8 @@ export type VoicePerson = {
 	leaf: number | null;
 	player: string | null;
 	seat: number | null;
-	// They send audio: they joined with a microphone, not to listen only.
+	// They send audio: they joined with a microphone, and have not chosen to
+	// listen only since (`status`).
 	sending: boolean;
 	muted: boolean;
 	deafened: boolean;
@@ -290,7 +291,7 @@ class VoiceSession {
 				leaf,
 				player: identity.player,
 				seat: identity.seat,
-				sending: (peer?.producer ?? null) !== null,
+				sending: (peer?.producer ?? null) !== null && !peer?.listening,
 				muted: peer?.muted ?? false,
 				deafened: peer?.deafened ?? false
 			});
@@ -442,7 +443,9 @@ class VoiceSession {
 		if (this.#options.track) this.#send = await this.#transport('send');
 		await this.#joinGroup(this.#welcome.groupInfo);
 		await this.#produce();
-		if (this.#status.muted || this.#status.deafened) await this.#sendStatus();
+		if (this.#status.muted || this.#status.deafened || this.#status.listening) {
+			await this.#sendStatus();
+		}
 		for (const peer of this.#peers.values()) await this.#consume(peer);
 		this.#changed();
 	}

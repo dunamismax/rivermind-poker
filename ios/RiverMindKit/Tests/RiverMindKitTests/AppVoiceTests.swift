@@ -89,6 +89,17 @@ import Testing
         #expect(voice.vectors == .failed("TypeError"))
     }
 
+    @Test func whatThePageHearsIsRead() {
+        let voice = AppVoice()
+        #expect(AppVoice.commandScript(.diagnostics) == #"window.rivermind.command({"name":"diagnostics"})"#)
+        voice.receive(
+            Data(#"{"kind":"diagnostics","heard":[{"seat":2,"gain":0.5,"pan":null,"speaking":true},{"seat":null,"gain":null,"pan":null,"speaking":false}]}"#.utf8))
+        #expect(voice.heard == [HeardVoice(seat: 2, gain: 0.5, speaking: true), HeardVoice(seat: nil, gain: nil, speaking: false)])
+        #expect(voice.heard?.map(\.text) == ["seat 2 speaking gain 0.50", "seat none quiet gain none"])
+        voice.reloaded()
+        #expect(voice.heard == nil)
+    }
+
     @Test func theMicrophonesLevelIsReadForTheMeter() {
         let voice = AppVoice()
         voice.receive(Data(#"{"kind":"level","level":0.1}"#.utf8))

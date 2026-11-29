@@ -239,9 +239,13 @@ export class Playback {
 		return this.#streams.get(key)?.speaking ?? false;
 	}
 
-	// What a voice's gain is set to, for checks: null with no graph.
+	// What a voice plays at, for checks: its gain in the graph, or its element's
+	// volume once it plays on its own (0 while muted); null for no such voice.
 	gainOf(key: string): number | null {
-		return this.#streams.get(key)?.nodes?.gain.gain.value ?? null;
+		const stream = this.#streams.get(key);
+		if (!stream) return null;
+		if (stream.nodes) return stream.nodes.gain.gain.value;
+		return stream.element.muted ? 0 : stream.element.volume;
 	}
 
 	panOf(key: string): number | null {

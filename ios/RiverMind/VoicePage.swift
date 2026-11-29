@@ -79,11 +79,23 @@ import WebKit
                 askedVectors = true
                 voice.send(.vectors)
             }
+            // `RIVERMIND_VOICE_DIAGNOSTICS=1`: what the page hears of each stream, twice a
+            // second, for the UI tests that check what deafen and a person's mute and volume do.
+            if voice.ready, diagnosing == nil, ProcessInfo.processInfo.environment["RIVERMIND_VOICE_DIAGNOSTICS"] == "1" {
+                diagnosing = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        guard let self else { return }
+                        voice.send(.diagnostics)
+                    }
+                }
+            }
         #endif
     }
 
     #if DEBUG
         private var askedVectors = false
+        private var diagnosing: Task<Void, Never>?
     #endif
 
     // The microphone, for the app's own page alone: the person chose to join voice, and

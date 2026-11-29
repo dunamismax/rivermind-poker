@@ -705,10 +705,20 @@ export class VoiceService {
 				return;
 			}
 			case 'status': {
-				const { muted, deafened } = message;
-				if (typeof muted !== 'boolean' || typeof deafened !== 'boolean') fail('bad-request');
-				const changed = muted !== peer.status.muted || deafened !== peer.status.deafened;
-				peer.status = { muted, deafened };
+				const { muted, deafened, listening = false } = message;
+				if (
+					typeof muted !== 'boolean' ||
+					typeof deafened !== 'boolean' ||
+					typeof listening !== 'boolean'
+				) {
+					fail('bad-request');
+				}
+				const changed =
+					muted !== peer.status.muted ||
+					deafened !== peer.status.deafened ||
+					listening !== (peer.status.listening ?? false);
+				// `listening` is named only while true, so a page from before never sees it.
+				peer.status = listening ? { muted, deafened, listening } : { muted, deafened };
 				reply({});
 				if (changed) room.tellAll({ notice: 'peer', peer: room.info(peer) }, peer);
 				return;

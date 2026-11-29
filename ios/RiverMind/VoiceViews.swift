@@ -226,6 +226,10 @@ struct VoiceSheet: View {
             if let vectors = voice.vectors {
                 line(vectors.text, Palette.paperShade).accessibilityIdentifier("voice.vectors")
             }
+            if let heard = voice.heard {
+                line("Heard: " + heard.map(\.text).joined(separator: "; "), Palette.paperShade)
+                    .accessibilityIdentifier("voice.heard")
+            }
         #endif
     }
 
@@ -302,10 +306,13 @@ struct PersonRow: View {
                     .accessibilityLabel(person.mutedByMe ? "Unmute \(name)" : "Mute \(name)")
                     .accessibilityIdentifier("voice.person.\(person.seat).mute")
             }
-            Slider(value: $volume, in: 0...2) { editing in
-                if !editing { voice.send(.setVolume(ref: person.ref, volume: volume)) }
-            }
-            .disabled(person.mutedByMe)
+            // Every change goes to the page, as the site's slider sends each input: a drag
+            // ends with no editing callback when VoiceOver or a UI test adjusts it.
+            Slider(value: $volume, in: 0...2)
+                .onChange(of: volume) { _, value in
+                    if value != person.volume { voice.send(.setVolume(ref: person.ref, volume: value)) }
+                }
+                .disabled(person.mutedByMe)
             .accessibilityLabel("\(name)'s volume")
             .accessibilityIdentifier("voice.person.\(person.seat).volume")
         }

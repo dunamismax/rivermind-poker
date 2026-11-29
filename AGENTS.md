@@ -300,7 +300,9 @@ ios/test.sh            # RiverMindKit's tests, then the app's UI tests, against 
 ios/test.sh package    # swift test alone, warnings as errors
 ios/test.sh app        # xcodebuild test alone, in the simulator "RiverMind Test" (made if missing)
 ios/voice-crossplay.sh # the app and Chromium, Firefox and WebKit in one table's voice, through the keyless listener (P5D.10);
-                       # with `unreachable`, a voice service no audio can reach (4504)
+                       # with `unreachable`, a voice service no audio can reach (4504); with `controls`, the
+                       # media worker killed and each control matched with what Firefox hears; with `network`,
+                       # the audio cut at a relay and back from new addresses; with `full`, 4503
 ios/mls/build-apple.sh # the app's MLS member for an iPhone, the Simulator and the Mac (adds Rust's iOS targets)
 (cd ios/mls/swift && swift test -Xswiftc -warnings-as-errors)   # its Swift wrapper, through the C interface
 ```
@@ -439,6 +441,7 @@ ios/mls/build-apple.sh # the app's MLS member for an iPhone, the Simulator and t
 - A suspended person's speaking (P4C.8) is enforced by the voice service from the seat list's `silenced`, whose times end it by themselves: a page's own state only shows it. A list from before P4C.8 has no `silenced`, so keep the field optional.
 - A media worker that dies is replaced in the same process (`Media`, P4C.7), and the service sends every page away with 1012 to come back into new rooms: nothing of a Router survives its worker, so never try to carry a room across. The process exits only when no worker can be started (`onfailed`), and systemd's `RestartSec=3` is then the wait.
 - A page's recovery has one order (`VoiceSession` and `VoiceRoom` in `room.ts`): ICE again on a transport that lost its path (`transport.restart`, asked only of a service whose welcome says `restarts: true`), a new session when that has not connected it within `ICE_GIVE_UP_MS`, and tries less and less often until `GIVE_UP_MS`, when the room ends. A hello the service refuses for good (`REFUSALS`: full, not seated, a bad token) ends the room at once; never make it retry those. Two sessions in a row whose audio never reached the media server end it too, with 4504 (`unreachable`), a close code only the page uses: the network blocks voice's port, and the table says so.
+- A person who chooses “Listen only” after joining with the microphone keeps a paused producer, so they say so with `status`'s `listening` (P5D.10), and `VoiceRoom.people` counts them as not sending; without it every other page showed them “In voice”. The field is optional both ways: a service from before ignores it, and the service names it in `PeerInfo` only while it is true.
 - `full` is the service's own word for its limit (`VOICE_MAX_ROOMS`, `VOICE_MAX_PEOPLE`), with close code 4503. A page from before P4C.7 shows it as a failure to start; nothing else reads it.
 - A room is closed the moment its last person goes, and one opened for a hello that was then refused is closed too (`#shut`): an empty room left open would count against the limit for good.
 - An AudioWorklet module must be a file of its own. Vite inlines a small asset as a `data:` URL, which the CSP blocks, so anything that builds one sets `assetsInlineLimit` (the site's config and `voice/check/vite.config.ts` do).

@@ -432,8 +432,31 @@ describe('the group, over the wire', () => {
 		expect((await c.notices()).find((one) => one.notice === 'peer')).toMatchObject({
 			peer: { peer: a.welcome!.peer, muted: true, deafened: true }
 		});
-		// Anything but two booleans is refused.
-		for (const bad of [{ muted: 'yes', deafened: false }, { muted: true }]) {
+		// Listening only, after joining with a microphone (P5D.10): named while true, and
+		// left out again once it is not.
+		await a.ok('status', { muted: false, deafened: false, listening: true });
+		expect((await c.notices()).find((one) => one.notice === 'peer')).toEqual({
+			notice: 'peer',
+			peer: {
+				peer: a.welcome!.peer,
+				leaf,
+				producer: null,
+				muted: false,
+				deafened: false,
+				listening: true
+			}
+		});
+		await a.ok('status', { muted: false, deafened: false, listening: false });
+		expect((await c.notices()).find((one) => one.notice === 'peer')).toEqual({
+			notice: 'peer',
+			peer: { peer: a.welcome!.peer, leaf, producer: null, muted: false, deafened: false }
+		});
+		// Anything but booleans is refused.
+		for (const bad of [
+			{ muted: 'yes', deafened: false },
+			{ muted: true },
+			{ muted: false, deafened: false, listening: 1 }
+		]) {
 			expect(await a.ask('status', bad as never)).toMatchObject({
 				ok: false,
 				error: 'bad-request'

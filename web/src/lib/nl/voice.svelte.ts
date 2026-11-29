@@ -27,7 +27,7 @@ import {
 	type VoiceChoice,
 	type VoiceSettings
 } from '../voice/settings.ts';
-import { CLOSE } from '../voice/signalling.ts';
+import { CLOSE, type PeerStatus } from '../voice/signalling.ts';
 
 export type Phase =
 	// Not offered here: not seated, alone, at a practice table, or no voice on this site.
@@ -501,11 +501,21 @@ export class TableVoice {
 		);
 	}
 
+	// What everyone else is told of this person: listening only, once they chose
+	// it after joining with the microphone, shows them so on every seat.
+	#status(): PeerStatus {
+		return {
+			muted: this.selfMuted,
+			deafened: this.deafened,
+			...(this.mode === 'listen' ? { listening: true } : {})
+		};
+	}
+
 	async #apply(): Promise<void> {
 		const room = this.#room;
 		if (!room) return;
 		await room.setSending(this.#sendingNow());
-		await room.setStatus({ muted: this.selfMuted, deafened: this.deafened });
+		await room.setStatus(this.#status());
 	}
 
 	#playbackStart(): void {
@@ -651,7 +661,7 @@ export class TableVoice {
 				seated,
 				muted,
 				sending: this.#sendingNow(),
-				status: { muted: this.selfMuted, deafened: this.deafened },
+				status: this.#status(),
 				deafened: this.deafened,
 				bitrate: this.settings.bitrate,
 				onepoch: (epoch) => this.#epoch(epoch),
