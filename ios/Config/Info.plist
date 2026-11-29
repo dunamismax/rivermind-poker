@@ -7,6 +7,10 @@
 	     is the asset catalog's Night, which `pnpm art` writes from theme.css.
 	     Config/Debug-Info.plist repeats it for debug builds. -->
 	<!-- Table voice (P5D.10): the microphone is asked for only when the person joins voice. -->
+	<!-- Export compliance (P5D.16, docs/ios.md): standard algorithms only, not offered in
+	     France, so App Store Connect needs no documentation and asks nothing at upload. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Table voice is opt-in and end-to-end encrypted. The microphone is used only while you are in voice.</string>
 	<key>UILaunchScreen</key>

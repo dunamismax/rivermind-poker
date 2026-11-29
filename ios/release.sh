@@ -164,6 +164,8 @@ version=$(read_plist CFBundleShortVersionString)
 [ -n "$(read_plist NSMicrophoneUsageDescription)" ] || fail "no microphone usage description"
 # Only a debug build may speak plain HTTP to a local server (AGENTS.md).
 [ -z "$(read_plist NSAppTransportSecurity)" ] || fail "the release allows plain HTTP"
+# Export compliance is answered in the Info.plist (P5D.16, docs/ios.md).
+[ "$(read_plist ITSAppUsesNonExemptEncryption)" = false ] || fail "ITSAppUsesNonExemptEncryption is not false"
 [ -d "$app/Voice.bundle" ] || fail "Voice.bundle is missing"
 [ -f "$app/Voice.bundle/index.html" ] || fail "Voice.bundle has no page"
 if strings "$app/RiverMind" | grep -q 'RIVERMIND_VOICE_TONE'; then fail "a debug-only switch is in the binary"; fi

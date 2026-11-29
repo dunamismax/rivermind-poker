@@ -14,6 +14,10 @@
 	<!-- Debug builds only, for voice's design check (P5D.9, RiverMind/VoiceCheckView.swift):
 	     the microphone, and voice kept going in the background (Q-16). P5D.10 gives the
 	     release build its own. -->
+	<!-- Export compliance (P5D.16, docs/ios.md): standard algorithms only, not offered in
+	     France, so App Store Connect needs no documentation and asks nothing at upload. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Table voice is opt-in and end-to-end encrypted. The microphone is used only while you are in voice.</string>
 	<key>UIBackgroundModes</key>
