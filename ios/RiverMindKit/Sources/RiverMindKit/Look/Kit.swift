@@ -38,6 +38,10 @@ public struct KitButtonFace<Label: View>: View {
     let wide: Bool
     let state: State
     let label: Label
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.kitFixedType) private var fixedType
+    /// How far Dynamic Type takes body text from its size, for the label (P5D.13).
+    @ScaledMetric(relativeTo: .body) private var typeScale = 1.0
 
     /// `wide` fills the width the button is offered, as the turn's actions share a row.
     public init(
@@ -52,14 +56,29 @@ public struct KitButtonFace<Label: View>: View {
         self.label = label()
     }
 
+    private var wraps: Bool { !fixedType && typeSize.isAccessibilitySize }
+
+    /// Dynamic Type's factor for the label: on an iPhone outside the table. A Mac, where the
+    /// package's snapshots are drawn, has no Dynamic Type of its own.
+    private var scale: Double {
+        #if os(iOS)
+            fixedType ? 1 : typeScale
+        #else
+            1
+        #endif
+    }
+
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.radiusS, style: .continuous)
         let pressed = state == .pressed
         label
-            .font(.system(size: small ? Metrics.textS : Metrics.textM, weight: .semibold))
-            .lineLimit(1)
-            // A label never wraps; a long one in a narrow row shrinks a little first.
-            .minimumScaleFactor(0.75)
+            .font(.system(size: (small ? Metrics.textS : Metrics.textM) * scale, weight: .semibold))
+            // A label never wraps; a long one in a narrow row shrinks a little first. Outside
+            // the table, where a label grows with Dynamic Type (P5D.13), it wraps instead at
+            // the accessibility sizes rather than being cut.
+            .lineLimit(wraps ? 4 : 1)
+            .multilineTextAlignment(wraps ? .center : .leading)
+            .minimumScaleFactor(wraps ? 1 : 0.75)
             .frame(maxWidth: wide ? .infinity : nil)
             .foregroundStyle(colours.label.color)
             // kit.css: a border of three steps at the sides and four above and below.
@@ -252,6 +271,42 @@ public struct TableFelt: View {
         .compositingGroup()
         .shadow(color: Shadows.elevation3.paint.color, radius: Shadows.elevation3.radius, y: Shadows.elevation3.y)
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Text that follows Dynamic Type
+
+extension EnvironmentValues {
+    /// The kit's buttons keep their size whatever Dynamic Type says: the table sets it,
+    /// since its layout is fixed (P5D.7) and nothing there may move under a finger.
+    @Entry public var kitFixedType = false
+}
+
+/// The kit's type sizes, scaled with Dynamic Type as `relativeTo` scales (P5D.13), for
+/// every screen outside the table, which keeps its own fixed layout.
+public struct KitFont: ViewModifier {
+    @ScaledMetric private var size: Double
+    private let weight: Font.Weight
+    private let design: Font.Design
+
+    public init(size: Double, weight: Font.Weight, design: Font.Design, relativeTo: Font.TextStyle) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: relativeTo)
+        self.weight = weight
+        self.design = design
+    }
+
+    public func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: weight, design: design))
+    }
+}
+
+extension View {
+    /// A kit size (`Metrics.textS` and its kin) that grows and shrinks with Dynamic Type.
+    public func kitFont(
+        _ size: Double, weight: Font.Weight = .regular, design: Font.Design = .default,
+        relativeTo style: Font.TextStyle = .body
+    ) -> some View {
+        modifier(KitFont(size: size, weight: weight, design: design, relativeTo: style))
     }
 }
 

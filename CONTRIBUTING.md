@@ -502,6 +502,13 @@ PORT=4380 ORIGIN=http://127.0.0.1:4380 RIVERMIND_API=1 pnpm start
 
 A debug build also reads, at launch: `-practice`, to sit at the guest's practice table; `RIVERMIND_TABLE_SEATS=n`, with `RIVERMIND_TABLE_BOTS` (a bot kind, `calling_station` by default) and `RIVERMIND_TABLE_BUY_IN` (in big blinds, 100 by default), to sit at a new table of n seats with bots; and `RIVERMIND_JOIN_TABLE=id`, to take a seat at that table. Each leaves the table a launch rejoined first. They are how the table's UI tests start and how to look at a table of any size.
 
+**Accessibility and polish (P5D.13).** `AccessibilityUITests` runs XCUITest's accessibility audit on every screen (the lobby, the new-table form, your hands, the bots, fairness, the settings, the practice table and its sheets) and walks the screens outside the table at the largest accessibility text size, keeping a screenshot of each in the result bundle (`xcrun xcresulttool export attachments --path <result> --output-path <dir>` writes them out) and failing on clipped text; [docs/ios.md](docs/ios.md#accessibility-and-settings-p5d13) says which reports it does not count and why. Contrast is held by `ContrastTests` in the package instead, measured from the palette. Two debug launch variables measure the app: `RIVERMIND_LAUNCH_TIMING=1` prints `APP-INIT` and `LOBBY-READY` with the milliseconds since the process started, and `RIVERMIND_FRAME_TIMING=1` prints, every five seconds at a table, how many frames the display link ran and how many came late (Instruments' hitch template does not run in the Simulator):
+
+```sh
+SIMCTL_CHILD_RIVERMIND_SERVER=http://127.0.0.1:4380 SIMCTL_CHILD_RIVERMIND_LAUNCH_TIMING=1 \
+  xcrun simctl launch --console-pty --terminate-running-process <udid> com.rivermindpoker.app
+```
+
 `ios/crossplay.sh` (P5D.7) puts the app and Playwright's browsers at one table: it starts a server from `web/build` on 127.0.0.1:4386, runs `web/e2e/app.crossplay.ts` (its own config, `playwright.crossplay.config.ts`, not part of `pnpm e2e`), which seats a person in Chromium and one in WebKit at a table with no bots, then runs the app's `CrossPlayUITests` at that table in “RiverMind Test”; everyone checks or calls for `CROSSPLAY_HANDS` hands (3), and the script checks that each hand ended the same on every screen and that each side saw the others act. Without the script, `CrossPlayUITests` skips.
 
 To look at a table:

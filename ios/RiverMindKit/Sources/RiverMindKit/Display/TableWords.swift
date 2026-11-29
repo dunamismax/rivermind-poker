@@ -163,4 +163,29 @@ public enum TableWords {
         guard let handNo else { return "You have not finished a hand at this table yet." }
         return "You were not dealt into hand #\(handNo), so it is not among your hands."
     }
+
+    /// What a screen reader hears of one event at the table (P5D.13): the hand log's line,
+    /// but the board's new cards on a flop, turn or river, and each pot once the hand it ends
+    /// is settled in the view. Nil for an event it need not hear.
+    public static func spokenEvent(_ entry: LoggedEvent, _ view: TableView) -> String? {
+        let event = entry.event
+        if event.kind == .board, let cards = event.cards, !cards.isEmpty {
+            let street = event.street == .flop ? "Flop" : event.street == .turn ? "Turn" : "River"
+            return "\(street): \(cards.map(Wording.cardName).joined(separator: ", "))"
+        }
+        if event.kind == .handEnded {
+            guard let hand = view.hand, hand.handNo == event.handNo, let result = hand.result, !result.pots.isEmpty
+            else { return nil }
+            return Bet.potLines(result, nameOf: { nameOf(view, $0) }).joined(separator: ". ")
+        }
+        return Bet.describe(event, nameOf: { entry.who ?? nameOf(view, $0) })
+    }
+
+    /// What a screen reader hears when the viewer's turn comes: what it costs to stay in,
+    /// and their stack.
+    public static func turnText(_ view: TableView) -> String? {
+        guard myTurn(view), let legal = view.you.legal else { return nil }
+        let stack = me(view).map { ", \(ConfigResponse.chips($0.stack)) in your stack" } ?? ""
+        return legal.call > 0 ? "Your turn: \(ConfigResponse.chips(legal.call)) to call\(stack)." : "Your turn: you can check\(stack)."
+    }
 }

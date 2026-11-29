@@ -44,6 +44,10 @@ public struct VoiceState: Decodable, Sendable, Equatable {
     public var notice: String?
     public var denoise: Bool
     public var bitrate: Int
+    /// The voice card asks at every table, rather than doing what it was told last.
+    public var ask: Bool
+    /// Each voice from its seat's side of the table.
+    public var spatial: Bool
     public var seats: [SeatVoiceState]
 
     public func seat(_ seat: Int) -> SeatVoiceState? { seats.first { $0.seat == seat } }
@@ -72,6 +76,8 @@ public enum VoiceCommand: Equatable, Sendable {
     case setPushToTalk(Bool)
     case setDenoise(Bool)
     case setBitrate(Int)
+    case setAsk(Bool)
+    case setSpatial(Bool)
     /// Run RFC 9605's vectors in the page (a debug build's UI tests).
     case vectors
     /// What the page hears of each stream (a debug build's UI tests).
@@ -95,6 +101,8 @@ public enum VoiceCommand: Equatable, Sendable {
         case let .setPushToTalk(value): ["name": "setPushToTalk", "value": value]
         case let .setDenoise(value): ["name": "setDenoise", "value": value]
         case let .setBitrate(value): ["name": "setBitrate", "value": value]
+        case let .setAsk(value): ["name": "setAsk", "value": value]
+        case let .setSpatial(value): ["name": "setSpatial", "value": value]
         case .vectors: ["name": "vectors"]
         case .diagnostics: ["name": "diagnostics"]
         }

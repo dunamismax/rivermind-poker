@@ -310,6 +310,7 @@ struct VoicePageView: UIViewRepresentable {
                 try session.setActive(true)
             } else {
                 try session.setActive(false, options: .notifyOthersOnDeactivation)
+                TableSounds.ambient()
             }
         } catch {
             VoicePage.log("the audio session: \(error.localizedDescription)")

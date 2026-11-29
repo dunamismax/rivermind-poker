@@ -38,6 +38,10 @@ export type VoiceState = {
 	notice: string | null;
 	denoise: boolean;
 	bitrate: Bitrate;
+	// The voice card asks at every table, rather than doing what it was told last (P5D.13).
+	ask: boolean;
+	// Each voice from its seat's side of the table.
+	spatial: boolean;
 	seats: (SeatVoice & { seat: number; ref: string })[];
 };
 
@@ -47,7 +51,7 @@ export type Command =
 	| { name: 'toggleSelfMute' | 'toggleDeafen' | 'press' | 'release' }
 	| { name: 'toggleMute'; ref: string }
 	| { name: 'setVolume'; ref: string; volume: number }
-	| { name: 'setPushToTalk' | 'setDenoise'; value: boolean }
+	| { name: 'setPushToTalk' | 'setDenoise' | 'setAsk' | 'setSpatial'; value: boolean }
 	| { name: 'setBitrate'; value: Bitrate }
 	| { name: 'vectors' | 'diagnostics' };
 
@@ -102,6 +106,8 @@ function stateOf(): VoiceState {
 		notice: voice.notice,
 		denoise: voice.settings.denoise,
 		bitrate: voice.settings.bitrate,
+		ask: voice.settings.ask,
+		spatial: voice.settings.spatial,
 		seats
 	};
 }
@@ -125,6 +131,10 @@ window.rivermind = {
 				return voice.set('denoise', command.value);
 			case 'setBitrate':
 				return voice.set('bitrate', command.value);
+			case 'setAsk':
+				return voice.set('ask', command.value);
+			case 'setSpatial':
+				return voice.set('spatial', command.value);
 			case 'vectors':
 				// RFC 9605's vectors in this page, as the voice checks' page runs them (a debug
 				// build's UI tests ask): loaded only when asked for.

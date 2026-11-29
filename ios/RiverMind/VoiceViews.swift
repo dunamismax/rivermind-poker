@@ -112,12 +112,12 @@ struct VoiceSheet: View {
 
     @ViewBuilder private func card(_ state: VoiceState) -> some View {
         if let failure = state.failure {
-            Text(failure).font(.system(size: Metrics.textS)).foregroundStyle(Palette.redLight.color)
+            Text(failure).kitFont(Metrics.textS).foregroundStyle(Palette.redLight.color)
                 .accessibilityIdentifier("voice.failure")
         }
         Text(VoiceWords.about)
-            .font(.system(size: Metrics.textS))
-            .foregroundStyle(Palette.mist.color)
+            .kitFont(Metrics.textS)
+            .foregroundStyle(Palette.mist.text)
             .accessibilityIdentifier("voice.about")
         HStack(spacing: 10) {
             Button("Join voice") { voice.send(.choose("join")) }
@@ -169,7 +169,7 @@ struct VoiceSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 line(VoiceWords.codeHint, Palette.paperShade)
                 Text(code.joined(separator: " · "))
-                    .font(.system(size: Metrics.textM, weight: .semibold))
+                    .kitFont(Metrics.textM, weight: .semibold)
                     .foregroundStyle(Palette.goldLight.color)
                     .accessibilityLabel("Voice code \(code.joined(separator: " "))")
                     .accessibilityIdentifier("voice.code")
@@ -204,13 +204,13 @@ struct VoiceSheet: View {
                 "Push to talk (hold the talk button)",
                 isOn: Binding(get: { state.pushToTalk }, set: { voice.send(.setPushToTalk($0)) })
             )
-            .font(.system(size: Metrics.textS))
+            .kitFont(Metrics.textS)
             .accessibilityIdentifier("voice.pushToTalk")
             Toggle(
                 "Stronger noise suppression",
                 isOn: Binding(get: { state.denoise }, set: { voice.send(.setDenoise($0)) })
             )
-            .font(.system(size: Metrics.textS))
+            .kitFont(Metrics.textS)
             .accessibilityIdentifier("voice.denoise")
             Picker(
                 "Quality",
@@ -218,7 +218,7 @@ struct VoiceSheet: View {
             ) {
                 ForEach(VoiceWords.bitrates, id: \.rate) { Text($0.text).tag($0.rate) }
             }
-            .font(.system(size: Metrics.textS))
+            .kitFont(Metrics.textS)
             .accessibilityIdentifier("voice.bitrate")
         }
         people(state)
@@ -247,13 +247,13 @@ struct VoiceSheet: View {
     }
 
     private func line(_ text: String, _ colour: RGB) -> some View {
-        Text(text).font(.system(size: Metrics.textS)).foregroundStyle(colour.color)
+        Text(text).kitFont(Metrics.textS).foregroundStyle(colour.text)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func warning(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: Metrics.textS))
+            .kitFont(Metrics.textS)
             .foregroundStyle(Palette.paper.color)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -268,7 +268,7 @@ struct LevelMeter: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Input").font(.system(size: Metrics.textS)).foregroundStyle(Palette.paper.color)
+            Text("Input").kitFont(Metrics.textS).foregroundStyle(Palette.paper.color)
             HStack(spacing: 2) {
                 ForEach(0 ..< VoiceWords.levelSegments, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 1).fill(Self.colour(i, lit: lit).color).frame(width: 10, height: 8)
@@ -298,8 +298,8 @@ struct PersonRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(name).font(.system(size: Metrics.textS, weight: .semibold)).foregroundStyle(Palette.paper.color)
-                Text(VoiceWords.seatState(person.state)).font(.system(size: Metrics.textXS)).foregroundStyle(Palette.mist.color)
+                Text(name).kitFont(Metrics.textS, weight: .semibold).foregroundStyle(Palette.paper.color)
+                Text(VoiceWords.seatState(person.state)).kitFont(Metrics.textXS).foregroundStyle(Palette.mist.text)
                 Spacer()
                 Button(person.mutedByMe ? "Unmute" : "Mute") { voice.send(.toggleMute(ref: person.ref)) }
                     .buttonStyle(.kit(person.mutedByMe ? .red : .slate, small: true))

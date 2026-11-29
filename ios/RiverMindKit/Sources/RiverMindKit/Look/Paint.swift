@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 // The pieces the generated tokens (Tokens.swift) and art (ArtLibrary.swift) are made of
 // (P5D.5). `pnpm art` writes those two files from the site's theme.css, kit.css and art
@@ -21,6 +24,29 @@ public struct RGB: Sendable, Hashable, CustomStringConvertible {
 
     public var color: Color {
         Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
+    }
+
+    /// The colour for text (P5D.13): with Increase Contrast on, the palette's quieter greys
+    /// are drawn as the brighter ones above them, so secondary text keeps more than 7:1 on
+    /// the night (`raised`); every other colour, and every colour without it, is as it is.
+    public var text: Color {
+        #if canImport(UIKit)
+            let base = UIColor(color)
+            let raised = UIColor(self.raised.color)
+            return Color(UIColor { $0.accessibilityContrast == .high ? raised : base })
+        #else
+            return color
+        #endif
+    }
+
+    /// The colour text takes with Increase Contrast: haze, mist and dusk as paper-shade,
+    /// paper-deep and paper-shade as paper (`ContrastTests` holds each to 7:1).
+    public var raised: RGB {
+        switch self {
+        case Palette.haze, Palette.mist, Palette.dusk: Palette.paperShade
+        case Palette.paperDeep, Palette.paperShade: Palette.paper
+        default: self
+        }
     }
 
     /// WCAG 2.2's relative luminance, as theme.spec.ts computes it.

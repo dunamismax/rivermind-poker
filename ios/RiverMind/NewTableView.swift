@@ -43,8 +43,8 @@ struct NewTableView: View {
                     VStack(alignment: .leading) {
                         Text("Private table")
                         Text("Not listed; share its invite link.")
-                            .font(.system(size: Metrics.textS))
-                            .foregroundStyle(Palette.mist.color)
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.mist.text)
                     }
                 }
                 .accessibilityIdentifier("newTable.private")
@@ -64,8 +64,8 @@ struct NewTableView: View {
                 .accessibilityIdentifier("newTable.buyIn")
                 if affordable.isEmpty {
                     Text("Not enough play chips for these blinds. Pick lower blinds, or come back tomorrow for a top-up.")
-                        .font(.system(size: Metrics.textS))
-                        .foregroundStyle(Palette.mist.color)
+                        .kitFont(Metrics.textS)
+                        .foregroundStyle(Palette.mist.text)
                         .accessibilityIdentifier("newTable.short")
                 }
             }
@@ -81,7 +81,7 @@ struct NewTableView: View {
                     Task { await model.newTable(config, on: table) }
                 } label: {
                     Text(model.busy == .newTable ? "Dealing…" : "Sit down")
-                        .font(.system(size: Metrics.textL))
+                        .kitFont(Metrics.textL)
                 }
                 .buttonStyle(.kit(.amber, wide: true))
                 .disabled(model.busy != nil || affordable.isEmpty)
@@ -112,8 +112,8 @@ struct NewTableView: View {
                     Text(name).foregroundStyle(chosen ? Palette.gold.color : Palette.paper.color)
                     if !note.isEmpty {
                         Text(note)
-                            .font(.system(size: Metrics.textS))
-                            .foregroundStyle(Palette.mist.color)
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.mist.text)
                     }
                 }
                 Spacer()

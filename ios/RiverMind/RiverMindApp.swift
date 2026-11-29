@@ -7,12 +7,24 @@ struct RiverMindApp: App {
     /// The guest's table, followed across launches (P5D.3).
     @State private var table = TableConnection(
         client: .app(server: RiverMindApp.server), memory: DefaultsTableMemory(server: RiverMindApp.server))
+    /// What the guest chose in the settings (P5D.13).
+    @State private var preferences = Preferences()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        #if DEBUG
+            if ProcessInfo.processInfo.environment["RIVERMIND_LAUNCH_TIMING"] == "1" {
+                print("APP-INIT \(Int(LaunchTiming.sinceProcessStart() * 1000)) ms")
+            }
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {
             root
                 .kitPage()  // the site's night and gold, dark whatever the phone's appearance (Q-12)
+                .environment(preferences)
+                .environment(\.cardBack, preferences.cardBack)
                 .task {
                     table.watchNetwork()
                     table.start()

@@ -8,6 +8,7 @@ import SwiftUI
 /// display fixture; they hold only the cards the guest may see.
 struct HandReplayView: View {
     let detail: HandDetail
+    @Environment(\.cardBack) private var cardBack
     /// On a screen of its own: larger cards.
     var roomy = false
 
@@ -24,14 +25,14 @@ struct HandReplayView: View {
     var body: some View {
         let steps = steps
         if steps.isEmpty {
-            Text("This hand has nothing to step through.").foregroundStyle(Palette.mist.color)
+            Text("This hand has nothing to step through.").foregroundStyle(Palette.mist.text)
         } else {
             let step = steps[index]
             VStack(alignment: .leading, spacing: 10) {
                 controls(count: steps.count)
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(Replay.stage(step)) · step \(index + 1) of \(steps.count)")
-                        .foregroundStyle(Palette.paperShade.color)
+                        .foregroundStyle(Palette.paperShade.text)
                         .accessibilityIdentifier("replay.stage")
                     Spacer()
                     Text("Pot \(ConfigResponse.chips(step.pot))")
@@ -147,8 +148,8 @@ struct HandReplayView: View {
             .accessibilityLabel("Cards")
         } else if !seat.folded {
             HStack(spacing: -CardView.width * k * 0.5) {
-                CardView(.back(.burgundy), k: k)
-                CardView(.back(.burgundy), k: k)
+                CardView(.back(cardBack), k: k)
+                CardView(.back(cardBack), k: k)
             }
             .accessibilityElement()
             .accessibilityLabel("Cards not shown")
@@ -177,7 +178,7 @@ enum HandTone {
         switch HandWords.tone(net) {
         case .won: Palette.greenLight.color
         case .lost: Palette.redLight.color
-        case .even: Palette.paperShade.color
+        case .even: Palette.paperShade.text
         }
     }
 }

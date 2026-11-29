@@ -20,8 +20,8 @@ struct HandsView: View {
         List {
             Section {
                 Text("Every hand you were dealt into, newest first. Open one to step through it: your cards, the board, every action and the hands shown at showdown. Folded and mucked hands stay hidden.")
-                    .font(.system(size: Metrics.textS))
-                    .foregroundStyle(Palette.mist.color)
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.mist.text)
             }
             if let error = model.error {
                 Section {
@@ -33,7 +33,7 @@ struct HandsView: View {
             Section {
                 if model.loaded && model.hands.isEmpty && model.error == nil {
                     Text("No hands yet. Sit down at a table and they will appear here.")
-                        .foregroundStyle(Palette.mist.color)
+                        .foregroundStyle(Palette.mist.text)
                         .accessibilityIdentifier("hands.empty")
                 }
                 ForEach(model.hands, id: \.handID) { hand in
@@ -77,9 +77,9 @@ struct HandRow: View {
                 HStack(spacing: 6) {
                     if hand.practice == true { Tag(text: "Practice", colour: Palette.gold, ink: Palette.ink) }
                     Text(HandWords.when(hand.at))
-                        .foregroundStyle(Palette.paperShade.color)
+                        .foregroundStyle(Palette.paperShade.text)
                 }
-                .font(.system(size: Metrics.textS))
+                .kitFont(Metrics.textS)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: -CardView.width * 0.36 * 0.5) {
@@ -106,8 +106,8 @@ struct HandDetailView: View {
             if let detail = model.open, detail.hand.handID == handID {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(HandWords.meta(detail.hand))
-                        .font(.system(size: Metrics.textS))
-                        .foregroundStyle(Palette.paperShade.color)
+                        .kitFont(Metrics.textS)
+                        .foregroundStyle(Palette.paperShade.text)
                         .accessibilityIdentifier("hand.meta")
                     HandReplayView(detail: detail, roomy: true)
                         .padding(12)
@@ -123,10 +123,10 @@ struct HandDetailView: View {
                         .accessibilityIdentifier("hand.practiceAgain")
                     }
                     Text("Hand history")
-                        .font(.system(size: Metrics.textM))
+                        .kitFont(Metrics.textM)
                         .foregroundStyle(Palette.goldLight.color)
                     Text(detail.text)
-                        .font(.system(size: Metrics.textS).monospaced())
+                        .kitFont(Metrics.textS, design: .monospaced)
                         .foregroundStyle(Palette.paper.color)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -169,7 +169,7 @@ struct BotsView: View {
             Section("The simple bots") {
                 ForEach(ContentWords.simpleBots, id: \.label) { bot in
                     Text("\(Text(bot.label).bold().foregroundStyle(Palette.paper.color)) \(bot.text)")
-                        .foregroundStyle(Palette.mist.color)
+                        .foregroundStyle(Palette.mist.text)
                 }
             }
             ForEach(config.bots.filter { !BotsView.models($0).isEmpty }, id: \.kind) { bot in
@@ -188,7 +188,7 @@ struct BotsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .font(.system(size: Metrics.textS))
+        .kitFont(Metrics.textS)
         .navigationTitle("The bots")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $reading) { url in
@@ -223,9 +223,9 @@ struct TrainedBotSection: View {
             Text(
                 "A trained bot. The model it plays is \(Text(champion.name).foregroundStyle(Palette.greenLight.color)), trained for \(ConfigResponse.chips(champion.iterations)) iterations and promoted on \(champion.promoted)."
             )
-            .foregroundStyle(Palette.mist.color)
+            .foregroundStyle(Palette.mist.text)
             Text(ContentWords.measuredText(seats: seats))
-                .foregroundStyle(Palette.mist.color)
+                .foregroundStyle(Palette.mist.text)
             VStack(spacing: 6) {
                 HStack {
                     Text("Against, at \(Int(champion.stackBB.rounded())) bb").frame(maxWidth: .infinity, alignment: .leading)
@@ -238,7 +238,7 @@ struct TrainedBotSection: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(row.label.prefix(1).uppercased() + row.label.dropFirst())
                                 .foregroundStyle(Palette.paper.color)
-                            Text("\(ConfigResponse.chips(row.hands)) hands").foregroundStyle(Palette.haze.color)
+                            Text("\(ConfigResponse.chips(row.hands)) hands").foregroundStyle(Palette.haze.text)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Text(Faces.winRate(row.bbPer100)).frame(width: 84, alignment: .trailing)
@@ -256,7 +256,7 @@ struct TrainedBotSection: View {
                     .accessibilityIdentifier("bots.report.\(bot.kind).\(champion.name)")
             }
             DisclosureGroup("What these numbers do not say") {
-                ForEach(ContentWords.botCaveats, id: \.self) { Text($0).foregroundStyle(Palette.mist.color) }
+                ForEach(ContentWords.botCaveats, id: \.self) { Text($0).foregroundStyle(Palette.mist.text) }
             }
         } header: {
             Text("\(bot.label), \(sizes)")
@@ -297,7 +297,7 @@ struct FairnessView: View {
             }
             Section("Check any hand you played") {
                 Text("Every finished hand is stored. Your hands lists the hands you were dealt into, with your cards, the board, every action and every hand shown at showdown, so you can check how each one played out.")
-                    .foregroundStyle(Palette.mist.color)
+                    .foregroundStyle(Palette.mist.text)
                 NavigationLink("Your hands") { HandsView(lobby: lobby, table: table) }
                     .accessibilityIdentifier("fairness.hands")
             }
@@ -305,20 +305,20 @@ struct FairnessView: View {
                 ForEach(ContentWords.tableRules, id: \.term) { rule in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(rule.term).foregroundStyle(Palette.paper.color)
-                        Text(rule.text).foregroundStyle(Palette.mist.color)
+                        Text(rule.text).foregroundStyle(Palette.mist.text)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
             Section("Playing fair") {
-                Text(ContentWords.conduct).foregroundStyle(Palette.mist.color)
+                Text(ContentWords.conduct).foregroundStyle(Palette.mist.text)
             }
             Section {
                 Link("Rules and fair dealing on the site", destination: lobby.server.url("/fairness"))
             }
         }
         .scrollContentBackground(.hidden)
-        .font(.system(size: Metrics.textS))
+        .kitFont(Metrics.textS)
         .navigationTitle("Rules and fair dealing")
         .navigationBarTitleDisplayMode(.inline)
         .kitPage()
@@ -326,7 +326,7 @@ struct FairnessView: View {
     }
 
     private func bullet(_ text: String) -> some View {
-        Text(text).foregroundStyle(Palette.mist.color)
+        Text(text).foregroundStyle(Palette.mist.text)
     }
 }
 

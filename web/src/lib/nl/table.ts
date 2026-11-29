@@ -5,7 +5,8 @@
 // to it by the display fixture (ios-display.spec.ts), so the two cannot drift.
 
 import type { TableEvent, TableView } from '../protocol-v2.ts';
-import { describeEvent } from './bet.ts';
+import { cardName } from '../wording.ts';
+import { describeEvent, potLines } from './bet.ts';
 
 /** A seat's name, or its number when nobody sits there. */
 export function nameOf(view: TableView, seat: number): string {
@@ -152,4 +153,38 @@ export function noHandText(handNo: number | null): string {
 	return handNo === null
 		? 'You have not finished a hand at this table yet.'
 		: `You were not dealt into hand #${handNo}, so it is not among your hands.`;
+}
+
+/**
+ * What a screen reader hears of one event at the table (P5D.13, for P6.6): the hand
+ * log's line, but the board's new cards on a flop, turn or river, and each pot once the
+ * hand it ends is settled in the view. Null for an event it need not hear.
+ */
+export function spokenEvent(
+	event: TableEvent & { who?: string | null },
+	view: TableView
+): string | null {
+	const name = (seat: number) => event.who ?? nameOf(view, seat);
+	if (event.kind === 'board' && event.cards && event.cards.length > 0) {
+		const street = event.street === 'flop' ? 'Flop' : event.street === 'turn' ? 'Turn' : 'River';
+		return `${street}: ${event.cards.map(cardName).join(', ')}`;
+	}
+	if (event.kind === 'hand_ended') {
+		const result = view.hand?.hand_no === event.hand_no ? (view.hand?.result ?? null) : null;
+		return result && result.pots.length > 0
+			? potLines(result, (seat) => nameOf(view, seat)).join('. ')
+			: null;
+	}
+	return describeEvent(event, name);
+}
+
+/** What a screen reader hears when the viewer's turn comes: what it costs to stay in, and their stack. */
+export function turnText(view: TableView): string | null {
+	const legal = view.you.legal;
+	if (!myTurn(view) || !legal) return null;
+	const mine = view.you.seat === null ? null : (view.seats[view.you.seat] ?? null);
+	const stack = mine ? `, ${chips(mine.stack)} in your stack` : '';
+	return legal.call > 0
+		? `Your turn: ${chips(legal.call)} to call${stack}.`
+		: `Your turn: you can check${stack}.`;
 }

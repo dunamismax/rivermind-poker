@@ -21,6 +21,12 @@ struct RootView: View {
             Task { await model.openInvite(code) }
         }
         #if DEBUG
+            // `RIVERMIND_LAUNCH_TIMING=1` prints how long the lobby took from the process's
+            // start to ready, its tables listed (P5D.13's launch measurement, CONTRIBUTING.md).
+            .task(id: model.isReady) {
+                guard model.isReady, ProcessInfo.processInfo.environment["RIVERMIND_LAUNCH_TIMING"] == "1" else { return }
+                print("LOBBY-READY \(Int(LaunchTiming.sinceProcessStart() * 1000)) ms")
+            }
             // `-practice` sits the guest at their practice table at launch, for the UI tests.
             .task(id: model.isReady) {
                 guard model.isReady, ProcessInfo.processInfo.arguments.contains("-practice"),
@@ -71,6 +77,8 @@ struct RootView: View {
 struct LobbyView: View {
     let model: LobbyModel
     let table: TableConnection
+    @Environment(Preferences.self) private var preferences
+    @State private var showingSettings = false
     #if DEBUG
         /// The gallery is pushed from the stack's own state, not a link's: a link in the
         /// toolbar is replaced when the lobby finishes loading, which popped a gallery
@@ -85,8 +93,16 @@ struct LobbyView: View {
                 .toolbarTitleDisplayMode(.inlineLarge)
                 .scrollContentBackground(.hidden)
                 .kitPage()
-                #if DEBUG
-                    .toolbar {
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showingSettings = true
+                        } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
+                        .accessibilityIdentifier("lobby.settings")
+                    }
+                    #if DEBUG
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
                                 showingGallery = true
@@ -95,9 +111,14 @@ struct LobbyView: View {
                             }
                             .accessibilityIdentifier("lobby.gallery")
                         }
-                    }
+                    #endif
+                }
+                #if DEBUG
                     .navigationDestination(isPresented: $showingGallery) { GalleryView() }
                 #endif
+        }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView(preferences: preferences, voice: nil, client: model.client)
         }
     }
 
@@ -168,12 +189,12 @@ struct LobbyList: View {
             Section {
                 Text("Play money only: chips can never be bought, sold or cashed out, and have no value. Every bot is labelled as a bot.")
                     .font(.callout)
-                    .foregroundStyle(Palette.mist.color)
+                    .foregroundStyle(Palette.mist.text)
             }
             if let message = table.closedMessage {
                 Section {
                     Label(message, systemImage: "info.circle")
-                        .foregroundStyle(Palette.mist.color)
+                        .foregroundStyle(Palette.mist.text)
                         .accessibilityIdentifier("lobby.closed")
                 }
             }
@@ -226,7 +247,9 @@ struct LobbyList: View {
             Section {
                 Text(model.server.origin.host() ?? model.server.origin.absoluteString)
                     .font(.footnote.monospaced())
-                    .foregroundStyle(Palette.haze.color)
+                    .foregroundStyle(Palette.haze.text)
+                    .accessibilityLabel("Server")
+                    .accessibilityValue(model.server.origin.host() ?? model.server.origin.absoluteString)
                     .accessibilityIdentifier("lobby.server")
             } footer: {
                 Text("Protocol \(config.protocolVersion)")
@@ -259,15 +282,15 @@ struct PracticeSection: View {
                 Task { await model.startPractice(on: table) }
             } label: {
                 Text(model.busy == .practice(bot: nil) ? "Dealing…" : "Practice vs bots")
-                    .font(.system(size: Metrics.textL))
+                    .kitFont(Metrics.textL)
             }
             .buttonStyle(.kit(.amber, wide: true))
             .disabled(model.busy != nil)
             .accessibilityIdentifier("lobby.practice")
             .listRowBackground(Palette.deepSlate.color)
             Text(LobbyWords.practiceNote(stack: config.practiceStack))
-                .font(.system(size: Metrics.textS))
-                .foregroundStyle(Palette.mist.color)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
             ForEach(LobbyWords.practiceBots(config.bots)) { bot in
                 TrainedBotRow(model: model, table: table, bot: bot)
             }
@@ -290,7 +313,7 @@ struct TrainedBotRow: View {
                     Text("\(Text(bot.label).foregroundStyle(Palette.gold.color).bold()) \(LobbyWords.trainedNote(bot.kind))")
                     if let champion = bot.champion {
                         Text(Faces.championLine(champion))
-                            .foregroundStyle(Palette.mist.color)
+                            .foregroundStyle(Palette.mist.text)
                     }
                     if let config = model.config {
                         NavigationLink("How it was measured") {
@@ -300,7 +323,7 @@ struct TrainedBotRow: View {
                         .accessibilityIdentifier("lobby.measured.\(bot.kind)")
                     }
                 }
-                .font(.system(size: Metrics.textS))
+                .kitFont(Metrics.textS)
             }
             Button {
                 Task { await model.startPractice(bot: bot.kind, on: table) }
@@ -331,14 +354,14 @@ struct WalletSection: View {
             HStack(spacing: 8) {
                 ArtView(named: "chip-gold").frame(width: 22, height: 22)
                 Text(ConfigResponse.chips(model.balance ?? guest.balance))
-                    .font(.system(size: Metrics.textL).bold())
+                    .kitFont(Metrics.textL, weight: .bold)
                     .foregroundStyle(Palette.gold.color)
                     .accessibilityIdentifier("lobby.wallet")
             }
             .accessibilityElement(children: .combine)
             Text(LobbyWords.walletHint)
-                .font(.system(size: Metrics.textS))
-                .foregroundStyle(Palette.haze.color)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.haze.text)
         } header: {
             Text("Your play chips")
         } footer: {
@@ -367,14 +390,14 @@ struct TablesSection: View {
             .disabled(model.busy != nil)
             .accessibilityIdentifier("lobby.quickSeat")
             Text("Quick seat joins the busiest table that fits your filters, or starts one with bots. Bots give up their seats to people.")
-                .font(.system(size: Metrics.textS))
-                .foregroundStyle(Palette.mist.color)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
             Filters(model: model, config: config)
             if let tables = model.tables {
                 if tables.isEmpty {
                     Text("No tables match. Quick seat starts one, or set up your own below.")
-                        .font(.system(size: Metrics.textS))
-                        .foregroundStyle(Palette.mist.color)
+                        .kitFont(Metrics.textS)
+                        .foregroundStyle(Palette.mist.text)
                         .accessibilityIdentifier("lobby.noTables")
                 }
                 ForEach(tables, id: \.tableID) { listed in
@@ -382,8 +405,8 @@ struct TablesSection: View {
                 }
             } else {
                 Text("Looking for tables…")
-                    .font(.system(size: Metrics.textS))
-                    .foregroundStyle(Palette.mist.color)
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.mist.text)
             }
         } header: {
             Text("Tables")
@@ -427,8 +450,8 @@ struct TableRow: View {
                 if listed.blocked { Tag(text: "Blocked player", colour: Palette.redDark, ink: Palette.white) }
             }
             Text(LobbyWords.tableDetail(listed))
-                .font(.system(size: Metrics.textS))
-                .foregroundStyle(Palette.mist.color)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
             HStack(spacing: 8) {
                 HStack(spacing: 2) {
                     ForEach(Array(LobbyWords.pips(listed).enumerated()), id: \.offset) { _, pip in
@@ -439,8 +462,8 @@ struct TableRow: View {
                 Text(LobbyWords.seatsText(listed))
                     .accessibilityIdentifier("lobby.table.\(id).seats")
             }
-            .font(.system(size: Metrics.textS))
-            .foregroundStyle(Palette.mist.color)
+            .kitFont(Metrics.textS)
+            .foregroundStyle(Palette.mist.text)
             actions
         }
         .padding(.vertical, 4)
@@ -484,7 +507,7 @@ struct TableRow: View {
 
     private func state(_ note: String) -> some View {
         Text(note)
-            .font(.system(size: Metrics.textS))
+            .kitFont(Metrics.textS)
             .foregroundStyle(Palette.greenLight.color)
             .accessibilityIdentifier("lobby.table.\(id).state")
     }
@@ -520,7 +543,7 @@ struct Tag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: Metrics.textXS).bold())
+            .kitFont(Metrics.textXS, weight: .bold)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(colour.color, in: .rect(cornerRadius: Metrics.radiusS / 2))
@@ -654,3 +677,18 @@ struct DeleteGuestSection: View {
 enum AppStoreLink {
     static let url: URL? = nil
 }
+
+#if DEBUG
+    /// The time since this process started, from the kernel's record of it.
+    enum LaunchTiming {
+        static func sinceProcessStart() -> TimeInterval {
+            var info = kinfo_proc()
+            var size = MemoryLayout<kinfo_proc>.stride
+            var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+            guard sysctl(&name, 4, &info, &size, nil, 0) == 0 else { return 0 }
+            let start = info.kp_proc.p_un.__p_starttime
+            let started = TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000
+            return Date().timeIntervalSince1970 - started
+        }
+    }
+#endif

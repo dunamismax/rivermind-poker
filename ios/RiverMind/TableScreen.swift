@@ -48,7 +48,13 @@ struct TableContent: View {
     let table: TableConnection
 
     @State private var showingLog = false
+    @State private var showingSettings = false
+    /// The hand log's settings button closes the log, then opens the settings.
+    @State private var settingsAfterLog = false
     @State private var menuSeat: Int?
+    @Environment(Preferences.self) private var preferences
+    /// The newest event VoiceOver has been told of (P5D.13).
+    @State private var spokenSeq: Int?
     @State private var rebuying = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -100,13 +106,26 @@ struct TableContent: View {
             }
         }
         .padding(.horizontal, 4)
+        // The table's layout is fixed: its buttons keep their size whatever Dynamic Type says.
+        .environment(\.kitFixedType, true)
         // The keyboard covers the zone rather than moving the table; the amount it edits is
         // shown above it (`ActionPanelView`).
         .ignoresSafeArea(.keyboard)
         .animation(reduceMotion ? nil : .easeOut(duration: Motion.drop.duration), value: table.view?.hand?.board)
-        .sensoryFeedback(.impact(weight: .medium), trigger: turnKey) { old, new in new != nil && new != old }
-        .sheet(isPresented: $showingLog) {
-            HandLogSheet(model: model, table: table)
+        .modifier(TableFeel(turnKey: turnKey, winKey: winKey, newest: table.log.last?.event.seq, react: react))
+        .sheet(isPresented: $showingSettings) {
+            SettingsView(preferences: preferences, voice: voicePage == nil ? nil : voice, client: lobby.client)
+        }
+        .sheet(isPresented: $showingLog, onDismiss: {
+            if settingsAfterLog {
+                settingsAfterLog = false
+                showingSettings = true
+            }
+        }) {
+            HandLogSheet(model: model, table: table) {
+                settingsAfterLog = true
+                showingLog = false
+            }
                 .presentationDetents([.medium, .large])
         }
         .sheet(item: $menuSeat) { seat in
@@ -129,6 +148,9 @@ struct TableContent: View {
             if let voicePage { VoicePageView(page: voicePage).frame(width: 1, height: 1).allowsHitTesting(false) }
         }
         .onAppear {
+            #if DEBUG
+                FrameMeter.shared.start()
+            #endif
             guard voicePage == nil, VoicePage.bundled != nil else { return }
             voicePage = VoicePage(voice: voice, client: lobby.client)
             voiceAudio = VoiceAudio(voice: voice)
@@ -152,6 +174,66 @@ struct TableContent: View {
     private var turnKey: Int? {
         guard let view = table.view, TableWords.myTurn(view) else { return nil }
         return view.turn?.seq
+    }
+
+    /// The hand the guest won chips in, once it is settled, for the win's sound.
+    private var winKey: Int? {
+        guard let view = table.view, let hand = view.hand, let result = hand.result, let mine = view.you.seat,
+              mine < result.winnings.count, result.winnings[mine] > 0
+        else { return nil }
+        return hand.handNo
+    }
+
+    private func react(_ change: TableFeel.Change) {
+        switch change {
+        case .turn:
+            TableSounds.shared.play(.turn, if: preferences.sounds)
+            if let view = table.view, let text = TableWords.turnText(view) { Self.announce(text, high: true) }
+        case .win:
+            TableSounds.shared.play(.win, if: preferences.sounds)
+        case let .events(newest):
+            speak(upTo: newest)
+        }
+    }
+
+    /// Tells VoiceOver what happened since it was last told, as one announcement: the hand
+    /// log's lines, the board's cards and the pots (`TableWords.spokenEvent`). What was
+    /// there when the table opened is not read out.
+    private func speak(upTo newest: Int?) {
+        guard let newest, let view = table.view else { return }
+        defer { spokenSeq = newest }
+        guard let last = spokenSeq, newest > last else { return }
+        let lines = table.log.filter { $0.event.seq > last }.compactMap { TableWords.spokenEvent($0, view) }
+        if !lines.isEmpty { Self.announce(lines.joined(separator: ". "), high: false) }
+    }
+
+    /// Posts an announcement for VoiceOver; the turn's goes ahead of anything it is reading.
+    static func announce(_ text: String, high: Bool) {
+        var message = AttributedString(text)
+        message.accessibilitySpeechAnnouncementPriority = high ? .high : .default
+        AccessibilityNotification.Announcement(message).post()
+    }
+}
+
+/// The table's feel (P5D.13): the haptic on the guest's turn, and what the table does when
+/// the turn comes, a pot is won or events arrive (the sounds and VoiceOver's announcements).
+struct TableFeel: ViewModifier {
+    enum Change { case turn, win, events(Int?) }
+
+    let turnKey: Int?
+    let winKey: Int?
+    let newest: Int?
+    let react: (Change) -> Void
+    @Environment(Preferences.self) private var preferences
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(.impact(weight: .medium), trigger: turnKey) { old, new in
+                preferences.haptics && new != nil && new != old
+            }
+            .onChange(of: turnKey) { old, new in if new != nil, new != old { react(.turn) } }
+            .onChange(of: winKey) { old, new in if new != nil, new != old { react(.win) } }
+            .onChange(of: newest, initial: true) { _, newest in react(.events(newest)) }
     }
 }
 
@@ -210,7 +292,7 @@ struct TableBar: View {
             // The site's bar capitalizes each word of the street (“Pre-Flop”).
             Text(view.map { TableWords.handLine($0).capitalized } ?? "")
                 .font(.system(size: Metrics.textS))
-                .foregroundStyle(Palette.mist.color)
+                .foregroundStyle(Palette.mist.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
@@ -221,7 +303,7 @@ struct TableBar: View {
                     ArtView(named: "chip-red").frame(width: 14, height: 14)
                     Text("\(view.settings.smallBlind)/\(view.settings.bigBlind)")
                         .font(.system(size: Metrics.textS))
-                        .foregroundStyle(Palette.paperShade.color)
+                        .foregroundStyle(Palette.paperShade.text)
                 }
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
@@ -370,7 +452,7 @@ struct DockLine: View {
             VStack(spacing: 6) {
                 Text("You are out of practice chips.")
                     .font(.system(size: Metrics.textS))
-                    .foregroundStyle(Palette.mist.color)
+                    .foregroundStyle(Palette.mist.text)
                 HStack(spacing: 8) {
                     Button(TableWords.refillText(view)) { table.refill() }
                         .buttonStyle(.kit(.amber, small: true))
@@ -386,7 +468,7 @@ struct DockLine: View {
             HStack(spacing: 8) {
                 Text(TableWords.dockLine(view))
                     .font(.system(size: Metrics.textS))
-                    .foregroundStyle(Palette.mist.color)
+                    .foregroundStyle(Palette.mist.text)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("table.dock")
                 reviewButton
@@ -494,7 +576,7 @@ struct JoinPanel: View {
             VStack(spacing: 8) {
                 Text(TableWords.joinLine(view, holdLeft: holdLeft, short: short))
                     .font(.system(size: Metrics.textS))
-                    .foregroundStyle(Palette.mist.color)
+                    .foregroundStyle(Palette.mist.text)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("table.you")
                 buttons(short: short, balance: balance)
@@ -526,7 +608,7 @@ struct JoinPanel: View {
             }
             Text(TableWords.buyInHint(view))
                 .font(.system(size: Metrics.textXS))
-                .foregroundStyle(Palette.haze.color)
+                .foregroundStyle(Palette.haze.text)
                 .onAppear {
                     let most = min(view.settings.maxBuyIn, balance ?? .max)
                     buyIn = max(view.settings.minBuyIn, most)
@@ -585,7 +667,7 @@ struct ReviewPanel: View {
                     Text("Your turn at the table").foregroundStyle(Palette.goldLight.color)
                 } else {
                     Text((detail.hand.practice == true ? "Practice · " : "") + "Blinds \(detail.hand.smallBlind)/\(detail.hand.bigBlind)")
-                        .foregroundStyle(Palette.paperShade.color)
+                        .foregroundStyle(Palette.paperShade.text)
                 }
             }
             .font(.system(size: Metrics.textS))

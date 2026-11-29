@@ -28,7 +28,7 @@ final class LobbyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["lobby.quickSeat"].waitForExistence(timeout: 10) || app.swipeUpUntil(app.buttons["lobby.quickSeat"]))
         let host = app.staticTexts["lobby.server"]
         for _ in 0..<5 where !host.exists { app.swipeUp() }
-        XCTAssertEqual(host.label, "127.0.0.1")
+        XCTAssertEqual(host.value as? String, "127.0.0.1")
     }
 
     /// The session is kept in the Keychain (P5D.2): the app is the same guest after a relaunch.

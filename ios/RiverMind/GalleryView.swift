@@ -21,7 +21,7 @@
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(item.title)
                                     .font(.system(size: Metrics.textS))
-                                    .foregroundStyle(Palette.mist.color)
+                                    .foregroundStyle(Palette.mist.text)
                                 item.view
                                     .clipShape(.rect(cornerRadius: Metrics.radiusS))
                                     .frame(maxWidth: .infinity)
@@ -35,7 +35,7 @@
                 Section {
                     Text("\(KitGallery.items.count) components")
                         .font(.system(size: Metrics.textS))
-                        .foregroundStyle(Palette.haze.color)
+                        .foregroundStyle(Palette.haze.text)
                         .accessibilityIdentifier("gallery.count")
                         .listRowBackground(Palette.night.color)
                 }

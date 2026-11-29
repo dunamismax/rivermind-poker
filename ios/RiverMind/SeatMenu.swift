@@ -83,6 +83,8 @@ struct SeatMenu: View {
 struct HandLogSheet: View {
     let model: TableModel
     let table: TableConnection
+    /// The settings, at the table (P5D.13): the bar has no room for them on a small phone.
+    let openSettings: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -91,18 +93,26 @@ struct HandLogSheet: View {
                 if let view = table.view {
                     let lines = TableWords.logLines(table.log, view)
                     List {
-                        ForEach(Array(lines.enumerated()), id: \.element.seq) { index, line in
-                            Text(line.text)
-                                .font(.system(size: Metrics.textS))
-                                .foregroundStyle(index == 0 ? Palette.paper.color : Palette.mist.color)
+                        Section {
+                            if lines.isEmpty {
+                                Text("Nothing yet")
+                                    .kitFont(Metrics.textS)
+                                    .foregroundStyle(Palette.mist.text)
+                            }
+                            ForEach(Array(lines.enumerated()), id: \.element.seq) { index, line in
+                                Text(line.text)
+                                    .kitFont(Metrics.textS)
+                                    .foregroundStyle(index == 0 ? Palette.paper.color : Palette.mist.text)
+                            }
+                        } footer: {
+                            Text("Play chips only: they can never be bought, sold or cashed out.")
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.haze.text)
                         }
                         .listRowBackground(Palette.deepSlate.color)
                     }
                     .scrollContentBackground(.hidden)
                     .accessibilityIdentifier("table.log")
-                    .overlay {
-                        if lines.isEmpty { ContentUnavailableView("Nothing yet", systemImage: "list.bullet") }
-                    }
                 }
             }
             .navigationTitle("Hand log")
@@ -122,13 +132,13 @@ struct HandLogSheet: View {
                         .accessibilityIdentifier("table.reviewLast")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: openSettings) {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .accessibilityIdentifier("table.settings")
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Text("Play chips only: they can never be bought, sold or cashed out.")
-                    .font(.system(size: Metrics.textXS))
-                    .foregroundStyle(Palette.haze.color)
-                    .padding(.bottom, 8)
             }
         }
         .kitPage()
@@ -146,8 +156,8 @@ struct RebuySheet: View {
         NavigationStack {
             VStack(spacing: 14) {
                 Text("Add up to \(ConfigResponse.chips(max(0, room))) play chips from your wallet.")
-                    .font(.system(size: Metrics.textS))
-                    .foregroundStyle(Palette.mist.color)
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.mist.text)
                 HStack(spacing: 10) {
                     TextField("Amount", value: $amount, format: .number.grouping(.never))
                         .keyboardType(.numberPad)

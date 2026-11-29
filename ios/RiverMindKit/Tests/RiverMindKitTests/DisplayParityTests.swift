@@ -319,6 +319,7 @@ struct DisplayFixture: Decodable {
             let buyInHint: String
             let refill: String
             let pendingRebuy: String?
+            let turnText: String?
         }
         struct Entry: Decodable {
             let event: TableEvent
@@ -333,8 +334,14 @@ struct DisplayFixture: Decodable {
             let handNo: Int?
             let text: String
         }
+        struct Spoken: Decodable {
+            let view: TableView
+            let entries: [Entry]
+            let texts: [String?]
+        }
         let cases: [Case]
         let logs: [Log]
+        let spoken: [Spoken]
         let emptyText: [String: String]
         let noHand: [NoHand]
     }
@@ -565,6 +572,17 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             #expect(TableWords.buyInHint(view) == case_.buyInHint)
             #expect(TableWords.refillText(view) == case_.refill)
             #expect(TableWords.pendingRebuyText(view) == case_.pendingRebuy, "\(what)")
+            #expect(TableWords.turnText(view) == case_.turnText, "\(what)")
+        }
+        #expect(table.cases.contains { $0.turnText?.contains("to call") == true })
+        #expect(table.cases.contains { $0.turnText?.contains("check") == true })
+        // What VoiceOver hears of each event (P5D.13): the board's cards, the pots, the log's lines.
+        let spoken = table.spoken.flatMap(\.texts).compactMap { $0 }
+        #expect(spoken.contains { $0.hasPrefix("Flop: ") } && spoken.contains { $0.hasPrefix("River: ") })
+        #expect(spoken.contains { $0.contains(" wins ") })
+        for message in table.spoken {
+            let texts = message.entries.map { TableWords.spokenEvent(LoggedEvent(event: $0.event, who: $0.who), message.view) }
+            #expect(texts == message.texts, "spoken at view \(message.view.seq)")
         }
         #expect(table.logs.count > 10)
         for log in table.logs {

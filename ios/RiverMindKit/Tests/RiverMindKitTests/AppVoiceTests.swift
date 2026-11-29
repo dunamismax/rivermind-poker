@@ -21,7 +21,7 @@ import Testing
             "pushToTalk": false, "micProblem": NSNull(), "denoiseProblem": NSNull(), "failure": NSNull(),
             "code": ["amber", "birch", "cedar", "delta"], "strangers": false, "silencedUntil": NSNull(),
             "quality": "good", "needsGesture": false, "announcement": "", "notice": NSNull(),
-            "denoise": true, "bitrate": 64000,
+            "denoise": true, "bitrate": 64000, "ask": false, "spatial": true,
             "seats": [
                 ["seat": 1, "ref": "r1", "state": "talking", "speaking": true, "mutedByMe": false, "volume": 1]
             ],
@@ -63,6 +63,8 @@ import Testing
             AppVoice.commandScript(.setVolume(ref: "r1", volume: 0.5))
                 == #"window.rivermind.command({"name":"setVolume","ref":"r1","volume":0.5})"#)
         #expect(AppVoice.commandScript(.setPushToTalk(true)) == #"window.rivermind.command({"name":"setPushToTalk","value":true})"#)
+        #expect(AppVoice.commandScript(.setAsk(true)) == #"window.rivermind.command({"name":"setAsk","value":true})"#)
+        #expect(AppVoice.commandScript(.setSpatial(false)) == #"window.rivermind.command({"name":"setSpatial","value":false})"#)
     }
 
     @Test func thePageStateIsRead() throws {

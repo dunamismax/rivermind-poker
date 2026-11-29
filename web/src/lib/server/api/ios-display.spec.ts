@@ -89,6 +89,8 @@ import {
 	inHand,
 	joinLine,
 	logLines,
+	spokenEvent,
+	turnText,
 	myTurn,
 	nameOf,
 	noHandText,
@@ -856,7 +858,8 @@ function tableCases(messages: p.TableMessage[]) {
 		})),
 		buyInHint: buyInHint(view),
 		refill: refillText(view),
-		pendingRebuy: pendingRebuyText(view)
+		pendingRebuy: pendingRebuyText(view),
+		turnText: turnText(view)
 	}));
 	// The hand log as it grows over the recorded session, each event naming the player
 	// in its seat when it happened.
@@ -880,9 +883,31 @@ function tableCases(messages: p.TableMessage[]) {
 			});
 		}
 	});
+	// What a screen reader hears of each event, with the view it came with (P5D.13): every
+	// message with a board or a hand's end, and every eighth of the rest that has events.
+	const spoken = messages
+		.filter(
+			(message, i) =>
+				message.events.some((e) => e.kind === 'board' || e.kind === 'hand_ended') ||
+				(message.events.length > 0 && i % 8 === 0)
+		)
+		.map((message) => {
+			const entries = message.events.map((event) => {
+				const seat = event.seat;
+				const who =
+					seat === null || seat === undefined ? null : (message.view.seats[seat]?.name ?? null);
+				return { event, who };
+			});
+			return {
+				view: message.view,
+				entries,
+				texts: entries.map(({ event, who }) => spokenEvent({ ...event, who }, message.view))
+			};
+		});
 	return {
 		cases,
 		logs,
+		spoken,
 		emptyText: EMPTY_SEAT_TEXT,
 		noHand: [null, 1, 42].map((handNo) => ({ handNo, text: noHandText(handNo) }))
 	};

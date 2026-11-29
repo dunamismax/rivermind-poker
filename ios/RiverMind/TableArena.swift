@@ -108,6 +108,7 @@ struct TableArena: View {
             .accessibilityElement(children: .ignore)
             // One line per pot, as the page's result reads.
             .accessibilityLabel(result.map { Bet.potLines($0) { TableWords.nameOf(view, $0) }.joined(separator: "\n") } ?? "")
+            .accessibilityHidden(result == nil)
             .accessibilityIdentifier("table.result")
         }
         .position(x: stage.width / 2, y: stage.height * 0.5)
@@ -201,7 +202,7 @@ struct EmptySeatView: View {
             }
         let label = Text(kind.text)
             .font(.system(size: Metrics.textXS, weight: kind == .open ? .semibold : .regular))
-            .foregroundStyle(kind == .open ? Palette.goldLight.color : kind == .empty ? Palette.haze.color : Palette.amber.color)
+            .foregroundStyle(kind == .open ? Palette.goldLight.color : kind == .empty ? Palette.haze.text : Palette.amber.color)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Palette.ink.color.opacity(kind == .open ? 0.6 : 0.35), in: shape)
