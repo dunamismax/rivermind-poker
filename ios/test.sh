@@ -133,6 +133,9 @@ print(ios[-1]["identifier"])')
 		echo "made simulator $simulator ($udid) on $runtime"
 	fi
 	echo "simulator: $simulator ($udid)"
+	# The app's voice page (P5D.10), built into ios/RiverMind/Voice.bundle from the site's
+	# own voice code; a build without it offers no voice.
+	(cd "$root/web" && pnpm voice:bundle) >"$logs/voice-bundle.log" 2>&1 || { cat "$logs/voice-bundle.log" >&2; exit 1; }
 	# A fresh seeded site of the app's own for the table's UI tests (TablePlayUITests.swift):
 	# its first table, the bust test's practice table, deals from seed 10, where a guest who
 	# checks or calls is out of chips in the fourth hand (e2e/practice.e2e.ts).

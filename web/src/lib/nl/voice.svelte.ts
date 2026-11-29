@@ -72,8 +72,12 @@ function storage(): Storage | null {
 	}
 }
 
-// The WebSocket address of the voice service's path on this page's origin.
-export function socketUrl(path: string, at: Location = location): string {
+// Where the site is: this page's own origin, or, for the iPhone app's voice page
+// (P5D.10), which is served from the app's files, the server the app plays on.
+export type SiteAt = Pick<Location, 'protocol' | 'host'>;
+
+// The WebSocket address of the voice service's path on the site's origin.
+export function socketUrl(path: string, at: SiteAt = location): string {
 	return `${at.protocol === 'https:' ? 'wss:' : 'ws:'}//${at.host}${path}`;
 }
 
@@ -162,7 +166,10 @@ export class TableVoice {
 	#destroyed = false;
 	#log = (line: string) => console.info(line);
 
-	constructor() {
+	#at: SiteAt | null;
+
+	constructor(options: { at?: SiteAt } = {}) {
+		this.#at = options.at ?? null;
 		if (typeof document !== 'undefined') {
 			document.addEventListener('visibilitychange', this.#visibility);
 			window.addEventListener('blur', this.#blur);
@@ -637,7 +644,7 @@ export class TableVoice {
 				.map((one) => one?.ref ?? null)
 				.filter((ref): ref is string => ref !== null && this.isMuted(ref));
 			const room = await VoiceRoom.join({
-				url: socketUrl(first.url),
+				url: socketUrl(first.url, this.#at ?? location),
 				table: tableId,
 				token,
 				track: this.#mic?.track ?? null,

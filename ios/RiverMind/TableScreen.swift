@@ -51,6 +51,13 @@ struct TableContent: View {
     @State private var menuSeat: Int?
     @State private var rebuying = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    // Table voice (P5D.10): the site's voice code in a page the person never sees.
+    @State private var voice = AppVoice()
+    @State private var voicePage: VoicePage?
+    @State private var voiceAudio: VoiceAudio?
+    @State private var showingVoice = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -69,7 +76,12 @@ struct TableContent: View {
                         ReviewPanel(model: model, table: table, detail: detail)
                     }
                 }
-                .overlay(alignment: .top) { NoticeBanner(notice: table.notice) }
+                .overlay(alignment: .top) {
+                    VStack(spacing: 4) {
+                        NoticeBanner(notice: table.notice)
+                        VoiceEndedBanner(voice: voice)
+                    }
+                }
             } else {
                 ProgressView("Joining the table")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,8 +92,11 @@ struct TableContent: View {
         // so the main buttons stand in the same place whatever the table holds.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let view = table.view {
-                TableZone(lobby: lobby, model: model, table: table, view: view, rebuying: $rebuying)
-                    .frame(height: TableMetrics.zone)
+                TableZone(
+                    lobby: lobby, model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
+                    showingVoice: $showingVoice
+                )
+                .frame(height: TableMetrics.zone)
             }
         }
         .padding(.horizontal, 4)
@@ -101,6 +116,30 @@ struct TableContent: View {
         .sheet(isPresented: $rebuying) {
             RebuySheet(table: table)
                 .presentationDetents([.height(260)])
+        }
+        .sheet(isPresented: $showingVoice) {
+            if let view = table.view {
+                VoiceSheet(voice: voice, view: view)
+                    .presentationDetents([.medium, .large])
+            }
+        }
+        .environment(\.seatVoices, Dictionary(voice.state?.seats.map { ($0.seat, $0) } ?? [], uniquingKeysWith: { $1 }))
+        // The voice page is a transparent point in the window, where WebKit runs it.
+        .background(alignment: .topLeading) {
+            if let voicePage { VoicePageView(page: voicePage).frame(width: 1, height: 1).allowsHitTesting(false) }
+        }
+        .onAppear {
+            guard voicePage == nil, VoicePage.bundled != nil else { return }
+            voicePage = VoicePage(voice: voice, client: lobby.client)
+            voiceAudio = VoiceAudio(voice: voice)
+        }
+        .onChange(of: table.view, initial: true) { _, view in voice.update(view: view, relations: model.relations) }
+        .onChange(of: model.relations) { _, relations in voice.update(view: table.view, relations: relations) }
+        .onChange(of: voice.state?.phase) { _, phase in voiceAudio?.follow(phase) }
+        .onChange(of: voice.state?.inVoice) { _, inVoice in if inVoice == false && voice.state?.phase == "out" { showingVoice = false } }
+        .onChange(of: scenePhase) { _, phase in
+            // Q-16: WebKit stops the page's audio in the background, so voice ends cleanly.
+            if phase == .background { voice.end(.background) }
         }
         .onChange(of: table.view?.seats.compactMap { $0?.ref }) { _, refs in
             // The menu closes when its player leaves the seat.
@@ -280,6 +319,8 @@ struct TableZone: View {
     let table: TableConnection
     let view: TableView
     @Binding var rebuying: Bool
+    let voice: AppVoice
+    @Binding var showingVoice: Bool
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -288,8 +329,11 @@ struct TableZone: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 VStack(spacing: TableMetrics.gap) {
-                    SeatTools(model: model, table: table, view: view, rebuying: $rebuying)
-                        .frame(height: ButtonPalette.smallHeight)
+                    SeatTools(
+                        model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
+                        showingVoice: $showingVoice
+                    )
+                    .frame(height: ButtonPalette.smallHeight)
                     DockLine(model: model, table: table, view: view)
                     Spacer(minLength: 0)
                 }
@@ -369,9 +413,12 @@ struct SeatTools: View {
     let table: TableConnection
     let view: TableView
     @Binding var rebuying: Bool
+    let voice: AppVoice
+    @Binding var showingVoice: Bool
 
     var body: some View {
         HStack(spacing: 6) {
+            VoiceButtons(voice: voice, showing: $showingVoice)
             if view.you.sittingOut || view.you.sittingOutNext {
                 Button("I’m back") { table.sitIn() }
                     .buttonStyle(.kit(.green, small: true))

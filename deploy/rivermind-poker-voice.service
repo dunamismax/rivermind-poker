@@ -43,7 +43,9 @@ WorkingDirectory=/srv/rivermindpoker.com/current
 ExecStartPre=+/usr/sbin/nft -f /srv/rivermindpoker.com/current/deploy/voice-firewall.nft
 ExecStart=/opt/node-26/bin/node /srv/rivermindpoker.com/current/build/voice/voice.js
 Environment=NODE_ENV=production HOST=127.0.0.1 PORT=4323
-Environment=VOICE_ORIGINS=https://rivermindpoker.com
+# The site's pages, and the iPhone app's voice page, which the app serves from its own
+# files and WebKit sends as `rivermind-voice://app` (P5D.10, origins.ts).
+Environment=VOICE_ORIGINS=https://rivermindpoker.com,rivermind-voice://app
 # Media on every address of the VM, announced as the router's public address,
 # which the site's own name points at (src/lib/server/voice/address.ts looks it
 # up again every minute). The router and the Windows host forward 3478 here (Q-9).

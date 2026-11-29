@@ -343,6 +343,18 @@ xcrun simctl privacy "$UDID" grant microphone com.rivermindpoker.app
 cd web && VOICE_APP_DEVICE="$UDID" pnpm voice:app      # VOICE_APP_SOURCE=capture, VOICE_APP_HIDDEN=1 or 2
 ```
 
+**Voice in the app (P5D.10).** The app's voice page is built from `web/voice/app/` with `pnpm voice:bundle`, into `ios/RiverMind/Voice.bundle` (ignored by Git; `ios/test.sh` and `ios/crossplay.sh` build it first). A build without it offers no voice. To try voice between the app and a browser by hand, start a voice service that allows the app's origin and a Node server that offers it, put a person in Firefox at a table with `e2e/app-voice.crossplay.ts`, and seat the app there:
+
+```sh
+cd web
+HOST=127.0.0.1 PORT=4398 RIVERMIND_SECRET=s VOICE_ORIGINS=http://127.0.0.1:4387,rivermind-voice://app VOICE_MEDIA_PORT=0 VOICE_LISTEN_IPS=127.0.0.1,$(ipconfig getifaddr en0) node voice/server.ts &
+HOST=127.0.0.1 PORT=4387 ORIGIN=http://127.0.0.1:4387 RIVERMIND_API=1 RIVERMIND_SECRET=s RIVERMIND_VOICE_URL=http://127.0.0.1:4398 RIVERMIND_VOICE_OFFER=1 RIVERMIND_VOICE_PROXY=http://127.0.0.1:4398 node build/start.js &
+CROSSPLAY_URL=http://127.0.0.1:4387 CROSSPLAY_TABLE_FILE=/tmp/t.json CROSSPLAY_RESULTS=/tmp/r.json CROSSPLAY_DONE_FILE=/tmp/done pnpm exec playwright test --config playwright.crossplay.config.ts app-voice &
+SIMCTL_CHILD_RIVERMIND_SERVER=http://127.0.0.1:4387 SIMCTL_CHILD_RIVERMIND_JOIN_TABLE=<the table in /tmp/t.json> xcrun simctl launch "$UDID" com.rivermindpoker.app
+```
+
+The browser's diagnostics (its phase, voice code and who it hears) go to `/tmp/r.json` every two seconds until `/tmp/done` exists.
+
 `pnpm voice:app -g mouth-to-ear` alone measures the delay between the app and Chromium both ways, by `pnpm voice:measure`'s method, with the app's web view on the delay page (`delay.html#join=…`, which joins and posts its marks by itself), raw and as a table plays; `MEASURE_SECONDS` sets the window (40). Run it on a quiet machine: under load the jitter buffers grow and the figures with them.
 
 CI runs the checks in Playwright's Linux browsers, which differ from the macOS ones: Chromium's fake microphone works there, Firefox has no sound device, and WebKit has no `RTCRtpScriptTransform`, so its call checks are skipped. To run them that way before a push, with Docker running:

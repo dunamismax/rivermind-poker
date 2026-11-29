@@ -141,6 +141,7 @@ struct TableArena: View {
                 info: info, side: side, button: hand?.button == seat, turn: turn, clockOffset: table.clockOffset,
                 won: won, reaction: reaction, relation: relation
             )
+            .seatVoice(seat)
             .position(point)
             .onTapGesture { if info.kind == .human { onSelect(seat) } }
             .accessibilityAddTraits(info.kind == .human ? .isButton : [])

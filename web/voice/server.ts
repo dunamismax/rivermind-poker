@@ -43,6 +43,7 @@ import { AddressWatch } from '../src/lib/server/voice/address.ts';
 import { ADDRESS_SOCKETS, Buckets, addressKey, addressOf } from '../src/lib/server/voice/limits.ts';
 import { consoleLog } from '../src/lib/server/voice/log.ts';
 import { Media } from '../src/lib/server/voice/media.ts';
+import { originsOf } from '../src/lib/server/voice/origins.ts';
 import { MAX_SEATS_BYTES, SEATS_PATH, readSeats } from '../src/lib/server/voice/seats.ts';
 import { VoiceService } from '../src/lib/server/voice/service.ts';
 import { voiceKey } from '../src/lib/server/voice/tokens.ts';
@@ -94,7 +95,7 @@ const list = (value: string | undefined) =>
 
 const host = env.HOST ?? '127.0.0.1';
 const port = Number(env.PORT ?? 4323);
-const origins = new Set(list(env.VOICE_ORIGINS).map((origin) => new URL(origin).origin));
+const origins = originsOf(list(env.VOICE_ORIGINS));
 if (origins.size === 0) throw new Error('VOICE_ORIGINS names no origin');
 const key = loadKey();
 // Bundled, the worker is beside this file; from the source, mediasoup finds its own.
