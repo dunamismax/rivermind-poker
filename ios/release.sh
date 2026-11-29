@@ -3,21 +3,22 @@
 # owner's team and exported for App Store Connect, from the command line, then checked.
 #
 #   ios/release.sh             archive and export to ios/DerivedData/release/export
-#   ios/release.sh upload      the same, then upload the build to App Store Connect (P5D.16)
+#   ios/release.sh upload      the same, then upload the .ipa to App Store Connect (P5D.16)
 #
-# RIVERMIND_TEAM   the team id; by default the paid team of the account signed in to Xcode
-#                  (D-23). The project names no team, so CI and the Simulator need none.
-# RIVERMIND_ASC_KEY_ID, RIVERMIND_ASC_ISSUER, RIVERMIND_ASC_KEY
-#                  the owner's App Store Connect API key (its id, its issuer and the path of
-#                  its .p8, kept outside the repository: CONTRIBUTING.md). Required: the script
-#                  refuses to sign without it.
+# RIVERMIND_TEAM   the team id (D9QMP3LP8H, the owner's: D-20). The project names no team,
+#                  so CI and the Simulator need none.
+# RIVERMIND_ASC_KEY_ID, RIVERMIND_ASC_ISSUER
+#                  the owner's App Store Connect API key, for the upload alone; altool finds its
+#                  .p8 in ~/.appstoreconnect/private_keys (CONTRIBUTING.md).
 #
-# Signing is automatic: xcodebuild's -allowProvisioningUpdates lets Xcode make the
-# distribution certificate and the profiles, authenticated by the API key alone. Never by
-# the Apple ID signed in to Xcode: command-line xcodebuild signing with that account found
-# its credentials invalid in the keychain and signed the owner out of Xcode, again and again
-# (2026-11-29). The script also checks that Xcode's account list is the same after each
-# xcodebuild as before it, and stops if not.
+# Signing is manual and never touches Xcode's accounts: the archive and the export use the
+# Apple Distribution certificate in the login keychain and the App Store profile
+# “RiverMind Poker App Store”, both made through the App Store Connect API with the key
+# (owner, 2026-11-29: “The key only”), and the upload is altool's with the key. Never pass
+# -allowProvisioningUpdates or an -authentication* flag to xcodebuild: with them it loaded the
+# Apple ID signed in to Xcode, found its keychain entry invalid and signed the owner out of
+# Xcode, every time, with the API key passed too (2026-11-29). Around each xcodebuild the
+# script compares Xcode's signed-in accounts and stops if one went.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,16 +31,9 @@ archive="$out/RiverMind.xcarchive"
 exported="$out/export"
 logs="$out/logs"
 
-team=${RIVERMIND_TEAM:-}
-if [ -z "$team" ]; then
-	# Xcode keeps each signed-in account's teams in its defaults; take the one paid team.
-	team=$(defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier 2>/dev/null |
-		awk '/isFreeProvisioningTeam = 0/ { paid = 1 } /teamID = / { if (paid) { gsub(/[ ;"]/, "", $3); print $3; exit } }')
-fi
-if [ -z "$team" ]; then
-	echo "No paid team found in Xcode's accounts: sign in to Xcode, or set RIVERMIND_TEAM" >&2
-	exit 1
-fi
+team=${RIVERMIND_TEAM:-D9QMP3LP8H}
+profile="RiverMind Poker App Store"
+identity="Apple Distribution"
 
 # The same version checks as ios/test.sh: the build the app names to the server is its
 # CFBundleVersion.
@@ -55,37 +49,33 @@ if [ ! -f "$root/web/src/lib/server/api/app-sessions/build-$build.json" ]; then
 	exit 1
 fi
 
-# Stopped (2026-11-29): with the API key too, `xcodebuild archive -allowProvisioningUpdates`
-# loaded the Apple ID signed in to Xcode, found its keychain entry invalid ("missing
-# Xcode-Username") and signed the owner out of Xcode. Until a way to sign that leaves the
-# account alone is found and the owner agrees to it, the script signs nothing.
-# RIVERMIND_SIGNING_FIXED=1 lets it run again, for that check alone.
-if [ "${RIVERMIND_SIGNING_FIXED:-}" != 1 ]; then
-	echo "ios/release.sh is stopped: command-line xcodebuild signing signed the owner out of Xcode," >&2
-	echo "even with the API key (BUILD.md, P5D.16). Archive and upload from Xcode's Organizer instead." >&2
+# The certificate and the profile must be here already; nothing makes them on the fly.
+security find-identity -v -p codesigning | grep -q "Apple Distribution: .*($team)" || {
+	echo "No Apple Distribution identity for team $team in the keychain (BUILD.md, P5D.16)" >&2
+	exit 1
+}
+profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+found=
+for candidate in "$profiles_dir"/*.mobileprovision; do
+	[ -f "$candidate" ] || continue
+	if security cms -D -i "$candidate" 2>/dev/null | plutil -extract Name raw -o - - 2>/dev/null | grep -qx "$profile"; then
+		found=$candidate
+	fi
+done
+[ -n "$found" ] || { echo "No provisioning profile named “$profile” in $profiles_dir" >&2; exit 1; }
+if [ "$what" = upload ] && { [ -z "${RIVERMIND_ASC_KEY_ID:-}" ] || [ -z "${RIVERMIND_ASC_ISSUER:-}" ]; }; then
+	echo "The upload needs RIVERMIND_ASC_KEY_ID and RIVERMIND_ASC_ISSUER (CONTRIBUTING.md)" >&2
 	exit 1
 fi
 
-# How xcodebuild reaches the developer account to make profiles and upload: the API key,
-# never the Apple ID (above).
-if [ -z "${RIVERMIND_ASC_KEY_ID:-}" ] || [ -z "${RIVERMIND_ASC_ISSUER:-}" ] || [ ! -f "${RIVERMIND_ASC_KEY:-}" ]; then
-	echo "ios/release.sh signs only with the App Store Connect API key: set RIVERMIND_ASC_KEY_ID," >&2
-	echo "RIVERMIND_ASC_ISSUER and RIVERMIND_ASC_KEY (the .p8's path; CONTRIBUTING.md). It never signs" >&2
-	echo "with the Apple ID in Xcode, which signed the owner out of Xcode." >&2
-	exit 1
-fi
-auth=(-allowProvisioningUpdates -authenticationKeyID "$RIVERMIND_ASC_KEY_ID"
-	-authenticationKeyIssuerID "$RIVERMIND_ASC_ISSUER" -authenticationKeyPath "$RIVERMIND_ASC_KEY")
-
-# Xcode's signed-in accounts, as its defaults list them. An xcodebuild that changes them has
-# signed the owner out: stop there, and sign nothing more from the command line.
-accounts() { defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | tr -d ' \n' || true; }
+# Xcode's signed-in accounts, as its defaults list them. An xcodebuild that drops one has
+# signed the owner out: stop there, and sign nothing more from the command line. An empty
+# list before is no reason to stop (the owner may be signed out already).
+accounts() { defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -c 'identifier' || true; }
 before=$(accounts)
 check_accounts() {
-	if [ "$(accounts)" != "$before" ]; then
-		echo "Xcode's signed-in accounts changed during $1: stop command-line signing and tell the owner" >&2
-		echo "before: $before" >&2
-		echo "after:  $(accounts)" >&2
+	if [ "$(accounts)" -lt "$before" ]; then
+		echo "Xcode's signed-in accounts went from $before to $(accounts) during $1: stop command-line signing and tell the owner" >&2
 		exit 1
 	fi
 }
@@ -104,15 +94,14 @@ xcodebuild archive \
 	-configuration Release \
 	-destination 'generic/platform=iOS' \
 	-archivePath "$archive" \
-	"${auth[@]}" \
 	DEVELOPMENT_TEAM="$team" \
-	CODE_SIGN_STYLE=Automatic \
+	CODE_SIGN_STYLE=Manual \
+	CODE_SIGN_IDENTITY="$identity" \
+	PROVISIONING_PROFILE_SPECIFIER="$profile" \
 	>"$logs/archive.log" 2>&1 || { check_accounts archive; tail -40 "$logs/archive.log" >&2; exit 1; }
 check_accounts archive
 
-# Export to an .ipa first, always, so the checks below read the distribution-signed app
-# itself (the archive's copy carries only a development signature); `upload` then sends
-# the same archive to App Store Connect.
+# Export to an .ipa, so the checks below read the app as it is uploaded.
 write_options() {
 	cat >"$out/ExportOptions-$1.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -126,7 +115,14 @@ write_options() {
 	<key>teamID</key>
 	<string>$team</string>
 	<key>signingStyle</key>
-	<string>automatic</string>
+	<string>manual</string>
+	<key>signingCertificate</key>
+	<string>$identity</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>com.rivermindpoker.app</key>
+		<string>$profile</string>
+	</dict>
 	<key>uploadSymbols</key>
 	<true/>
 	<key>manageAppVersionAndBuildNumber</key>
@@ -142,10 +138,9 @@ export_as() {
 		-archivePath "$archive" \
 		-exportPath "$exported${2:-}" \
 		-exportOptionsPlist "$out/ExportOptions-$1.plist" \
-		"${auth[@]}" \
 		>"$logs/$1.log" 2>&1 || {
 		check_accounts "$1"
-		grep -E 'error:|Failed to load credentials' "$logs/$1.log" >&2 || tail -40 "$logs/$1.log" >&2
+		grep -E 'error:' "$logs/$1.log" >&2 || tail -40 "$logs/$1.log" >&2
 		exit 1
 	}
 	check_accounts "$1"
@@ -182,6 +177,11 @@ grep -q 'applinks:rivermindpoker.com' "$out/entitlements.txt" || fail "no Associ
 size=$(du -h "$ipa" | cut -f1)
 echo "RiverMind Poker $version ($build), signed by $authority: $ipa ($size)"
 if [ "$what" = upload ]; then
-	export_as upload -upload
+	# altool with the API key: no xcodebuild, so nothing loads Xcode's accounts.
+	echo "Uploading to App Store Connect"
+	xcrun altool --upload-app --type ios --file "$ipa" \
+		--apiKey "$RIVERMIND_ASC_KEY_ID" --apiIssuer "$RIVERMIND_ASC_ISSUER" \
+		>"$logs/upload.log" 2>&1 || { check_accounts upload; tail -40 "$logs/upload.log" >&2; exit 1; }
+	check_accounts upload
 	echo "RiverMind Poker $version ($build): uploaded to App Store Connect"
 fi
