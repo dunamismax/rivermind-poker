@@ -8,13 +8,16 @@
 # RIVERMIND_TEAM   the team id; by default the paid team of the account signed in to Xcode
 #                  (D-23). The project names no team, so CI and the Simulator need none.
 # RIVERMIND_ASC_KEY_ID, RIVERMIND_ASC_ISSUER, RIVERMIND_ASC_KEY
-#                  an App Store Connect API key (its id, its issuer and the path of its .p8),
-#                  used instead of the account signed in to Xcode when all three are set:
-#                  command-line xcodebuild cannot always read that account's credentials.
+#                  the owner's App Store Connect API key (its id, its issuer and the path of
+#                  its .p8, kept outside the repository: CONTRIBUTING.md). Required: the script
+#                  refuses to sign without it.
 #
-# Signing is automatic: xcodebuild's -allowProvisioningUpdates lets Xcode make the App ID,
-# the distribution certificate and the profiles with the signed-in account. If Apple asks
-# for the account's password or a code, the owner enters it (D-23).
+# Signing is automatic: xcodebuild's -allowProvisioningUpdates lets Xcode make the
+# distribution certificate and the profiles, authenticated by the API key alone. Never by
+# the Apple ID signed in to Xcode: command-line xcodebuild signing with that account found
+# its credentials invalid in the keychain and signed the owner out of Xcode, again and again
+# (2026-11-29). The script also checks that Xcode's account list is the same after each
+# xcodebuild as before it, and stops if not.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -52,11 +55,40 @@ if [ ! -f "$root/web/src/lib/server/api/app-sessions/build-$build.json" ]; then
 	exit 1
 fi
 
-# How xcodebuild reaches the developer account to make profiles and upload.
-auth=(-allowProvisioningUpdates)
-if [ -n "${RIVERMIND_ASC_KEY_ID:-}" ] && [ -n "${RIVERMIND_ASC_ISSUER:-}" ] && [ -n "${RIVERMIND_ASC_KEY:-}" ]; then
-	auth+=(-authenticationKeyID "$RIVERMIND_ASC_KEY_ID" -authenticationKeyIssuerID "$RIVERMIND_ASC_ISSUER" -authenticationKeyPath "$RIVERMIND_ASC_KEY")
+# Stopped (2026-11-29): with the API key too, `xcodebuild archive -allowProvisioningUpdates`
+# loaded the Apple ID signed in to Xcode, found its keychain entry invalid ("missing
+# Xcode-Username") and signed the owner out of Xcode. Until a way to sign that leaves the
+# account alone is found and the owner agrees to it, the script signs nothing.
+# RIVERMIND_SIGNING_FIXED=1 lets it run again, for that check alone.
+if [ "${RIVERMIND_SIGNING_FIXED:-}" != 1 ]; then
+	echo "ios/release.sh is stopped: command-line xcodebuild signing signed the owner out of Xcode," >&2
+	echo "even with the API key (BUILD.md, P5D.16). Archive and upload from Xcode's Organizer instead." >&2
+	exit 1
 fi
+
+# How xcodebuild reaches the developer account to make profiles and upload: the API key,
+# never the Apple ID (above).
+if [ -z "${RIVERMIND_ASC_KEY_ID:-}" ] || [ -z "${RIVERMIND_ASC_ISSUER:-}" ] || [ ! -f "${RIVERMIND_ASC_KEY:-}" ]; then
+	echo "ios/release.sh signs only with the App Store Connect API key: set RIVERMIND_ASC_KEY_ID," >&2
+	echo "RIVERMIND_ASC_ISSUER and RIVERMIND_ASC_KEY (the .p8's path; CONTRIBUTING.md). It never signs" >&2
+	echo "with the Apple ID in Xcode, which signed the owner out of Xcode." >&2
+	exit 1
+fi
+auth=(-allowProvisioningUpdates -authenticationKeyID "$RIVERMIND_ASC_KEY_ID"
+	-authenticationKeyIssuerID "$RIVERMIND_ASC_ISSUER" -authenticationKeyPath "$RIVERMIND_ASC_KEY")
+
+# Xcode's signed-in accounts, as its defaults list them. An xcodebuild that changes them has
+# signed the owner out: stop there, and sign nothing more from the command line.
+accounts() { defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | tr -d ' \n' || true; }
+before=$(accounts)
+check_accounts() {
+	if [ "$(accounts)" != "$before" ]; then
+		echo "Xcode's signed-in accounts changed during $1: stop command-line signing and tell the owner" >&2
+		echo "before: $before" >&2
+		echo "after:  $(accounts)" >&2
+		exit 1
+	fi
+}
 
 rm -rf "$out"
 mkdir -p "$logs"
@@ -75,7 +107,8 @@ xcodebuild archive \
 	"${auth[@]}" \
 	DEVELOPMENT_TEAM="$team" \
 	CODE_SIGN_STYLE=Automatic \
-	>"$logs/archive.log" 2>&1 || { tail -40 "$logs/archive.log" >&2; exit 1; }
+	>"$logs/archive.log" 2>&1 || { check_accounts archive; tail -40 "$logs/archive.log" >&2; exit 1; }
+check_accounts archive
 
 # Export to an .ipa first, always, so the checks below read the distribution-signed app
 # itself (the archive's copy carries only a development signature); `upload` then sends
@@ -111,10 +144,11 @@ export_as() {
 		-exportOptionsPlist "$out/ExportOptions-$1.plist" \
 		"${auth[@]}" \
 		>"$logs/$1.log" 2>&1 || {
+		check_accounts "$1"
 		grep -E 'error:|Failed to load credentials' "$logs/$1.log" >&2 || tail -40 "$logs/$1.log" >&2
-		echo "The $1 needs the developer account: sign in again in Xcode (Settings, Accounts), or set the RIVERMIND_ASC_* key (docs/ios.md)" >&2
 		exit 1
 	}
+	check_accounts "$1"
 }
 export_as export
 

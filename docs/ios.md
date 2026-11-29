@@ -288,7 +288,7 @@ Frequent simulated gambling rates the app **18+**, which matches voice's 18+ (Q-
 | Proprietary or non-standard algorithms? | No: AES-128-GCM, SHA-256, HKDF, X25519 and Ed25519 (MLS ciphersuite 0x0001, SFrame 0x0004), all published standards (RFC 9420, RFC 9605) |
 | Standard algorithms instead of, or in addition to, Apple's? | Yes: the MLS and SFrame code in the voice page |
 | Exemption | Mass market (EAR 740.17(b)(1), ECCN 5D992.c): a free game whose encryption protects its own players' voice. Since 2021 this needs no classification request and no annual self-classification report |
-| Available in France? | France asks for a declaration of encryption for such an app, which only the publisher can file: Q-19 decides whether the first release leaves France out until it is filed (the default) |
+| Available in France? | No: France asks the publisher of such an app for a declaration of encryption, and the owner chose to leave France out of the release rather than file one (Q-19, owner, 2026-11-29). Untick France in the app's availability |
 
 `ITSAppUsesNonExemptEncryption` is left out of the Info.plist until the first upload (P5D.16) has gone through App Store Connect's questions with these answers once; it is then set to match, so later uploads skip them.
 
