@@ -23,6 +23,9 @@ struct HandsView: View {
                     .kitFont(Metrics.textS)
                     .foregroundStyle(Palette.mist.text)
             }
+            if let stats = model.stats {
+                StatsSection(stats: stats)
+            }
             if let error = model.error {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -61,6 +64,54 @@ struct HandsView: View {
         .task { if !model.loaded { await model.load() } }
         .kitPage()
         .accessibilityIdentifier("hands")
+    }
+}
+
+/// The guest's stats (P6.2), as the site's panel on `/hands` has them: the five figures from
+/// hands at wallet tables, and the note that practice hands do not count.
+struct StatsSection: View {
+    let stats: StatsResponse
+
+    private let columns = [GridItem(.adaptive(minimum: 96), spacing: 8)]
+
+    var body: some View {
+        Section {
+            if stats.hands == 0 {
+                Text(StatsWords.none)
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.mist.text)
+                    .accessibilityIdentifier("hands.stats.none")
+            } else {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(StatsWords.lines(stats), id: \.key) { line in
+                        VStack(spacing: 4) {
+                            Text(line.label)
+                                .kitFont(Metrics.textS)
+                                .foregroundStyle(Palette.paperShade.text)
+                            Text(line.value)
+                                .kitFont(Metrics.textL)
+                                .foregroundStyle(Palette.paper.color)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 6)
+                        .kitFrame(.inset)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(line.label), \(line.value)")
+                        .accessibilityHint(line.about)
+                        .accessibilityIdentifier("hands.stat.\(line.key.rawValue)")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        } header: {
+            Text(StatsWords.title)
+        } footer: {
+            Text(StatsWords.footer(stats))
+        }
+        .accessibilityIdentifier("hands.stats")
     }
 }
 

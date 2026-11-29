@@ -158,6 +158,11 @@ public struct APIClient: Sendable {
         try await send("GET", "/api/hands/\(Self.segment(id))")
     }
 
+    /// `GET /api/stats`: the guest's competitive stats, from their hands at wallet tables (P6.2).
+    public func stats() async throws -> StatsResponse {
+        try await send("GET", "/api/stats")
+    }
+
     /// `GET /api/relations`: everyone this guest muted or blocked.
     public func relations() async throws -> RelationsResponse {
         try await send("GET", "/api/relations")

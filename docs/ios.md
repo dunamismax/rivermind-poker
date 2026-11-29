@@ -29,7 +29,7 @@ ios/
 - **Swift 6 throughout,** with strict concurrency. The app target isolates to the main actor by default (`SWIFT_DEFAULT_ACTOR_ISOLATION`); the package states its isolation explicitly. Warnings are errors in both, and `ios/test.sh` also fails on a warning in the app's sources that the compiler keeps a warning whatever the flag (a concurrency diagnostic about an API imported with `@preconcurrency`, such as XCTest's).
 - **Dependencies.** None yet. Each one added is pinned to an exact version through Swift Package Manager, with `Package.resolved` committed, and its license recorded in `licenses/` (Q-14). No analytics, crash-reporting, advertising or attribution SDK, ever (Q-6).
 - **Which server.** A release build talks to https://rivermindpoker.com alone. A debug build talks to the server that `RIVERMIND_SERVER` names, an origin such as `http://127.0.0.1:4380`, and otherwise to the live site. The Simulator shares this Mac's loopback, so a debug build reaches `pnpm start` there, and only a debug build's Info.plist allows plain HTTP to a local address (`NSAllowsLocalNetworking`).
-- **Identity** (D-20): the name RiverMind Poker, “RiverMind” under the icon, the bundle id `com.rivermindpoker.app` (UI tests `com.rivermindpoker.app.uitests`), version 1.0.0 build 1. The project names no development team, so CI and the Simulator need none; `ios/release.sh` signs with the owner's team, which Xcode's signed-in account gives (D-23).
+- **Identity** (D-20): the name RiverMind Poker, “RiverMind” under the icon, the bundle id `com.rivermindpoker.app` (UI tests `com.rivermindpoker.app.uitests`), version 1.0.0 (build 2 since P6.2's stats; build 1 was the first upload). The project names no development team, so CI and the Simulator need none; `ios/release.sh` signs with the owner's team, which Xcode's signed-in account gives (D-23).
 
 ## The oldest iOS: 26
 
@@ -61,6 +61,7 @@ The app speaks exactly what a page speaks. Nothing on the server is for the app 
 | `POST /api/quick-seat`, `POST /api/practice` | quick seat and one-click practice | P5D.6 |
 | `GET /api/invites/{code}` | a private table's invite | P5D.6, P5D.8 |
 | `GET /api/hands`, `GET /api/hands/{id}` | “Your hands” and the replayer | P5D.8 |
+| `GET /api/stats` | the stats on “Your hands” (from build 2) | P6.2 |
 | `GET`, `PUT /api/relations`, `DELETE /api/relations/{ref}`, `POST /api/reports` | mutes, blocks and reports | P5D.7 |
 | `GET /api/voice`, `POST /api/tables/{id}/voice` | whether voice is offered, and a voice token | P5D.10 |
 

@@ -70,6 +70,7 @@ struct AppSessionRecordingTests {
         let first = try #require(hands.hands.last)
         recorder.name(first.handID, as: "<hand>")
         _ = try await client.hand(first.handID)
+        _ = try await client.stats()
         let made = try await client.newTable(NewTableRequest(seats: 2, bots: "random", isPrivate: true))
         recorder.name(made.tableID, as: "<table>")
         let code = try #require(made.invite)

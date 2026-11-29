@@ -226,6 +226,16 @@ final class TablePlayUITests: XCTestCase {
         XCTAssertTrue(scrollTo(app, hands))
         hands.tap()
         XCTAssertTrue(element(app, "hands").waitForExistence(timeout: 10))
+        // The guest's stats (P6.2): this table's hands count, so the figures are shown.
+        let played = element(app, "hands.stat.hands")
+        XCTAssertTrue(played.waitForExistence(timeout: 20), "no stats panel")
+        XCTAssertTrue(played.label.hasPrefix("Hands, "), played.label)
+        XCTAssertFalse(played.label.hasSuffix(", 0"), played.label)
+        XCTAssertTrue(element(app, "hands.stat.bb").exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Your hands with stats"
+        shot.lifetime = .keepAlways
+        add(shot)
         let number = handLabel.firstMatch(of: /Hand #(\d+)/).map { String($0.1) } ?? ""
         // The same guest practises in another test: take a hand of this table's.
         let row = app.buttons.matching(

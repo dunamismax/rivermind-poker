@@ -384,6 +384,9 @@ final class Harness {
         await h.joined()
         let first = h.socket
         h.connection.suspend()
+        // The socket closes once what is queued on it has gone, which under load can be a
+        // moment after the join's frames were handed to it.
+        await eventually { first.closed }
         #expect(first.closed)
         #expect(h.connection.status == .idle)
         #expect(h.connection.suspended)
@@ -409,7 +412,9 @@ final class Harness {
         h.connection.phase(.inactive)
         #expect(!h.socket.closed, "a passing inactive changes nothing")
         h.connection.phase(.background)
-        #expect(h.socket.closed && h.connection.suspended)
+        let backgrounded = h.socket
+        await eventually { backgrounded.closed }
+        #expect(backgrounded.closed && h.connection.suspended)
         h.connection.phase(.active)
         await eventually { h.connection.joins == 2 && h.socket.types == ["hello", "join_table"] }
 
@@ -427,6 +432,7 @@ final class Harness {
         await h.joined()
         let first = h.socket
         h.connection.networkChanged()
+        await eventually { first.closed }
         #expect(first.closed)
         await eventually { h.count == 2 && h.socket.types == ["hello", "join_table"] }
         #expect(h.clock.pending.isEmpty)

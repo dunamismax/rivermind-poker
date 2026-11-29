@@ -54,6 +54,7 @@ struct HandsLocalServerTests {
         let hands = HandsModel(client: client)
         await hands.load()
         #expect(hands.loaded && hands.hands.isEmpty && hands.error == nil)
+        #expect(hands.stats == StatsResponse(hands: 0, net: 0, practiceHands: 0))
 
         // A practice hand, checked or called through to its end.
         let started = try await client.practice()
@@ -91,6 +92,11 @@ struct HandsLocalServerTests {
 
         // “Your hands” lists it, and opens it.
         await hands.load()
+        // A practice hand leaves the stats as they were, and is counted as practice (P6.2).
+        let stats = try #require(hands.stats)
+        #expect(stats.hands == 0 && stats.net == 0 && stats.vpip == nil && stats.bbPer100 == nil)
+        #expect(stats.practiceHands >= 1)
+        #expect(StatsWords.practiceLine(stats) != nil)
         let listed = try #require(hands.hands.first { $0.handID == reviewed.hand.handID })
         #expect(listed.practice == true)
         await hands.show(listed.handID)

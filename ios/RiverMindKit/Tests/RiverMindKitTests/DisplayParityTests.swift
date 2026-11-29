@@ -209,7 +209,20 @@ struct DisplayFixture: Decodable {
     let layout: LayoutCases
     let table: TableCases
     let content: ContentCases
+    let stats: StatsCases
     let voice: VoiceCases
+
+    struct StatsCases: Decodable {
+        struct Case: Decodable {
+            let stats: StatsResponse
+            let lines: [StatsWords.Line]
+            let practice: String?
+        }
+        let title: String
+        let note: String
+        let none: String
+        let cases: [Case]
+    }
 
     struct VoiceCases: Decodable {
         struct Rate: Decodable {
@@ -613,6 +626,18 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             ContentWords.reportURL("docs/evaluations/hu-m1-s0-1024m-served.md")?.absoluteString
                 == "\(content.repository)/docs/evaluations/hu-m1-s0-1024m-served.md")
         #expect(ContentWords.reportURL("../secret") == nil)
+    }
+
+    @Test func theStatsWordsMatchThePage() {
+        let stats = fixture.stats
+        #expect(StatsWords.title == stats.title)
+        #expect(StatsWords.note == stats.note)
+        #expect(StatsWords.none == stats.none)
+        #expect(stats.cases.count > 40)
+        for case_ in stats.cases {
+            #expect(StatsWords.lines(case_.stats) == case_.lines, "\(case_.stats)")
+            #expect(StatsWords.practiceLine(case_.stats) == case_.practice, "\(case_.stats)")
+        }
     }
 
     @Test func theVoiceWordsMatchThePage() {

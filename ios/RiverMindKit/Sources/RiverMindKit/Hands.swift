@@ -20,6 +20,8 @@ public final class HandsModel {
     public private(set) var opening: String?
     /// Whether the first page has been asked for.
     public private(set) var loaded = false
+    /// The guest's competitive stats (P6.2), once loaded. The list works without them.
+    public private(set) var stats: StatsResponse?
 
     public init(client: APIClient) {
         self.client = client
@@ -38,6 +40,8 @@ public final class HandsModel {
             let page = try await client.hands(before: older ? hands.last?.handID : nil)
             hands = older ? hands + page.hands.filter { new in !hands.contains { $0.handID == new.handID } } : page.hands
             more = page.more
+            // The figures come after the list, which is what the page is for, as on the site.
+            if !older, let stats = try? await client.stats() { self.stats = stats }
         } catch {
             self.error = error.localizedDescription
         }

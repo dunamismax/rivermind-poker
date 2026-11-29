@@ -77,6 +77,7 @@ import {
 	SIMPLE_BOTS,
 	TABLE_RULES
 } from '../../nl/content.ts';
+import { NO_STATS, practiceLine, STATS_NOTE, STATS_TITLE, statLines } from '../../nl/stats.ts';
 import {
 	buyInHint,
 	busted,
@@ -545,6 +546,44 @@ const CHAMPION: p.BotChampion = {
 	]
 };
 
+function statsCases(rng: Random) {
+	// The server rounds every rate to one decimal place; a few with more, and the edges.
+	const tenth = (low: number, high: number) =>
+		Math.round((low + uniform(rng) * (high - low)) * 10) / 10;
+	const rate = () => (uniform(rng) < 0.1 ? null : tenth(0, 100));
+	const all: p.StatsResponse[] = [
+		{ hands: 0, net: 0, vpip: null, pfr: null, bb_per_100: null, practice_hands: 0 },
+		{ hands: 0, net: 0, vpip: null, pfr: null, bb_per_100: null, practice_hands: 1 },
+		{ hands: 1, net: 100, vpip: 100, pfr: 0, bb_per_100: 100, practice_hands: 2 },
+		{ hands: 3, net: -150, vpip: 33.3, pfr: 33.3, bb_per_100: -50, practice_hands: 0 },
+		{ hands: 1234, net: 1_234_567, vpip: 0, pfr: 0, bb_per_100: 1234.5, practice_hands: 1000 },
+		{ hands: 10_000, net: -98_765, vpip: 99.9, pfr: 0.1, bb_per_100: -0.1, practice_hands: 12_345 },
+		{ hands: 7, net: 0, vpip: 0.05, pfr: 12.25, bb_per_100: 0, practice_hands: 3 },
+		{ hands: 9, net: 50, vpip: 66.7, pfr: 22.2, bb_per_100: 12.3456, practice_hands: 0 },
+		{ hands: 12, net: -1, vpip: 8.3, pfr: 8.3, bb_per_100: -1000.25, practice_hands: 0 }
+	];
+	for (let i = 0; i < 40; i++) {
+		all.push({
+			hands: randint(rng, 1, 2_000_000),
+			net: randint(rng, -5_000_000, 5_000_000),
+			vpip: rate(),
+			pfr: rate(),
+			bb_per_100: uniform(rng) < 0.1 ? null : tenth(-3000, 3000),
+			practice_hands: randint(rng, 0, 3) === 0 ? 0 : randint(rng, 1, 50_000)
+		});
+	}
+	return {
+		title: STATS_TITLE,
+		note: STATS_NOTE,
+		none: NO_STATS,
+		cases: all.map((stats) => ({
+			stats,
+			lines: statLines(stats),
+			practice: practiceLine(stats)
+		}))
+	};
+}
+
 function faceCases(rng: Random) {
 	const rates = [
 		0, -0, 0.25, -0.25, 0.05, -0.05, 0.15, 1.45, 2.675, 12.35, -3.25, 100.95, 1e-9, -1e-9, 0.95,
@@ -976,6 +1015,7 @@ describe('the iPhone app display fixture', () => {
 				measured: [2, 3, 6, 9].map((seats) => ({ seats, text: measuredText(seats) })),
 				repository: REPOSITORY
 			},
+			stats: statsCases(seededRandom(62)),
 			replays,
 			actions,
 			stepKeys: keys.flatMap((key) =>
