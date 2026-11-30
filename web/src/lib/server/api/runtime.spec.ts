@@ -76,21 +76,25 @@ describe('the runtime of a started server', () => {
 		const runtime = start({
 			RIVERMIND_PRACTICE_STACK: '300',
 			RIVERMIND_MAX_TABLES: '7',
+			RIVERMIND_MAX_PRACTICE: '9',
 			RIVERMIND_HAND_PAUSE: '0.4',
 			RIVERMIND_BOT_DELAY: '0.05'
 		});
 		expect(runtime.site.practiceStack).toBe(300);
 		expect(runtime.tables.maxTables).toBe(7);
+		expect(runtime.tables.maxPractice).toBe(9);
 		expect(runtime.tables.options.handPause).toBe(0.4);
 		expect(runtime.tables.options.botDelay).toBe(0.05);
 		expect(runtime.tables.store).toBeNull(); // no DATABASE_URL: everything in memory
 		const defaults = start({ RIVERMIND_HAND_PAUSE: '', RIVERMIND_BOT_DELAY: '' });
 		expect([defaults.tables.options.handPause, defaults.tables.options.botDelay]).toEqual([3, 0.6]);
 		expect(defaults.tables.maxTables).toBe(200);
+		expect(defaults.tables.maxPractice).toBe(300);
 		for (const bad of [
 			{ RIVERMIND_HAND_PAUSE: '-1' },
 			{ RIVERMIND_BOT_DELAY: 'soon' },
-			{ RIVERMIND_MAX_TABLES: '0' }
+			{ RIVERMIND_MAX_TABLES: '0' },
+			{ RIVERMIND_MAX_PRACTICE: '0' }
 		]) {
 			expect(() => createRuntime(bad), JSON.stringify(bad)).toThrow(RangeError);
 		}

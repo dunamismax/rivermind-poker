@@ -31,6 +31,8 @@ export interface SeededSiteOptions {
 	 * to join before the second hand, where what it compares starts.
 	 */
 	handPause?: number;
+	/** The most practice tables open at once (P6A.5). */
+	maxPractice?: number;
 }
 
 export async function seededSite({
@@ -38,7 +40,8 @@ export async function seededSite({
 	origin,
 	seed,
 	practiceStack = 300,
-	handPause = 0.4
+	handPause = 0.4,
+	maxPractice
 }: SeededSiteOptions): Promise<{ app: App; tables: Tables }> {
 	const quiet = { info: () => {}, warn: () => {}, error: console.error };
 	const site = new Site({
@@ -49,6 +52,7 @@ export async function seededSite({
 	let next = seed;
 	const tables = new Tables(site, {
 		log: quiet,
+		maxPractice,
 		runner: {
 			botDelay: 0.05,
 			handPause,

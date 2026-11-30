@@ -304,14 +304,15 @@ describe('the lobby', () => {
 	});
 
 	it('closes a table nobody needed and refuses a new one when every table is in use', async () => {
-		const server = await serve({ tables: { maxTables: 1 } });
+		const server = await serve({ tables: { maxTables: 1, maxPractice: 1 } });
 		const alice = await Player.create(server);
 		const bob = await Player.create(server);
 		await newTable(alice, { seats: 2, bots: null });
 		const full = await bob.request('POST', '/api/tables', { seats: 2 });
 		expect(full.status).toBe(503);
 		expect(await full.json()).toEqual({ detail: 'Every table is in use; try again later.' });
-		expect((await bob.request('POST', '/api/practice')).status).toBe(503);
 		expect(await bob.balance()).toBe(20_000); // nothing was paid for the table that never was
+		// Practice has room of its own (P6A.5): a full site still lets a guest practise.
+		expect((await bob.request('POST', '/api/practice')).status).toBe(200);
 	});
 });

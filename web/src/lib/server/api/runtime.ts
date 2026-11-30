@@ -21,7 +21,8 @@
  *   RIVERMIND_PRACTICE_STACK   the chips a practice table gives (10,000).
  *   RIVERMIND_HAND_PAUSE       seconds between hands (3).
  *   RIVERMIND_BOT_DELAY        seconds a bot waits before acting (0.6).
- *   RIVERMIND_MAX_TABLES       the most tables open at once (200).
+ *   RIVERMIND_MAX_TABLES       the most tables people share open at once (200).
+ *   RIVERMIND_MAX_PRACTICE     the most practice tables open at once (300).
  *   RIVERMIND_MODELS           the directory of promoted models, each in
  *                              `<name>/bundle` as `rivermind-poker blueprint promote`
  *                              keeps them (/srv/rivermind-poker/models/champions on
@@ -410,6 +411,7 @@ export function createRuntime(env: Env = process.env): Runtime {
 		bots: { ...defaultBots(), ...trainedBots },
 		runner,
 		maxTables: numberFrom(env, 'RIVERMIND_MAX_TABLES', 1),
+		maxPractice: numberFrom(env, 'RIVERMIND_MAX_PRACTICE', 1),
 		store: db ? new TableStore(db) : null,
 		voice
 	});

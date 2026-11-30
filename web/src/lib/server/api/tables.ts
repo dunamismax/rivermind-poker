@@ -24,7 +24,10 @@
  *
  * Practice (P6.0b): each guest has at most one practice table, heads-up
  * against RiverMind Easy, which only they can follow and which is not
- * listed. Its chips never come from or go back to the wallet.
+ * listed. Its chips never come from or go back to the wallet. Practice tables
+ * have a capacity of their own (P6A.5), apart from the tables people share, so
+ * neither can refuse the other; when practice is full, the practice table
+ * nobody follows that has been idle longest closes at once to make room.
  *
  * With a table store every table is saved after each change and before any
  * socket hears of it, and the open tables are restored at start-up. Nobody is
@@ -71,6 +74,11 @@ export const GONE = 'That table no longer exists.';
 export const PRACTICE_BOT = 'heuristic';
 /** A practice table nobody follows closes after this long without a change. */
 export const PRACTICE_IDLE_SECONDS = 3600;
+/** What a practice table closed to make room for another says (P6A.5). */
+export const PRACTICE_MADE_ROOM = 'Your practice table closed to make room. Start practice again.';
+/** What a request for a table is told when every table of its kind is open and in use. */
+export const TABLES_FULL = 'Every table is in use; try again later.';
+export const PRACTICE_FULL = 'Every practice table is in use; try again later.';
 /** What a deleted guest's open sockets and practice table are told (P5D.11). */
 export const GUEST_DELETED = 'This guest has been deleted. Reload to start again as a new guest.';
 export const PRACTICE_REFUSED =
@@ -142,7 +150,10 @@ export interface TablesOptions {
 	bots?: Readonly<Record<string, BotPolicy>>;
 	/** Timing, the clock and the dealer; tables deal only with a person in the hand by default. */
 	runner?: Partial<RunnerOptions>;
+	/** The most tables people share (not practice tables) open at once. */
 	maxTables?: number;
+	/** The most practice tables open at once (P6A.5). */
+	maxPractice?: number;
 	/** A table nobody follows is evicted after this long without a change. */
 	idleSeconds?: number;
 	/** With a store, tables are saved after every change and restored at start-up. */
@@ -164,6 +175,7 @@ export class Tables {
 	readonly bots: Readonly<Record<string, BotPolicy>>;
 	readonly options: RunnerOptions;
 	readonly maxTables: number;
+	readonly maxPractice: number;
 	readonly idleSeconds: number;
 	readonly store: TableStorage | null;
 	readonly manager: TableManager;
@@ -196,6 +208,7 @@ export class Tables {
 		this.options = runnerOptions({ requirePerson: true, ...options.runner });
 		this.log = options.log ?? this.options.log;
 		this.maxTables = options.maxTables ?? 200;
+		this.maxPractice = options.maxPractice ?? 300;
 		this.idleSeconds = options.idleSeconds ?? 24 * 3600;
 		this.store = options.store ?? null;
 		this.inviteCodes = options.inviteCodes ?? (() => randomBytes(12).toString('base64url'));
@@ -561,6 +574,38 @@ export class Tables {
 		}
 	}
 
+	/**
+	 * The open tables of one kind, practice or shared. A table being closed no
+	 * longer counts, so the request whose eviction closes it gets its place (P6A.5).
+	 */
+	openCount(practice: boolean): number {
+		let count = 0;
+		for (const runner of this.manager.tables.values()) {
+			const isPractice = runner.practice !== null;
+			if (isPractice === practice && !this.closing.has(runner.tableId)) count++;
+		}
+		return count;
+	}
+
+	/** Make room for one more table of the kind, or refuse with a 503. */
+	private makeRoom(practice: boolean): void {
+		this.evict();
+		if (!practice) {
+			if (this.openCount(false) >= this.maxTables) throw new HttpError(503, TABLES_FULL);
+			return;
+		}
+		if (this.openCount(true) < this.maxPractice) return;
+		// Full: the practice table nobody follows that has been idle longest closes now.
+		let oldest: TableRunner | null = null;
+		for (const runner of this.manager.tables.values()) {
+			if (runner.practice === null || this.closing.has(runner.tableId)) continue;
+			if (this.isWatched(runner.tableId)) continue;
+			if (oldest === null || runner.lastActive < oldest.lastActive) oldest = runner;
+		}
+		if (oldest === null) throw new HttpError(503, PRACTICE_FULL);
+		this.scheduleClose(oldest.tableId, PRACTICE_MADE_ROOM);
+	}
+
 	/** The buy-in asked for, or as much of the maximum as the wallet holds. */
 	async buyInFor(playerId: string, config: TableConfig, requested: number | null): Promise<number> {
 		if (requested === null) {
@@ -606,10 +651,7 @@ export class Tables {
 			bigBlind: request.big_blind
 		});
 		const buyIn = await this.buyInFor(player.playerId, config, request.buy_in);
-		this.evict();
-		if (this.manager.tables.size >= this.maxTables) {
-			throw new HttpError(503, 'Every table is in use; try again later.');
-		}
+		this.makeRoom(false);
 		const name =
 			request.bots === null
 				? `${request.seats}-seat table`
@@ -706,10 +748,7 @@ export class Tables {
 		}
 		const bot =
 			asked ?? (Object.hasOwn(this.bots, PRACTICE_BOT) ? PRACTICE_BOT : Object.keys(this.bots)[0]);
-		this.evict();
-		if (this.manager.tables.size >= this.maxTables) {
-			throw new HttpError(503, 'Every table is in use; try again later.');
-		}
+		this.makeRoom(true);
 		const [smallBlind, bigBlind] = PRACTICE_BLINDS;
 		const stack = this.site.practiceStack;
 		const config = tableConfig({

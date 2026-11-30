@@ -98,7 +98,11 @@ const lan = Object.values(networkInterfaces())
  * The site with seeded decks and bots (e2e/seeded-server.ts): its first table
  * deals from `seed`, so a test that plays it the same way sees the same hands.
  */
-export function seededServer(port: number, seed: number): { url: string; server: Child } {
+export function seededServer(
+	port: number,
+	seed: number,
+	env: NodeJS.ProcessEnv = {}
+): { url: string; server: Child } {
 	const url = `http://127.0.0.1:${port}`;
 	const server = new Child(
 		'the seeded test site',
@@ -106,7 +110,7 @@ export function seededServer(port: number, seed: number): { url: string; server:
 		process.execPath,
 		['e2e/seeded-server.ts'],
 		WEB,
-		{ ...process.env, PORT: String(port), SEED: String(seed), PRACTICE_STACK }
+		{ ...process.env, PORT: String(port), SEED: String(seed), PRACTICE_STACK, ...env }
 	);
 	return { url, server };
 }

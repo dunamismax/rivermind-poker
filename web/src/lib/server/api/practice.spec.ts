@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
 import { CallingStationPolicy, HeuristicPolicy } from '../bots/policies.ts';
 import { PRACTICE_STACK, Site } from './site.ts';
-import { PRACTICE_IDLE_SECONDS } from './tables.ts';
+import { PRACTICE_FULL, PRACTICE_IDLE_SECONDS, TABLES_FULL } from './tables.ts';
 import {
 	Player,
 	SECRET,
@@ -234,5 +234,101 @@ describe('practice', () => {
 		for (const bad of [0, 99, 1.5]) {
 			expect(() => new Site({ secret: SECRET, practiceStack: bad })).toThrow(RangeError);
 		}
+	});
+});
+
+// Practice tables cannot fill the site (P6A.5): two hundred visitors who each
+// started practice and closed the tab once filled every table for an hour.
+describe('room for tables', () => {
+	async function shared(player: Player): Promise<Response> {
+		return player.request('POST', '/api/tables', { seats: 2, bots: null });
+	}
+
+	it('counts only open tables, so the request whose eviction made room gets its table', async () => {
+		const server = await serve({ tables: { maxTables: 3, idleSeconds: 100 } });
+		const hosts = await Promise.all([1, 2, 3].map(() => Player.create(server)));
+		const idle: string[] = [];
+		for (const host of hosts) {
+			const response = await shared(host);
+			expect(response.status).toBe(201);
+			idle.push(((await response.json()) as p.NewTableResponse).table_id);
+		}
+		const carol = await Player.create(server);
+		expect((await shared(carol)).status).toBe(503);
+		server.clock.advance(101);
+		// Nobody follows the three tables and each has been idle too long: they close, and
+		// this request, which closed them, is the one that gets a table.
+		const response = await shared(carol);
+		expect(response.status, await response.clone().text()).toBe(201);
+		await server.tables.settled();
+		for (const tableId of idle) expect(server.tables.manager.get(tableId)).toBeNull();
+		for (const host of hosts) expect(await host.balance()).toBe(20_000); // paid back
+		expect(server.tables.openCount(false)).toBe(1);
+	});
+
+	it('keeps practice tables apart from the tables people share', async () => {
+		const server = await serve({ tables: { maxTables: 1, maxPractice: 1 } });
+		const [alice, bob, carol] = await Promise.all([1, 2, 3].map(() => Player.create(server)));
+		const table = (await (await shared(alice)).json()) as p.NewTableResponse;
+		// Every shared table is in use, and practice still starts.
+		const full = await shared(carol);
+		expect(full.status).toBe(503);
+		expect(await full.json()).toEqual({ detail: TABLES_FULL });
+		const bobs = await practice(bob);
+		const b = await bob.socket();
+		await b.join(bobs.table_id);
+		// Practice is full and its one table is followed: practice is refused, and that
+		// changes nothing for shared tables, which are still full but no fuller.
+		const refused = await carol.request('POST', '/api/practice');
+		expect(refused.status).toBe(503);
+		expect(await refused.json()).toEqual({ detail: PRACTICE_FULL });
+		expect(server.tables.manager.get(bobs.table_id)).not.toBeNull();
+		// Alice's table closes, and a shared table can be made again.
+		await server.tables.close(table.table_id, 'The table closed after being idle.');
+		expect((await shared(carol)).status).toBe(201);
+		expect(server.tables.manager.get(bobs.table_id)).not.toBeNull();
+	});
+
+	it('closes the practice table idle longest that nobody follows to make room', async () => {
+		const server = await serve({ tables: { maxPractice: 2 } });
+		const [bob, carol, dave, erin] = await Promise.all(
+			[1, 2, 3, 4].map(() => Player.create(server))
+		);
+		const before = await wallet(bob);
+		const bobs = (await practice(bob)).table_id;
+		await server.settle();
+		server.clock.advance(5);
+		const carols = (await practice(carol)).table_id;
+		await server.settle();
+		const runner = server.runner(bobs);
+		expect(runner.lastActive).toBeLessThan(server.runner(carols).lastActive);
+		// Carol follows hers; Bob closed his tab. Practice is full, so Dave's request
+		// closes Bob's table at once, the one nobody follows, and gets its own.
+		const c = await carol.socket();
+		await c.join(carols);
+		const daves = await practice(dave);
+		expect(daves.created).toBe(true);
+		await server.tables.settled();
+		expect(server.tables.manager.get(bobs)).toBeNull();
+		expect(server.tables.manager.get(carols)).not.toBeNull();
+		expect(server.tables.openCount(true)).toBe(2);
+		// Bob comes back: one request starts a new table, and no chips moved either way.
+		const b = await bob.socket();
+		b.send({ type: 'join_table', table_id: bobs });
+		const gone = await b.until((m) => m.type === 'error');
+		expect(gone).toMatchObject({ code: 'unknown_table' });
+		const again = await practice(bob);
+		expect(again).toMatchObject({ created: true, seat: 0 });
+		expect(again.table_id).not.toBe(bobs);
+		expect(await wallet(bob)).toEqual(before);
+		// That closed Dave's table, which nobody followed, and told nobody: he had no socket.
+		await server.tables.settled();
+		expect(server.tables.manager.get(daves.table_id)).toBeNull();
+		await b.join(again.table_id);
+		// Both practice tables are followed now, so neither is taken: Erin is refused.
+		const refused = await erin.request('POST', '/api/practice');
+		expect(refused.status).toBe(503);
+		expect(await refused.json()).toEqual({ detail: PRACTICE_FULL });
+		expect(server.tables.openCount(true)).toBe(2);
 	});
 });

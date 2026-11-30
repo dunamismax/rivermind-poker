@@ -111,6 +111,47 @@ async function bustAndPlayAgain(page: Page, url: string): Promise<void> {
 	await expect(rows.first()).toContainText('Practice');
 }
 
+test('a guest whose practice table closed to make room starts another in one click', async ({
+	browser
+}, testInfo) => {
+	// A site of this test's own with room for one practice table (P6A.5).
+	const { url, server } = seededServer(8930 + testInfo.parallelIndex, 1, { MAX_PRACTICE: '1' });
+	await server.start();
+	const first = await browser.newContext();
+	const second = await browser.newContext();
+	try {
+		const page = await first.newPage();
+		await page.goto(url);
+		await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
+		const before = await balance(page);
+		await practise(page);
+		const tableId = await tableIdOf(page);
+		// They close the tab. Someone else starts practice, and the site, full, closes
+		// the table nobody follows to make room.
+		await page.close();
+		const other = await second.newPage();
+		await other.goto(url);
+		await practise(other);
+		expect(await tableIdOf(other)).not.toBe(tableId);
+		// While someone follows the only practice table, it is never taken: practice is refused.
+		const refused = await (await first.newPage()).request.post(`${url}/api/practice`);
+		expect(refused.status()).toBe(503);
+		await other.close();
+		// The first guest comes back to the table they left, which has gone: one click starts
+		// another (and closes the second guest's, which nobody follows now).
+		const back = await first.newPage();
+		await back.goto(url);
+		await expect(back.getByText('That table has closed. Start a new one.')).toBeVisible();
+		await practise(back);
+		expect(await tableIdOf(back)).not.toBe(tableId);
+		expect(await balance(back)).toBe(before);
+	} finally {
+		await first.close();
+		await second.close();
+		await server.stop();
+	}
+});
+
 test('a guest with no chips left can still practise', async ({ page }) => {
 	await page.goto('/');
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
