@@ -352,6 +352,7 @@ ios/release.sh         # a release archive signed with the owner's team, exporte
 - Never edit an applied migration's SQL. Drizzle records each migration's hash and runs only entries newer than the last one recorded.
 - Every migration must leave the release still serving working, because the deploy migrates before the switch and never goes back: add tables, nullable or defaulted columns and indexes; remove or rename only in a later release, once nothing deployed reads the old shape.
 - Run the Vitest database tests with `RIVERMIND_TEST_DATABASE_URL` set.
+- The stats read `hand_players`' `big_blind`, `vpip` and `pfr` (P6A.4), which the table store writes from each finished hand (`seatStats`), never a replay. A change to what VPIP or PFR count changes `seatStats` and needs the stored rows emptied and filled again: `fillSeatStats`, run by `build/migrate.js` and at the server's start, fills only empty rows. `stats.db.spec.ts` holds the aggregate to the replay (`playerStats`).
 
 ### The TypeScript table server
 
