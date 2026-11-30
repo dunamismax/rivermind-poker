@@ -17,6 +17,12 @@
 #              Vitest with the database tests on the test database, the engine,
 #              bot and table parity checks against the Python references) and
 #              the build. Playwright's browsers are not on this host: CI runs them.
+#              When GitHub's CI has passed the commit's `test` and `web` jobs
+#              (deploy/ci-status.py, P6A.14), the Python suite, Vitest and the
+#              parity checks are not run again here; the champions, check, lint
+#              and the build always are. RIVERMIND_DEPLOY_SUITES=always runs them
+#              whatever CI says, and RIVERMIND_CI_WAIT=<seconds> waits that long
+#              for a CI run still going. The log says which and why.
 # Inside one with-deploy-lock process, as root:
 #   2. stage      the release under /srv/rivermindpoker.com/<UTC time>-<commit12>,
 #                 root-owned, with REVISION, .node-version, package.json, build/
@@ -219,38 +225,60 @@ archived)
     commit=$2
     work=/home/sawyer/web-work/$SITE-$commit
     [[ -f $ENV_DIR/test.env ]] || die "no $ENV_DIR/test.env for the database tests"
-    with_env_as_sawyer "$ENV_DIR/test.env" bash "$work/deploy/update.sh" build "$commit"
+    # The suites CI has already run for this commit are not run again (P6A.14).
+    # Anything but a clear pass (a failure, a run still going, GitHub away)
+    # runs them, as every deploy did before.
+    suites=run
+    if [[ ${RIVERMIND_DEPLOY_SUITES:-} == always ]]; then
+        echo "suites: run, as RIVERMIND_DEPLOY_SUITES=always asks"
+    elif ci=$(sudo -u sawyer --preserve-env=RIVERMIND_CI_API,RIVERMIND_CI_JOBS,RIVERMIND_CI_WAIT \
+        python3 -I "$work/deploy/ci-status.py" "$commit"); then
+        suites=skip
+        echo "suites: skipped, since $ci"
+    else
+        echo "suites: run, since ${ci:-CI could not be checked}"
+    fi
+    with_env_as_sawyer "$ENV_DIR/test.env" bash "$work/deploy/update.sh" build "$commit" "$suites"
     exec /usr/local/sbin/with-deploy-lock bash "$work/deploy/update.sh" activate "$commit"
     ;;
 
 build)
     # As sawyer, in the work directory, with RIVERMIND_TEST_DATABASE_URL set.
     commit=$2
+    suites=${3:-run}
     work=/home/sawyer/web-work/$SITE-$commit
     cd "$work"
     [[ $(id -un) == sawyer ]] || die "the build runs as sawyer"
+    [[ $suites == run || $suites == skip ]] || die "suites must be run or skip, not $suites"
     [[ -n ${RIVERMIND_TEST_DATABASE_URL:-} ]] || die "no test database for the web suite"
     # The pinned toolchain first, and uv for the parity checks' Python side.
     pnpm() { /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:${UV%/*}:/usr/bin:/bin" pnpm "$@"; }
     [[ $(/usr/local/bin/node-26 node --version) == "v$(cat web/.node-version)" ]] || die "Node is not web/.node-version"
     "$UV" sync --locked
     "$UV" run --locked python --version
-    "$UV" run --locked pytest -q
+    if [[ $suites == run ]]; then
+        "$UV" run --locked pytest -q
+    fi
     "$UV" run --locked rivermind-poker blueprint champions --verify "$MODELS" ||
         die "a champion in docs/models.json is not in $MODELS as registered; copy it there first (docs/bots.md)"
     cd web
     pnpm install --frozen-lockfile
     pnpm run check
     pnpm run lint
-    pnpm run test
-    pnpm run engine:parity
-    pnpm run bots:parity
+    if [[ $suites == run ]]; then
+        pnpm run test
+        pnpm run engine:parity
+        pnpm run bots:parity
+    else
+        echo "pytest, Vitest and the parity checks: passed in CI for $commit, not run again"
+    fi
     pnpm run build
     for built in start.js migrate.js moderation.js handler.js client voice/voice.js voice/mediasoup-worker; do
         [[ -e build/$built ]] || die "the build has no $built"
     done
     # Every dependency is bundled into build/, so the release needs no node_modules.
     printf '%s\n' "$commit" > REVISION
+    echo "1. build took ${SECONDS}s (suites: $suites)"
     ;;
 
 activate)
