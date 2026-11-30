@@ -13,7 +13,7 @@ final class GalleryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-gallery"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["gallery"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.descendants(matching: .any)["gallery"].waitForExistence(timeout: UIWait.screen))
 
         var seen = Set<String>()
         var count: Int?
@@ -43,13 +43,13 @@ final class GalleryUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = server
-        app.launch()
         // Open it once the lobby has loaded, as a person would (CI's iOS 26.5 dropped a
-        // gallery opened while the lobby was still loading, before the app kept it).
-        XCTAssertTrue(app.descendants(matching: .any)["lobby.ready"].waitForExistence(timeout: 20))
+        // gallery opened while the lobby was still loading, before the app kept it), from
+        // the lobby whatever table an earlier test left the app at.
+        app.launchToLobby()
         let link = app.buttons["lobby.gallery"]
-        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        XCTAssertTrue(link.waitForExistence(timeout: UIWait.screen))
         link.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["gallery"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["gallery"].waitForExistence(timeout: UIWait.sheet))
     }
 }

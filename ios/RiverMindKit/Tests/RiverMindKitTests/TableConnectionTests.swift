@@ -101,9 +101,11 @@ final class ManualScheduler {
 }
 
 /// Waits until `condition` holds, for at most `seconds`: bounded by time, never only by
-/// turns of the loop (AGENTS.md).
+/// turns of the loop (AGENTS.md). Fifteen seconds by default: it returns as soon as the
+/// condition holds, and CI's macOS runner, with the drawing tests holding the main actor,
+/// once took longer than two (P6A.13).
 @MainActor
-func eventually(_ seconds: Double = 2, _ condition: @MainActor () -> Bool) async {
+func eventually(_ seconds: Double = 15, _ condition: @MainActor () -> Bool) async {
     let end = Date().addingTimeInterval(seconds)
     while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(2)) }
     #expect(condition())
@@ -156,7 +158,13 @@ final class Harness {
         tableID = turn["table_id"] as! String
     }
 
-    var socket: FakeSocket { sockets.all.last! }
+    /// The newest socket. With none made yet (a wait that ran out), an issue and a socket of
+    /// nobody's, so the test fails on its expectations rather than ending the whole run.
+    var socket: FakeSocket {
+        if let last = sockets.all.last { return last }
+        Issue.record("no socket was made")
+        return FakeSocket(request: URLRequest(url: URL(string: "ws://127.0.0.1:9/none")!))
+    }
     var count: Int { sockets.all.count }
 
     /// The recorded turn with its `seq` and table changed.
@@ -207,7 +215,7 @@ final class Harness {
         await eventually { h.connection.view?.seq == 5 }
         #expect(h.connection.player?.name == "Quiet Heron 42")
         #expect(h.connection.status == .open)
-        #expect(h.connection.clockOffset == 2_000_000_000 - h.connection.view!.serverTime)
+        #expect(h.connection.clockOffset == 2_000_000_000 - (try #require(h.connection.view)).serverTime)
 
         // Another table's message changes nothing.
         h.socket.deliver(h.view(seq: 9, table: "elsewhere"))
@@ -230,7 +238,7 @@ final class Harness {
         #expect(TableConnection.whoWas(TableEvent(seq: 3, kind: .board), before: view, after: after) == nil)
     }
 
-    @Test func actsWithTheViewsSeqOneAtATime() async {
+    @Test func actsWithTheViewsSeqOneAtATime() async throws {
         let h = Harness()
         await h.joined()
         h.socket.deliver(h.view(seq: 7, legal: false))
@@ -243,7 +251,7 @@ final class Harness {
         #expect(!h.connection.act(.fold), "one action at a time")
         #expect(h.connection.pending)
         await eventually { h.socket.types.last == "act" }
-        let act = h.socket.sent.last!
+        let act = try #require(h.socket.sent.last)
         #expect(act["seq"] as? Int == 8)
         #expect(act["action"] as? String == "raise")
         #expect(act["amount"] as? Int == 400)
@@ -253,7 +261,7 @@ final class Harness {
         await eventually { !h.connection.pending }
         #expect(h.connection.act(.call))
         await eventually { h.socket.types.filter { $0 == "act" }.count == 2 }
-        #expect(h.socket.sent.last!["amount"] == nil)
+        #expect(try #require(h.socket.sent.last)["amount"] == nil)
     }
 
     @Test func aRefusedActionAsksForAFreshViewAndIsNeverSentAgain() async {
@@ -353,7 +361,7 @@ final class Harness {
         await eventually { h.count == 1 && h.socket.types == ["hello", "join_table"] }
     }
 
-    @Test func showsReactionsForAMomentAndSendsPresetOnes() async {
+    @Test func showsReactionsForAMomentAndSendsPresetOnes() async throws {
         let h = Harness()
         await h.joined()
         h.socket.deliver(h.view(seq: 3))
@@ -376,7 +384,7 @@ final class Harness {
 
         #expect(h.connection.react(.thanks))
         await eventually { h.socket.types.last == "react" }
-        #expect(h.socket.sent.last!["reaction"] as? String == "thanks")
+        #expect(try #require(h.socket.sent.last)["reaction"] as? String == "thanks")
     }
 
     @Test func letsGoInTheBackgroundAndRejoinsWhenItComesBack() async {
@@ -466,7 +474,7 @@ final class Harness {
         held["view"] = view
         h.socket.deliver(held)
         await eventually { h.socket.types.last == "sit" }
-        let sit = h.socket.sent.last!
+        let sit = try #require(h.socket.sent.last)
         let most = (view["settings"] as! [String: Any])["max_buy_in"] as! Int
         #expect(sit["buy_in"] as? Int == min(most, 700))
         #expect(sit["seat"] as? Int == hold["seat"] as? Int)

@@ -22,13 +22,7 @@ final class AccessibilityUITests: XCTestCase {
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
         for (key, value) in extra { app.launchEnvironment[key] = value }
         app.launch()
-        let lobby = element(app, "lobby.ready")
-        let table = app.buttons["table.leave"]
-        if extra["RIVERMIND_TABLE_SEATS"] == nil {
-            for _ in 0..<40 where !lobby.exists && !table.exists { usleep(500_000) }
-            if table.exists { table.tap() }
-            XCTAssertTrue(lobby.waitForExistence(timeout: 20))
-        }
+        if extra["RIVERMIND_TABLE_SEATS"] == nil { app.toLobby() }
         return app
     }
 
@@ -145,28 +139,28 @@ final class AccessibilityUITests: XCTestCase {
         let hands = app.buttons["lobby.hands"]
         reveal(hands, in: app)
         hands.tap()
-        XCTAssertTrue(element(app, "hands").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "hands").waitForExistence(timeout: UIWait.screen))
         audit(app, "your hands")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let bots = app.buttons["lobby.bots"]
         reveal(bots, in: app)
         bots.tap()
-        XCTAssertTrue(element(app, "bots").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "bots").waitForExistence(timeout: UIWait.screen))
         audit(app, "bots")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let fairness = app.buttons["lobby.fairness"]
         reveal(fairness, in: app)
         fairness.tap()
-        XCTAssertTrue(element(app, "fairness").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "fairness").waitForExistence(timeout: UIWait.screen))
         audit(app, "fairness")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let settings = app.buttons["lobby.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(settings.waitForExistence(timeout: UIWait.sheet))
         settings.tap()
-        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: UIWait.screen))
         audit(app, "settings")
         app.buttons["settings.done"].tap()
 
@@ -174,7 +168,7 @@ final class AccessibilityUITests: XCTestCase {
         let start = app.buttons["lobby.newTable"]
         reveal(start, in: app)
         start.tap()
-        XCTAssertTrue(element(app, "newTable.blinds").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "newTable.blinds").waitForExistence(timeout: UIWait.sheet))
         audit(app, "the new table form")
         app.swipeUp()
         audit(app, "the new table form, scrolled")
@@ -192,12 +186,7 @@ final class AccessibilityUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
-        let lobby = element(app, "lobby.ready")
-        let table = app.buttons["table.leave"]
-        for _ in 0..<40 where !lobby.exists && !table.exists { usleep(500_000) }
-        if table.exists { table.tap() }
-        XCTAssertTrue(lobby.waitForExistence(timeout: 20))
+        app.launchToLobby()
         let end = app.buttons["lobby.delete"]
         for page in 0..<14 where page == 0 || !end.isHittable {
             keep(app, "lobby \(page)")
@@ -207,7 +196,7 @@ final class AccessibilityUITests: XCTestCase {
         let settings = app.buttons["lobby.settings"]
         for _ in 0..<20 where !settings.isHittable { app.swipeDown() }
         settings.tap()
-        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: UIWait.screen))
         for page in 0..<6 {
             keep(app, "settings \(page)")
             audit(app, "settings \(page), largest text", types: .textClipped)
@@ -218,7 +207,7 @@ final class AccessibilityUITests: XCTestCase {
             let link = app.buttons[button]
             for _ in 0..<30 where !link.isHittable { app.swipeUp() }
             link.tap()
-            XCTAssertTrue(element(app, screen).waitForExistence(timeout: 20))
+            XCTAssertTrue(element(app, screen).waitForExistence(timeout: UIWait.screen))
             for page in 0..<5 {
                 keep(app, "\(screen) \(page)")
                 audit(app, "\(screen) \(page), largest text", types: .textClipped)
@@ -231,15 +220,15 @@ final class AccessibilityUITests: XCTestCase {
         let practice = app.buttons["lobby.practice"]
         for _ in 0..<30 where !practice.isHittable { app.swipeDown() }
         practice.tap()
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 30))
-        XCTAssertTrue(app.buttons["table.logButton"].waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.buttons["table.logButton"].waitForExistence(timeout: UIWait.screen))
         keep(app, "table")
         app.buttons["table.logButton"].tap()
-        XCTAssertTrue(element(app, "table.log").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "table.log").waitForExistence(timeout: UIWait.sheet))
         keep(app, "hand log")
         audit(app, "the hand log, largest text", types: .textClipped, table: true)
         app.buttons["table.settings"].tap()
-        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: UIWait.sheet))
         keep(app, "settings at the table")
         app.buttons["settings.done"].tap()
         app.buttons["table.leave"].tap()
@@ -252,7 +241,7 @@ final class AccessibilityUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-practice"]
         app.launch()
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         // Practice returns the guest's own practice table, where they may be sitting out.
         let back = app.buttons["table.sitIn"]
         if back.waitForExistence(timeout: 5) { back.tap() }
@@ -260,25 +249,28 @@ final class AccessibilityUITests: XCTestCase {
         audit(app, "the table, the guest's turn", table: true)
         if app.buttons["table.call"].waitForExistence(timeout: 5) { app.buttons["table.call"].tap() }
 
+        // The hand log's button is in the bar, where a banner from the system can come
+        // over it (`tap(_:until:)`).
         let log = app.buttons["table.logButton"]
-        log.tap()
-        XCTAssertTrue(element(app, "table.log").waitForExistence(timeout: 10))
+        app.tap(log, until: element(app, "table.log"))
         audit(app, "the hand log", table: true)
         app.swipeDown(velocity: .fast)
+        let closed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: element(app, "table.log"))
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: UIWait.sheet), .completed, "the hand log did not close")
 
         let other = element(app, "table.seat.1")
-        XCTAssertTrue(other.waitForExistence(timeout: 10))
+        XCTAssertTrue(other.waitForExistence(timeout: UIWait.sheet))
         other.tap()
         if element(app, "seatMenu").waitForExistence(timeout: 10) {
             audit(app, "the seat menu")
             app.buttons["seatMenu.close"].tap()
         }
 
-        app.buttons["table.logButton"].tap()
         let settings = app.buttons["table.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        app.tap(log, until: settings)
         settings.tap()
-        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "settings").waitForExistence(timeout: UIWait.sheet))
         audit(app, "settings at the table")
         app.buttons["settings.done"].tap()
         app.buttons["table.leave"].tap()

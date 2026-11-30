@@ -15,18 +15,13 @@ final class SettingsUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = server
-        app.launch()
-        let lobby = app.descendants(matching: .any)["lobby.ready"].firstMatch
-        let table = app.buttons["table.leave"]
-        for _ in 0..<40 where !lobby.exists && !table.exists { usleep(500_000) }
-        if table.exists { table.tap() }
-        XCTAssertTrue(lobby.waitForExistence(timeout: 20))
+        app.launchToLobby()
         return app
     }
 
     private func openSettings(_ app: XCUIApplication) {
         app.buttons["lobby.settings"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["settings"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["settings"].firstMatch.waitForExistence(timeout: UIWait.sheet))
     }
 
     private func isOn(_ toggle: XCUIElement) -> Bool { (toggle.value as? String) == "1" }
@@ -40,7 +35,7 @@ final class SettingsUITests: XCTestCase {
         var app = try launch()
         openSettings(app)
         let sounds = app.switches["settings.sounds"]
-        XCTAssertTrue(sounds.waitForExistence(timeout: 10))
+        XCTAssertTrue(sounds.waitForExistence(timeout: UIWait.sheet))
         let soundsWere = isOn(sounds)
         flip(sounds)
         XCTAssertNotEqual(isOn(sounds), soundsWere)
@@ -48,7 +43,7 @@ final class SettingsUITests: XCTestCase {
         // Voice's settings come from the voice page once it has loaded.
         let pushToTalk = app.switches["settings.voice.pushToTalk"]
         for _ in 0..<6 where !pushToTalk.isHittable { app.swipeUp() }
-        XCTAssertTrue(pushToTalk.waitForExistence(timeout: 20))
+        XCTAssertTrue(pushToTalk.waitForExistence(timeout: UIWait.screen))
         let talkWas = isOn(pushToTalk)
         flip(pushToTalk)
         let flipped = XCTNSPredicateExpectation(
@@ -62,7 +57,7 @@ final class SettingsUITests: XCTestCase {
         XCTAssertNotEqual(isOn(app.switches["settings.sounds"]), soundsWere)
         let again = app.switches["settings.voice.pushToTalk"]
         for _ in 0..<6 where !again.isHittable { app.swipeUp() }
-        XCTAssertTrue(again.waitForExistence(timeout: 20))
+        XCTAssertTrue(again.waitForExistence(timeout: UIWait.screen))
         XCTAssertNotEqual(isOn(again), talkWas, "the voice page kept it")
 
         // Put both back.

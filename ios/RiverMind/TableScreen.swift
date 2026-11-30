@@ -608,9 +608,14 @@ struct DockLine: View {
 
     var body: some View {
         if TableWords.busted(view) && view.practice == true {
-            VStack(spacing: 6) {
+            // The line and the buttons fit the 56 points between the seat tools and the main
+            // row (110 − 54): 13 + 2 + 40. At the small size and 6 apart they took 62, and the
+            // refill stood 6 points into Call's place (P6A.13, read from CI's layout check).
+            VStack(spacing: 2) {
                 Text("You are out of practice chips.")
-                    .font(.system(size: Metrics.textS))
+                    .font(.system(size: Metrics.textXS))
+                    .lineLimit(1)
+                    .frame(height: 13)
                     .foregroundStyle(Palette.mist.text)
                 HStack(spacing: 8) {
                     Button(TableWords.refillText(view)) { table.refill() }

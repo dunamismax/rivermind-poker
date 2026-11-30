@@ -33,7 +33,7 @@ final class TablePlayUITests: XCTestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    private func expect(_ element: XCUIElement, _ format: String, _ value: String, timeout: TimeInterval = 20) {
+    private func expect(_ element: XCUIElement, _ format: String, _ value: String, timeout: TimeInterval = UIWait.screen) {
         let found = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, value), object: element)
         XCTAssertEqual(
             XCTWaiter().wait(for: [found], timeout: timeout), .completed,
@@ -42,7 +42,7 @@ final class TablePlayUITests: XCTestCase {
 
     private func leave(_ app: XCUIApplication) {
         app.buttons["table.leave"].tap()
-        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: UIWait.screen))
     }
 
     /// Where Fold, Call and Raise stood at the first turn, and the controls seen between turns.
@@ -110,7 +110,7 @@ final class TablePlayUITests: XCTestCase {
     private func expectInLog(_ app: XCUIApplication, _ format: String, _ value: String) {
         app.buttons["table.logButton"].tap()
         let line = app.staticTexts.matching(NSPredicate(format: format, value)).firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: 20), "no log line \(format) \(value)")
+        XCTAssertTrue(line.waitForExistence(timeout: UIWait.screen), "no log line \(format) \(value)")
         app.buttons["Close"].firstMatch.tap()
     }
 
@@ -119,7 +119,7 @@ final class TablePlayUITests: XCTestCase {
     /// nothing.
     private func tapTool(_ app: XCUIApplication, _ id: String) {
         let tool = app.buttons[id]
-        XCTAssertTrue(tool.waitForExistence(timeout: 20), "\(id) is missing")
+        XCTAssertTrue(tool.waitForExistence(timeout: UIWait.screen), "\(id) is missing")
         for _ in 0..<200 {
             if !element(app, "table.actions").exists && tool.isHittable {
                 tool.tap()
@@ -178,7 +178,7 @@ final class TablePlayUITests: XCTestCase {
         let app = launch(
             server: try environment("RIVERMIND_SERVER"),
             ["RIVERMIND_TABLE_SEATS": "3", "RIVERMIND_TABLE_BOTS": "calling_station", "RIVERMIND_TABLE_BUY_IN": "40"])
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         expect(element(app, "table.stakes"), "label ENDSWITH %@", "3 seats")
         expect(element(app, "table.seat.0"), "label BEGINSWITH %@", "Your seat: ")
 
@@ -221,7 +221,7 @@ final class TablePlayUITests: XCTestCase {
         let app = launch(
             server: try environment("RIVERMIND_SERVER"),
             ["RIVERMIND_TABLE_SEATS": "2", "RIVERMIND_TABLE_BOTS": "calling_station", "RIVERMIND_TABLE_BUY_IN": "40"])
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         var frames = Frames()
         let reviewHand = app.buttons["table.reviewHand"]
         play(app, frames: &frames) { _ in reviewHand.exists && reviewHand.isHittable && !self.element(app, "table.actions").exists }
@@ -230,7 +230,7 @@ final class TablePlayUITests: XCTestCase {
 
         // The review opens on the result, over the felt.
         let review = element(app, "review")
-        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        XCTAssertTrue(review.waitForExistence(timeout: UIWait.screen))
         let stage = element(app, "replay.stage")
         expect(stage, "label BEGINSWITH %@", "Result · step ")
         app.buttons["replay.first"].tap()
@@ -252,9 +252,9 @@ final class TablePlayUITests: XCTestCase {
         // “Review last hand” from the hand log opens the newest settled hand.
         app.buttons["table.logButton"].tap()
         let last = app.buttons["table.reviewLast"]
-        XCTAssertTrue(last.waitForExistence(timeout: 10))
+        XCTAssertTrue(last.waitForExistence(timeout: UIWait.sheet))
         last.tap()
-        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        XCTAssertTrue(review.waitForExistence(timeout: UIWait.screen))
         app.buttons["review.close"].tap()
         checkNothingUnder(frames)
         leave(app)
@@ -263,10 +263,10 @@ final class TablePlayUITests: XCTestCase {
         let hands = app.buttons["lobby.hands"]
         XCTAssertTrue(scrollTo(app, hands))
         hands.tap()
-        XCTAssertTrue(element(app, "hands").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "hands").waitForExistence(timeout: UIWait.sheet))
         // The guest's stats (P6.2): this table's hands count, so the figures are shown.
         let played = element(app, "hands.stat.hands")
-        XCTAssertTrue(played.waitForExistence(timeout: 20), "no stats panel")
+        XCTAssertTrue(played.waitForExistence(timeout: UIWait.screen), "no stats panel")
         XCTAssertTrue(played.label.hasPrefix("Hands, "), played.label)
         XCTAssertFalse(played.label.hasSuffix(", 0"), played.label)
         XCTAssertTrue(element(app, "hands.stat.bb").exists)
@@ -279,11 +279,11 @@ final class TablePlayUITests: XCTestCase {
         let row = app.buttons.matching(
             NSPredicate(format: "identifier == %@ AND NOT (label CONTAINS %@)", "hands.row.\(number)", "Practice")
         ).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "hand #\(number) is not listed")
+        XCTAssertTrue(row.waitForExistence(timeout: UIWait.screen), "hand #\(number) is not listed")
         row.tap()
-        XCTAssertTrue(element(app, "hand.detail").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "hand.detail").waitForExistence(timeout: UIWait.sheet))
         expect(element(app, "replay.stage"), "label BEGINSWITH %@", "Result · step ")
-        XCTAssertTrue(element(app, "hand.history").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "hand.history").waitForExistence(timeout: UIWait.sheet))
         XCTAssertFalse(app.buttons["hand.practiceAgain"].exists, "a hand at a real table offers practice")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -292,14 +292,14 @@ final class TablePlayUITests: XCTestCase {
         let bots = app.buttons["lobby.bots"]
         XCTAssertTrue(scrollTo(app, bots))
         bots.tap()
-        XCTAssertTrue(element(app, "bots").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "bots").waitForExistence(timeout: UIWait.sheet))
         let easy = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "RiverMind Easy plays its cards with a plan")).firstMatch
         XCTAssertTrue(easy.waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let fairness = app.buttons["lobby.fairness"]
         XCTAssertTrue(scrollTo(app, fairness))
         fairness.tap()
-        XCTAssertTrue(element(app, "fairness").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "fairness").waitForExistence(timeout: UIWait.sheet))
         // The table rules are the page's words, below the fold.
         let rule = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Blinds and the button")).firstMatch
         XCTAssertTrue(scrollTo(app, rule))
@@ -309,7 +309,7 @@ final class TablePlayUITests: XCTestCase {
     /// From a practice hand in “Your hands”, practice again goes back to the practice table.
     func testPracticesAgainFromAReview() throws {
         let app = launch(server: try environment("RIVERMIND_SERVER"), arguments: ["-practice"])
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         var frames = Frames()
         let reviewHand = app.buttons["table.reviewHand"]
         play(app, frames: &frames) { _ in reviewHand.exists }
@@ -320,12 +320,12 @@ final class TablePlayUITests: XCTestCase {
         let row = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "hands.row.", "Practice")
         ).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "no practice hand listed")
+        XCTAssertTrue(row.waitForExistence(timeout: UIWait.screen), "no practice hand listed")
         row.tap()
         let again = app.buttons["hand.practiceAgain"]
-        XCTAssertTrue(again.waitForExistence(timeout: 10))
+        XCTAssertTrue(again.waitForExistence(timeout: UIWait.sheet))
         again.tap()
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         leave(app)
     }
 
@@ -343,13 +343,14 @@ final class TablePlayUITests: XCTestCase {
         // A launch that rejoined a table the seeded site no longer has (it starts afresh with
         // each run of ios/test.sh) lands in the lobby once the table is gone: practise from there.
         let lobby = element(app, "lobby.ready")
-        for _ in 0..<40 where !element(app, "table.seat.0").exists && !lobby.exists { usleep(500_000) }
+        let end = Date().addingTimeInterval(UIWait.screen)
+        while !element(app, "table.seat.0").exists && !lobby.exists && Date() < end { usleep(500_000) }
         if lobby.exists && !element(app, "table.screen").exists {
             let practice = app.buttons["lobby.practice"]
-            XCTAssertTrue(practice.waitForExistence(timeout: 10))
+            XCTAssertTrue(practice.waitForExistence(timeout: UIWait.sheet))
             practice.tap()
         }
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         expect(element(app, "table.stakes"), "label ENDSWITH %@", "practice chips")
 
         // The seeded deck: checking or calling at every turn, the guest is out of chips in
@@ -359,6 +360,10 @@ final class TablePlayUITests: XCTestCase {
         play(app, frames: &frames, timeout: 120) { _ in out.exists }
         let refill = app.buttons["table.refill"]
         XCTAssertEqual(refill.label, "Play again with 300 chips")
+        // Kept every run, so `checkNothingUnder` holds it to the main row: `play` stops as soon
+        // as the line shows and saw the refill only on a slow runner, which found it 6 points
+        // into Call's place (P6A.13).
+        frames.others["table.refill"] = refill.frame
         refill.tap()
         expectInLog(app, "label CONTAINS %@", " adds 300")
         XCTAssertFalse(out.exists)
@@ -376,14 +381,14 @@ final class TablePlayUITests: XCTestCase {
         let id = try XCTUnwrap(made["table_id"] as? String)
 
         let app = launch(server: server, ["RIVERMIND_JOIN_TABLE": id])
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         let person = element(app, "table.seat.0")
         expect(person, "label BEGINSWITH %@", "Seat 1: ")
         XCTAssertFalse(person.label.contains("(bot)"))
         person.tap()
 
         let mute = app.buttons["seatMenu.mute"]
-        XCTAssertTrue(mute.waitForExistence(timeout: 10))
+        XCTAssertTrue(mute.waitForExistence(timeout: UIWait.sheet))
         mute.tap()
         expect(element(app, "seatMenu.relation"), "label == %@", "Muted")
         expect(app.buttons["seatMenu.mute"], "label == %@", "Unmute")
@@ -396,7 +401,7 @@ final class TablePlayUITests: XCTestCase {
         app.buttons["seatMenu.report"].tap()
         expect(element(app, "seatMenu.reported"), "label == %@", "You already reported this today; it counts once.")
         app.buttons["seatMenu.close"].tap()
-        XCTAssertTrue(element(app, "table.seat.0").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "table.seat.0").waitForExistence(timeout: UIWait.sheet))
         leave(app)
     }
 }

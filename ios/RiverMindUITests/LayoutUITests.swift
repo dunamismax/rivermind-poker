@@ -44,11 +44,7 @@ final class LayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = server
         // A launch rejoins the table the app last followed: leave it first, from the lobby.
-        app.launch()
-        let lobby = element(app, "lobby.ready")
-        for _ in 0..<40 where !lobby.exists && !app.buttons["table.leave"].exists { usleep(500_000) }
-        if app.buttons["table.leave"].exists { app.buttons["table.leave"].tap() }
-        XCTAssertTrue(lobby.waitForExistence(timeout: 20))
+        app.launchToLobby()
         let frame = app.windows.firstMatch.frame
         if window != nil && max(frame.width, frame.height) < 1000 { throw XCTSkip("windows are an iPad's") }
         app.terminate()
@@ -66,10 +62,10 @@ final class LayoutUITests: XCTestCase {
         defer {
             if app.buttons["table.leave"].exists {
                 app.buttons["table.leave"].tap()
-                _ = element(app, "lobby.ready").waitForExistence(timeout: 20)
+                _ = element(app, "lobby.ready").waitForExistence(timeout: UIWait.screen)
             }
         }
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         // The main buttons: Fold is not offered when checking is free, so the call's place
         // (Check or Call) is the one always there on the guest's turn.
         let call = app.buttons["table.call"]

@@ -20,7 +20,7 @@ final class InviteUITests: XCTestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    private func expect(_ element: XCUIElement, _ format: String, _ value: String, timeout: TimeInterval = 20) {
+    private func expect(_ element: XCUIElement, _ format: String, _ value: String, timeout: TimeInterval = UIWait.screen) {
         let found = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, value), object: element)
         XCTAssertEqual(
             XCTWaiter().wait(for: [found], timeout: timeout), .completed,
@@ -37,14 +37,9 @@ final class InviteUITests: XCTestCase {
     private func atPractice() throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
-        app.launch()
-        let lobby = element(app, "lobby.ready")
-        let leave = app.buttons["table.leave"]
-        for _ in 0..<40 where !lobby.exists && !leave.exists { usleep(500_000) }
-        if leave.exists { leave.tap() }
-        XCTAssertTrue(lobby.waitForExistence(timeout: 20))
+        app.launchToLobby()
         let practice = app.buttons["lobby.practice"]
-        XCTAssertTrue(practice.waitForExistence(timeout: 10))
+        XCTAssertTrue(practice.waitForExistence(timeout: UIWait.sheet))
         practice.tap()
         practicing(app)
         return app
@@ -52,11 +47,11 @@ final class InviteUITests: XCTestCase {
 
     /// The app is at its practice table, seated.
     private func practicing(_ app: XCUIApplication) {
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         expect(element(app, "table.stakes"), "label ENDSWITH %@", "practice chips")
         let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Your seat: "))
             .firstMatch
-        XCTAssertTrue(mine.waitForExistence(timeout: 20))
+        XCTAssertTrue(mine.waitForExistence(timeout: UIWait.screen))
     }
 
     /// A friend's private table of three seats with no bots, and its invite code.
@@ -76,7 +71,7 @@ final class InviteUITests: XCTestCase {
     /// The card over the table, with the invited table's stakes and seats.
     private func card(_ app: XCUIApplication) -> XCUIElement {
         let card = element(app, "tableInvite")
-        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        XCTAssertTrue(card.waitForExistence(timeout: UIWait.screen))
         expect(element(app, "tableInvite.table"), "label CONTAINS %@", "blinds 50/100")
         return card
     }
@@ -100,14 +95,14 @@ final class InviteUITests: XCTestCase {
 
         // A closed or unknown invite says so on the card, and there is nothing to join.
         app.open(try link("no-such-table"))
-        XCTAssertTrue(element(app, "tableInvite").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "tableInvite").waitForExistence(timeout: UIWait.screen))
         expect(element(app, "tableInvite.error"), "label CONTAINS %@", "expired")
         XCTAssertFalse(app.buttons["tableInvite.join"].exists)
         app.buttons["tableInvite.stay"].tap()
         gone(element(app, "tableInvite"))
         practicing(app)
         app.buttons["table.leave"].tap()
-        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: UIWait.screen))
     }
 
     func testJoiningLeavesThePracticeTableAndTakesTheSeat() async throws {
@@ -124,11 +119,11 @@ final class InviteUITests: XCTestCase {
         expect(element(app, "table.stakes"), "label ENDSWITH %@", "3 seats")
         let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Your seat: "))
             .firstMatch
-        XCTAssertTrue(mine.waitForExistence(timeout: 20))
+        XCTAssertTrue(mine.waitForExistence(timeout: UIWait.screen))
         let seated = try await people(friend.code)
         XCTAssertEqual(seated, 2, "the guest sits at the friend's table")
         app.buttons["table.leave"].tap()
-        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: UIWait.screen))
     }
 
     func testALinkThatLaunchesTheAppOpensOverTheRememberedTable() async throws {
@@ -149,7 +144,7 @@ final class InviteUITests: XCTestCase {
         let seated = try await people(friend.code)
         XCTAssertEqual(seated, 2, "the guest sits at the friend's table")
         app.buttons["table.leave"].tap()
-        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: UIWait.screen))
     }
 }
 

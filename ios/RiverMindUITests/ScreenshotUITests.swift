@@ -68,7 +68,7 @@ final class ScreenshotUITests: XCTestCase {
         app.launchEnvironment["RIVERMIND_TABLE_SEATS"] = "6"
         app.launchEnvironment["RIVERMIND_TABLE_BOTS"] = "heuristic"
         app.launch()
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         awaitTurn(app, after: 1)
         try shoot(app, "2-table", into: directory)
 
@@ -85,7 +85,7 @@ final class ScreenshotUITests: XCTestCase {
 
         // The lobby, at its top.
         let lobby = element(app, "lobby.ready")
-        XCTAssertTrue(lobby.waitForExistence(timeout: 20))
+        XCTAssertTrue(lobby.waitForExistence(timeout: UIWait.screen))
         try shoot(app, "1-lobby", into: directory)
 
         // A hand stepped through in the replayer.
@@ -93,9 +93,9 @@ final class ScreenshotUITests: XCTestCase {
         reveal(app, hands)
         hands.tap()
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "hands.row.")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "no hand listed")
+        XCTAssertTrue(row.waitForExistence(timeout: UIWait.screen), "no hand listed")
         row.tap()
-        XCTAssertTrue(element(app, "replay.board").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "replay.board").waitForExistence(timeout: UIWait.sheet))
         try shoot(app, "3-replay", into: directory)
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -104,7 +104,7 @@ final class ScreenshotUITests: XCTestCase {
         let fairness = app.buttons["lobby.fairness"]
         reveal(app, fairness)
         fairness.tap()
-        XCTAssertTrue(element(app, "fairness").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "fairness").waitForExistence(timeout: UIWait.sheet))
         try shoot(app, "4-fairness", into: directory)
     }
 }

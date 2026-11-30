@@ -19,14 +19,9 @@ final class LobbyPlayUITests: XCTestCase {
     private func launch() throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
-        app.launch()
         // The app rejoins the table it followed when it last ran, as a page's reload does:
         // an earlier test may have left it at one.
-        let lobby = element(app, "lobby.ready")
-        let table = app.buttons["table.leave"]
-        for _ in 0..<40 where !lobby.exists && !table.exists { usleep(500_000) }
-        if table.exists { table.tap() }
-        XCTAssertTrue(lobby.waitForExistence(timeout: 20))
+        app.launchToLobby()
         return app
     }
 
@@ -41,7 +36,7 @@ final class LobbyPlayUITests: XCTestCase {
     }
 
     /// Waits for an element's label to satisfy `predicate`, written against `label`.
-    private func expect(_ element: XCUIElement, _ format: String, _ value: String, timeout: TimeInterval = 20) {
+    private func expect(_ element: XCUIElement, _ format: String, _ value: String, timeout: TimeInterval = UIWait.screen) {
         let found = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, value), object: element)
         XCTAssertEqual(
             XCTWaiter().wait(for: [found], timeout: timeout), .completed,
@@ -50,22 +45,22 @@ final class LobbyPlayUITests: XCTestCase {
 
     private func leaveTheTable(_ app: XCUIApplication) {
         app.buttons["table.leave"].tap()
-        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "lobby.ready").waitForExistence(timeout: UIWait.screen))
     }
 
     func testPracticeIsOneTapAway() throws {
         let app = try launch()
         let practice = app.buttons["lobby.practice"]
-        XCTAssertTrue(practice.waitForExistence(timeout: 10))
+        XCTAssertTrue(practice.waitForExistence(timeout: UIWait.sheet))
         // The note says what practice is, with the server's practice stack.
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "10,000 practice chips")).firstMatch.exists)
         practice.tap()
 
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         // The guest has a seat at the bottom of the table.
         let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Your seat: "))
             .firstMatch
-        XCTAssertTrue(mine.waitForExistence(timeout: 20))
+        XCTAssertTrue(mine.waitForExistence(timeout: UIWait.screen))
         expect(element(app, "table.stakes"), "label ENDSWITH %@", "practice chips")
         // Heads-up against a labelled bot (D-7).
         let seats = [element(app, "table.seat.0"), element(app, "table.seat.1")]
@@ -81,7 +76,7 @@ final class LobbyPlayUITests: XCTestCase {
         let app = try launch()
         let start = app.buttons["lobby.newTable"]
         let practice = app.buttons["lobby.practice"]
-        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        XCTAssertTrue(start.waitForExistence(timeout: UIWait.sheet))
         XCTAssertTrue(practice.exists)
         XCTAssertLessThan(start.frame.minY, practice.frame.minY)
         XCTAssertTrue(start.isHittable && practice.isHittable, "both on the first screen")
@@ -98,11 +93,11 @@ final class LobbyPlayUITests: XCTestCase {
         sit.tap()
 
         let sheet = element(app, "invite.sheet")
-        XCTAssertTrue(sheet.waitForExistence(timeout: 20))
+        XCTAssertTrue(sheet.waitForExistence(timeout: UIWait.screen))
         expect(app.staticTexts["invite.link"], "label CONTAINS %@", "/?invite=")
         XCTAssertTrue(app.buttons["invite.copy"].exists)
         app.buttons["invite.close"].tap()
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.sheet))
         leaveTheTable(app)
     }
 
@@ -119,7 +114,7 @@ final class LobbyPlayUITests: XCTestCase {
         reveal(sit, in: app)
         sit.tap()
 
-        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
         expect(element(app, "table.stakes"), "label ENDSWITH %@", "3 seats")
         let seats = (0..<3).map { element(app, "table.seat.\($0)") }
         expect(seats[2], "label CONTAINS %@", "(bot)")
@@ -142,7 +137,7 @@ final class LobbyPlayUITests: XCTestCase {
         expect(state, "label == %@", "Number 1 in line")
 
         app.buttons["lobby.table.\(table).leaveLine"].tap()
-        XCTAssertTrue(app.buttons["lobby.table.\(table).waitlist"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["lobby.table.\(table).waitlist"].waitForExistence(timeout: UIWait.screen))
         XCTAssertFalse(state.exists)
     }
 }
