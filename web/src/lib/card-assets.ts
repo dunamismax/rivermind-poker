@@ -1,7 +1,7 @@
 // The card art: the deck in src/lib/art/cards/, drawn by scripts/art/deck.js
 // (P5C.3) through `pnpm art`. Vite gives every file a content-hashed URL, so the
 // cards cache as immutable.
-import type { Card } from './protocol.ts';
+import type { Card } from './protocol-v2.ts';
 
 /** The backs, by the names of their files; the first is the site's default: FeltPrep's lattice in three colours. */
 export const CARD_BACKS = ['lattice-burgundy', 'lattice-navy', 'lattice-green'] as const;

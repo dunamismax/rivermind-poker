@@ -90,23 +90,6 @@ PORT=8000 ORIGIN=http://127.0.0.1:8000 RIVERMIND_API=1 pnpm start
 
 Open http://127.0.0.1:8000, choose the seats, bots, blinds and buy-in, and sit down. A reload or dropped connection rejoins your table. Set `DATABASE_URL` to a migrated PostgreSQL database ([CONTRIBUTING.md](CONTRIBUTING.md#postgresql)) to keep tables, mid-hand included, across server restarts.
 
-### In the terminal
-
-The terminal still runs the original prototype: a three-seat, fixed-limit game with a 20-card deck, played against random bots or a trained short-deck checkpoint.
-
-```sh
-uv run --locked rivermind-poker play --agent random
-```
-
-Use the left and right arrows to choose an action, Enter to confirm, and Q on your turn to leave. To play a learned strategy, pass its checkpoint and the card tables it was trained with. These paths are examples for files you generated yourself.
-
-```sh
-uv run --locked rivermind-poker play --agent offline \
-  --lut_path artifacts/tables --strategy_path artifacts/my-run/agent.joblib
-```
-
-The terminal records completed hands in `~/.poker/results.yaml`.
-
 ## Repository layout
 
 ```text
@@ -122,10 +105,9 @@ rivermind-poker/
 ├── rivermind/
 │   ├── engine/             The reference no-limit engine, fuzzing and benchmarks
 │   ├── bots/               Simple bots, card tables, blueprint training, evaluation, serving bundles
-│   └── server/             The short-deck protocol's TypeScript generator (until P7.6)
+│   └── cli.py              The rivermind-poker command
 ├── ios/                    The iPhone app: SwiftUI screens and the RiverMindKit package
-├── poker_ai/               The short-deck prototype and the terminal client (legacy)
-├── test/                   pytest: engine, unit and functional tests
+├── test/engine/            pytest: the engine, bots, card tables, training and evaluation
 ├── deploy/                 systemd units, the Caddy site, database setup and the update script
 ├── docs/                   Rules, bots, design, roadmap, evaluations and build history
 └── artifacts/              Generated card tables, checkpoints and bundles (ignored by Git)
@@ -140,7 +122,7 @@ uv run --locked pytest
 (cd web && pnpm check && pnpm lint && pnpm test && pnpm build && pnpm e2e)
 ```
 
-The database tests need a disposable PostgreSQL database whose name contains `test` ([how](CONTRIBUTING.md#postgresql)). The installed command is `rivermind-poker`; the Python namespace and legacy command `poker_ai` remain for existing scripts and saved artifacts.
+The database tests need a disposable PostgreSQL database whose name contains `test` ([how](CONTRIBUTING.md#postgresql)). The installed command is `rivermind-poker`, with `tables` and `blueprint` for the bots' card tables and training. The short-deck prototype RiverMind started from (`poker_ai`, with its terminal client) was removed at P7.6 and is in Git history.
 
 | Area | Start here |
 | --- | --- |
@@ -152,7 +134,6 @@ The database tests need a disposable PostgreSQL database whose name contains `te
 | SvelteKit client, Node server and TypeScript ports | [web](web/) |
 | The look and the design kit | [docs/design.md](docs/design.md) and [web/scripts/art](web/scripts/art/) |
 | Live site operations | [deploy](deploy/) and [CONTRIBUTING.md](CONTRIBUTING.md#deploy-rivermindpokercom) |
-| Short-deck prototype, its training and the terminal client | [poker_ai](poker_ai/) |
 
 [AGENTS.md](AGENTS.md) is the working manual for anyone changing the code, people and coding agents alike.
 
@@ -164,6 +145,6 @@ Bug reports and ideas are welcome as issues on [GitHub](https://github.com/dunam
 
 RiverMind started with a copy of Keith Lee’s Pluribus-inspired repository, which builds on the Poker AI implementation by Leon Fedden, Colin Manko and contributors. These projects implement published research ideas independently. The hand evaluator derives from Will Drevo’s Deuces. [Starting source](https://github.com/keithlee96/pluribus-poker-AI/tree/73fb394b26623c897459ffa3e66d7a5cb47e9962) · [Original Poker AI project](https://github.com/fedden/poker_ai) · [Deuces](https://github.com/worldveil/deuces)
 
-On November 18, 2026, RiverMind introduced its own packaging, command-line entry point and training fixes. RiverMind Poker uses the same GNU General Public License, version 3 or later. The original project’s license file added an indemnification section to that license; it is kept, word for word, as a separate notice. The evaluator retains its MIT notice, the SFrame test vectors copied from RFC 9605 carry the IETF Trust’s, the MLS test-vector runners adapted from ts-mls carry its MIT notice, the voice code’s word list, BIP-39’s English one, carries python-mnemonic’s, and table voice’s noise suppression, RNNoise in WebAssembly through web-noise-suppressor, carries the MIT, Apache 2.0 and BSD notices of its three parts. [GPL license](LICENSE) · [Poker AI additional terms](licenses/Poker-AI-additional-terms.txt) · [Deuces notice](licenses/Deuces.txt) · [RFC 9605 notice](licenses/RFC9605.txt) · [ts-mls notice](licenses/ts-mls.txt) · [python-mnemonic notice](licenses/python-mnemonic.txt) · [noise suppression notices](licenses/web-noise-suppressor.txt)
+On November 18, 2026, RiverMind introduced its own packaging, command-line entry point and training fixes. RiverMind Poker uses the same GNU General Public License, version 3 or later. The original project’s license file added an indemnification section to that license; it is kept, word for word, as a separate notice. The evaluator retains its MIT notice, the SFrame test vectors copied from RFC 9605 carry the IETF Trust’s, the MLS test-vector runners adapted from ts-mls carry its MIT notice, the voice code’s word list, BIP-39’s English one, carries python-mnemonic’s, and table voice’s noise suppression, RNNoise in WebAssembly through web-noise-suppressor, carries the MIT, Apache 2.0 and BSD notices of its three parts. The prototype's own code was removed at P7.6; its notice stays for what descends from it. [GPL license](LICENSE) · [Poker AI additional terms](licenses/Poker-AI-additional-terms.txt) · [Deuces notice](licenses/Deuces.txt) · [RFC 9605 notice](licenses/RFC9605.txt) · [ts-mls notice](licenses/ts-mls.txt) · [python-mnemonic notice](licenses/python-mnemonic.txt) · [noise suppression notices](licenses/web-noise-suppressor.txt)
 
 The site’s interface art is original to this project. Its deck is drawn after the code-drawn cards of the owner’s FeltPrep project, whose artwork is otherwise reserved; the owner contributes these card drawings to RiverMind under GPL-3.0-or-later. [Deck notice](licenses/FeltPrep-cards.txt)

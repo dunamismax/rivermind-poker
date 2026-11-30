@@ -12,8 +12,8 @@
 @import './styles/sprites.css' layer(components);
 
 /*
- * Only the pages and their components carry utilities: the server code and the
- * short-deck prototype's components are never scanned. Tailwind reads every word
+ * Only the pages and their components carry utilities: the server code is never
+ * scanned, and the components only by name. Tailwind reads every word
  * of a source as a possible class, so the ordinary words below, which the pages
  * say but never mean as utilities, are ruled out.
  */

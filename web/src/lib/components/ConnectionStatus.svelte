@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ConnectionStatus } from '../table-connection.svelte.ts';
+	import type { ConnectionStatus } from '../nl/connection.svelte.ts';
 
 	let { status }: { status: ConnectionStatus } = $props();
 	const LABELS: Record<ConnectionStatus, string> = {

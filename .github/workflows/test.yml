@@ -3,9 +3,8 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  # The offline Python: the reference engine, bots, card tables, training,
-  # evaluation, the table model the parity check compares with, and the
-  # short-deck prototype. Python 3.12 from .python-version, packages from uv.lock.
+  # The offline Python: the reference engine, bots, card tables, training and
+  # evaluation. Python 3.12 from .python-version, packages from uv.lock.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20

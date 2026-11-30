@@ -9,7 +9,7 @@
 	import NlTable from '#lib/nl/NlTable.svelte';
 	import { fullTitle, publicPage } from '#lib/nl/pages.ts';
 
-	// The no-limit table on protocol v2, served by `rivermind-poker serve-nl`.
+	// The no-limit table on protocol v2, served by the Node server's /ws.
 	// It replaced the short-deck prototype at the Phase 3 cutover (P3.7, D-11).
 	const connection = new NlConnection();
 	let ready = $state(false);

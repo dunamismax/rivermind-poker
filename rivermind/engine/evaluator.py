@@ -3,8 +3,8 @@
 Adapted from the Deuces evaluator by Will Drevo (MIT licence, see
 ``licenses/Deuces.txt``), which is a variant of Cactus Kev's algorithm. Ranks
 run from 1 (a royal flush) to 7462 (7-5-4-3-2 offsuit), lower is better, and
-match Deuces exactly; a test checks this against the legacy copy in
-``poker_ai.poker.evaluation``.
+match Deuces exactly; a test checks this against ranks recorded from the
+legacy package's copy of Deuces before P7.6 removed it.
 
 Deuces scores a seven-card hand by trying all 21 five-card subsets. This
 module instead keys non-flush hands on the product of their rank primes (a

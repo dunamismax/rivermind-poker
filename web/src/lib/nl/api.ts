@@ -1,5 +1,5 @@
-// HTTP calls to the no-limit table server (`rivermind-poker serve-nl`,
-// protocol v2). Requests are same-origin: Caddy proxies /api in production and
+// HTTP calls to the Node server's table API (`web/server/api.ts`, protocol
+// v2). Requests are same-origin: Caddy proxies /api in production and
 // Vite does in development.
 
 import type {

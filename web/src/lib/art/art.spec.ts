@@ -16,7 +16,7 @@ import {
 	cardFacePath,
 	tableCardUrls
 } from '../card-assets.ts';
-import type { Suit } from '../protocol.ts';
+import type { Suit } from '../protocol-v2.ts';
 import { SOCIAL_CARD } from '../nl/pages.ts';
 
 type Deck = {

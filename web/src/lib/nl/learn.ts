@@ -1,7 +1,7 @@
 // What the learning pages show (P6.7): the hand rankings with an example of each, and
 // the beginner guide's worked hand. Kept out of the pages so `learn.spec.ts` can hold
 // every example to the evaluator and every chip in the worked hand to the engine's rules.
-import type { Card, Suit } from '../protocol.ts';
+import type { Card, Suit } from '../protocol-v2.ts';
 import type { HandClass } from './hand-name.ts';
 
 const SUIT: Record<string, Suit> = { s: 'spades', h: 'hearts', d: 'diamonds', c: 'clubs' };

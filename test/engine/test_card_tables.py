@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from poker_ai.cli.runner import cli
+from rivermind.cli import cli
 from rivermind.bots.cards import CardTables, Settings, TableError, build, verify_files
 from rivermind.bots.cards.build import _kmeans, _renumber
 from rivermind.bots.cards.equity import (

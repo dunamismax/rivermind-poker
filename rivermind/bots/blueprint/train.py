@@ -435,7 +435,7 @@ def software() -> dict[str, Any]:
         ).stdout.strip()
         dirty = bool(
             subprocess.run(
-                ["git", "status", "--porcelain", "--untracked-files=no", "--", ":/rivermind", ":/poker_ai", ":/pyproject.toml", ":/uv.lock"],
+                ["git", "status", "--porcelain", "--untracked-files=no", "--", ":/rivermind", ":/pyproject.toml", ":/uv.lock"],
                 capture_output=True,
                 text=True,
                 check=True,

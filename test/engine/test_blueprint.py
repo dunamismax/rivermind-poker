@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from poker_ai.cli.runner import cli
+from rivermind.cli import cli
 from rivermind.bots.blueprint import (
     Blueprint,
     CardDealer,

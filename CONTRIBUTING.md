@@ -10,7 +10,7 @@ uv run --locked pytest
 uv run --locked rivermind-poker --help
 ```
 
-For a quick edit-and-test cycle, run `uv run --locked pytest test/unit` or point pytest at the functional test for the component you changed. The suite includes action order, payouts, hand evaluation, card combinations and training checkpoint smoke tests. The smoke tests group all hands into one synthetic bucket per street so that training can run on a fresh checkout.
+For a quick edit-and-test cycle, point pytest at the test file for the part you changed under `test/engine`, which holds every Python test: the engine's rules, payouts and hand evaluation, the bots, the card tables, training, evaluation, bundles and the model registry. The tests that need the real heads-up card tables are skipped without them.
 
 ## No-limit engine
 
@@ -71,62 +71,9 @@ The Vitest database tests (`*.db.spec.ts`) use `RIVERMIND_TEST_DATABASE_URL`, re
 cd web && RIVERMIND_TEST_DATABASE_URL=postgresql://localhost/rivermind_test pnpm test
 ```
 
-## Work with a learned bot
+## Train and evaluate the bots
 
-Clustering turns the two hole cards and the shared board into a bucket for each betting stage. Training uses those buckets and the betting history to learn an action distribution through self-play. Keep tables and checkpoints from the same experiment together. Load artifacts that you generated or trust because joblib uses Python pickle serialization.
-
-To start a full experiment, use a local artifact directory. Clustering the default 20-card deck enumerates millions of hands and board combinations in memory. With default settings it took 77 minutes and peaked at 5.2 GB on a 10-core machine. A 3,000-iteration single-process training run on those tables took 42 minutes. For a quick playable baseline, use the random opponents in the README.
-
-```sh
-mkdir -p artifacts/tables
-cd artifacts
-uv run rivermind-poker cluster --save_dir tables
-uv run rivermind-poker train start --single_process --lut_path tables --nickname baseline
-```
-
-Clustering writes `tables/card_info_lut.joblib` and `tables/centroids.joblib`. Training creates a timestamped `baseline_*` directory. Once it passes the update threshold and reaches a dump iteration, it writes `agent.joblib`. Pass that file and the same tables to `play --agent offline`. Use `cluster --help` and `train start --help` for experiment settings. The game engine deals ranks ten through ace, so tables generated with a smaller rank range cover only a subset of its hands.
-
-### Checkpoints and resuming
-
-Each dump replaces two files in the run directory. `agent.joblib` holds `strategy`, the regret-matched policy accumulated over every dump that offline play samples from. It also holds the live `regret`, the trainer’s update counts under `pre_flop_strategy`, the completed iteration as `timestep` and an embedded copy of the resume state. `server.gz` holds that resume state: the mode, every training setting, absolute `save_path` and `lut_path`, the next iteration and, for single-process runs, the random-generator state. Both files are written to a temporary name and renamed, agent first, so an interrupted write leaves the previous checkpoint usable. [Checkpoint writer](poker_ai/ai/ai.py)
-
-```sh
-uv run rivermind-poker train resume --server_config_path baseline_*/server.gz
-```
-
-Resuming keeps the saved mode and settings and continues at the saved next iteration. A resumed single-process run reproduces the uninterrupted run exactly. Multiprocess workers seed themselves randomly. Files written before RM-02 also resume. Their relative `lut_path` resolves against the current directory unless you pass `--lut_path`. Their single-process runs lack generator state, so the run continues with a fresh seed derived from the next iteration. If `agent.joblib` is newer than `server.gz`, resume uses the state embedded in the agent so no iteration is applied twice. To extend a run, raise `n_iterations` in `server.gz` before resuming. [Resume command](poker_ai/ai/runner.py)
-
-Multiprocess checkpoints wait until every job for the dump iteration has finished, then copy the shared tables before sending the next iteration. With `--async_serialise`, the default, workers continue while a background thread writes the copy. Writes stay in iteration order. Discounting follows Algorithm 1 of the Pluribus supplement. It applies at multiples of `--discount_interval` strictly below `--lcfr_threshold`. The defaults scale Pluribus’s minute schedule to iterations: discounting every 10 iterations through iteration 390 (39 times), pruning from iteration 200 and strategy averaging from iteration 400. At about 0.85 seconds per three-seat single-process iteration on a 10-core MacBook Pro, the default 1,500-iteration run takes about 21 minutes. Multiprocess runs use one fewer worker than the CPU count. [Server](poker_ai/ai/multiprocess/server.py)
-
-### Tables and checkpoints across the hand-strength fix
-
-River clustering fits K-means to simulated `[win, loss, tie]` rates. Before RM-01, the first two rates were reversed. Turn and flop clustering use distributions over the following street’s clusters. For each postflop street, the builder saves the fitted cluster ID for each card combination. Preflop IDs come from a separate fixed mapping of ranks and suitedness. [Table builder](poker_ai/clustering/card_info_lut_builder.py) · [Preflop mapping](poker_ai/clustering/preflop.py)
-
-Keep an existing checkpoint with the exact lookup table used to train it. Training and offline play look up the acting player’s bucket and combine it with the betting history to form the key for checkpoint regrets and strategy. They read the stored IDs directly, so using that pair requires no conversion. This follows from the lookup and checkpoint code. The fixed-card tests verify the corrected rates. To reuse a checkpoint with a regenerated table, first verify that the original and regenerated tables assign the same IDs to the same card combinations on every street. Equal cluster counts alone cannot establish compatibility. [Information-set key](poker_ai/games/short_deck/state.py) · [Checkpoint writer](poker_ai/ai/ai.py) · [Checkpoint policy](poker_ai/policies.py)
-
-For a bot trained on corrected labels, run clustering in a new, empty directory under `artifacts/`. The builder loads existing lookup tables and centroids and skips streets already present, so reusing a legacy directory can preserve old results or mix generations. Start a fresh training run against the regenerated tables and keep the resulting checkpoint with them.
-
-## Evaluate a bot
-
-`evaluate` plays fixed-seed deals at the three-seat table. It pairs one candidate with two uniform-random bots. Each deal is played three times on identical cards so the candidate sits in the small blind, big blind and button once each. Cards come from a per-deal seed. Every bot samples from its own generator, seeded by deal, rotation and seat. The same inputs therefore reproduce the report exactly, apart from its `created` time.
-
-```sh
-uv run rivermind-poker evaluate --strategy_path RUN/agent.joblib \
-  --lut_path TABLES --deals 2000 --seed 0 --output artifacts/eval.json
-uv run rivermind-poker evaluate --agent random --deals 2000 --seed 0
-```
-
-The report records the rules, seed, deal and hand counts and the SHA-256 of the checkpoint and card table. It also records the checkpoint’s training settings and timestep. Results are given as net chips per hand overall and by seat, and as big blinds per 100 hands. The standard error and 95% interval are computed over per-deal means, because a deal’s three rotations share cards. `checkpoint_info_set_coverage` is the share of the candidate’s decisions found in the checkpoint; the rest fall back to uniform legal play. The `random` control should include zero. [Benchmark](poker_ai/benchmark.py)
-
-## Bots and the table service
-
-Clients ask a policy for a decision by passing `seat_view(state)`. It contains the acting seat’s cards, the board, history, stacks, pot and legal actions, never an opponent’s cards. `RandomPolicy` and `CheckpointPolicy` share that interface. The terminal, the benchmark and the table all use it. [Policies](poker_ai/policies.py)
-
-`Table` is the server side of a networked game. It owns the deck, turn order, validation and play-chip payouts. A human seat holds a secret token and acts with `act(token, action, seq)`. `seq` must match the latest view, so duplicate or stale submissions fail with a `TableError` code and leave the hand unchanged. Bots act on the server until a human is to act. `view(token)` is also how a client reconnects. Opponents’ cards appear only for players who reach a showdown. The table also reports each action’s chips and the amount the seat faced, so clients can label checks, calls, bets and raises. [Table](poker_ai/table.py)
-
-## Short-deck browser table (legacy)
-
-The short-deck prototype left the live site at the Phase 3 cutover (D-11), and its browser page is gone; its server stays for reference until P7.6. `rivermind-poker serve` runs a FastAPI app under Uvicorn. It serves the table API (`/api/*`) and the game WebSocket (`/ws`) and wraps `Table`; its messages follow `poker_ai/web/protocol.py`. `POST /api/tables` with `{"opponents": "random"}` or `"checkpoint"` returns a table id and the human seat’s token. Play then runs over one WebSocket at `/ws`. The client first sends `{"type": "join", "table_id", "token"}`, so the token never appears in a URL or access log. After that it sends `act` with an action and `seq`, `next_hand` with `seq`, or `refresh`. Each change sends every connected socket its own seat’s view. A rejected message returns an error code with the current view. The browser stores the seat in `localStorage` and rejoins after reloads and dropped connections with backoff. With `--state_path`, the [store](poker_ai/web/store.py) saves each table to SQLite after every change, before anyone sees the new state. Tables are restored at startup, so a restart or crash mid-hand only shows players a brief reconnect. A saved table is about 6 KB, because the shared hand evaluator and card table are left out. Tables idle for a week are dropped. So are snapshots that a newer engine cannot restore, which is logged. Checkpoint tables are kept but not loaded when the server starts without a checkpoint. Snapshots are pickled and include seat tokens, so the file must stay private to the service. Without `--state_path`, tables live only in memory. Either way, idle tables are evicted when `--max_tables` is reached. The server binds to 127.0.0.1 by default. Put it behind an HTTPS reverse proxy before exposing it. [App](poker_ai/web/app.py) · [Tests](test/functional/test_web.py)
+`rivermind-poker tables` builds the card tables and `rivermind-poker blueprint` trains, evaluates, promotes and exports the trained bots; [docs/bots.md](docs/bots.md) has the design and every command, and AGENTS.md's command table the common ones. The short-deck prototype these sections once described (`poker_ai`, its clustering, trainer, benchmark, terminal client and FastAPI server) was removed at P7.6 and is in Git history before that commit.
 
 ## No-limit table server
 
@@ -274,7 +221,7 @@ pnpm build && PORT=8000 ORIGIN=http://127.0.0.1:5173 RIVERMIND_API=1 pnpm start 
 pnpm dev
 ```
 
-The no-limit protocol is defined once, in [`web/src/lib/protocol-v2.ts`](web/src/lib/protocol-v2.ts), its source since P4B.5b. The TypeScript server checks every incoming message against it ([`protocol.ts`](web/src/lib/server/api/protocol.ts)). The legacy short-deck protocol is still generated: `pnpm protocol` rewrites `protocol.ts` from `poker_ai/web/protocol.py`, and `test/functional/test_protocol.py` fails while it is stale. Malformed messages, including a `seq` sent as a string, are rejected with `bad_request`.
+The no-limit protocol is defined once, in [`web/src/lib/protocol-v2.ts`](web/src/lib/protocol-v2.ts), its source since P4B.5b. The TypeScript server checks every incoming message against it ([`protocol.ts`](web/src/lib/server/api/protocol.ts)). Malformed messages, including a `seq` sent as a string, are rejected with `bad_request`.
 
 To run the production build the way the site serves it, start the Node server. [`web/server/`](web/server/) puts SvelteKit's `handler.js` and the `/ws` WebSocket on one HTTP server, answers `/healthz` (`{"status":"ok","revision":…,"database":"ok"}`, the revision from the release's `REVISION`), sends the site's security headers, caches `/_app/immutable/*` as immutable and makes everything else revalidate, and on SIGTERM finishes open requests before exiting. With `RIVERMIND_API=1` the Node server serves `/api/*` and `/ws` itself (see [the TypeScript table server](#the-typescript-table-server-p4b5b)); with `RIVERMIND_CANDIDATE=1` as well it is a release candidate, which checks the database, the saved tables and the champion on `/healthz` but never restores or deals a table. Without either, `/api/*` goes to SvelteKit (a 404) and `/ws` closes every socket with code 1013. Set `ORIGIN` to the address the browser uses, since adapter-node otherwise assumes https. `PORT`, `HOST`, `RIVERMIND_BUILD_DIR`, `SHUTDOWN_TIMEOUT` and adapter-node's handler variables are listed in [`web/server/index.ts`](web/server/index.ts).
 
@@ -285,7 +232,7 @@ DATABASE_URL=postgresql://localhost/rivermind PORT=3000 ORIGIN=http://127.0.0.1:
 
 The CSP allows no inline script or style apart from SvelteKit's start-up script. Its hash goes in each page's policy (`csp` in `web/vite.config.ts`), and `web/src/hooks.server.ts` adds the page's own `ws://` or `wss://` origin to `connect-src`. `pnpm build` fails if a client module renders a style attribute, or if any page the built handler serves has an unhashed inline script, a `<style>` element, a style attribute or an inline event handler (`web/scripts/check-inline-code.js`). A small Vite plugin in `web/vite.config.ts` removes the inline style from SvelteKit's route announcer. Svelte transitions also inject styles at run time, so animate with CSS classes instead.
 
-The no-limit UI is in `web/src/lib/nl/`. `NlConnection` (`connection.svelte.ts`) owns the socket: on page load it calls `POST /api/session`, says hello (the cookie authenticates it), follows the saved table, sends actions with the view's `seq`, rejoins with backoff (1, 2, 4, then 8 seconds) and keeps the table in `localStorage`. The page never sees the session. Bet sizes and log wording live in `bet.ts`. The short-deck components in `web/src/lib/components/` stay until P7.6; `PlayingCard` is shared. The site has one look (D-18), drawn in CSS and SVG: its tokens are in `web/src/styles/theme.css`, its kit in `kit.css` and `sprites.css`, and its deck, sprites and icons are drawn by `web/scripts/art/`, which `pnpm art` writes into `web/src/lib/art/` and `web/static/`; see [the design notes](docs/design.md) and the `/style` reference page.
+The no-limit UI is in `web/src/lib/nl/`. `NlConnection` (`connection.svelte.ts`) owns the socket: on page load it calls `POST /api/session`, says hello (the cookie authenticates it), follows the saved table, sends actions with the view's `seq`, rejoins with backoff (1, 2, 4, then 8 seconds) and keeps the table in `localStorage`. The page never sees the session. Bet sizes and log wording live in `bet.ts`. The short-deck components and their protocol were removed at P7.6; `web/src/lib/components/` keeps what the pages share, `PlayingCard` among them. The site has one look (D-18), drawn in CSS and SVG: its tokens are in `web/src/styles/theme.css`, its kit in `kit.css` and `sprites.css`, and its deck, sprites and icons are drawn by `web/scripts/art/`, which `pnpm art` writes into `web/src/lib/art/` and `web/static/`; see [the design notes](docs/design.md) and the `/style` reference page.
 
 `pnpm e2e` runs the Playwright tests in `web/e2e/` in Chromium, Firefox and WebKit at desktop (1440×900) and phone (375×812) sizes. It builds the client once. Then each worker starts the built Node server (`node build/start.js`) on port 8800 and up, serving the pages, the API and the tables itself, with tables in memory (their durability is tested in Vitest on PostgreSQL). The tests play at 2, 6 and 9 seats. Install the browsers once with `pnpm exec playwright install`, and pass `--project chromium` for a quick run.
 

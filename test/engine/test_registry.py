@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from poker_ai.cli.runner import cli
+from rivermind.cli import cli
 from rivermind.bots import registry as reg
 from rivermind.bots.match import describe_policy, gate
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { CARD_SLOT, cardBackPath, cardFacePath, type CardBack } from '../card-assets.ts';
 	import { preferences } from '../nl/preferences.svelte.ts';
-	import type { Card } from '../protocol.ts';
+	import type { Card } from '../protocol-v2.ts';
 	import { cardName } from '../wording.ts';
 
 	/**

@@ -6,7 +6,7 @@
 	import themeCss from '../../styles/theme.css?raw';
 	import PlayingCard from '#lib/components/PlayingCard.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
-	import type { Suit } from '#lib/protocol.ts';
+	import type { Suit } from '#lib/protocol-v2.ts';
 
 	/** The colors and text sizes, read from the stylesheet that defines them. */
 	function tokens(css: string) {
