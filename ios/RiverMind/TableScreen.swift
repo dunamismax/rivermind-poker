@@ -196,9 +196,18 @@ struct TableContent: View {
         }
         .onAppear {
             #if DEBUG
-                FrameMeter.shared.start()
+                FrameMeter.shared.tableAppeared()
             #endif
-            guard voicePage == nil, VoicePage.bundled != nil else { return }
+            TableSounds.shared.prepare()
+        }
+        // The voice page only where voice can be offered, never at a practice table (Q-10),
+        // and a second after the table appeared: a web view's start held the first second's
+        // frames (P6A.9). The settings make a page of their own when the table has none.
+        .task(id: table.view.map { $0.practice == true }) {
+            // Nil until the table's first view, which says whether it is a practice table.
+            guard voicePage == nil, VoicePage.bundled != nil, let view = table.view, view.practice != true else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, voicePage == nil else { return }
             voicePage = VoicePage(voice: voice, client: lobby.client)
             voiceAudio = VoiceAudio(voice: voice)
         }

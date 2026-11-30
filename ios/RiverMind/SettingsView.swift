@@ -97,6 +97,8 @@ struct SettingsView: View {
             if let page { VoicePageView(page: page).frame(width: 1, height: 1).allowsHitTesting(false) }
         }
         .onAppear {
+            // “Play the turn sound” from the lobby: its player is made in the background.
+            TableSounds.shared.prepare()
             guard voice == nil, page == nil, VoicePage.bundled != nil else { return }
             let mine = AppVoice()
             own = mine

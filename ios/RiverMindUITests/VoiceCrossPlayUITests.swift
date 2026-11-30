@@ -36,6 +36,7 @@ final class VoiceCrossPlayUITests: XCTestCase {
         XCTAssertTrue(any["voice.about"].waitForExistence(timeout: 10))
         XCTAssertTrue(any["voice.about"].label.contains("end-to-end encrypted"))
         XCTAssertTrue(any["voice.about"].label.contains("18+"))
+        let tapped = Date()
         app.buttons["voice.join"].tap()
 
         // In voice: the panel shows the voice code. Every code it shows, in order, from the
@@ -43,6 +44,7 @@ final class VoiceCrossPlayUITests: XCTestCase {
         // of them leave voice once it hears the app.
         let code = any["voice.code"]
         XCTAssertTrue(code.waitForExistence(timeout: 60), "no voice code: \(any["voice.failure"].label)")
+        Self.joined(since: tapped)
         var codes: [String] = []
         var since = Date()
         let deadline = Date().addingTimeInterval(240)
@@ -167,12 +169,14 @@ final class VoiceCrossPlayUITests: XCTestCase {
         XCTAssertTrue(any["table.screen"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["voice.open"].waitForExistence(timeout: 30), "voice is not offered")
         Self.openVoice(app)
+        let tapped = Date()
         app.buttons["voice.join"].tap()
 
         // In voice, then the media worker dies: every code the panel shows, until it has
         // shown a second one for five seconds.
         let code = any["voice.code"]
         XCTAssertTrue(code.waitForExistence(timeout: 60), "no voice code: \(any["voice.failure"].label)")
+        Self.joined(since: tapped)
         var codes: [String] = []
         var since = Date()
         var reconnecting = false
@@ -462,6 +466,11 @@ final class VoiceCrossPlayUITests: XCTestCase {
     }
 
     /// Milliseconds since 1970, by the clock the browsers' side also reads.
+    /// How long joining took, from the tap to the first voice code (P6A.9 compares it).
+    private static func joined(since tapped: Date) {
+        print("VOICE-JOINED \(Int(Date().timeIntervalSince(tapped) * 1000)) ms after the tap")
+    }
+
     private static func now() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
 
     /// Opens the voice card from the seat tools. On the guest's turn the action panel covers

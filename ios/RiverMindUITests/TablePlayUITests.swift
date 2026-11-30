@@ -144,6 +144,19 @@ final class TablePlayUITests: XCTestCase {
         XCTFail("\(id) did not open \(opened)")
     }
 
+    /// Taps a seat tool until `done` shows, as `tapTool(_:_:opening:)` does, for a tool the
+    /// server answers: the turn can come between the look and the tap and take the tap (CI,
+    /// 2026-11-30: “Sit out” went to a sizing preset and “Sit in” never came). A tap that did
+    /// land may take a moment to be answered, so it is tapped again only while it is still
+    /// there; sitting out or in twice asks for the same thing.
+    private func tapTool(_ app: XCUIApplication, _ id: String, until done: XCUIElement) {
+        for _ in 0..<5 {
+            if app.buttons[id].exists { tapTool(app, id) }
+            if done.waitForExistence(timeout: 8) { return }
+        }
+        XCTFail("\(id) never brought \(done)")
+    }
+
     /// Sends a reaction from the React menu between turns, and waits for it beside the
     /// guest's seat; again if the turn closed the menu first.
     private func react(_ app: XCUIApplication, _ label: String) {
@@ -191,11 +204,9 @@ final class TablePlayUITests: XCTestCase {
         }
 
         // Sitting out, and back.
-        tapTool(app, "table.sitOut")
-        XCTAssertTrue(app.buttons["table.sitIn"].waitForExistence(timeout: 20))
+        tapTool(app, "table.sitOut", until: app.buttons["table.sitIn"])
         play(app, frames: &frames, timeout: 60) { _ in element(app, "table.dock").label == "You are sitting out." }
-        tapTool(app, "table.sitIn")
-        XCTAssertTrue(app.buttons["table.sitOut"].waitForExistence(timeout: 20))
+        tapTool(app, "table.sitIn", until: app.buttons["table.sitOut"])
         // Another turn after coming back, to compare its frames too.
         let turns = frames.turns
         play(app, frames: &frames) { $0.turns > turns }

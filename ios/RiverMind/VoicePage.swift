@@ -48,6 +48,9 @@ import WebKit
             webView.isInspectable = true
         #endif
         super.init()
+        #if DEBUG
+            Self.log("a voice page is made")
+        #endif
         messages.add(Receiver(page: self), name: "voice")
         webView.uiDelegate = self
         webView.navigationDelegate = self
