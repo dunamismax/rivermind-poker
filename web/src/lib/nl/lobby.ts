@@ -52,6 +52,16 @@ export function practiceNote(stack: number | undefined): string {
 	);
 }
 
+/** The note under "Start a table" (P6A.1). */
+export const SETUP_NOTE = 'Choose the seats, the bots, the blinds and the buy-in.';
+
+/** The note under "Play with a friend", which starts the form as a private table (P6.7a). */
+export const FRIEND_NOTE =
+	'A private table is not listed: copy its invite link and send it. Bots keep the seats until your friends come.';
+
+/** The note beside the form's "Private table". */
+export const PRIVATE_NOTE = 'Not listed; share its invite link.';
+
 /** The wallet's top-up rules (`wallet.ts`). */
 export const WALLET_HINT =
 	'New players start with 20,000; below 10,000, a visit tops you up once a day.';
@@ -130,6 +140,23 @@ export function inviteLine(t: TableSummary): string {
 		`${t.people === 1 ? 'person' : 'people'} seated.`
 	);
 }
+
+/**
+ * Why an invited guest cannot sit (P6.7a): their wallet is short of the table's smallest
+ * buy-in. Null when it covers it, or while the balance is unknown.
+ */
+export function inviteShort(t: TableSummary, balance: number | null): string | null {
+	if (balance === null || balance >= t.min_buy_in) return null;
+	return (
+		`Its smallest buy-in is ${t.min_buy_in.toLocaleString('en-US')} play chips, and you have ` +
+		`${balance.toLocaleString('en-US')}. Below 10,000, a visit tops you up once a day; ` +
+		'practice needs no chips.'
+	);
+}
+
+/** What a guest can do instead when the invite they opened has closed (P6.7a). */
+export const INVITE_CLOSED_NOTE =
+	'Start a table of your own, sit at an open one, or practise against the bots now.';
 
 /** A private table's invite link on the server at `origin`. */
 export function inviteLink(origin: string, code: string): string {

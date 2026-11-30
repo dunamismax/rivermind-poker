@@ -13,9 +13,14 @@
 		botsFor,
 		BUY_INS,
 		buyInLabel,
+		FRIEND_NOTE,
+		INVITE_CLOSED_NOTE,
 		inviteLine,
+		inviteShort,
 		practiceBots,
 		practiceNote,
+		PRIVATE_NOTE,
+		SETUP_NOTE,
 		trainedNote,
 		WALLET_HINT
 	} from './lobby.ts';
@@ -48,6 +53,8 @@
 	$effect(() => {
 		if (affordable.length && !affordable.includes(buyInBlinds)) buyInBlinds = affordable.at(-1)!;
 	});
+	/** The form for a table of one's own opens under its button (P6A.1). */
+	let setupOpen = $state(false);
 	let starting = $state(false);
 	let error = $state('');
 
@@ -150,10 +157,21 @@
 	}
 </script>
 
+<!--
+	The order is what a guest came to do (P6A.1): start a table, then practise, then the open
+	tables. On one column that is the page's order from the top, under the title; on two the
+	title, the wallet and the links stand at the left and the three in that order at the right.
+	The right column spans a last `1fr` row, so its height never pulls the wallet away from
+	the title. Whatever answers what the guest just did (an invite they opened, a table that
+	closed) stands above all three.
+-->
 <div
-	class="lobby mt-[4vh] grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start gap-16 lt-800:mt-4 lt-800:grid-cols-1 lt-800:gap-8"
+	class="lobby mt-[4vh] grid items-start gap-x-16 gap-y-8 ge-800:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] ge-800:grid-rows-[auto_auto_1fr] lt-800:mt-4"
 >
-	<section class="hero grid content-start gap-8" aria-labelledby="game-title">
+	<section
+		class="hero grid content-start gap-8 ge-800:col-start-1 ge-800:row-start-1"
+		aria-labelledby="game-title"
+	>
 		<!-- Three cards fanned from the bottom centre, the middle one raised in front. -->
 		<div
 			class="fan flex pt-4 pb-2 pl-6 [--k:1.4] lt-800:justify-center lt-800:pl-0 lt-800:[--k:1] [&>.card]:origin-bottom [&>.card:nth-child(1)]:[transform:rotate(-8deg)] [&>.card:nth-child(2)]:z-1 [&>.card:nth-child(2)]:[transform:translateY(-10px)] [&>.card:nth-child(3)]:[transform:rotate(8deg)] [&>.card:nth-child(n+2)]:-ml-20 lt-800:[&>.card:nth-child(n+2)]:-ml-14"
@@ -173,8 +191,14 @@
 			Play money only: chips can never be bought, sold or cashed out, and have no value. Every bot
 			is labelled as a bot.
 		</p>
-		<!-- First on the page: someone who followed a friend's link came for this, and on a
-		     phone anything below practice is a screen away. -->
+	</section>
+
+	<div
+		class="play grid min-w-0 content-start gap-8 ge-800:col-start-2 ge-800:row-span-3 ge-800:row-start-1"
+	>
+		{#if message}<p class="closed ui-panel px-5 py-3 text-mist" role="status">{message}</p>{/if}
+		<!-- First: someone who followed a friend's link came for this, and on a phone anything
+		     below the first screen is out of sight. -->
 		{#if invited}
 			<section class="invite ui-gold grid gap-5 px-6 pt-5 pb-6" aria-label="You are invited">
 				<h3 class="text-l text-gold text-shadow-ink">You are invited</h3>
@@ -185,7 +209,7 @@
 					<button
 						type="button"
 						class="ui-btn amber"
-						disabled={joining || (balance !== null && balance < invited.min_buy_in)}
+						disabled={joining || inviteShort(invited, balance) !== null}
 						onclick={() => accept(invited!)}
 					>
 						{joining
@@ -194,80 +218,51 @@
 								? 'Take a seat'
 								: 'Join the waitlist'}
 					</button>
+					{#if inviteShort(invited, balance)}
+						<p class="short-chips text-s">{inviteShort(invited, balance)}</p>
+					{/if}
 				{/if}
+				{#if inviteError}<p class="error text-red-light" role="alert">{inviteError}</p>{/if}
+			</section>
+		{:else if inviteError}
+			<!-- An invite whose table has closed: the lobby is here, and practice one click away. -->
+			<section class="invite-closed ui-panel grid gap-5 px-6 pt-5 pb-6" aria-label="Invite closed">
+				<p class="error text-red-light" role="alert">{inviteError}</p>
+				<p class="text-s text-mist">{INVITE_CLOSED_NOTE}</p>
+				<button type="button" class="ui-btn blue" disabled={practising} onclick={() => practice()}>
+					{practising ? 'Dealing…' : 'Practice now'}
+				</button>
 			</section>
 		{/if}
-		{#if inviteError}<p class="error text-red-light" role="alert">{inviteError}</p>{/if}
-		<section class="practice ui-panel grid gap-4 px-7 py-6" aria-labelledby="practice-title">
-			<h3 id="practice-title" class="sr-only">Practice</h3>
+
+		<section class="setup ui-panel grid gap-4 px-7 py-6" aria-labelledby="setup-title">
+			<h2 id="setup-title" class="sr-only">Start a table</h2>
+			<!-- The page's first and largest control. The form opens under it, so that practice
+			     stays on the first screen of a phone, as the app's row opens its form. -->
 			<button
 				type="button"
-				class="ui-btn amber practice-start min-h-32 w-full text-l"
-				disabled={practising}
-				onclick={() => practice()}
+				class="ui-btn amber setup-open min-h-32 w-full text-l"
+				aria-expanded={setupOpen}
+				aria-controls="setup-form"
+				onclick={() => (setupOpen = !setupOpen)}
 			>
-				{practising ? 'Dealing…' : 'Practice vs bots'}
-			</button>
-			<p class="note text-s text-mist">{practiceNote(config?.practice_stack)}</p>
-			{#each trained as bot (bot.kind)}
-				<div class="trained ui-inset grid gap-4 px-5 py-4" role="group" aria-label={bot.label}>
-					<div class="flex items-start gap-5">
-						<span
-							class="sprite avatar {avatarClass({ kind: 'bot', bot: bot.kind, name: '' })}"
-							aria-hidden="true"
-						></span>
-						<p class="note text-s text-mist">
-							<strong class="text-gold text-shadow-ink">{bot.label}</strong>
-							{trainedNote(bot.kind)}
-							{bot.champion ? championLine(bot.champion) : ''}
-							<a class="text-gold-light" href={resolve('/bots')}>How it was measured</a>
-						</p>
-					</div>
-					<!-- The label wraps where it must: in a wide system font (DejaVu Sans on Linux)
-					     "Practice vs RiverMind Medium" is wider than a 375px phone leaves it. -->
-					<button
-						type="button"
-						class="ui-btn blue practice-trained w-full whitespace-normal text-center"
-						disabled={practising}
-						onclick={() => practice(bot.kind)}
-					>
-						Practice vs {bot.label}
-					</button>
-				</div>
-			{/each}
-			{#if practiceError}<p class="error text-red-light" role="alert">{practiceError}</p>{/if}
-		</section>
-		{#if balance !== null}
-			<p class="wallet ui-inset grid gap-1 px-6 py-4" role="status" aria-live="polite">
-				<span class="label text-mist">Your play chips</span>
-				<span class="amount flex items-center gap-5 text-l text-gold text-shadow-ink">
-					<span class="sprite chip chip-gold" aria-hidden="true"></span>
-					<strong>{balance.toLocaleString('en-US')}</strong>
-				</span>
-				<span class="hint text-s text-haze">{WALLET_HINT}</span>
-			</p>
-		{/if}
-		<nav class="links flex flex-wrap gap-4" aria-label="More">
-			<a class="ui-btn small" href={resolve('/learn')}>How to play</a>
-			<a class="ui-btn small" href={resolve('/hands')}>Your hands</a>
-			<a class="ui-btn small" href={resolve('/rules')}>Rules</a>
-			<a class="ui-btn small" href={resolve('/fairness')}>Fair dealing</a>
-			<a class="ui-btn small" href={resolve('/bots')}>The bots</a>
-			<a class="ui-btn small" href={resolve('/settings')}>Settings</a>
-			<a class="ui-btn small" href={resolve('/guest')}>Your guest</a>
-		</nav>
-		<PolicyLinks inline />
-		{#if message}<p class="closed ui-panel px-5 py-3 text-mist" role="status">{message}</p>{/if}
-	</section>
-
-	<div class="side grid min-w-0 gap-8">
-		<LobbyTables {connection} {config} {balance} />
-
-		<section class="setup ui-panel px-7 pt-6 pb-7" aria-labelledby="setup-title">
-			<h2 id="setup-title" class="setup-title mb-6 text-l text-gold text-shadow-ink">
 				Start a table
-			</h2>
-			<form class="grid gap-9" onsubmit={start}>
+			</button>
+			<p class="note text-s text-mist">{SETUP_NOTE}</p>
+			<!-- A clear way to a table for friends (P6.7a): the same form, made private. -->
+			<button
+				type="button"
+				class="ui-btn friend-open w-full"
+				aria-controls="setup-form"
+				onclick={() => {
+					privateTable = true;
+					setupOpen = true;
+				}}
+			>
+				Play with a friend
+			</button>
+			<p class="note text-s text-mist">{FRIEND_NOTE}</p>
+			<form id="setup-form" class="mt-5 grid gap-9" hidden={!setupOpen} onsubmit={start}>
 				<fieldset class="min-w-0">
 					<legend class={legend}>Seats</legend>
 					<div
@@ -323,7 +318,7 @@
 					<input type="checkbox" class="mt-1 size-10 accent-gold" bind:checked={privateTable} />
 					<span>
 						Private table
-						<span class="note block text-s text-mist">Not listed; share its invite link.</span>
+						<span class="note block text-s text-mist">{PRIVATE_NOTE}</span>
 					</span>
 				</label>
 				<div class="stakes grid grid-cols-[1fr_1.6fr] gap-6 lt-460:grid-cols-[1fr]">
@@ -362,5 +357,70 @@
 			</form>
 			{#if error}<p class="error mt-5 text-red-light" role="alert">{error}</p>{/if}
 		</section>
+
+		<section class="practice ui-panel grid gap-4 px-7 py-6" aria-labelledby="practice-title">
+			<h3 id="practice-title" class="sr-only">Practice</h3>
+			<button
+				type="button"
+				class="ui-btn blue practice-start min-h-28 w-full text-l"
+				disabled={practising}
+				onclick={() => practice()}
+			>
+				{practising ? 'Dealing…' : 'Practice vs bots'}
+			</button>
+			<p class="note text-s text-mist">{practiceNote(config?.practice_stack)}</p>
+			{#each trained as bot (bot.kind)}
+				<div class="trained ui-inset grid gap-4 px-5 py-4" role="group" aria-label={bot.label}>
+					<div class="flex items-start gap-5">
+						<span
+							class="sprite avatar {avatarClass({ kind: 'bot', bot: bot.kind, name: '' })}"
+							aria-hidden="true"
+						></span>
+						<p class="note text-s text-mist">
+							<strong class="text-gold text-shadow-ink">{bot.label}</strong>
+							{trainedNote(bot.kind)}
+							{bot.champion ? championLine(bot.champion) : ''}
+							<a class="text-gold-light" href={resolve('/bots')}>How it was measured</a>
+						</p>
+					</div>
+					<!-- The label wraps where it must: in a wide system font (DejaVu Sans on Linux)
+					     "Practice vs RiverMind Medium" is wider than a 375px phone leaves it. -->
+					<button
+						type="button"
+						class="ui-btn blue practice-trained w-full whitespace-normal text-center"
+						disabled={practising}
+						onclick={() => practice(bot.kind)}
+					>
+						Practice vs {bot.label}
+					</button>
+				</div>
+			{/each}
+			{#if practiceError}<p class="error text-red-light" role="alert">{practiceError}</p>{/if}
+		</section>
+
+		<LobbyTables {connection} {config} {balance} />
+	</div>
+
+	<div class="more grid content-start gap-8 ge-800:col-start-1 ge-800:row-start-2">
+		{#if balance !== null}
+			<p class="wallet ui-inset grid gap-1 px-6 py-4" role="status" aria-live="polite">
+				<span class="label text-mist">Your play chips</span>
+				<span class="amount flex items-center gap-5 text-l text-gold text-shadow-ink">
+					<span class="sprite chip chip-gold" aria-hidden="true"></span>
+					<strong>{balance.toLocaleString('en-US')}</strong>
+				</span>
+				<span class="hint text-s text-haze">{WALLET_HINT}</span>
+			</p>
+		{/if}
+		<nav class="links flex flex-wrap gap-4" aria-label="More">
+			<a class="ui-btn small" href={resolve('/learn')}>How to play</a>
+			<a class="ui-btn small" href={resolve('/hands')}>Your hands</a>
+			<a class="ui-btn small" href={resolve('/rules')}>Rules</a>
+			<a class="ui-btn small" href={resolve('/fairness')}>Fair dealing</a>
+			<a class="ui-btn small" href={resolve('/bots')}>The bots</a>
+			<a class="ui-btn small" href={resolve('/settings')}>Settings</a>
+			<a class="ui-btn small" href={resolve('/guest')}>Your guest</a>
+		</nav>
+		<PolicyLinks inline />
 	</div>
 </div>

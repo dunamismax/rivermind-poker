@@ -162,6 +162,8 @@ export class NlConnection {
 	reactions = $state<Record<number, ShownReaction>>({});
 	/** Everyone this player muted or blocked. */
 	relations = $state<RelationItem[]>([]);
+	/** A private table this page just made, whose invite the table offers at once (P6.7a). */
+	madePrivate = $state<string | null>(null);
 	retries = 0;
 
 	/** Sit as soon as the held seat is ready, with this buy-in (null: as much as fits). */
@@ -212,6 +214,7 @@ export class NlConnection {
 	async newTable(request: NewTableRequest): Promise<void> {
 		const created = await this.#withSession(() => createTable(request, this.#fetch));
 		this.#autoSit = null;
+		this.madePrivate = request.private ? created.table_id : null;
 		this.#follow(created.table_id);
 		void this.refreshBalance();
 	}

@@ -72,8 +72,9 @@ struct RootView: View {
     #endif
 }
 
-/// The lobby (P5D.6), as the site's has it: practice first, then the guest's chips, the
-/// open tables with quick seat and the filters, and a new table of the guest's own.
+/// The lobby (P5D.6), as the site's has it (P6A.1): “Start a table” first, then practice,
+/// the guest's chips and the open tables with quick seat and the filters, with the
+/// play-money note at the foot.
 struct LobbyView: View {
     let model: LobbyModel
     let table: TableConnection
@@ -188,14 +189,14 @@ struct LobbyList: View {
     let config: ConfigResponse
     let guest: SessionResponse
     @State private var reading: URL?
+    /// The new-table form is open (P6A.1's first button, or “Play with a friend”).
+    @State private var creating = false
 
     var body: some View {
         List {
-            Section {
-                Text("Play money only: chips can never be bought, sold or cashed out, and have no value. Every bot is labelled as a bot.")
-                    .font(.callout)
-                    .foregroundStyle(Palette.mist.text)
-            }
+            // What answers something the guest just did comes first: a table that closed, an
+            // error, an invite they opened. Then the owner's order (P6A.1): a table of one's
+            // own, practice, the wallet and the open tables.
             if let message = table.closedMessage {
                 Section {
                     Label(message, systemImage: "info.circle")
@@ -213,19 +214,10 @@ struct LobbyList: View {
             if model.invite != nil {
                 InviteSection(model: model, table: table)
             }
+            NewTableSection(model: model, creating: $creating)
             PracticeSection(model: model, table: table, config: config)
             WalletSection(model: model, guest: guest)
             TablesSection(model: model, table: table, config: config)
-            Section {
-                NavigationLink {
-                    NewTableView(model: model, table: table, config: config)
-                } label: {
-                    Label("Start a table", systemImage: "plus.circle")
-                }
-                .accessibilityIdentifier("lobby.newTable")
-            } footer: {
-                Text("Choose the seats, the bots, the blinds and the buy-in, or make a private table to share.")
-            }
             OpenInviteSection(model: model)
             Section {
                 NavigationLink {
@@ -261,6 +253,16 @@ struct LobbyList: View {
             }
             DeleteGuestSection(model: model, table: table)
             PoliciesSection(server: model.server, reading: $reading)
+            // The play-money note closes the list (P6A.1); the site keeps its own at the top (D-1).
+            Section {
+                Text("Play money only: chips can never be bought, sold or cashed out, and have no value. Every bot is labelled as a bot.")
+                    .font(.callout)
+                    .foregroundStyle(Palette.mist.text)
+                    .accessibilityIdentifier("lobby.playMoney")
+            }
+        }
+        .navigationDestination(isPresented: $creating) {
+            NewTableView(model: model, table: table, config: config)
         }
         .refreshable {
             await model.refreshWallet()
@@ -276,6 +278,43 @@ struct LobbyList: View {
             SafariView(url: url).ignoresSafeArea()
         }
         .accessibilityIdentifier("lobby.ready")
+    }
+}
+
+// MARK: - Start a table
+
+/// The lobby's first and largest button, “Start a table” (P6A.1), and “Play with a friend”,
+/// the same form made private (P6.7a), as the site's lobby has them.
+struct NewTableSection: View {
+    let model: LobbyModel
+    @Binding var creating: Bool
+
+    var body: some View {
+        Section {
+            Button {
+                creating = true
+            } label: {
+                Text("Start a table").kitFont(Metrics.textL)
+            }
+            .buttonStyle(.kit(.amber, wide: true))
+            .accessibilityIdentifier("lobby.newTable")
+            .listRowBackground(Palette.deepSlate.color)
+            Text(LobbyWords.setupNote)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
+            Button {
+                model.form.isPrivate = true
+                creating = true
+            } label: {
+                Text("Play with a friend")
+            }
+            .buttonStyle(.kit(wide: true))
+            .accessibilityIdentifier("lobby.friend")
+            .listRowBackground(Palette.deepSlate.color)
+            Text(LobbyWords.friendNote)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
+        }
     }
 }
 
@@ -330,7 +369,7 @@ struct PracticeSection: View {
                 Text(model.busy == .practice(bot: nil) ? "Dealing…" : "Practice vs bots")
                     .kitFont(Metrics.textL)
             }
-            .buttonStyle(.kit(.amber, wide: true))
+            .buttonStyle(.kit(.blue, wide: true))
             .disabled(model.busy != nil)
             .accessibilityIdentifier("lobby.practice")
             .listRowBackground(Palette.deepSlate.color)

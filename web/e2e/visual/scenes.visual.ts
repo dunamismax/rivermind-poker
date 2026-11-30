@@ -24,7 +24,7 @@ import {
 	type Locator,
 	type Page
 } from '@playwright/test';
-import { newTableForm, playUntil, sitDown } from '../fixtures.ts';
+import { newTableForm, openNewTableForm, playUntil, sitDown } from '../fixtures.ts';
 import { FIXED_TIME, HANDLES } from './fixed.ts';
 
 const WEB = resolve(import.meta.dirname, '..', '..');
@@ -183,6 +183,9 @@ CONFIGS.forEach(({ size, density }, run) => {
 			await expect(page.locator('header .me')).toHaveText(HANDLES[1]);
 			await expect(page.locator('li[data-table]')).toHaveCount(1);
 			await shoot(page, file('lobby'));
+			// The form for a table of one's own, opened under its button (P6A.1).
+			await openNewTableForm(page);
+			await shoot(page, file('lobby-form'));
 
 			// Watching their table: the seats, the offer of a seat, and the menu for a person.
 			await page.locator('li[data-table]').getByRole('button', { name: 'Watch' }).click();

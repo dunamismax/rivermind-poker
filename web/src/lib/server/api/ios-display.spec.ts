@@ -40,12 +40,17 @@ import {
 	botsFor,
 	BUY_INS,
 	buyInLabel,
+	FRIEND_NOTE,
 	hasRoom,
+	INVITE_CLOSED_NOTE,
 	inviteLine,
 	inviteLink,
+	inviteShort,
 	pips,
 	practiceBots,
 	practiceNote,
+	PRIVATE_NOTE,
+	SETUP_NOTE,
 	seatsText,
 	tableChoice,
 	tableDetail,
@@ -762,6 +767,10 @@ function lobbyCases(rng: Random) {
 			text: practiceNote(stack ?? undefined)
 		})),
 		walletHint: WALLET_HINT,
+		setupNote: SETUP_NOTE,
+		friendNote: FRIEND_NOTE,
+		privateNote: PRIVATE_NOTE,
+		inviteClosedNote: INVITE_CLOSED_NOTE,
 		buyIns: [2, 20, 100, 1000, 5000].flatMap((big) =>
 			balances.map((balance) => ({
 				big,
@@ -777,6 +786,7 @@ function lobbyCases(rng: Random) {
 			detail: tableDetail(table),
 			room: hasRoom(table),
 			invite: inviteLine(table),
+			short: balances.map((balance) => inviteShort(table, balance)),
 			choices: balances.map((balance) => ({ balance, choice: tableChoice(table, balance) }))
 		})),
 		inviteLinks: [

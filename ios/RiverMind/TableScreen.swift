@@ -65,6 +65,8 @@ struct TableContent: View {
     /// The newest event VoiceOver has been told of (P5D.13).
     @State private var spokenSeq: Int?
     @State private var rebuying = false
+    /// The invite link a private table offers on arrival (P6.7a).
+    @State private var sharing: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
@@ -170,6 +172,17 @@ struct TableContent: View {
         .sheet(isPresented: $rebuying) {
             RebuySheet(table: table)
                 .presentationDetents([.height(260)])
+        }
+        // A private table the guest just made opens with its link to share (P6.7a), as the
+        // page's does; the bar's “Invite” shares it again later.
+        .sheet(item: $sharing) { link in
+            InviteSheet(link: link)
+                .presentationDetents([.height(300)])
+        }
+        .onChange(of: table.view?.invite, initial: true) { _, invite in
+            guard let invite, let id = table.tableID, lobby.madePrivate == id else { return }
+            lobby.madePrivate = nil
+            sharing = URL(string: LobbyWords.inviteLink(origin: lobby.server.origin.absoluteString, code: invite))
         }
         .sheet(isPresented: $showingVoice) {
             if let view = table.view {
@@ -302,6 +315,55 @@ extension Int: @retroactive Identifiable {
 extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
+    }
+}
+
+// MARK: - The invite
+
+/// A private table's link (P6.7a): copy it, or share it with the system's sheet.
+struct InviteSheet: View {
+    let link: URL
+    @State private var copied = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Invite your friends")
+                .kitFont(Metrics.textL)
+                .foregroundStyle(Palette.gold.color)
+            Text(link.absoluteString)
+                .font(.footnote.monospaced())
+                .foregroundStyle(Palette.paperShade.text)
+                .lineLimit(2)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("invite.link")
+            HStack(spacing: 8) {
+                Button(copied ? "Copied" : "Copy") {
+                    UIPasteboard.general.string = link.absoluteString
+                    copied = true
+                }
+                .buttonStyle(.kit(.amber, wide: true))
+                .accessibilityIdentifier("invite.copy")
+                ShareLink(
+                    item: link, subject: Text("RiverMind Poker"),
+                    message: Text("Join my private table at RiverMind Poker (play money only).")
+                ) {
+                    Text("Share")
+                }
+                .buttonStyle(.kit(wide: true))
+                .accessibilityIdentifier("invite.share")
+            }
+            Text("This private table is not listed: anyone with the link can join.")
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
+            Button("Close") { dismiss() }
+                .accessibilityIdentifier("invite.close")
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .kitPage()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("invite.sheet")
     }
 }
 

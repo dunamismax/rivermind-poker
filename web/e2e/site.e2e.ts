@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { expect, newTableForm, test } from './fixtures.ts';
+import { expect, startButton, test } from './fixtures.ts';
 
 // The Node server (P4B.1): pages, assets and headers come from SvelteKit's
 // handler, and /api/* from serve-nl through the forwarding.
@@ -37,7 +37,7 @@ test('serves pages and assets with the site headers', async ({ page, request, cs
 		expect((await request.get(path)).status()).toBe(200);
 	}
 	await page.goto('/');
-	await expect(newTableForm(page).getByRole('button', { name: 'Sit down' })).toBeVisible();
+	await expect(startButton(page)).toBeVisible();
 	expect(cspViolations).toEqual([]);
 });
 

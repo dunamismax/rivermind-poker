@@ -68,6 +68,16 @@ test('every page has no serious or critical issue', async ({ page }) => {
 		await expect(page.locator('h1, h2').first()).toBeVisible();
 		await expectClean(page, path);
 	}
+	// The lobby's form, which opens under its button (P6A.1), and a closed invite (P6.7a).
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Start a table', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Sit down' })).toBeVisible();
+	await expectClean(page, 'the new-table form');
+	await page.goto('/?invite=no-such-invite-00');
+	await expect(page.getByRole('region', { name: 'Invite closed' })).toBeVisible();
+	// Playwright's Firefox crashed this page under axe every time (2026-11-29), as it does the
+	// invited guest's below; the other two engines read the same document.
+	if (engineOf(page.context().browser()!) !== 'firefox') await expectClean(page, 'a closed invite');
 });
 
 test('a practice hand is played with the keyboard alone, and the table speaks', async ({

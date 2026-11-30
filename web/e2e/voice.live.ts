@@ -9,7 +9,7 @@
 // to a Firefox speaker; on Linux both speak.
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { canCapture, canTransform } from '../voice/check/browsers.ts';
-import { nameOf, newTableForm, seated, sitDown } from './fixtures.ts';
+import { handNumber, nameOf, playUntilHand, seated, sitDown, startButton } from './fixtures.ts';
 import {
 	card,
 	closePanel,
@@ -89,7 +89,7 @@ const hears = (listener: Person, seat: string, timeout = SPEAK_MS) =>
 
 async function leaveTable(one: Person): Promise<void> {
 	await one.page.getByRole('button', { name: 'Leave table' }).click();
-	await expect(newTableForm(one.page).getByRole('button', { name: 'Sit down' })).toBeVisible();
+	await expect(startButton(one.page)).toBeVisible();
 }
 
 test('two guests join table voice, hear each other, mute and unmute, and see one voice code', async ({
@@ -224,5 +224,68 @@ test('three people in Chromium, Firefox and WebKit share one table’s voice', a
 		await leaveTable(fox);
 	} finally {
 		for (const one of people) await one.close();
+	}
+});
+
+test('a desktop guest and a phone guest play a hand from a copied invite and talk', async ({
+	browser,
+	baseURL,
+	request
+}, testInfo) => {
+	// P6.7a: “Play with a friend” on a desktop, the link the table offers, and a friend on a
+	// phone who opens it, sits, plays a whole hand and talks.
+	test.skip(!(await offered(request)), 'this site does not offer table voice');
+	const engine = engineOf(browser);
+	test.skip(!canTransform(engine), 'this build of the engine cannot seal frames');
+	const speakerEngine: Engine = canCapture(engine) ? engine : 'firefox';
+	const phoneMic = canCapture(engine);
+	const host = await person(speakerEngine, testInfo, baseURL!, {
+		mic: true,
+		size: { width: 1440, height: 900, touch: false }
+	});
+	const friend = await person(engine, testInfo, baseURL!, {
+		mic: phoneMic,
+		size: { width: 375, height: 812, touch: true }
+	});
+	try {
+		await host.page.goto('/');
+		await host.page.getByRole('button', { name: 'Play with a friend' }).click();
+		const form = host.page.getByRole('region', { name: 'Start a table' });
+		await expect(form.getByRole('checkbox', { name: /Private table/ })).toBeChecked();
+		for (const choice of [
+			form.getByRole('radio', { name: '2', exact: true }),
+			form.getByRole('radio', { name: /No bots/ })
+		]) {
+			await choice.evaluate((input: HTMLInputElement) => input.click());
+			await expect(choice).toBeChecked();
+		}
+		await form.getByRole('button', { name: 'Sit down' }).click();
+		await expect(seated(host.page)).toBeVisible();
+		const field = host.page.getByRole('textbox', { name: 'Invite link' });
+		await expect(field).toBeVisible();
+		const link = await field.inputValue();
+		await host.page.getByRole('button', { name: 'Invite' }).click();
+
+		const friendName = await takeSeat(friend.page, link);
+		await expect(host.page.locator('.seat').filter({ hasText: friendName })).toBeVisible();
+		// A whole hand, played by both.
+		const target = Math.max(await handNumber(host.page), await handNumber(friend.page)) + 1;
+		await Promise.all([
+			playUntilHand(host.page, target + 1, 120_000),
+			playUntilHand(friend.page, target + 1, 120_000)
+		]);
+
+		await join(host, true);
+		await join(friend, phoneMic);
+		await sameCode([host, friend]);
+		await hears(friend, await seatOf(host.page));
+		if (phoneMic) await hears(host, await seatOf(friend.page));
+		await leaveTable(friend);
+		await leaveTable(host);
+		expect(host.violations).toEqual([]);
+		expect(friend.violations).toEqual([]);
+	} finally {
+		await host.close();
+		await friend.close();
 	}
 });

@@ -178,6 +178,7 @@ struct DisplayFixture: Decodable {
             let detail: String
             let room: Bool
             let invite: String
+            let short: [String?]
             let choices: [BalanceChoice]
         }
         struct Link: Decodable {
@@ -190,6 +191,10 @@ struct DisplayFixture: Decodable {
         let botsFor: [ForSeats]
         let practiceNotes: [PracticeNote]
         let walletHint: String
+        let setupNote: String
+        let friendNote: String
+        let privateNote: String
+        let inviteClosedNote: String
         let buyIns: [BuyIns]
         let tables: [Table]
         let inviteLinks: [Link]
@@ -525,6 +530,10 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             #expect(LobbyWords.practiceNote(stack: case_.stack) == case_.text)
         }
         #expect(LobbyWords.walletHint == lobby.walletHint)
+        #expect(LobbyWords.setupNote == lobby.setupNote)
+        #expect(LobbyWords.friendNote == lobby.friendNote)
+        #expect(LobbyWords.privateNote == lobby.privateNote)
+        #expect(LobbyWords.inviteClosedNote == lobby.inviteClosedNote)
         for case_ in lobby.buyIns {
             #expect(LobbyWords.affordableBuyIns(bigBlind: case_.big, balance: case_.balance) == case_.affordable)
             #expect(LobbyWords.buyIns.map { LobbyWords.buyInLabel($0, bigBlind: case_.big) } == case_.labels)
@@ -539,6 +548,9 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             #expect(LobbyWords.tableDetail(t) == case_.detail)
             #expect(LobbyWords.hasRoom(t) == case_.room)
             #expect(LobbyWords.inviteLine(t) == case_.invite)
+            for (choice, short) in zip(case_.choices, case_.short) {
+                #expect(LobbyWords.inviteShort(t, balance: choice.balance) == short, "\(t.tableID)")
+            }
             for choice in case_.choices {
                 let expected = try #require(choice.choice.swift)
                 #expect(LobbyWords.choice(t, balance: choice.balance) == expected, "\(t.tableID) \(String(describing: choice.balance))")

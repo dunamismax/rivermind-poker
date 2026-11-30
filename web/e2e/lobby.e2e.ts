@@ -3,12 +3,14 @@ import {
 	handNumber,
 	nameOf,
 	newTableForm,
+	openNewTableForm,
 	noOverflow,
 	playUntil,
 	playUntilHand,
 	row,
 	seated,
 	sitDown,
+	startButton,
 	stranger,
 	tableIdOf,
 	test
@@ -113,5 +115,107 @@ test('waits in line for a full table', async ({ page, browser, cspViolations }) 
 	await expect(page.locator('.seat').filter({ hasText: await nameOf(carol) })).toBeVisible();
 	await bob.context().close();
 	await carol.context().close();
+	expect(cspViolations).toEqual([]);
+});
+
+test('puts Start a table first, practice under it, then the open tables', async ({
+	page,
+	cspViolations
+}) => {
+	await page.goto('/');
+	const start = startButton(page);
+	const practice = page.getByRole('button', { name: 'Practice vs bots' });
+	const tables = page.getByRole('heading', { name: 'Tables', exact: true });
+	await expect(tables).toBeVisible();
+	const top = async (locator: typeof start) => (await locator.boundingBox())!.y;
+	// The owner's order (P6A.1), at a desktop's width and a phone's.
+	expect(await top(start)).toBeLessThan(await top(practice));
+	expect(await top(practice)).toBeLessThan(await top(tables));
+	// Both are on the first screen, a phone's included: the form waits behind its button.
+	const box = (await practice.boundingBox())!;
+	expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+	const sit = newTableForm(page).getByRole('button', { name: 'Sit down' });
+	await expect(start).toHaveAttribute('aria-expanded', 'false');
+	await expect(sit).toBeHidden();
+	await start.click();
+	await expect(sit).toBeVisible();
+	await expect(
+		newTableForm(page).getByRole('checkbox', { name: /Private table/ })
+	).not.toBeChecked();
+	await start.click();
+	await expect(sit).toBeHidden();
+	expect(cspViolations).toEqual([]);
+});
+
+test('makes a table for a friend, whose link waits in line at a full table and lapses when it closes', async ({
+	page,
+	browser,
+	cspViolations
+}) => {
+	await page.goto('/');
+	await expect(page.getByText('Looking for tables…')).toHaveCount(0);
+	// "Play with a friend" is the same form, made private (P6.7a).
+	await newTableForm(page).getByRole('button', { name: 'Play with a friend' }).click();
+	const form = await openNewTableForm(page);
+	await expect(form.getByRole('checkbox', { name: /Private table/ })).toBeChecked();
+	for (const choice of [
+		form.getByRole('radio', { name: '2', exact: true }),
+		form.getByRole('radio', { name: /No bots/ })
+	]) {
+		await choice.evaluate((input: HTMLInputElement) => input.click());
+		await expect(choice).toBeChecked();
+	}
+	await form.getByRole('button', { name: 'Sit down' }).click();
+	await expect(page.getByRole('group', { name: /^Your seat/ })).toBeVisible();
+	// The table opens with its link to copy, and leaves the keyboard where it was.
+	const field = page.getByRole('textbox', { name: 'Invite link' });
+	await expect(field).toBeVisible();
+	await expect(field).not.toBeFocused();
+	await expect(
+		page.getByRole('group', { name: 'Invite link' }).getByRole('button', { name: 'Copy' })
+	).toBeVisible();
+	const link = await field.inputValue();
+	expect(link).toMatch(/\/\?invite=[\w-]{16}$/);
+
+	// A friend on a fresh browser sees the stakes and takes the free seat.
+	const bob = await stranger(browser);
+	await bob.goto(link);
+	const invite = bob.getByRole('region', { name: 'You are invited' });
+	await expect(invite).toContainText('blinds 50/100, 1 person seated');
+	await invite.getByRole('button', { name: 'Take a seat' }).click();
+	await expect(seated(bob)).toBeVisible();
+
+	// A third opens it at a full table: the line, not a seat.
+	const carol = await stranger(browser);
+	await carol.goto(link);
+	const full = carol.getByRole('region', { name: 'You are invited' });
+	await expect(full).toContainText('2 people seated');
+	await full.getByRole('button', { name: 'Join the waitlist' }).click();
+	await expect(full).toContainText('You are number 1 in line for a seat.');
+
+	// Everyone leaves and the table closes: the link says so, with practice a click away.
+	// (Carol leaves the line first: a place in it would hold the table open for her.)
+	const tableId = await tableIdOf(page);
+	expect(
+		await carol.evaluate(
+			async (id) => (await fetch(`/api/tables/${id}/waitlist`, { method: 'DELETE' })).status,
+			tableId
+		)
+	).toBeLessThan(300);
+	await carol.context().close();
+	await bob.getByRole('button', { name: 'Leave table' }).click();
+	await expect(startButton(bob)).toBeVisible();
+	await page.getByRole('button', { name: 'Leave table' }).click();
+	await expect(startButton(page)).toBeVisible();
+	await expect(async () => {
+		await bob.goto(link);
+		await expect(bob.getByRole('region', { name: 'Invite closed' })).toBeVisible({ timeout: 2000 });
+	}).toPass({ timeout: 15_000 });
+	const closed = bob.getByRole('region', { name: 'Invite closed' });
+	await expect(closed).toContainText('That invite has expired');
+	await expect(bob.getByRole('region', { name: 'You are invited' })).toHaveCount(0);
+	await closed.getByRole('button', { name: 'Practice now' }).click();
+	await expect(bob.getByRole('group', { name: /^Your seat/ })).toBeVisible();
+	await bob.context().close();
 	expect(cspViolations).toEqual([]);
 });

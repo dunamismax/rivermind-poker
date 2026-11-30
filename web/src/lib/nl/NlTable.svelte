@@ -456,6 +456,14 @@
 	let sharing = $state(false);
 	let copied = $state(false);
 	const inviteLink = $derived(view.invite ? inviteLinkFor(location.origin, view.invite) : null);
+	// A private table the guest just made opens with its link to copy (P6.7a), once: they
+	// made it to share. It does not take the keyboard, as voice's card does not.
+	$effect(() => {
+		if (inviteLink && connection.madePrivate === view.table_id) {
+			connection.madePrivate = null;
+			sharing = true;
+		}
+	});
 	async function copyInvite() {
 		if (!inviteLink) return;
 		try {

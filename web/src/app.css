@@ -31,6 +31,7 @@
  * exactly one screen.
  */
 @custom-variant lt-800 (@media (max-width: 799px));
+@custom-variant ge-800 (@media (min-width: 800px));
 @custom-variant lt-640 (@media (max-width: 639px));
 @custom-variant lt-600 (@media (max-width: 599px));
 @custom-variant ge-600 (@media (min-width: 600px));

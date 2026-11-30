@@ -48,6 +48,16 @@ public enum LobbyWords {
             + "practice chips. Your wallet is not touched, and you get a fresh stack whenever you run out."
     }
 
+    /// The note under "Start a table" (P6A.1).
+    public static let setupNote = "Choose the seats, the bots, the blinds and the buy-in."
+
+    /// The note under "Play with a friend", which starts the form as a private table (P6.7a).
+    public static let friendNote =
+        "A private table is not listed: copy its invite link and send it. Bots keep the seats until your friends come."
+
+    /// The note beside the form's "Private table".
+    public static let privateNote = "Not listed; share its invite link."
+
     /// The wallet's top-up rules (`wallet.ts`).
     public static let walletHint = "New players start with 20,000; below 10,000, a visit tops you up once a day."
 
@@ -123,6 +133,19 @@ public enum LobbyWords {
     public static func inviteLine(_ t: TableSummary) -> String {
         "\(t.name): blinds \(t.smallBlind)/\(t.bigBlind), \(t.people) \(t.people == 1 ? "person" : "people") seated."
     }
+
+    /// Why an invited guest cannot sit (P6.7a): their wallet is short of the table's smallest
+    /// buy-in. Nil when it covers it, or while the balance is unknown.
+    public static func inviteShort(_ t: TableSummary, balance: Int?) -> String? {
+        guard let balance, balance < t.minBuyIn else { return nil }
+        return "Its smallest buy-in is \(ConfigResponse.chips(t.minBuyIn)) play chips, and you have "
+            + "\(ConfigResponse.chips(balance)). Below 10,000, a visit tops you up once a day; "
+            + "practice needs no chips."
+    }
+
+    /// What a guest can do instead when the invite they opened has closed (P6.7a).
+    public static let inviteClosedNote =
+        "Start a table of your own, sit at an open one, or practise against the bots now."
 
     /// What `encodeURIComponent` leaves as it is.
     private static let componentSafe = CharacterSet(

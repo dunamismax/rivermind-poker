@@ -75,6 +75,37 @@ final class LobbyPlayUITests: XCTestCase {
         leaveTheTable(app)
     }
 
+    /// P6A.1: “Start a table” is the lobby's first button, practice under it. P6.7a: “Play
+    /// with a friend” opens the same form made private, and the table offers its link at once.
+    func testStartATableComesFirstAndAFriendTableOffersItsLink() throws {
+        let app = try launch()
+        let start = app.buttons["lobby.newTable"]
+        let practice = app.buttons["lobby.practice"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        XCTAssertTrue(practice.exists)
+        XCTAssertLessThan(start.frame.minY, practice.frame.minY)
+        XCTAssertTrue(start.isHittable && practice.isHittable, "both on the first screen")
+
+        let friend = app.buttons["lobby.friend"]
+        reveal(friend, in: app)
+        friend.tap()
+        let isPrivate = app.switches["newTable.private"]
+        reveal(isPrivate, in: app)
+        XCTAssertEqual(isPrivate.value as? String, "1")
+        app.buttons["newTable.seats.2"].tap()
+        let sit = app.buttons["newTable.start"]
+        reveal(sit, in: app)
+        sit.tap()
+
+        let sheet = element(app, "invite.sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 20))
+        expect(app.staticTexts["invite.link"], "label CONTAINS %@", "/?invite=")
+        XCTAssertTrue(app.buttons["invite.copy"].exists)
+        app.buttons["invite.close"].tap()
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: 10))
+        leaveTheTable(app)
+    }
+
     func testSitsAtANewTableWithBots() throws {
         let app = try launch()
         let start = app.buttons["lobby.newTable"]

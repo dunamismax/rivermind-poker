@@ -2,10 +2,12 @@ import {
 	expect,
 	handNumber,
 	newTableForm,
+	openNewTableForm,
 	noOverflow,
 	playUntil,
 	playUntilHand,
 	sitDown,
+	startButton,
 	test
 } from './fixtures.ts';
 
@@ -210,7 +212,7 @@ test('sits out, comes back, rebuys and leaves', async ({ page, cspViolations }) 
 			.or(page.getByRole('region', { name: 'Hand log' }).getByText(/adds 25/))
 	).toBeVisible();
 	await page.getByRole('button', { name: 'Leave table' }).click();
-	await expect(newTableForm(page).getByRole('button', { name: 'Sit down' })).toBeVisible();
+	await expect(startButton(page)).toBeVisible();
 	expect(cspViolations).toEqual([]);
 });
 
@@ -269,7 +271,7 @@ test('pays buy-ins from the play-chip wallet and cashes out on leaving', async (
 	await expect(wallet).toContainText('20,000');
 	await expect(page.getByText(/^Play money only: chips can never be bought/)).toBeVisible();
 	// Blinds of 500/1000 need at least 40,000.
-	const blinds = newTableForm(page).getByRole('combobox', { name: 'Blinds' });
+	const blinds = (await openNewTableForm(page)).getByRole('combobox', { name: 'Blinds' });
 	await blinds.selectOption('1000');
 	await expect(page.getByText(/^Not enough play chips for these blinds/)).toBeVisible();
 	await expect(newTableForm(page).getByRole('button', { name: 'Sit down' })).toBeDisabled();
@@ -278,7 +280,7 @@ test('pays buy-ins from the play-chip wallet and cashes out on leaving', async (
 	await expect(page.getByText(/^Play chips only: they can never be bought/)).toBeVisible();
 	await playUntilHand(page, 2);
 	await page.getByRole('button', { name: 'Leave table' }).click();
-	await expect(newTableForm(page).getByRole('button', { name: 'Sit down' })).toBeVisible();
+	await expect(startButton(page)).toBeVisible();
 	// 16,000 stayed in the wallet; whatever the 4,000 became came back.
 	const ledger = await page.evaluate(async () => (await fetch('/api/wallet')).json());
 	const kinds = ledger.entries.map((e: { kind: string }) => e.kind).reverse();

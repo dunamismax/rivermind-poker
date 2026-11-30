@@ -39,6 +39,19 @@ export function newTableForm(page: Page) {
 	return page.getByRole('region', { name: 'Start a table' });
 }
 
+/** The lobby's first button, which opens the form under it (P6A.1): the lobby is showing. */
+export function startButton(page: Page) {
+	return newTableForm(page).getByRole('button', { name: 'Start a table', exact: true });
+}
+
+/** Open the lobby's form for a new table, if it is not open, and return it. */
+export async function openNewTableForm(page: Page) {
+	const button = startButton(page);
+	if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+	await expect(startButton(page)).toBeVisible();
+	return newTableForm(page);
+}
+
 /** Start a table from the lobby and wait for the player's seat. */
 export async function sitDown(
 	page: Page,
@@ -51,8 +64,8 @@ export async function sitDown(
 ): Promise<void> {
 	await page.goto('/');
 	await expect(page.getByText('Looking for tables…')).toHaveCount(0);
-	const form = newTableForm(page);
-	// The live table list above the form can change height between scrolling
+	const form = await openNewTableForm(page);
+	// The live table list below the form can change height between scrolling
 	// and clicking, so the choices are clicked in place rather than by position.
 	for (const choice of [
 		form.getByRole('radio', { name: String(seats), exact: true }),
@@ -70,6 +83,13 @@ export async function sitDown(
 	}
 	await form.getByRole('button', { name: 'Sit down' }).click();
 	await expect(page.getByRole('group', { name: /^Your seat/ })).toBeVisible();
+	if (privateTable) {
+		// A private table opens with its link to copy (P6.7a); the tests open it themselves.
+		const link = page.getByRole('textbox', { name: 'Invite link' });
+		await expect(link).toBeVisible();
+		await page.getByRole('button', { name: 'Invite' }).click();
+		await expect(link).toHaveCount(0);
+	}
 }
 
 /** The id of the table the page is at, as the page keeps it for a reload. */

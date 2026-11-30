@@ -40,6 +40,9 @@ public final class LobbyModel {
     public private(set) var error: String?
     /// An invite the guest opened, and the table it is for once read.
     public private(set) var invite: InviteState?
+    /// A private table the guest just made, whose invite the table offers at once (P6.7a).
+    /// The table screen clears it once it has shown the invite.
+    public var madePrivate: String?
     private var tablesTask: Task<Void, Never>?
 
     /// What is on its way.
@@ -169,6 +172,7 @@ public final class LobbyModel {
         let request = form.normalized(config: config, balance: balance).request
         await run(.newTable) {
             let created = try await self.client.newTable(request)
+            self.madePrivate = request.isPrivate == true ? created.tableID : nil
             table.follow(created.tableID)
             await self.refreshWallet()
         }

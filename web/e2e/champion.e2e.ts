@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import {
 	expect,
 	handNumber,
-	newTableForm,
+	openNewTableForm,
 	noOverflow,
 	playUntil,
 	seated,
@@ -146,7 +146,7 @@ test('a guest practises against RiverMind Medium, offered before Hard with its o
 test('RiverMind Hard takes tables of two to nine seats', async ({ page, cspViolations }) => {
 	await page.goto('/');
 	await expect(page.getByText('Looking for tables…')).toHaveCount(0);
-	const form = newTableForm(page);
+	const form = await openNewTableForm(page);
 	const hard = form.getByRole('radio', { name: /RiverMind Hard/ });
 	// Six seats by default, which the six-seat champion plays (P5.7); RiverMind Easy stays the default.
 	await expect(form.getByRole('radio', { name: /RiverMind Easy/ })).toBeChecked();
@@ -179,7 +179,7 @@ test('RiverMind Hard fills a six-seat table and plays its hands', async ({
 }) => {
 	await page.goto('/');
 	await expect(page.getByText('Looking for tables…')).toHaveCount(0);
-	const form = newTableForm(page);
+	const form = await openNewTableForm(page);
 	await form
 		.getByRole('radio', { name: /RiverMind Hard/ })
 		.evaluate((input: HTMLInputElement) => input.click());
@@ -198,7 +198,7 @@ test('RiverMind Hard fills a nine-seat table and plays its hands', async ({
 }) => {
 	await page.goto('/');
 	await expect(page.getByText('Looking for tables…')).toHaveCount(0);
-	const form = newTableForm(page);
+	const form = await openNewTableForm(page);
 	await form
 		.getByRole('radio', { name: '9', exact: true })
 		.evaluate((input: HTMLInputElement) => input.click());
