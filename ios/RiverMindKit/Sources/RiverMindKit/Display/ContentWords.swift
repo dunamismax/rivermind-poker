@@ -59,7 +59,7 @@ public enum ContentWords {
     public static let simpleBots: [SimpleBot] = [
         SimpleBot(
             label: "RiverMind Easy",
-            text: "plays its cards with a plan: it raises strong hands, folds weak ones and rarely bluffs. It follows hand-written rules and was not trained."
+            text: "plays its cards with a plan: it raises strong hands and calls an all-in with them, folds weak ones and rarely bluffs. It follows hand-written rules and was not trained."
         ),
         SimpleBot(label: "Calling bot", text: "checks or calls almost anything."),
         SimpleBot(label: "Random bot", text: "picks any legal action."),
@@ -70,6 +70,7 @@ public enum ContentWords {
         "They measure play against these bots, not against people. No claim is made about how it does against you: play it and see.",
         "It plays a simplified game: a few bet sizes on each street, and hands grouped into buckets of similar strength. Bets it has not seen are mapped to the nearest sizes it has.",
         "Like every bot here, it sees only its own cards and the table, never yours or the deck.",
+        "Its results against RiverMind Easy were measured before 30 November 2026, when Easy began calling an all-in with the hands it raises. Measured again since, the heads-up and six-seat models do as well against it as before, and the nine-seat model, at seven to nine seats, no longer beats it.",
     ]
 
     /// How a trained bot was measured, for a model of `seats` seats.

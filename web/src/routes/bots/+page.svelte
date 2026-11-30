@@ -23,7 +23,8 @@
 		heuristic: 'RiverMind Easy',
 		calling_station: 'Calling bot',
 		random: 'Random bot',
-		min_bettor: 'Min-bet probe'
+		min_bettor: 'Min-bet probe',
+		shover: 'Shove probe'
 	};
 	interface Row {
 		opponent: string;

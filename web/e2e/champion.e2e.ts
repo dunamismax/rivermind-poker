@@ -242,7 +242,7 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 	await expect(medium.getByRole('row', { name: /RiverMind Hard/ })).toContainText(/−\d+\.\d/);
 	await expect(medium.getByRole('link', { name: 'The full report' })).toHaveAttribute(
 		'href',
-		/docs\/evaluations\/.+-medium\.md$/
+		/docs\/evaluations\/.+-medium(-\d+)?\.md$/
 	);
 	// The six-seat champion is served too (P5.7), with the hands of two left to the heads-up one.
 	const six = page.getByRole('region', { name: 'RiverMind Hard, 6-max' });

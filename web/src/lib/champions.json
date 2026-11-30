@@ -282,27 +282,27 @@
       "levels": {
         "medium": {
           "share": 0.5,
-          "recorded": "2026-11-22",
+          "recorded": "2026-11-30",
           "evaluation": {
             "candidate": "medium",
-            "report": "evaluations/hu-m1-s0-1024m-medium",
+            "report": "evaluations/hu-m1-s0-1024m-medium-2",
             "deals": 20000,
             "seed": 0,
             "blinds": [
               50,
               100
             ],
-            "evaluated_at": "5a93b0ca8751a05254c26497e3747fd1230ea8ab",
+            "evaluated_at": "5ab263e0fa658101e3a01b84b50ff96583baf860",
             "results": [
               {
                 "opponent": "heuristic",
                 "name": null,
                 "stack_bb": 100,
                 "hands": 40000,
-                "bb_per_100": 26.51,
+                "bb_per_100": 26.23,
                 "ci95": [
-                  20.27,
-                  32.75
+                  20.01,
+                  32.45
                 ],
                 "gate": false
               },
@@ -323,10 +323,10 @@
                 "name": null,
                 "stack_bb": 100,
                 "hands": 40000,
-                "bb_per_100": 188.95,
+                "bb_per_100": 189.93,
                 "ci95": [
-                  170.11,
-                  207.79
+                  171.08,
+                  208.77
                 ],
                 "gate": false
               },
@@ -339,6 +339,18 @@
                 "ci95": [
                   148.19,
                   187.69
+                ],
+                "gate": false
+              },
+              {
+                "opponent": "shover",
+                "name": null,
+                "stack_bb": 100,
+                "hands": 40000,
+                "bb_per_100": 82.01,
+                "ci95": [
+                  60.4,
+                  103.62
                 ],
                 "gate": false
               },
@@ -359,10 +371,10 @@
                 "name": null,
                 "stack_bb": 40,
                 "hands": 40000,
-                "bb_per_100": 21.04,
+                "bb_per_100": 20.46,
                 "ci95": [
-                  17.25,
-                  24.83
+                  16.66,
+                  24.26
                 ],
                 "gate": false
               },
@@ -371,10 +383,10 @@
                 "name": null,
                 "stack_bb": 150,
                 "hands": 40000,
-                "bb_per_100": 30.07,
+                "bb_per_100": 29.66,
                 "ci95": [
-                  21.67,
-                  38.47
+                  21.3,
+                  38.03
                 ],
                 "gate": false
               },
@@ -687,27 +699,27 @@
       "levels": {
         "medium": {
           "share": 0.5,
-          "recorded": "2026-11-23",
+          "recorded": "2026-11-30",
           "evaluation": {
             "candidate": "medium",
-            "report": "evaluations/6max-s1-s0-3600m-medium",
+            "report": "evaluations/6max-s1-s0-3600m-medium-2",
             "deals": 20000,
             "seed": 0,
             "blinds": [
               50,
               100
             ],
-            "evaluated_at": "6ad4fcba7afd9d66ffe619bf8bfc734c3887cb23",
+            "evaluated_at": "5ab263e0fa658101e3a01b84b50ff96583baf860",
             "results": [
               {
                 "opponent": "heuristic",
                 "name": null,
                 "stack_bb": 100,
                 "hands": 120000,
-                "bb_per_100": 9.64,
+                "bb_per_100": 10.05,
                 "ci95": [
-                  5.61,
-                  13.66
+                  6.06,
+                  14.03
                 ],
                 "gate": false
               },
@@ -728,10 +740,10 @@
                 "name": null,
                 "stack_bb": 100,
                 "hands": 120000,
-                "bb_per_100": 338.77,
+                "bb_per_100": 381.05,
                 "ci95": [
-                  311.71,
-                  365.83
+                  353.19,
+                  408.9
                 ],
                 "gate": false
               },
@@ -748,14 +760,26 @@
                 "gate": false
               },
               {
+                "opponent": "shover",
+                "name": null,
+                "stack_bb": 100,
+                "hands": 120000,
+                "bb_per_100": 259.79,
+                "ci95": [
+                  219.97,
+                  299.61
+                ],
+                "gate": false
+              },
+              {
                 "opponent": "hard",
                 "name": "6max-s1-s0-3600m",
                 "stack_bb": 100,
                 "hands": 120000,
-                "bb_per_100": -5.3,
+                "bb_per_100": -4.92,
                 "ci95": [
-                  -9.87,
-                  -0.74
+                  -9.54,
+                  -0.3
                 ],
                 "gate": false
               },
@@ -764,10 +788,10 @@
                 "name": null,
                 "stack_bb": 40,
                 "hands": 120000,
-                "bb_per_100": 7.68,
+                "bb_per_100": 7.43,
                 "ci95": [
-                  5.46,
-                  9.89
+                  5.22,
+                  9.64
                 ],
                 "gate": false
               },
@@ -776,10 +800,10 @@
                 "name": null,
                 "stack_bb": 150,
                 "hands": 120000,
-                "bb_per_100": 11.01,
+                "bb_per_100": 11.67,
                 "ci95": [
-                  5.66,
-                  16.35
+                  6.39,
+                  16.95
                 ],
                 "gate": false
               },
@@ -1059,27 +1083,27 @@
       "levels": {
         "medium": {
           "share": 0.5,
-          "recorded": "2026-11-24",
+          "recorded": "2026-11-30",
           "evaluation": {
             "candidate": "medium",
-            "report": "evaluations/9max-o1-s0-medium",
+            "report": "evaluations/9max-o1-s0-medium-2",
             "deals": 20000,
             "seed": 0,
             "blinds": [
               50,
               100
             ],
-            "evaluated_at": "e5e735361dd46babd0eab20f6f87f45cdbda584f",
+            "evaluated_at": "5ab263e0fa658101e3a01b84b50ff96583baf860",
             "results": [
               {
                 "opponent": "heuristic",
                 "name": null,
                 "stack_bb": 100,
                 "hands": 180000,
-                "bb_per_100": 4.78,
+                "bb_per_100": -0.78,
                 "ci95": [
-                  1.49,
-                  8.07
+                  -4.37,
+                  2.8
                 ],
                 "gate": false
               },
@@ -1100,10 +1124,10 @@
                 "name": null,
                 "stack_bb": 100,
                 "hands": 180000,
-                "bb_per_100": 101.49,
+                "bb_per_100": 227.82,
                 "ci95": [
-                  78.43,
-                  124.55
+                  201.98,
+                  253.66
                 ],
                 "gate": false
               },
@@ -1120,14 +1144,26 @@
                 "gate": false
               },
               {
+                "opponent": "shover",
+                "name": null,
+                "stack_bb": 100,
+                "hands": 180000,
+                "bb_per_100": 377.32,
+                "ci95": [
+                  339.93,
+                  414.72
+                ],
+                "gate": false
+              },
+              {
                 "opponent": "hard",
                 "name": "9max-o1-s0",
                 "stack_bb": 100,
                 "hands": 180000,
-                "bb_per_100": -3.12,
+                "bb_per_100": 7.36,
                 "ci95": [
-                  -9.61,
-                  3.38
+                  0.4,
+                  14.33
                 ],
                 "gate": false
               },
@@ -1136,10 +1172,10 @@
                 "name": null,
                 "stack_bb": 40,
                 "hands": 180000,
-                "bb_per_100": 5.18,
+                "bb_per_100": 2.76,
                 "ci95": [
-                  3.36,
-                  7.0
+                  0.9,
+                  4.62
                 ],
                 "gate": false
               },
@@ -1148,10 +1184,10 @@
                 "name": null,
                 "stack_bb": 150,
                 "hands": 180000,
-                "bb_per_100": 7.51,
+                "bb_per_100": -0.66,
                 "ci95": [
-                  3.04,
-                  11.98
+                  -5.62,
+                  4.3
                 ],
                 "gate": false
               },

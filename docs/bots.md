@@ -201,7 +201,7 @@ uv run --locked rivermind-poker blueprint strategy RUN AsAh     # or HOLE BOARD 
 uv run --locked rivermind-poker blueprint evaluate RUN_OR_CHECKPOINT --name NAME   # writes docs/evaluations/NAME.{md,json}
 ```
 
-The default plan plays 20,000 deals (40,000 hands) per matchup at 50/100: RiverMind Easy (`heuristic`), the calling station, random and the min-bet probe at 100 big blinds, and RiverMind Easy and the calling station, the two opponents of the P5.5 gate, at 40 and 150. `--against OPPONENT@STACK_BB` replaces the plan, and `blueprint:<checkpoint>` names an incumbent. The **min-bet probe** (`MinBetPolicy`) opens every street with the smallest legal bet or raise and otherwise checks or calls. Each report records the game, seed, deals, the candidate checkpoint’s file, tree and card hashes and the commit that trained it, each opponent’s source hash, the engine and software, every result with the candidate’s decision counts and the command that reproduces it. [docs/evaluations](evaluations/) holds the reports. `rivermind-poker blueprint gate REPORT.json` applies the P5.5 promotion gate to one: the lower bound of the 95% interval must be above zero against RiverMind Easy and the calling station at 100 big blinds, and, with `--incumbent blueprint:<checkpoint>`, against the champion it would replace, which the report must have played.
+The default plan plays 20,000 deals (40,000 hands) per matchup at 50/100: RiverMind Easy (`heuristic`), the calling station, random and the min-bet probe at 100 big blinds, and RiverMind Easy and the calling station, the two opponents of the P5.5 gate, at 40 and 150. `--against OPPONENT@STACK_BB` replaces the plan, and `blueprint:<checkpoint>` names an incumbent. The **min-bet probe** (`MinBetPolicy`) opens every street with the smallest legal bet or raise and otherwise checks or calls. The **shove probe** (`ShovePolicy`, `shover`, P6A.2) goes all-in whenever it may bet or raise and otherwise checks or calls; it is not in the default plan, so name it with `--against shover@100`. Each report records the game, seed, deals, the candidate checkpoint’s file, tree and card hashes and the commit that trained it, each opponent’s source hash, the engine and software, every result with the candidate’s decision counts and the command that reproduces it. [docs/evaluations](evaluations/) holds the reports. `rivermind-poker blueprint gate REPORT.json` applies the P5.5 promotion gate to one: the lower bound of the 95% interval must be above zero against RiverMind Easy and the calling station at 100 big blinds, and, with `--incumbent blueprint:<checkpoint>`, against the champion it would replace, which the report must have played.
 
 ## Serving (P4B.6)
 
@@ -323,6 +323,43 @@ As heads-up, Medium sits between the two levels against every opponent measured,
 Medium's interval holds halfway against all five opponents. It also won at 40 and 150 big blinds against Easy (+7.68 and +11.01) and against the calling stations (+343.60 and +1,104.23).
 
 **Parity.** `pnpm bots:parity` plays Medium made from the bundle in both languages, heads-up against the simple bots, the blueprint and itself, and compares which bot it chose at every decision, the blueprint's probabilities, the statistics and the hand records. On 2026-11-22 with the champion `hu-m1-s0-1024m`’s bundle (`--decisions 20000`): 20,001 Medium decisions in 9,137 hands, identical.
+
+### RiverMind Easy from `5ab263e` (P6A.2)
+
+**What changed.** Before the flop RiverMind Easy plays its best hands by raising, and only where a raise was legal. Facing a bet it could not raise over, such as a bet that is all-in for it, it called only when the call was at most 15% of its stack after one raise, or 30% after more, and folded the rest, aces included. Heads-up at 100 big blinds against a seat that goes all-in whenever it may, it folded all 22,188 shoves it faced in 40,000 hands at `1a08f0b` and lost 85.9 bb/100. From `5ab263e` it calls with every hand it would have raised with where no raise is legal, and on the river it never folds a hand that no two cards can beat, a tie on the board included (`unbeatable` in both languages); before, it folded a board that plays for everyone to a large bet. Everything else it does is as before. The **shove probe** (`shover`) is the seat that goes all-in whenever it may.
+
+**The benchmark changed at `5ab263e`.** Easy was fixed in place, not kept under a second name: it is the site's practice opponent and half of Medium, and the promotion gate plays candidates against it. So `heuristic` means the old play in every report made before `5ab263e` and the new one after, and each report's `opponents.heuristic.source_sha256` (the hash of `policies.py`) says which. No recorded report was edited. Medium's reports for the three current champions were made again and recorded with `blueprint level` on 2026-11-30 (`-medium-2`); the site reads those. Medium's report for `6max-s1-s0-100m` stays as it was, since that model is no longer a champion and `blueprint level` records a level only for the current one.
+
+**Measured again**, over 20,000 duplicate deals a matchup at 100 big blinds, seed 0, at `5ab263e`. Medium is from its report; RiverMind Easy's and RiverMind Hard's own results were measured on the same deals with `run_matchup` (in no report). A multiway model plays RiverMind Easy's move where its graph has no room, so its results moved too where that happens often (against random at nine seats). Halfway is the mean of the Easy and Hard columns.
+
+| Heads-up, against | RiverMind Easy | Medium (95% interval) | Hard (served) | Halfway |
+| --- | --- | --- | --- | --- |
+| RiverMind Easy | 0 | +26.23 (+20.01 to +32.45) | +58.57 | +29.29 |
+| Calling station | +324.63 | +261.93 (+246.94 to +276.92) | +224.92 | +274.78 |
+| Random | +171.62 | +189.93 (+171.08 to +208.77) | +209.67 | +190.65 |
+| Min-bet probe | +80.48 | +167.94 (+148.19 to +187.69) | +268.94 | +174.71 |
+| Shove probe | +15.29 (+2.57 to +28.01) | +82.01 (+60.40 to +103.62) | +171.90 | +93.60 |
+| RiverMind Hard | −58.57 | −38.36 (−48.14 to −28.58) | 0 | −29.29 |
+
+| Six seats, against five | RiverMind Easy | Medium (95% interval) | Hard (served) | Halfway |
+| --- | --- | --- | --- | --- |
+| RiverMind Easy | 0 | +10.05 (+6.06 to +14.03) | +20.05 | +10.03 |
+| Calling station | +918.61 | +773.54 (+725.49 to +821.58) | +596.27 | +757.44 |
+| Random | +226.34 | +381.05 (+353.19 to +408.90) | +514.65 | +370.50 |
+| Min-bet probe | +171.97 | +269.01 (+232.35 to +305.68) | +353.99 | +262.98 |
+| Shove probe | +248.57 | +259.79 (+219.97 to +299.61) | +314.84 | +281.71 |
+| RiverMind Hard | −10.65 | −4.92 (−9.54 to −0.30) | 0 | −5.33 |
+
+| Nine seats, against eight | RiverMind Easy | Medium (95% interval) | Hard (served) | Halfway |
+| --- | --- | --- | --- | --- |
+| RiverMind Easy | 0 | −0.78 (−4.37 to +2.80) | −4.72 (−9.57 to +0.13) | −2.36 |
+| Calling station | +938.28 | +1,125.80 (+1,082.70 to +1,168.91) | +1,254.71 | +1,096.50 |
+| Random | +243.57 | +227.82 (+201.98 to +253.66) | +233.65 | +238.61 |
+| Min-bet probe | +215.85 | +331.55 (+301.41 to +361.70) | +420.82 | +318.34 |
+| Shove probe | +281.44 | +377.32 (+339.93 to +414.72) | +433.07 | +357.26 |
+| RiverMind Hard | +18.27 | +7.36 (+0.40 to +14.33) | 0 | +9.14 |
+
+Easy now beats the shove probe in every format, heads-up with an interval above zero on seeds 0 to 3 (+15.29, +14.63, +14.93 and +21.34), and Medium beats it by more. Against RiverMind Easy, Hard does as it did heads-up (+58.79 before) and at six seats (+20.30), but **the nine-seat model no longer beats it**: +6.48 (+2.16 to +10.81) against the old Easy, −4.72 now. The likely cause, not yet measured: its early seats' table and its fallback were tuned against an Easy that folded to every bet it could not raise over. Medium's interval holds halfway against all six opponents in each format. The bots page says that the champions' results against Easy predate the change, and P6A.12 trains the nine-seat model again.
 
 ## 6-max and 9-max
 

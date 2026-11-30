@@ -1480,6 +1480,126 @@
           ]
         }
       ]
+    },
+    {
+      "date": "2026-11-30",
+      "format": "heads-up",
+      "level": "medium",
+      "champion": "hu-m1-s0-1024m",
+      "share": 0.5,
+      "report": "evaluations/hu-m1-s0-1024m-medium-2.json",
+      "sha256": "0cec83d34a04e3bc7b4c648639f2e349d77b9100303f8b3edc11a02c780802d9",
+      "deals": 20000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": 26.23,
+          "ci95_bb_per_100": [
+            20.01,
+            32.45
+          ]
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 261.93,
+          "ci95_bb_per_100": [
+            246.94,
+            276.92
+          ]
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": -38.36,
+          "ci95_bb_per_100": [
+            -48.14,
+            -28.58
+          ]
+        }
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "format": "6-max",
+      "level": "medium",
+      "champion": "6max-s1-s0-3600m",
+      "share": 0.5,
+      "report": "evaluations/6max-s1-s0-3600m-medium-2.json",
+      "sha256": "f878c338d1a44c8b4190ab7d2f71ebe0bbec608ff8e5b8b895646b06ee2fa806",
+      "deals": 20000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": 10.05,
+          "ci95_bb_per_100": [
+            6.06,
+            14.03
+          ]
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 773.54,
+          "ci95_bb_per_100": [
+            725.49,
+            821.58
+          ]
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": -4.92,
+          "ci95_bb_per_100": [
+            -9.54,
+            -0.3
+          ]
+        }
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "format": "9-max",
+      "level": "medium",
+      "champion": "9max-o1-s0",
+      "share": 0.5,
+      "report": "evaluations/9max-o1-s0-medium-2.json",
+      "sha256": "2598d5ec9303cd331fdcb2633edd0392a7a8db25af46d0508bc9d5701b9b2e3a",
+      "deals": 20000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": -0.78,
+          "ci95_bb_per_100": [
+            -4.37,
+            2.8
+          ]
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 1125.8,
+          "ci95_bb_per_100": [
+            1082.7,
+            1168.91
+          ]
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": 7.36,
+          "ci95_bb_per_100": [
+            0.4,
+            14.33
+          ]
+        }
+      ]
     }
   ]
 }
