@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { publicRef } from './auth.ts';
 import { Player, SECRET, TestServer, quietLog } from './tables.testing.ts';
-import { Voice } from './voice.ts';
+import { Voice, httpVoiceLink } from './voice.ts';
 import type { SeatList } from '../voice/seats.ts';
 import { readToken, voiceKey } from '../voice/tokens.ts';
 import { Action, legalActions } from '../engine/state.ts';
@@ -226,5 +226,153 @@ describe('what the voice service hears', () => {
 			[tableId, 2],
 			[tableId, 0]
 		]);
+	});
+});
+
+describe('a seat list that does not arrive (P6A.7)', () => {
+	// A voice service that refuses while `down` is set, and records each try.
+	async function flaky(retry = { firstMs: 5, mostMs: 20 }) {
+		const lists: SeatList[] = [];
+		const tries: { at: number; list: SeatList; arrived: boolean }[] = [];
+		const link = {
+			down: false,
+			async send(list: SeatList) {
+				const arrived = !link.down;
+				tries.push({ at: performance.now(), list, arrived });
+				if (!arrived) throw new Error('refused: 503');
+				lists.push(list);
+			}
+		};
+		let server: TestServer | null = null;
+		const voice = new Voice({
+			secret: SECRET,
+			link,
+			blocksOf: (playerId) => server!.site.safety.blocksInvolving(playerId),
+			now: () => NOW,
+			log: quietLog(),
+			retry
+		});
+		server = await new TestServer({ tables: { voice } }).start();
+		servers.push(server);
+		return { server, voice, lists, tries, link };
+	}
+
+	it('is sent again until it arrives, with no further seat change', async () => {
+		const { server, voice, lists, tries, link } = await flaky();
+		const [alice, bob, carol] = [
+			await Player.create(server),
+			await Player.create(server),
+			await Player.create(server)
+		];
+		const tableId = await alice.newTable(4, null);
+		await sit(bob, tableId, 1);
+		await sit(carol, tableId, 2);
+		await server.settle();
+		await voice.settled();
+		expect(seatsOf(lists.at(-1))).toEqual([at(alice, 0), at(bob, 1), at(carol, 2)]);
+		// The voice service is restarting when carol stands up: the list naming
+		// the two left fails, and nobody else moves.
+		link.down = true;
+		const before = tries.length;
+		await server.runner(tableId).leave(carol.playerId);
+		await server.settle();
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(tries.length - before).toBeGreaterThanOrEqual(3);
+		expect(seatsOf(lists.at(-1))).toHaveLength(3);
+		link.down = false;
+		await voice.settled();
+		expect(seatsOf(lists.at(-1))).toEqual([at(alice, 0), at(bob, 1)]);
+		// Each try is a list made afresh, later than the one before.
+		const mine = tries.slice(before);
+		for (const [index, one] of mine.entries()) {
+			if (index) expect(one.list.at).toBeGreaterThan(mine[index - 1].list.at);
+		}
+		// It arrived once, and nothing is sent after it.
+		expect(mine.filter((one) => one.arrived)).toHaveLength(1);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(tries.length).toBe(before + mine.length);
+	});
+
+	it('waits longer before each try, up to its longest wait', async () => {
+		const { server, voice, tries, link } = await flaky({ firstMs: 10, mostMs: 40 });
+		const [alice, bob] = [await Player.create(server), await Player.create(server)];
+		const tableId = await alice.newTable(2, null);
+		link.down = true;
+		await sit(bob, tableId, 1);
+		await server.settle();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		link.down = false;
+		await voice.settled();
+		const gaps = tries.slice(1).map((one, index) => one.at - tries[index].at);
+		expect(gaps.length).toBeGreaterThanOrEqual(4);
+		// The waits are 10, 20, 40, 40 … milliseconds: a try never comes sooner.
+		const waits = gaps.map((_, index) => Math.min(10 * 2 ** index, 40));
+		for (const [index, gap] of gaps.entries()) expect(gap).toBeGreaterThanOrEqual(waits[index] - 1);
+		expect(tries.at(-1)!.arrived).toBe(true);
+	});
+
+	it('gives way to a newer list, which is the one that arrives', async () => {
+		const { server, voice, lists, tries, link } = await flaky({ firstMs: 1000, mostMs: 1000 });
+		const [alice, bob, carol] = [
+			await Player.create(server),
+			await Player.create(server),
+			await Player.create(server)
+		];
+		const tableId = await alice.newTable(4, null);
+		link.down = true;
+		await sit(bob, tableId, 1);
+		await server.settle();
+		// The list naming alice and bob waits a second to be tried again; carol
+		// sits down meanwhile, and her list goes at once, ahead of that wait.
+		link.down = false;
+		const started = performance.now();
+		await sit(carol, tableId, 2);
+		await server.settle();
+		await voice.settled();
+		expect(performance.now() - started).toBeLessThan(900);
+		expect(lists.map(seatsOf)).toEqual([[at(alice, 0), at(bob, 1), at(carol, 2)]]);
+		expect(tries.map((one) => one.list.seats.length)).toEqual([2, 3]);
+	});
+
+	it('never holds up a token, and stops being tried when the server stops', async () => {
+		const { server, voice, tries, link } = await flaky({ firstMs: 1000, mostMs: 1000 });
+		const [alice, bob] = [await Player.create(server), await Player.create(server)];
+		const tableId = await alice.newTable(2, null);
+		link.down = true;
+		await sit(bob, tableId, 1);
+		await server.settle();
+		const started = performance.now();
+		const response = await ask(alice, tableId);
+		expect(response.status).toBe(200);
+		expect(performance.now() - started).toBeLessThan(900);
+		const made = tries.length;
+		voice.stop();
+		await voice.settled();
+		expect(tries.length).toBe(made);
+	});
+});
+
+describe('the voice service on loopback', () => {
+	it('has a list arrive only on a 204', async () => {
+		const { createServer } = await import('node:http');
+		let status = 204;
+		const http = createServer((request, response) => {
+			request.resume();
+			request.on('end', () => response.writeHead(status).end());
+		});
+		await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+		const { port } = http.address() as { port: number };
+		const link = httpVoiceLink(`http://127.0.0.1:${port}`, voiceKey(SECRET));
+		const list: SeatList = { table: 't1', at: 1, seats: [], blocks: [] };
+		try {
+			await expect(link.send(list)).resolves.toBeUndefined();
+			status = 500;
+			await expect(link.send(list)).rejects.toThrow('refused a seat list: 500');
+			status = 401;
+			await expect(link.send(list)).rejects.toThrow('refused a seat list: 401');
+		} finally {
+			await new Promise((resolve) => http.close(resolve));
+		}
+		await expect(link.send(list)).rejects.toThrow('could not reach the voice service');
 	});
 });

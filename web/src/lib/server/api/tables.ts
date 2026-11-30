@@ -337,6 +337,7 @@ export class Tables {
 	async stop(): Promise<void> {
 		this.stopping = true;
 		this.wakeStopped();
+		this.voice?.stop();
 		await Promise.allSettled([...this.closing.values()]);
 		await this.manager.shutdown();
 	}

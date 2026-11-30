@@ -400,7 +400,7 @@ export function createRuntime(env: Env = process.env): Runtime {
 	const voice = env.RIVERMIND_VOICE_URL
 		? new Voice({
 				secret,
-				link: httpVoiceLink(env.RIVERMIND_VOICE_URL, voiceKey(secret), log),
+				link: httpVoiceLink(env.RIVERMIND_VOICE_URL, voiceKey(secret)),
 				blocksOf: (playerId) => site.safety.blocksInvolving(playerId),
 				silencedUntil: (playerId) => site.safety.speakingSuspendedUntil(playerId, site.clock()),
 				now: () => Date.now() / 1000,

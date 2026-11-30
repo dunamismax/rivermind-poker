@@ -39,6 +39,9 @@ rivermindpoker.com {
 
 	# New players (made by POST /api/session on a first visit), tables and
 	# practice tables (P6.0b) are cheap but stored; slow down scripted creation.
+	# Each zone counts an address whole. The app counts IPv6 by /64 (P6A.7);
+	# these could too with `ipv6_prefix 64`, but the host's caddy-ratelimit
+	# (v0.1.0) drops that option, so add it when the host's Caddy moves on.
 	rate_limit {
 		zone new_tables {
 			match {

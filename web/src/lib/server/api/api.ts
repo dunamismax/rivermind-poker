@@ -42,6 +42,7 @@ import {
 	WaitlistRequest
 } from './protocol.ts';
 import { addressTag, clientAddress, REACTIONS, suspendIfDue } from './safety.ts';
+import { networkOf } from '../network.ts';
 import { OLDEST_APP_BUILD, STAKES, type Site } from './site.ts';
 import { parseCookies } from './socket.ts';
 import type { Tables } from './tables.ts';
@@ -185,9 +186,12 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return clientAddress(info.peer, request.headers.get('x-forwarded-for'));
 	}
 
-	/** A 429 when the player (or, without a session, the address) sends too many requests. */
+	/**
+	 * A 429 when the player (or, without a session, the address's network: an
+	 * IPv4 address or an IPv6 /64, P6A.7) sends too many requests.
+	 */
 	function overLimit(request: Request, path: string, info: RequestInfo): HttpError | null {
-		const from = address(request, info);
+		const from = networkOf(address(request, info));
 		const session = readSession(site.secret, cookies(request).get(COOKIE_NAME), site.clock());
 		const key = session ? `player:${session.playerId}` : `address:${from}`;
 		let wait: number;
@@ -528,8 +532,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const player = await playerOf(request);
 			if (tables.voice === null) throw new HttpError(503, 'Voice is not available here.');
 			// Each token opens one connection to the voice service, so these limit
-			// how often a player, or an address, can join voice (P4C.8).
-			const from = address(request, info);
+			// how often a player, or an address's network, can join voice (P4C.8, P6A.7).
+			const from = networkOf(address(request, info));
 			if (!limiters.voice.allow(player.playerId) || !limiters.voiceAddress.allow(from)) {
 				const wait = Math.max(
 					limiters.voice.retryAfter(player.playerId),

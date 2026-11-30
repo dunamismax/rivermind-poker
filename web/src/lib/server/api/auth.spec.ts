@@ -126,10 +126,17 @@ describe('origins and addresses', () => {
 		expect(clientAddress('::ffff:127.0.0.1', '203.0.113.9')).toBe('203.0.113.9');
 	});
 
-	it('hashes addresses as Python does', () => {
+	it('hashes IPv4 addresses as Python does, and IPv6 ones by network (P6A.7)', () => {
 		for (const [address, tag] of Object.entries(values.address_tags)) {
-			expect(addressTag(SECRET, address)).toBe(tag);
+			// Python tagged the whole address; an IPv6 one is tagged by its /64 now.
+			if (address.includes(':')) expect(addressTag(SECRET, address)).not.toBe(tag);
+			else expect(addressTag(SECRET, address)).toBe(tag);
 		}
+		expect(addressTag(SECRET, '::ffff:203.0.113.9')).toBe(values.address_tags['203.0.113.9']);
+		expect(addressTag(SECRET, '2001:db8:0:1::1')).toBe(
+			addressTag(SECRET, '2001:db8:0:1:8a3c:1f2e:44d0:9b17')
+		);
+		expect(addressTag(SECRET, '2001:db8:0:1::1')).not.toBe(addressTag(SECRET, '2001:db8:0:2::1'));
 		expect(addressTag(Buffer.from('other'), '203.0.113.9')).not.toBe(
 			values.address_tags['203.0.113.9']
 		);

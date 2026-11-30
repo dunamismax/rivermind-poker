@@ -37,6 +37,7 @@ import {
 } from '../db/schema.ts';
 import { isLoopbackAddress, type Secret } from './auth.ts';
 import { epochOf } from './time.ts';
+import { networkOf } from '../network.ts';
 
 /** Seconds on a monotonic clock. */
 export type Clock = () => number;
@@ -221,10 +222,15 @@ export function clientAddress(
 	return from;
 }
 
-/** A keyed hash of an address: equal addresses match, but the address is not stored. */
+/**
+ * A keyed hash of an address's network ({@link networkOf}): an IPv4 address,
+ * or an IPv6 /64 (P6A.7). Addresses of one network match, but the address is
+ * not stored. IPv4 tags are those Python made; IPv6 ones stored before P6A.7
+ * named the whole address and match no new tag.
+ */
 export function addressTag(secret: Secret, address: string): string {
 	return createHmac('sha256', secret)
-		.update(`address:${address}`, 'utf8')
+		.update(`address:${networkOf(address)}`, 'utf8')
 		.digest('hex')
 		.slice(0, 24);
 }

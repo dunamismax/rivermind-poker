@@ -6,6 +6,7 @@
 // Addresses are never logged or kept as they are: a limit's key is a keyed
 // hash of the address under a key made for the process, held in memory only.
 import { createHmac, randomBytes } from 'node:crypto';
+import { networkOf } from '../network.ts';
 
 // A token bucket per key: `burst` at once, refilled at `rate` a second.
 export class Buckets {
@@ -69,7 +70,8 @@ export function addressOf(
 
 const processKey = randomBytes(32);
 
-// The key an address's limit is kept under: equal addresses match, and the
-// address itself is held nowhere.
+// The key an address's limit is kept under: addresses of one network (an IPv4
+// address, an IPv6 /64: networkOf, P6A.7) match, and the address itself is
+// held nowhere.
 export const addressKey = (address: string): string =>
-	createHmac('sha256', processKey).update(address, 'utf8').digest('base64url');
+	createHmac('sha256', processKey).update(networkOf(address), 'utf8').digest('base64url');

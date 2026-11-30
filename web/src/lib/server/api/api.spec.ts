@@ -258,6 +258,29 @@ describe('rate limits', () => {
 		).toBe(429);
 		now += 1;
 	});
+
+	it('count an IPv6 address by its /64 (P6A.7)', async () => {
+		const limits: Limits = {
+			...DEFAULT_LIMITS,
+			newPlayerRate: 0.001,
+			newPlayerBurst: 1,
+			clock: () => 0
+		};
+		const { send, setPeer, site } = setup({ limits });
+		setPeer('127.0.0.1');
+		const from = (address: string) =>
+			send('POST', '/api/session', { headers: { 'x-forwarded-for': address } });
+		const first = await from('2001:db8:0:1::1');
+		expect(first.status).toBe(200);
+		// A new privacy address in the same /64 is the same network.
+		expect((await from('2001:db8:0:1:8a3c:1f2e:44d0:9b17')).status).toBe(429);
+		// Another /64 is another.
+		const other = await from('2001:db8:0:2::1');
+		expect(other.status).toBe(200);
+		const [one, two] = [(await first.json()).player_id, (await other.json()).player_id];
+		expect(site.addresses.get(one)).toBe(addressTag(SECRET, '2001:db8:0:1::ffff'));
+		expect(site.addresses.get(two)).not.toBe(site.addresses.get(one));
+	});
 });
 
 describe('the mute and block list', () => {

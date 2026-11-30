@@ -227,4 +227,25 @@ describe('how often voice may be joined', () => {
 		// From another address, c is not held back.
 		expect((await ask(c, '203.0.113.9')).status).toBe(200);
 	});
+
+	it('counts an IPv6 address by its /64 (P6A.7)', async () => {
+		const { server } = await voiced({
+			...UNLIMITED,
+			voiceRate: 1,
+			voiceBurst: 100,
+			voiceAddressRate: 1e-6,
+			voiceAddressBurst: 2
+		});
+		const [a, b, c] = await Promise.all([0, 1, 2].map(() => Player.create(server)));
+		const tableId = await a.newTable(3, null);
+		await sit(b, tableId, 1);
+		await sit(c, tableId, 2);
+		const ask = (player: Player, peer: string) =>
+			server.request('POST', `/api/tables/${tableId}/voice`, { headers: player.headers(), peer });
+		expect((await ask(a, '2001:db8:0:1::a')).status).toBe(200);
+		expect((await ask(b, '2001:db8:0:1::b')).status).toBe(200);
+		// A third address in the same /64 is the same network, whose two are spent.
+		expect((await ask(c, '2001:db8:0:1:1c2d:3e4f:5a6b:7c8d')).status).toBe(429);
+		expect((await ask(c, '2001:db8:0:2::c')).status).toBe(200);
+	});
 });
