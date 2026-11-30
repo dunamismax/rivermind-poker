@@ -12,7 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { serveApi, type ApiHandler } from './api.ts';
 
 export type Handler = (req: IncomingMessage, res: ServerResponse, next?: () => void) => void;
@@ -53,7 +53,16 @@ export interface Options {
 	 * until the app has a team (Q-13), and then no file is served.
 	 */
 	appIds?: readonly string[];
+	/**
+	 * How often /ws pings each socket, in milliseconds (P6A.6). A socket that has not
+	 * answered the last ping by the next is ended, which marks its seat as a closed
+	 * socket does: a phone that lost its signal without closing is let go.
+	 */
+	pingMs?: number;
 }
+
+/** How often /ws pings: as the voice service does (`web/voice/server.ts`). */
+export const PING_MS = 15_000;
 
 /** One open socket, fed the frames that arrive. */
 export interface SocketSession {
@@ -162,11 +171,26 @@ export function createApp({
 	sockets: tables = null,
 	voiceProxy = null,
 	voiceFiles = null,
-	appIds = []
+	appIds = [],
+	pingMs = PING_MS
 }: Options): App {
 	const association = appIds.length ? appSiteAssociation(appIds) : null;
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 	let closing = false;
+	// Sockets that answered the last ping (or opened since). Browsers and the app's
+	// URLSession answer pings by themselves; a socket whose other end has gone does not.
+	const alive = new WeakSet<WebSocket>();
+	const heartbeat = setInterval(() => {
+		for (const ws of sockets.clients) {
+			if (!alive.has(ws)) {
+				ws.terminate();
+				continue;
+			}
+			alive.delete(ws);
+			ws.ping();
+		}
+	}, pingMs);
+	heartbeat.unref();
 
 	async function health(res: ServerResponse): Promise<void> {
 		const body: Record<string, string | null> = { status: 'ok', revision };
@@ -251,6 +275,8 @@ export function createApp({
 			return;
 		}
 		sockets.handleUpgrade(req, socket, head, (ws) => {
+			alive.add(ws);
+			ws.on('pong', () => alive.add(ws));
 			const forwardedFor = req.headers['x-forwarded-for'];
 			const session = tables.open(
 				{
@@ -277,6 +303,7 @@ export function createApp({
 	async function close(): Promise<void> {
 		if (closing) return;
 		closing = true;
+		clearInterval(heartbeat);
 		const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
 		server.closeIdleConnections();
 		for (const ws of sockets.clients) ws.close(SERVICE_RESTART, 'The server is restarting.');

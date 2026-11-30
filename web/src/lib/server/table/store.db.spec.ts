@@ -8,12 +8,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type * as p from '../../protocol-v2.ts';
 import { Player, TestServer, waitFor, type ServerOptions } from '../api/tables.testing.ts';
 import { PythonRandom } from '../bots/mt.ts';
-import { createDatabase, createPool, type Database } from '../db/index.ts';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { createDatabase, createPool, schema, type Database } from '../db/index.ts';
 import { migrate } from '../db/migrate.ts';
 import { resetDatabase, testDatabaseUrl } from '../db/testing.ts';
 import { replayRecord } from '../engine/history.ts';
 import { tableToDict } from './snapshot.ts';
-import { seatRows, TableStore, type Save } from './store.ts';
+import { seatRows, TableStore, type FinishedHand, type Save } from './store.ts';
+import type { Credit } from '../api/wallet.ts';
 import { Table, tableConfig } from './table.ts';
 
 const url = testDatabaseUrl();
@@ -363,6 +365,45 @@ describe.skipIf(!url)('durable tables on PostgreSQL', () => {
 		expect(new Set(listed.tables.map((t) => t.table_id))).toEqual(new Set([full, bots]));
 	});
 
+	it('writes every seat of a full table in one statement (P6A.6)', async () => {
+		const statements: string[] = [];
+		const counted = drizzle({
+			client: pool,
+			schema,
+			logger: { logQuery: (query) => statements.push(query) }
+		});
+		const store = new TableStore(counted);
+		const table = new Table(tableConfig({ seatCount: 9, smallBlind: 50, bigBlind: 100 }));
+		for (let seat = 0; seat < 9; seat++) {
+			table.sit(seat, `bot:random:${seat}`, `Random bot ${seat}`, 10_000, 'random');
+		}
+		table.drainEvents();
+		const save = (tableId: string) =>
+			store.save({
+				tableId,
+				name: 'Nine bots',
+				state: tableToDict(table),
+				seats: seatRows(table),
+				current: null
+			});
+		await save('t9');
+		const seatInserts = statements.filter((q) => /^insert into "seats"/i.test(q));
+		expect(seatInserts).toHaveLength(1);
+		// Begin, the table, the emptied seats' delete, the seats and commit: five statements
+		// a save, where each seat was a statement of its own (thirteen for nine seats) before.
+		expect(statements.map((q) => q.split(/[\s(]/)[0]!.toLowerCase())).toEqual([
+			'begin',
+			'insert',
+			'delete',
+			'insert',
+			'commit'
+		]);
+		const stored = await rows<{ n: string }>(
+			sql`SELECT count(*) AS n FROM seats WHERE table_id = 't9'`
+		);
+		expect(Number(stored[0].n)).toBe(9);
+	});
+
 	it('plays on from memory when a save fails, and catches up with the next', async () => {
 		const store = new TableStore(db);
 		let failing = false;
@@ -396,5 +437,56 @@ describe.skipIf(!url)('durable tables on PostgreSQL', () => {
 		// Every hand that finished while the database was away is stored after all.
 		const finished = runner.table.handInProgress ? runner.table.handNo - 1 : runner.table.handNo;
 		expect(stored.map((r) => r.hand_no)).toEqual(Array.from({ length: finished }, (_, i) => i + 1));
+	});
+
+	// What a table does while the database is away (P6A.6). It plays on from memory
+	// (above), keeping the hands that finish and the chips people take away until a save
+	// succeeds. A guest who leaves then is paid when the table closes, and a close that
+	// cannot reach the database is tried again until it can: no chips and no hand are lost.
+	it('pays a guest who left while the database was away, and closes once it is back', async () => {
+		const store = new TableStore(db);
+		let failing = false;
+		let closesRefused = 0;
+		const flaky = {
+			loadOpen: () => store.loadOpen(),
+			close: (tableId: string, credits?: readonly Credit[], finished?: readonly FinishedHand[]) => {
+				if (!failing) return store.close(tableId, credits, finished);
+				closesRefused += 1;
+				return Promise.reject(new Error('the database is away'));
+			},
+			save: (save: Save) =>
+				failing ? Promise.reject(new Error('the database is away')) : store.save(save)
+		};
+		const server = await serve(8, { store: flaky });
+		const player = await Player.create(server);
+		const tableId = await player.newTable(2, 'calling_station');
+		const runner = server.runner(tableId);
+		const socket = await player.socket();
+		await socket.join(tableId);
+		const start = (await socket.myTurn(tableId)).view.hand!.hand_no;
+		failing = true;
+		await socket.playUntil(tableId, (m) => m.view.hand!.hand_no >= start + 3);
+		// The guest leaves, so the table, with nobody left, closes: all while the database is away.
+		socket.send({ type: 'leave_table', table_id: tableId });
+		await socket.until((m) => m.type === 'left_table' || m.type === 'table_closed');
+		await waitFor(() => server.tables.manager.get(tableId) === null);
+		await waitFor(() => closesRefused >= 3);
+		expect(await store.loadOpen()).toEqual([expect.objectContaining({ tableId })]); // not yet
+		const played = runner.table.handNo;
+		failing = false;
+		await server.tables.settled();
+		expect(await store.loadOpen()).toEqual([]);
+		// Every hand the table played is stored, and the guest's chips are all back: the
+		// wallet is the grant plus what the stored hands say they won or lost.
+		const stored = await rows<{ hand_no: number; net: string | null }>(sql`
+			SELECT h.hand_no, hp.net::text AS net FROM hands h
+			JOIN hand_histories hh ON hh.hand_id = h.id
+			LEFT JOIN hand_players hp ON hp.hand_id = h.id AND hp.player_id = ${player.playerId}
+			WHERE h.table_id = ${tableId} ORDER BY h.hand_no`);
+		const finished = runner.table.handInProgress ? played - 1 : played;
+		expect(stored.map((r) => r.hand_no)).toEqual(Array.from({ length: finished }, (_, i) => i + 1));
+		const net = stored.reduce((sum, r) => sum + Number(r.net ?? 0), 0);
+		expect(await player.balance()).toBe(20_000 + net);
+		await checkLedgers();
 	});
 });

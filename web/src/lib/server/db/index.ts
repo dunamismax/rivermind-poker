@@ -21,17 +21,39 @@ export const POOL_SIZE = 10;
 export interface PoolOptions {
 	/** The most connections open at once; {@link POOL_SIZE} by default. */
 	max?: number;
+	/** Where a lost idle connection is reported; `console.error` by default. */
+	log?: (message: string) => void;
 }
 
-/** A connection pool for a `postgresql://` URL such as `DATABASE_URL`. */
+/**
+ * What the pool logs when an idle connection breaks: the error's code alone, never
+ * its message, which can carry the database's address (P6A.6).
+ */
+export function lostConnection(error: unknown): string {
+	const code = (error as { code?: unknown } | null)?.code;
+	const known = typeof code === 'string' && /^[A-Z0-9_]{1,40}$/i.test(code) ? code : 'no code';
+	return `A database connection was lost (${known}); the pool opens another when it needs one`;
+}
+
+/**
+ * A connection pool for a `postgresql://` URL such as `DATABASE_URL`.
+ *
+ * node-postgres emits `error` on the pool when an idle connection breaks, as every
+ * one does when PostgreSQL restarts. With no listener Node would treat that as
+ * uncaught and the server would exit, tables and all; with one, the pool drops the
+ * connection and the next query opens a new one (P6A.6).
+ */
 export function createPool(url: string, options: PoolOptions = {}): pg.Pool {
-	return new pg.Pool({
+	const pool = new pg.Pool({
 		connectionString: url,
 		max: options.max ?? POOL_SIZE,
 		idleTimeoutMillis: 30_000,
 		connectionTimeoutMillis: 5_000,
 		application_name: 'rivermind-poker-web'
 	});
+	const log = options.log ?? ((message: string) => console.error(message));
+	pool.on('error', (error) => log(lostConnection(error)));
+	return pool;
 }
 
 /** A Drizzle database over a pool or a single client. */

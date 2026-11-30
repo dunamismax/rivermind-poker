@@ -252,7 +252,7 @@ describe('the TypeScript API (P4B.5a)', () => {
 });
 
 describe('the table server over real sockets (P4B.5b)', () => {
-	async function tableServer() {
+	async function tableServer(extra: Partial<Parameters<typeof createApp>[0]> = {}) {
 		const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 		const site = new Site({ secret: Buffer.from('s'.repeat(32)), limits: UNLIMITED });
 		let seed = 0;
@@ -268,7 +268,8 @@ describe('the table server over real sockets (P4B.5b)', () => {
 		});
 		const { app, host } = await start({
 			api: createApi(site, { tables }),
-			sockets: createSocketServer(tables)
+			sockets: createSocketServer(tables),
+			...extra
 		});
 		running.push(() => tables.stop());
 		const visit = await fetch(`http://${host}/api/session`, { method: 'POST' });
@@ -278,8 +279,8 @@ describe('the table server over real sockets (P4B.5b)', () => {
 	}
 
 	/** A socket whose messages can be awaited one at a time. */
-	function client(host: string, headers: Record<string, string> = {}) {
-		const ws = new WebSocket(`ws://${host}/ws`, { headers });
+	function client(host: string, headers: Record<string, string> = {}, autoPong = true) {
+		const ws = new WebSocket(`ws://${host}/ws`, { headers, autoPong });
 		const inbox: Record<string, never>[] = [];
 		let wake: (() => void) | null = null;
 		ws.on('message', (data) => {
@@ -404,5 +405,44 @@ describe('the table server over real sockets (P4B.5b)', () => {
 		const restarted = closed(second.ws);
 		await app.close();
 		expect(await restarted).toBe(SERVICE_RESTART);
+	});
+
+	it('ends a socket that misses a ping, which marks its seat away, and keeps one that answers (P6A.6)', async () => {
+		const { host, cookie, tables } = await tableServer({ pingMs: 100 });
+		const made = await fetch(`http://${host}/api/tables`, {
+			method: 'POST',
+			headers: { cookie, 'content-type': 'application/json' },
+			body: JSON.stringify({ seats: 2, bots: 'calling_station' })
+		});
+		const { table_id: tableId } = (await made.json()) as p.NewTableResponse;
+		const table = tables.manager.get(tableId)!.table;
+		// A socket whose other end has gone without closing: it answers no ping.
+		const silent = client(host, { cookie }, false);
+		let pings = 0;
+		silent.ws.on('ping', () => (pings += 1));
+		await opened(silent.ws);
+		silent.send({ type: 'hello', protocol: 2 });
+		silent.send({ type: 'join_table', table_id: tableId });
+		await silent.next((m) => m.type === 'table');
+		expect(table.seats[0]!.connected).toBe(true);
+		const code = await closed(silent.ws);
+		expect(code).toBe(1006); // ended by the server, with no closing handshake
+		expect(pings).toBe(1); // let go at the first ping it missed
+		for (let i = 0; i < 200 && table.seats[0]!.connected; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		expect(table.seats[0]!.connected).toBe(false);
+		// A socket that answers, as browsers and the app do, stays through many pings.
+		const live = client(host, { cookie });
+		let answered = 0;
+		live.ws.on('ping', () => (answered += 1));
+		await opened(live.ws);
+		live.send({ type: 'hello', protocol: 2 });
+		live.send({ type: 'join_table', table_id: tableId });
+		await live.next((m) => m.type === 'table');
+		while (answered < 5) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(live.ws.readyState).toBe(WebSocket.OPEN);
+		expect(table.seats[0]!.connected).toBe(true);
+		live.ws.close();
 	});
 });

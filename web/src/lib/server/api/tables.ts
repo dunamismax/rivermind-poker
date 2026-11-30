@@ -51,7 +51,7 @@ import {
 	type TableRunner
 } from '../table/runner.ts';
 import { tableFromDict } from '../table/snapshot.ts';
-import { TableSaver, type TableStorage } from '../table/store.ts';
+import { TableSaver, type FinishedHand, type TableStorage } from '../table/store.ts';
 import { tableConfig, TableError, type TableConfig, type TableEvent } from '../table/table.ts';
 import { publicRef, sameText } from './auth.ts';
 import { HttpError, RequestError } from './errors.ts';
@@ -184,6 +184,12 @@ export class Tables {
 	readonly connections = new Set<Connection>();
 	/** Tables being closed, and the work closing each. */
 	private readonly closing = new Map<string, Promise<void>>();
+	/** Each table's saver, which holds what a failed save left unsaved (P6A.6). */
+	private readonly savers = new Map<string, TableSaver>();
+	/** Set by {@link stop}, which also ends a close's wait before it tries again. */
+	private stopping = false;
+	private wakeStopped: () => void = () => {};
+	private readonly stopped = new Promise<void>((resolve) => (this.wakeStopped = resolve));
 	/** Guest id -> their practice table's id (P6.0b). */
 	readonly practice = new Map<string, string>();
 	/** Guest id -> the last request to start practice, which the next one waits for. */
@@ -329,6 +335,8 @@ export class Tables {
 
 	/** Stop every table. A change being saved or published finishes first. */
 	async stop(): Promise<void> {
+		this.stopping = true;
+		this.wakeStopped();
 		await Promise.allSettled([...this.closing.values()]);
 		await this.manager.shutdown();
 	}
@@ -349,7 +357,9 @@ export class Tables {
 	private setup(runner: TableRunner): void {
 		if (this.store !== null) {
 			// Pays departing chips in the same transaction as the save.
-			runner.beforePublish.push(new TableSaver(this.store, this.log).hook);
+			const saver = new TableSaver(this.store, this.log);
+			this.savers.set(runner.tableId, saver);
+			runner.beforePublish.push(saver.hook);
 		} else {
 			runner.beforePublish.push((r) => this.cashOut(r));
 			runner.beforePublish.push((r) => this.rememberHands(r));
@@ -984,14 +994,17 @@ export class Tables {
 		const runner = this.manager.get(tableId);
 		await this.manager.close(tableId);
 		void this.voice?.closed(tableId);
-		// Anyone still seated (an idle table is evicted) gets their chips back.
-		const credits = runner === null ? [] : seatedChips(runner);
+		// Anyone still seated (an idle table is evicted) gets their chips back, and so does
+		// anyone who left while the database was away, whose chips a failed save kept.
+		const saver = this.savers.get(tableId);
+		this.savers.delete(tableId);
+		const leftover =
+			saver === undefined || runner === null
+				? { finished: [], credits: [] }
+				: saver.leftover(runner);
+		const credits = [...leftover.credits, ...(runner === null ? [] : seatedChips(runner))];
 		if (this.store !== null) {
-			try {
-				await this.store.close(tableId, credits);
-			} catch (error) {
-				this.log.error(`Could not mark table ${tableId} closed in the database`, error);
-			}
+			await this.closeStored(tableId, credits, leftover.finished);
 		} else {
 			for (const credit of credits) {
 				await this.site.wallet.credit(credit.playerId, credit.amount, 'cash_out', tableId);
@@ -1012,6 +1025,37 @@ export class Tables {
 		this.signalled = new Set([...this.signalled].filter((key) => !key.startsWith(prefix)));
 		// Closing paid everyone back, a deleted guest included.
 		if (this.deleting.size) this.eraseFreed();
+	}
+
+	/**
+	 * Mark a table closed in the database, paying `credits` and storing `finished` with
+	 * it. While the database is away the close is tried again, waiting longer each time
+	 * up to a minute, so chips owed are paid once it is back (P6A.6). If the server stops
+	 * first, nothing was written: the next start restores the table from its last save,
+	 * whose seats still hold those chips.
+	 */
+	private async closeStored(
+		tableId: string,
+		credits: Credit[],
+		finished: FinishedHand[]
+	): Promise<void> {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				await this.store!.close(tableId, credits, finished);
+				return;
+			} catch (error) {
+				this.log.error(`Could not mark table ${tableId} closed in the database`, error);
+			}
+			if (!this.stopping) {
+				await Promise.race([this.options.sleep(Math.min(60, 2 ** attempt)), this.stopped]);
+			}
+			if (this.stopping) {
+				this.log.error(
+					`Table ${tableId} stays open in the database; the next start restores it from its last save`
+				);
+				return;
+			}
+		}
 	}
 
 	// Sockets

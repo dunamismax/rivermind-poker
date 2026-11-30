@@ -86,7 +86,11 @@ export interface Save {
 /** What a runner's saver needs from a store; tests substitute their own. */
 export interface TableStorage {
 	save(save: Save): Promise<void>;
-	close(tableId: string, credits?: readonly Credit[]): Promise<void>;
+	close(
+		tableId: string,
+		credits?: readonly Credit[],
+		finished?: readonly FinishedHand[]
+	): Promise<void>;
 	loadOpen(): Promise<SavedTable[]>;
 }
 
@@ -135,18 +139,21 @@ export class TableStore implements TableStorage {
 						? and(eq(seats.tableId, tableId), notInArray(seats.seatNo, occupied))
 						: eq(seats.tableId, tableId)
 				);
-			for (const row of save.seats) {
+			// Every seat in one statement (P6A.6), not a round trip each.
+			if (save.seats.length) {
 				await tx
 					.insert(seats)
-					.values({
-						tableId,
-						seatNo: row.seatNo,
-						displayName: row.displayName,
-						isBot: row.botKind !== null,
-						botKind: row.botKind,
-						stack: row.stack,
-						sittingOut: row.sittingOut
-					})
+					.values(
+						save.seats.map((row) => ({
+							tableId,
+							seatNo: row.seatNo,
+							displayName: row.displayName,
+							isBot: row.botKind !== null,
+							botKind: row.botKind,
+							stack: row.stack,
+							sittingOut: row.sittingOut
+						}))
+					)
 					.onConflictDoUpdate({
 						target: [seats.tableId, seats.seatNo],
 						set: {
@@ -160,38 +167,7 @@ export class TableStore implements TableStorage {
 						}
 					});
 			}
-			for (const hand of save.finished ?? []) {
-				const [{ id: handId }] = await tx
-					.insert(hands)
-					.values({ tableId, handNo: hand.handNo, button: hand.button, endedAt: sql`now()` })
-					.onConflictDoUpdate({
-						target: [hands.tableId, hands.handNo],
-						set: { endedAt: sql`coalesce(${hands.endedAt}, now())` }
-					})
-					.returning({ id: hands.id });
-				await tx
-					.insert(handHistories)
-					.values({ handId, format: HISTORY_FORMAT, record: hand.record })
-					.onConflictDoNothing({ target: handHistories.handId });
-				if (hand.seats.length) {
-					await tx
-						.insert(handPlayers)
-						.values(
-							hand.seats.map((seat) => ({
-								handId,
-								seatNo: seat.seat,
-								playerId: seat.playerId,
-								displayName: seat.name,
-								botKind: seat.bot,
-								net: seat.net,
-								bigBlind: seat.stats?.bigBlind ?? null,
-								vpip: seat.stats?.vpip ?? null,
-								pfr: seat.stats?.pfr ?? null
-							}))
-						)
-						.onConflictDoNothing({ target: [handPlayers.handId, handPlayers.seatNo] });
-				}
-			}
+			await this.storeHands(tx, tableId, save.finished ?? []);
 			if (save.current !== null) {
 				await tx
 					.insert(hands)
@@ -205,9 +181,15 @@ export class TableStore implements TableStorage {
 	 * Mark a table closed: it is not restored again, and its state is dropped.
 	 * `credits` pay back the chips of anyone still seated, in the same transaction.
 	 */
-	async close(tableId: string, credits: readonly Credit[] = []): Promise<void> {
+	async close(
+		tableId: string,
+		credits: readonly Credit[] = [],
+		finished: readonly FinishedHand[] = []
+	): Promise<void> {
 		await this.db.transaction(async (tx) => {
 			await this.pay(tx, credits);
+			// Hands that ended after the last save that succeeded (P6A.6).
+			await this.storeHands(tx, tableId, finished);
 			await tx
 				.update(pokerTables)
 				.set({ status: 'closed', state: null, stateFormat: null, updatedAt: sql`now()` })
@@ -251,6 +233,46 @@ export class TableStore implements TableStorage {
 		return rows[0]?.record ?? null;
 	}
 
+	/** Store finished hands and their histories; a hand stored already is left as it is. */
+	private async storeHands(
+		tx: Executor,
+		tableId: string,
+		finished: readonly FinishedHand[]
+	): Promise<void> {
+		for (const hand of finished) {
+			const [{ id: handId }] = await tx
+				.insert(hands)
+				.values({ tableId, handNo: hand.handNo, button: hand.button, endedAt: sql`now()` })
+				.onConflictDoUpdate({
+					target: [hands.tableId, hands.handNo],
+					set: { endedAt: sql`coalesce(${hands.endedAt}, now())` }
+				})
+				.returning({ id: hands.id });
+			await tx
+				.insert(handHistories)
+				.values({ handId, format: HISTORY_FORMAT, record: hand.record })
+				.onConflictDoNothing({ target: handHistories.handId });
+			if (hand.seats.length) {
+				await tx
+					.insert(handPlayers)
+					.values(
+						hand.seats.map((seat) => ({
+							handId,
+							seatNo: seat.seat,
+							playerId: seat.playerId,
+							displayName: seat.name,
+							botKind: seat.bot,
+							net: seat.net,
+							bigBlind: seat.stats?.bigBlind ?? null,
+							vpip: seat.stats?.vpip ?? null,
+							pfr: seat.stats?.pfr ?? null
+						}))
+					)
+					.onConflictDoNothing({ target: [handPlayers.handId, handPlayers.seatNo] });
+			}
+		}
+	}
+
 	private async pay(tx: Executor, credits: readonly Credit[]): Promise<void> {
 		for (const credit of credits) {
 			try {
@@ -283,8 +305,8 @@ export class TableSaver {
 		this.log = log;
 	}
 
-	readonly hook = async (runner: TableRunner): Promise<void> => {
-		const table = runner.table;
+	/** Move the table's newly finished hands into {@link pending}. */
+	private collect(table: Table): void {
 		for (const finished of table.drainFinished()) {
 			this.pending.push({
 				handNo: finished.handNo,
@@ -293,6 +315,22 @@ export class TableSaver {
 				seats: seatRecords(finished)
 			});
 		}
+	}
+
+	/**
+	 * What a closing table still owes the database (P6A.6): the hands that finished and
+	 * the chips people took away since the last save that succeeded. A close stores and
+	 * pays them with the chips of those still seated; dropped, a failed save's departures
+	 * were never paid.
+	 */
+	leftover(runner: TableRunner): { finished: FinishedHand[]; credits: Credit[] } {
+		this.collect(runner.table);
+		return { finished: this.pending.splice(0), credits: this.credits.splice(0) };
+	}
+
+	readonly hook = async (runner: TableRunner): Promise<void> => {
+		const table = runner.table;
+		this.collect(table);
 		const departures = table.drainDepartures();
 		if (runner.practice === null) this.credits.push(...creditsFor(runner.tableId, departures));
 		const state: Record<string, unknown> = tableToDict(table);
