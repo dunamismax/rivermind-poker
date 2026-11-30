@@ -87,13 +87,19 @@ export default defineConfig({
 			},
 			{
 				// Tests against RIVERMIND_TEST_DATABASE_URL (src/lib/server/db/testing.ts).
-				// Each one resets the database, so the files run one at a time.
+				// Each file resets its database, so each worker has a database of its own,
+				// cloned from one migrated template per run (P6A.15). A few workers: a
+				// file's pools hold up to 16 connections, and PostgreSQL allows 100.
 				extends: './vite.config.ts',
 				test: {
 					name: 'db',
 					environment: 'node',
 					include: ['src/**/*.db.spec.ts'],
-					fileParallelism: false,
+					globalSetup: ['src/lib/server/db/vitest-global.ts'],
+					setupFiles: ['src/lib/server/db/vitest-worker.ts'],
+					maxWorkers: 4,
+					// After the unit files, as the files run one at a time used to be.
+					sequence: { groupOrder: 1 },
 					// Real saves and restores: a few seconds each on a busy machine.
 					testTimeout: 30_000
 				}

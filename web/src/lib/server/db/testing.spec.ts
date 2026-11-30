@@ -2,7 +2,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_FOLDER } from './migrate.ts';
-import { checkTestDatabaseUrl, databaseName, testDatabaseUrl } from './testing.ts';
+import {
+	checkTestDatabaseUrl,
+	databaseName,
+	runDatabases,
+	runOfDatabase,
+	testDatabaseUrl,
+	withDatabaseName,
+	workerDatabaseName
+} from './testing.ts';
 
 describe('the test database', () => {
 	it('must have test in its name', () => {
@@ -23,6 +31,41 @@ describe('the test database', () => {
 		expect(() =>
 			testDatabaseUrl({ RIVERMIND_TEST_DATABASE_URL: 'postgresql://localhost/rivermind' })
 		).toThrow(/must contain 'test'/);
+	});
+});
+
+describe("a run's databases (P6A.15)", () => {
+	const base = 'postgresql://u:p@127.0.0.1:5432/rivermind_poker_test?sslmode=disable';
+
+	it('are named after the base and the process, and keep test in every name', () => {
+		const run = runDatabases(base, 4242);
+		expect(run).toEqual({
+			base,
+			prefix: 'rivermind_poker_test_r4242',
+			template: 'rivermind_poker_test_r4242_template'
+		});
+		expect(workerDatabaseName(run, '3')).toBe('rivermind_poker_test_r4242_w3');
+		const worker = withDatabaseName(base, workerDatabaseName(run, 3));
+		expect(worker).toBe(
+			'postgresql://u:p@127.0.0.1:5432/rivermind_poker_test_r4242_w3?sslmode=disable'
+		);
+		expect(checkTestDatabaseUrl(worker)).toBe(worker);
+		expect(() => runDatabases('postgresql://localhost/rivermind', 1)).toThrow(
+			/must contain 'test'/
+		);
+		expect(() => runDatabases(`postgresql://localhost/${'test'.repeat(14)}`, 1)).toThrow(
+			/too long/
+		);
+	});
+
+	it("are told apart from the base's other databases by their process", () => {
+		expect(runOfDatabase(base, 'rivermind_poker_test_r4242_w3')).toBe(4242);
+		expect(runOfDatabase(base, 'rivermind_poker_test_r17_template')).toBe(17);
+		expect(runOfDatabase(base, 'rivermind_poker_test')).toBeNull();
+		expect(runOfDatabase(base, 'rivermind_poker_test_r4242')).toBeNull();
+		expect(runOfDatabase(base, 'rivermind_poker_r4242_w1')).toBeNull();
+		expect(runOfDatabase(base, 'other_rivermind_poker_test_r4242_w1')).toBeNull();
+		expect(runOfDatabase('postgresql://localhost/a.test', 'aXtest_r1_w1')).toBeNull();
 	});
 });
 

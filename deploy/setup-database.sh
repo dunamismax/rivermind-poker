@@ -10,10 +10,14 @@
 #                                which the release's migrator does
 #                                (DB_OWNER_ROLE)
 #   rivermind_poker_web          LOGIN, NOINHERIT; reads and writes rows only
-#   rivermind_poker_test         LOGIN; owns the separate rivermind_poker_test
-#                                database used by the deploy's test run
+#   rivermind_poker_test         LOGIN, CREATEDB; owns the separate
+#                                rivermind_poker_test database used by the
+#                                deploy's test run, and the per-run clones of it
+#                                Vitest makes and drops (rivermind_poker_test_r<pid>_*,
+#                                P6A.15), so the database tests run in parallel
 # Each role may connect only to its database over 127.0.0.1 with
-# scram-sha-256 (pg_hba.conf). All roles use search_path = app. The owner
+# scram-sha-256 (pg_hba.conf); the test role to its clones too, by a regular
+# expression (PostgreSQL 16 and later). All roles use search_path = app. The owner
 # also owns the `drizzle` schema, where Drizzle's migrator records applied
 # migrations (P4B.3); the web role cannot see it. Credentials
 # are written once as root-only env files in /etc/web-apps/rivermind_poker
@@ -77,7 +81,7 @@ SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY[:'owner', :'web', :'migrati
 ALTER ROLE :"owner" NOLOGIN;
 ALTER ROLE :"web" LOGIN NOINHERIT PASSWORD :'web_pw';
 ALTER ROLE :"migration" LOGIN NOINHERIT PASSWORD :'migration_pw';
-ALTER ROLE :"tester" LOGIN NOINHERIT PASSWORD :'test_pw';
+ALTER ROLE :"tester" LOGIN NOINHERIT CREATEDB PASSWORD :'test_pw';
 GRANT :"owner" TO :"migration" WITH INHERIT FALSE, SET TRUE;
 SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'owner')
     WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db') \gexec
@@ -109,7 +113,9 @@ SQL
 # Allow each role into its own database before the host's final reject rules.
 add_hba() {
     local line="host    $1    $2    $HOST/32    scram-sha-256"
-    grep -qE "^host[[:space:]]+$1[[:space:]]+$2[[:space:]]" "$HBA" && return
+    # Fields compared as text: a database may be a regular expression.
+    awk -v db="$1" -v user="$2" '$1 == "host" && $2 == db && $3 == user { found = 1 } END { exit !found }' \
+        "$HBA" && return
     local reject
     reject=$(grep -nE '^host[[:space:]]+all[[:space:]]+all[[:space:]]+0\.0\.0\.0/0[[:space:]]+reject' "$HBA" | head -1 | cut -d: -f1)
     if [[ -n $reject ]]; then
@@ -124,6 +130,7 @@ cp -p "$HBA" "$HBA.rivermind.bak"
 add_hba "$DB" "$WEB"
 add_hba "$DB" "$MIGRATION"
 add_hba "$TEST_DB" "$TESTER"
+add_hba "/^${TEST_DB}_r[0-9]+_" "$TESTER"
 if (( HBA_CHANGED )); then
     errors=$(sudo -u postgres psql -X -Atc "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL")
     if [[ $errors != 0 ]]; then
