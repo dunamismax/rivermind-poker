@@ -135,7 +135,7 @@ struct TableContent: View {
         .ignoresSafeArea(.keyboard)
         .animation(
             preferences.motion(reduced: reduceMotion).map { .easeOut(duration: Motion.drop.duration * $0) },
-            value: table.view?.hand?.board)
+            value: table.view.map(model.runout.shown)?.hand?.board)
         .modifier(TableFeel(turnKey: turnKey, winKey: winKey, newest: table.log.last?.event.seq, react: react))
         .sheet(isPresented: $showingSettings) {
             SettingsView(preferences: preferences, voice: voicePage == nil ? nil : voice, client: lobby.client)
@@ -212,6 +212,7 @@ struct TableContent: View {
             voiceAudio = VoiceAudio(voice: voice)
         }
         .onChange(of: table.view, initial: true) { _, view in
+            model.runout.follow(view)
             voice.update(view: view, relations: model.relations)
             model.ahead.follow(view)
         }
@@ -232,7 +233,7 @@ struct TableContent: View {
     /// The felt: the table, or a wait while it is joined.
     @ViewBuilder private var felt: some View {
         if let view = table.view {
-            TableArena(view: view, model: model, table: table, sideways: wide && screenWidth < 1000) { seat in
+            TableArena(view: model.runout.shown(view), model: model, table: table, sideways: wide && screenWidth < 1000) { seat in
                 model.forgetReport()
                 menuSeat = seat
             }
@@ -265,7 +266,7 @@ struct TableContent: View {
     @ViewBuilder private var zone: some View {
         if let view = table.view {
             TableZone(
-                lobby: lobby, model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
+                lobby: lobby, model: model, table: table, view: model.runout.shown(view), rebuying: $rebuying, voice: voice,
                 showingVoice: $showingVoice
             )
             .frame(height: TableMetrics.zone)
@@ -280,7 +281,8 @@ struct TableContent: View {
 
     /// The hand the guest won chips in, once it is settled, for the win's sound.
     private var winKey: Int? {
-        guard let view = table.view, let hand = view.hand, let result = hand.result, let mine = view.you.seat,
+        guard let view = table.view.map(model.runout.shown), let hand = view.hand, let result = hand.result,
+              let mine = view.you.seat,
               mine < result.winnings.count, result.winnings[mine] > 0
         else { return nil }
         return hand.handNo

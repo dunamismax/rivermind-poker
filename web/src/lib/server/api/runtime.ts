@@ -19,8 +19,16 @@
  *                              Caddy's route (P4C.9), or RIVERMIND_VOICE_PROXY in
  *                              development and the browser tests (server/index.ts).
  *   RIVERMIND_PRACTICE_STACK   the chips a practice table gives (10,000).
- *   RIVERMIND_HAND_PAUSE       seconds between hands (3).
- *   RIVERMIND_BOT_DELAY        seconds a bot waits before acting (0.6).
+ *   RIVERMIND_HAND_PAUSE       seconds between every two hands, flat. Without it a
+ *                              table pauses naturally (P6A.16, `NATURAL_HAND_PAUSE`
+ *                              in table/pace.ts): 3 s after a hand everyone else
+ *                              folded, 6.5 s to 9 s after a showdown, by the hands
+ *                              shown, and 1.2 s more per street of an all-in runout.
+ *   RIVERMIND_BOT_DELAY        seconds a bot waits before acting, flat. Without it a
+ *                              bot takes a varied moment by what it does
+ *                              (`NATURAL_BOT_PACE`): 0.7 s to 1.4 s to check or fold,
+ *                              up to 3 s for a raise, a big call or an all-in.
+ *                              The test servers set both short.
  *   RIVERMIND_MAX_TABLES       the most tables people share open at once (200).
  *   RIVERMIND_MAX_PRACTICE     the most practice tables open at once (300).
  *   RIVERMIND_MODELS           the directory of promoted models, each in

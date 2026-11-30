@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
+import { NATURAL_BOT_PACE, NATURAL_HAND_PAUSE } from '../table/pace.ts';
 import { cryptoDealer } from '../table/runner.ts';
 import { createRuntime, loadSecret, type Runtime } from './runtime.ts';
 
@@ -87,7 +88,10 @@ describe('the runtime of a started server', () => {
 		expect(runtime.tables.options.botDelay).toBe(0.05);
 		expect(runtime.tables.store).toBeNull(); // no DATABASE_URL: everything in memory
 		const defaults = start({ RIVERMIND_HAND_PAUSE: '', RIVERMIND_BOT_DELAY: '' });
-		expect([defaults.tables.options.handPause, defaults.tables.options.botDelay]).toEqual([3, 0.6]);
+		expect([defaults.tables.options.handPause, defaults.tables.options.botDelay]).toEqual([
+			NATURAL_HAND_PAUSE,
+			NATURAL_BOT_PACE
+		]);
 		expect(defaults.tables.maxTables).toBe(200);
 		expect(defaults.tables.maxPractice).toBe(300);
 		for (const bad of [

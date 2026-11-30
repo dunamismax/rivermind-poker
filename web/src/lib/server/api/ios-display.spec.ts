@@ -113,8 +113,12 @@ import {
 	rebuyRoom,
 	refillText,
 	reviewable,
+	runoutBoards,
+	runoutLog,
+	runoutView,
 	waitingFor
 } from '../../nl/table.ts';
+import { boardBeforeRunout, RUNOUT_BEAT, runoutSteps } from '../../engine/runout.ts';
 import type * as p from '../../protocol-v2.ts';
 import { cardName } from '../../wording.ts';
 import {
@@ -972,6 +976,56 @@ function tableCases(messages: p.TableMessage[]) {
 	};
 }
 
+// ---- An all-in runout a street at a time (P6A.16): which boards a finished hand shows,
+// the view at each, and the hand log meanwhile.
+
+function runoutCases(messages: p.TableMessage[]) {
+	const streets = [null, 'pre-flop', 'flop', 'turn', 'river', 'showdown'];
+	const steps = streets.flatMap((street) =>
+		[0, 3, 4, 5].map((board) => ({
+			street,
+			board,
+			steps: runoutSteps(street, board),
+			before: boardBeforeRunout(street, board)
+		}))
+	);
+	// Each finished hand of the session once, with its last action on each street in
+	// turn, so that every kind of runout comes up.
+	const seen = new Set<number>();
+	const views: p.TableView[] = [];
+	for (const { view } of messages) {
+		const hand = view.hand;
+		if (!hand?.result || seen.has(hand.hand_no)) continue;
+		seen.add(hand.hand_no);
+		views.push(view);
+		const last = hand.actions.at(-1);
+		if (!last) continue;
+		for (const street of ['pre-flop', 'flop', 'turn'] as const) {
+			views.push({
+				...view,
+				hand: { ...hand, actions: [...hand.actions.slice(0, -1), { ...last, street }] }
+			});
+		}
+	}
+	const cases = views.map((view) => {
+		const boards = runoutBoards(view);
+		return { view, boards, staged: boards.map((board) => runoutView(view, board)) };
+	});
+	expect(cases.filter((c) => c.boards.length === 3).length).toBeGreaterThan(2);
+	expect(cases.filter((c) => c.boards.length === 0).length).toBeGreaterThan(2);
+	const step = Math.max(1, Math.floor(messages.length / 20));
+	const log: { event: p.TableEvent; who: string | null }[] = [];
+	const logs: { log: unknown[]; kept: number }[] = [];
+	messages.forEach((message, i) => {
+		for (const event of message.events) log.push({ event, who: null });
+		log.splice(0, Math.max(0, log.length - 60));
+		if (i % step === 0) {
+			logs.push({ log: [...log], kept: runoutLog(log.map(({ event }) => event)).length });
+		}
+	});
+	return { beat: RUNOUT_BEAT, steps, cases, logs };
+}
+
 // ---- The fixture.
 
 describe('the iPhone app display fixture', () => {
@@ -1026,6 +1080,7 @@ describe('the iPhone app display fixture', () => {
 			lobby: lobbyCases(seededRandom(41)),
 			layout: layoutCases(),
 			table: tableCases(messages),
+			runout: runoutCases(messages),
 			content: {
 				tableRules: TABLE_RULES,
 				botRules: BOT_RULES,

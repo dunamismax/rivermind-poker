@@ -45,6 +45,14 @@ import type { Random } from '../engine/random.ts';
 import type { Action } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
 import { Signal, SystemClock, type Clock } from './clock.ts';
+import {
+	botWaitFor,
+	handPauseFor,
+	NATURAL_BOT_PACE,
+	NATURAL_HAND_PAUSE,
+	type BotPace,
+	type HandPause
+} from './pace.ts';
 import { Table, TableError, type Departure, type TableConfig, type TableEvent } from './table.ts';
 
 export const BOT_LABELS: Readonly<Record<string, string>> = {
@@ -103,10 +111,19 @@ export type Listener = (runner: TableRunner, events: readonly TableEvent[]) => P
 
 /** Timing and bot behaviour shared by the tables a manager runs. */
 export interface RunnerOptions {
-	/** Seconds between the end of one hand and the start of the next. */
-	handPause: number;
-	/** Seconds a bot waits before acting, so people can follow the play. */
-	botDelay: number;
+	/**
+	 * Seconds between the end of one hand and the start of the next: a flat number, or
+	 * the natural pause, longer after a showdown and its runout (P6A.16, `pace.ts`).
+	 */
+	handPause: number | HandPause;
+	/**
+	 * How long a bot takes, so people can follow the play: a flat number of seconds
+	 * waited before it decides, or the natural pace, a varied wait by what it does,
+	 * counted from its turn (P6A.16, `pace.ts`).
+	 */
+	botDelay: number | BotPace;
+	/** Draws a bot's natural wait; never a bot's or the dealer's generator. */
+	thinkRandom: () => number;
 	/** Bots that lose every chip buy in again for the maximum. */
 	botRebuy: boolean;
 	/** Deal only when a person would be dealt in, so bots never play on alone. */
@@ -139,8 +156,9 @@ export const systemSleep = (seconds: number): Promise<void> =>
 
 export function runnerOptions(options: Partial<RunnerOptions> = {}): RunnerOptions {
 	return {
-		handPause: 3,
-		botDelay: 0.6,
+		handPause: NATURAL_HAND_PAUSE,
+		botDelay: NATURAL_BOT_PACE,
+		thinkRandom: Math.random,
 		botRebuy: true,
 		requirePerson: false,
 		sleep: systemSleep,
@@ -565,7 +583,8 @@ export class TableRunner {
 	private async step(): Promise<void> {
 		const table = this.table;
 		if (this.mayDeal()) {
-			if (table.hand !== null && this.options.handPause) await this.pause(this.options.handPause);
+			const wait = table.hand !== null ? handPauseFor(this.options.handPause, table.hand) : 0;
+			if (wait) await this.pause(wait);
 			await this.lock.run(async () => {
 				if (this.isClosed || !this.mayDeal()) return;
 				table.startHand(this.rng);
@@ -601,8 +620,11 @@ export class TableRunner {
 		const turn = table.turn;
 		// Even with no delay, a bot's turn waits its place behind the requests and
 		// sockets already due, as serve-nl's did while its bot thought in a thread:
-		// a table of quick bots never keeps the event loop to itself.
-		if (this.options.botDelay) await this.pause(this.options.botDelay);
+		// a table of quick bots never keeps the event loop to itself. A flat delay is
+		// waited before deciding; the natural pace after, by what the bot chose.
+		const pace = this.options.botDelay;
+		const began = performance.now();
+		if (typeof pace === 'number' && pace) await this.pause(pace);
 		else await new Promise<void>((resolve) => setImmediate(resolve));
 		if (this.isClosed) return;
 		const decided = new Signal();
@@ -627,8 +649,16 @@ export class TableRunner {
 			return;
 		}
 		const chosen = action as Action | null;
+		if (typeof pace !== 'number') {
+			const thought = (performance.now() - began) / 1000;
+			const wait = botWaitFor(pace, state, chosen, this.options.thinkRandom) - thought;
+			const left = turn === null ? wait : Math.min(wait, turn.final - this.options.clock.now());
+			if (left > 0) await this.pause(left);
+			if (this.isClosed) return;
+		}
 		await this.lock.run(async () => {
 			if (this.isClosed || table.hand !== state) return; // the table moved on while the bot was thinking
+			if (table.toAct !== seat) return; // its turn ended while it waited; look again
 			try {
 				if (chosen === null) table.timeOut();
 				else table.actSeat(seat, chosen);

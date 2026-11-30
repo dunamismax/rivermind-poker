@@ -4,7 +4,8 @@
 // NlTable.svelte reads it, and the iPhone app ports it (TableWords.swift), held
 // to it by the display fixture (ios-display.spec.ts), so the two cannot drift.
 
-import type { TableEvent, TableView } from '../protocol-v2.ts';
+import { boardBeforeRunout, runoutSteps } from '../engine/runout.ts';
+import type { Street, TableEvent, TableView } from '../protocol-v2.ts';
 import { cardName } from '../wording.ts';
 import { describeEvent, potLines } from './bet.ts';
 
@@ -187,4 +188,46 @@ export function turnText(view: TableView): string | null {
 	return legal.call > 0
 		? `Your turn: ${chips(legal.call)} to call${stack}.`
 		: `Your turn: you can check${stack}.`;
+}
+
+/**
+ * The boards an all-in runout shows, a beat apart, for a hand that has just ended
+ * (P6A.16): the board as the last action left it, then each street the engine dealt
+ * after it. Empty when the hand had no runout, or is not over.
+ */
+export function runoutBoards(view: TableView): number[] {
+	const hand = view.hand;
+	if (!hand?.result?.showdown) return [];
+	const last = hand.actions.at(-1)?.street ?? null;
+	const steps = runoutSteps(last, hand.board.length);
+	return steps.length ? [boardBeforeRunout(last, hand.board.length), ...steps.slice(0, -1)] : [];
+}
+
+const STREET_AT: readonly Street[] = ['pre-flop', 'pre-flop', 'pre-flop', 'flop', 'turn', 'river'];
+
+/**
+ * A finished hand's view as it stood partway through its runout, with `board` cards
+ * dealt: the shown hands up, the bets in the pot, and the result and the chips it
+ * paid still to come.
+ */
+export function runoutView(view: TableView, board: number): TableView {
+	const hand = view.hand;
+	const result = hand?.result;
+	if (!hand || !result || board >= hand.board.length) return view;
+	return {
+		...view,
+		seats: view.seats.map((seat) =>
+			seat === null
+				? null
+				: { ...seat, stack: seat.stack - (result.winnings[seat.seat] ?? 0), bet: 0 }
+		),
+		hand: { ...hand, board: hand.board.slice(0, board), street: STREET_AT[board], result: null }
+	};
+}
+
+/** The hand log while a runout is shown: up to the hand's last action, so it tells nothing the table has not. */
+export function runoutLog<T extends TableEvent>(log: readonly T[]): T[] {
+	let last = log.length - 1;
+	while (last >= 0 && log[last].kind !== 'action') last--;
+	return log.slice(0, last + 1);
 }

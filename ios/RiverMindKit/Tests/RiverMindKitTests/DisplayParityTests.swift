@@ -213,6 +213,7 @@ struct DisplayFixture: Decodable {
     let lobby: LobbyCases
     let layout: LayoutCases
     let table: TableCases
+    let runout: RunoutCases
     let content: ContentCases
     let stats: StatsCases
     let settings: SettingsCases
@@ -385,6 +386,28 @@ struct DisplayFixture: Decodable {
         let spoken: [Spoken]
         let emptyText: [String: String]
         let noHand: [NoHand]
+    }
+
+    struct RunoutCases: Decodable {
+        struct Step: Decodable {
+            let street: Street?
+            let board: Int
+            let steps: [Int]
+            let before: Int
+        }
+        struct Case: Decodable {
+            let view: TableView
+            let boards: [Int]
+            let staged: [TableView]
+        }
+        struct Log: Decodable {
+            let log: [TableCases.Entry]
+            let kept: Int
+        }
+        let beat: Double
+        let steps: [Step]
+        let cases: [Case]
+        let logs: [Log]
     }
 
     static let shared: DisplayFixture = {
@@ -644,6 +667,55 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
         for case_ in table.noHand {
             #expect(TableWords.noHandText(case_.handNo) == case_.text)
         }
+    }
+
+    @Test func anAllInRunoutIsShownAsThePageShowsIt() {
+        let runout = fixture.runout
+        #expect(Runout.beat == runout.beat)
+        for step in runout.steps {
+            #expect(Runout.steps(lastStreet: step.street, board: step.board) == step.steps, "\(String(describing: step.street)) \(step.board)")
+            #expect(Runout.boardBefore(lastStreet: step.street, board: step.board) == step.before)
+        }
+        #expect(runout.cases.contains { $0.boards.count == 3 })
+        for case_ in runout.cases {
+            let what = "hand \(case_.view.hand?.handNo ?? 0) at view \(case_.view.seq)"
+            #expect(Runout.boards(case_.view) == case_.boards, "\(what)")
+            #expect(case_.boards.map { Runout.view(case_.view, board: $0) } == case_.staged, "\(what)")
+        }
+        for log in runout.logs {
+            let entries = log.log.map { LoggedEvent(event: $0.event, who: $0.who) }
+            #expect(Runout.log(entries).count == log.kept)
+        }
+    }
+
+    @MainActor @Test func aRunoutIsStagedABeatAtATime() async throws {
+        let case_ = try #require(fixture.runout.cases.first { $0.boards.count == 3 })
+        var open = case_.view
+        open.hand?.result = nil
+        let stage = RunoutStage(beat: 0.05)
+        stage.follow(open)
+        #expect(!stage.active)
+        stage.follow(case_.view)
+        #expect(stage.shown(case_.view) == case_.staged[0])
+        var seen = [stage.shown(case_.view)]
+        for _ in 0 ..< 200 where stage.active {
+            try await Task.sleep(for: .milliseconds(10))
+            if seen.last != stage.shown(case_.view) { seen.append(stage.shown(case_.view)) }
+        }
+        #expect(seen == case_.staged + [case_.view])
+        // A hand that ended before it was seen under way is shown as it came.
+        let late = RunoutStage(beat: 0.05)
+        late.follow(case_.view)
+        #expect(!late.active && late.shown(case_.view) == case_.view)
+        // The next hand ends a runout at once.
+        let cut = RunoutStage(beat: 10)
+        cut.follow(open)
+        cut.follow(case_.view)
+        #expect(cut.active)
+        var next = open
+        next.hand?.handNo += 1
+        cut.follow(next)
+        #expect(!cut.active && cut.shown(next) == next)
     }
 
     @Test func theContentPagesWordsMatchThePage() {

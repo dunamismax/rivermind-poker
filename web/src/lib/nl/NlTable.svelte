@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { tableCardUrls } from '../card-assets.ts';
+	import { RUNOUT_BEAT } from '../engine/runout.ts';
 	import ConnectionStatus from '../components/ConnectionStatus.svelte';
 	import PlayingCard from '../components/PlayingCard.svelte';
 	import type {
@@ -37,6 +38,9 @@
 		rebuyRoom as rebuyRoomAt,
 		refillText,
 		reviewable as reviewableAt,
+		runoutBoards,
+		runoutLog,
+		runoutView,
 		spokenEvent,
 		turnText
 	} from './table.ts';
@@ -57,7 +61,43 @@
 	import { TableVoice } from './voice.svelte.ts';
 	import './seat-places.css';
 
-	let { view, connection }: { view: TableView; connection: NlConnection } = $props();
+	let { view: live, connection }: { view: TableView; connection: NlConnection } = $props();
+
+	// An all-in runout a street at a time (P6A.16). The engine deals the rest of the
+	// board in the step that ends the hand, so the view that arrives is already over:
+	// the table shows it as it stood after the last action, with the shown hands up,
+	// then each street a beat apart, and the result last. The server waits the beats
+	// out before the next deal. Only a hand seen under way is staged, and the next
+	// hand's view ends it at once.
+	let runout = $state<{ hand: number; board: number } | null>(null);
+	let runoutTimers: ReturnType<typeof setTimeout>[] = [];
+	let openHand: number | null = null;
+	$effect(() => {
+		const hand = live.hand;
+		if (hand === null || hand.result === null) {
+			openHand = hand?.hand_no ?? null;
+			return;
+		}
+		if (openHand !== hand.hand_no) return;
+		openHand = null;
+		const boards = runoutBoards(live);
+		if (!boards.length) return;
+		const handNo = hand.hand_no;
+		untrack(() => {
+			for (const timer of runoutTimers) clearTimeout(timer);
+			runout = { hand: handNo, board: boards[0] };
+			runoutTimers = [...boards.slice(1), null].map((board, i) =>
+				setTimeout(
+					() => (runout = board === null ? null : { hand: handNo, board }),
+					(i + 1) * RUNOUT_BEAT * 1000
+				)
+			);
+		});
+	});
+	onDestroy(() => runoutTimers.forEach(clearTimeout));
+	const view = $derived(
+		runout !== null && live.hand?.hand_no === runout.hand ? runoutView(live, runout.board) : live
+	);
 
 	// Table voice (P4C.6): offered to people seated with someone else, never at practice tables.
 	const voice = new TableVoice();
@@ -130,7 +170,7 @@
 	const inHand = $derived(inHandAt(view));
 	const nameOf = (seat: number) => nameAt(view, seat);
 	const board = $derived(Array.from({ length: 5 }, (_, i) => hand?.board[i]));
-	const lines = $derived(logLines(connection.log, view));
+	const lines = $derived(logLines(runout ? runoutLog(connection.log) : connection.log, view));
 	const winners = $derived(
 		result ? potLines(result, nameOf).map((text, i) => ({ key: i, text })) : []
 	);
@@ -195,7 +235,7 @@
 		if (last === null || newest === null || newest <= last) return;
 		const lines = log
 			.filter((event) => event.seq > last)
-			.map((event) => spokenEvent(event, view))
+			.map((event) => spokenEvent(event, live))
 			.filter((line): line is string => line !== null);
 		if (lines.length)
 			spoken = [...untrack(() => spoken), { id: newest, text: lines.join('. ') }].slice(-6);

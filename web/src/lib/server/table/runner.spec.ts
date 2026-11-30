@@ -11,6 +11,7 @@ import {
 } from '../bots/policies.ts';
 import { Action, potTotal } from '../engine/state.ts';
 import { ManualClock } from './clock.ts';
+import { NATURAL_BOT_PACE, NATURAL_HAND_PAUSE } from './pace.ts';
 import {
 	cryptoDealer,
 	Lock,
@@ -280,6 +281,58 @@ describe('table runners', () => {
 		expect(performance.now() - started).toBeLessThan(5_000); // no real waiting
 		expect(slept).toContain(2.5);
 		expect(slept).toContain(0.75);
+	});
+
+	it('paces a table naturally without changing how it deals or plays (P6A.16)', async () => {
+		// The same seeded table played with no waits and with the natural pace.
+		async function play(natural: boolean) {
+			const slept: number[] = [];
+			const think = new PythonRandom(99);
+			const manager = new TableManager(
+				defaultBots(),
+				options(
+					7,
+					natural
+						? {
+								handPause: NATURAL_HAND_PAUSE,
+								botDelay: NATURAL_BOT_PACE,
+								thinkRandom: () => think.random(),
+								sleep: (seconds) => {
+									slept.push(seconds);
+									return tick();
+								}
+							}
+						: {}
+				)
+			);
+			const runner = manager.create(tableConfig({ seatCount: 6, smallBlind: 50, bigBlind: 100 }));
+			const recorder = new Recorder();
+			runner.listeners.push(recorder.listen);
+			const kinds = ['random', 'heuristic'];
+			for (let seat = 0; seat < 6; seat++) await runner.seatBot(seat, kinds[seat % 2]);
+			await runner.waitUntil((t) => t.handNo >= 30 && !t.handInProgress, 60);
+			await manager.shutdown();
+			const played = recorder.events
+				.filter((e) => e.kind === 'action' || e.kind === 'board' || e.kind === 'hand_ended')
+				.map((e) => ({ kind: e.kind, data: e.data }));
+			return { played, slept };
+		}
+		const flat = await play(false);
+		const paced = await play(true);
+		const upTo = (events: typeof flat.played) =>
+			events.slice(
+				0,
+				events.findIndex((e) => e.kind === 'hand_ended' && e.data.hand_no === 25) + 1
+			);
+		expect(upTo(paced.played)).toEqual(upTo(flat.played));
+		// Bots wait 0.7 s to 3 s; hands pause 3 s after a fold, 6.5 s or more after a showdown.
+		const thinks = paced.slept.filter((s) => s < 3.01 && s !== 3);
+		const pauses = paced.slept.filter((s) => s === 3 || s >= 6.5);
+		expect(thinks.length).toBeGreaterThan(50);
+		for (const wait of thinks) expect(wait).toBeGreaterThan(0.5);
+		expect(new Set(thinks.map((t) => t.toFixed(2))).size).toBeGreaterThan(20);
+		expect(pauses).toContain(3);
+		expect(pauses.some((p) => p >= 6.5)).toBe(true);
 	});
 
 	it('numbers new bots after the ones a restored table already seats', async () => {
