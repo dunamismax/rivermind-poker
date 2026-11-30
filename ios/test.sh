@@ -85,13 +85,16 @@ echo "server: $RIVERMIND_SERVER"
 
 if [ "$what" != app ]; then
 	# A fresh seeded site for the session check (TableConnectionSessionTests.swift): its
-	# first table deals from seed 10, as the session fixture was recorded.
+	# first table deals from seed 10, as the session fixture was recorded. What the check
+	# compares starts at the second hand, so its socket must join before that is dealt; a
+	# long pause between hands gives it time on a slow runner, where it once joined after
+	# the first hand's 0.4 s pause (CI, 2026-11-29). The pause changes only the timing.
 	seeded_port=$((port + 1))
 	if [ ! -f "$root/web/build/handler.js" ]; then
 		echo "web/build is missing: run pnpm build in web/ first" >&2
 		exit 1
 	fi
-	(cd "$root/web" && exec env PORT="$seeded_port" SEED=10 PRACTICE_STACK=300 \
+	(cd "$root/web" && exec env PORT="$seeded_port" SEED=10 PRACTICE_STACK=300 HAND_PAUSE=3 \
 		node e2e/seeded-server.ts) >"$logs/seeded.log" 2>&1 &
 	seeded_pid=$!
 	wait_for "http://127.0.0.1:$seeded_port/healthz" "$seeded_pid" "$logs/seeded.log"

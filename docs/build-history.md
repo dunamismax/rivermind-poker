@@ -15,6 +15,10 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-11-29 · A handoff moved out of BUILD.md (the CI fix)
+
+**2026-11-29 · P6.0d: the table on a phone held sideways; P6.2's stats on the site.** The coordinating session asked for as much of the build as could be done; everything left in Phase 5D waits on the owner's iPhone, so this run took Phase 6 from P6.0d, as **Now** said. **Built:** `c41cff7` (P6.0d: the `side:` variant, the table as tall as the screen beside a right-hand column of bar, seat tools and a fixed-height dock, no header, the notch kept clear, pods on the wide oval with smaller board and viewer's cards; `table.e2e.ts` at 874 × 360 and 956 × 400 at 3×) and `8d27412` (P6.2's site half: `GET /api/stats` replays the guest's wallet hands for VPIP, PFR and bb/100, practice hands only counted as practice; the panel on `/hands`; `StatsResponse` in the Swift protocol types). **Found:** a pod's shown cards are sized by `NlSeat.svelte`'s own `<style>`, which repeats the phone query, so sideways they covered the board until the query took the sideways phone too (AGENTS.md says so now); Playwright's click scrolled the page when it landed while the action panel's 6px entrance still reached below a short screen, which a finger does not do, so the test measures before acting. **Checked:** pytest 440; check, lint; Vitest 1,338 with the database; Playwright 259 passed and 29 skipped with the journey, twice; `pnpm visual` against `p67-after`, differing only by Chromium's run-to-run anti-aliasing; `ios/test.sh package`. **Deployed:** `c41cff7` (release `20261129T231100Z-c41cff784f94`), then `8d27412` (release `20261129T232049Z-8d2741242a84`); `pnpm e2e:live` passed 23, and the sideways table and `/api/stats` were checked on the live site. **Next:** P6.2's app half (a new app build, with its recorded session), then P6.5; the owner's iPhone test at P5D.16 whenever it comes.
+
 ### 2026-11-29 · P6.5 moved out of BUILD.md
 
 - [x] **P6.5 · Settings and polish** · Depends on: P3.6

@@ -2,7 +2,7 @@
 // pages: for a browser test that needs a hand to go one way every time
 // (practice.e2e.ts plays a guest out of chips) and for the iPhone app's session
 // check (ios/test.sh). Each table deals from a seed: SEED for the first table,
-// the next number for the next.
+// the next number for the next. HAND_PAUSE sets the seconds between hands.
 //
 //   PORT=8840 SEED=1 node e2e/seeded-server.ts
 
@@ -23,6 +23,7 @@ const { app } = await seededSite({
 	handler,
 	origin: new URL(origin),
 	seed: Number(process.env.SEED ?? 1),
-	practiceStack: Number(process.env.PRACTICE_STACK ?? 300)
+	practiceStack: Number(process.env.PRACTICE_STACK ?? 300),
+	handPause: Number(process.env.HAND_PAUSE ?? 0.4)
 });
 app.server.listen(port, host, () => console.log(`Seeded test site on ${origin}`));

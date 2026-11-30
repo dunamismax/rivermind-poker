@@ -185,9 +185,12 @@ test.describe('table voice', () => {
 			await menu.getByRole('button', { name: 'Mute voice' }).click();
 			await menu.getByRole('slider', { name: 'Volume' }).fill('200');
 			await expect(menu).toContainText('200%');
-			const heard = (await diagnostics(bob.page)).heard;
+			// The graph plays her at 200%; a page playing each voice from its own
+			// element (Firefox with no running AudioContext, as in CI) caps it at
+			// the element's 100%.
+			const { heard, output } = await diagnostics(bob.page);
 			expect(heard).toHaveLength(1);
-			if (heard[0].gain !== null) expect(heard[0].gain).toBe(2);
+			if (heard[0].gain !== null) expect(heard[0].gain).toBe(output === 'elements' ? 1 : 2);
 			await bob.page.getByRole('button', { name: 'Close' }).click();
 			await expect(voiceOf(bob.page, aliceSeat)).toHaveAttribute('data-speaking', 'true', {
 				timeout: 30_000

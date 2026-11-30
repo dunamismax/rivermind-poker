@@ -63,7 +63,12 @@ struct AppSessionRecordingTests {
         }
         connection.follow(practice.tableID)
         await eventually(60) { finished }
-        await eventually(10) { answered >= 2 && recorder.receivedTypes.contains("error") }
+        // The refused refill's error reaches the recorder's socket before the connection reads
+        // it, and the connection asks for a fresh view only then: wait for that too, or the
+        // leave below can go first and the recording lacks the refresh (seen in CI).
+        await eventually(10) {
+            answered >= 2 && recorder.receivedTypes.contains("error") && recorder.sentTypes.contains("refresh")
+        }
         connection.leave()
 
         let hands = try await client.hands(limit: 5)
@@ -121,6 +126,10 @@ final class Recorder: @unchecked Sendable {
 
     var receivedTypes: Set<String> {
         lock.withLock { Set(received.compactMap { ($0 as? [String: Any])?["type"] as? String }) }
+    }
+
+    var sentTypes: Set<String> {
+        lock.withLock { Set(sent.compactMap { ($0 as? [String: Any])?["type"] as? String }) }
     }
 
     var transport: Transport {

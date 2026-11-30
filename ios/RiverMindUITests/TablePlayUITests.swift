@@ -131,6 +131,36 @@ final class TablePlayUITests: XCTestCase {
         XCTFail("\(id) could not be tapped")
     }
 
+    /// Taps a seat tool that opens `opened` (a menu or a sheet), and taps it again until it
+    /// does. The guest's turn can come between `tapTool`'s look and its tap, and the tap then
+    /// lands on a sizing preset under the tool: in CI the next hand's first turn came with
+    /// the React tap, every run. Opening a menu or a sheet changes nothing, so a second tap
+    /// is safe.
+    private func tapTool(_ app: XCUIApplication, _ id: String, opening opened: XCUIElement) {
+        for _ in 0..<5 {
+            tapTool(app, id)
+            if opened.waitForExistence(timeout: 5) { return }
+        }
+        XCTFail("\(id) did not open \(opened)")
+    }
+
+    /// Sends a reaction from the React menu between turns, and waits for it beside the
+    /// guest's seat; again if the turn closed the menu first.
+    private func react(_ app: XCUIApplication, _ label: String) {
+        let item = app.buttons[label]
+        let shown = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Reaction: \(label)")).firstMatch
+        for _ in 0..<5 {
+            tapTool(app, "table.react", opening: item)
+            // Tapped while the menu is still opening, an item does nothing: wait for it to settle.
+            usleep(600_000)
+            guard item.exists, item.isHittable else { continue }
+            item.tap()
+            if shown.waitForExistence(timeout: 10) { return }
+        }
+        XCTFail("the reaction \(label) was never shown")
+    }
+
     func testPlaysToAShowdownRebuysAndSitsOut() throws {
         let app = launch(
             server: try environment("RIVERMIND_SERVER"),
@@ -149,20 +179,11 @@ final class TablePlayUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(frames.turns, 2)
 
         // A reaction shows beside the guest's seat.
-        tapTool(app, "table.react")
-        let nice = app.buttons["Nice hand"]
-        XCTAssertTrue(nice.waitForExistence(timeout: 10))
-        // Tapped while the menu is still opening, an item does nothing: wait for it to settle.
-        usleep(600_000)
-        nice.tap()
-        XCTAssertTrue(
-            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reaction: Nice hand")).firstMatch
-                .waitForExistence(timeout: 10))
+        react(app, "Nice hand")
 
         // The rebuy: the buy-in was 40 big blinds, so there is room to add.
-        tapTool(app, "table.rebuy")
         let confirm = app.buttons["rebuy.confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        tapTool(app, "table.rebuy", opening: confirm)
         confirm.tap()
         // During a hand the chips come after it, and the seat tools say so until then.
         if !app.staticTexts["table.pendingRebuy"].waitForExistence(timeout: 3) {

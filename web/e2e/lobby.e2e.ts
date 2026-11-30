@@ -23,6 +23,11 @@ test('two people find each other in the lobby and play together', async ({
 	browser,
 	cspViolations
 }) => {
+	// Two people take turns here, each in a browser of their own. In CI's WebKit, under
+	// load, a third to a half of the clicks on the turn's button waited out their one
+	// second for the panel to stand still, and two hands then took more than the default
+	// minute (2026-11-29): the hands get 90 seconds, inside a test of two minutes.
+	test.setTimeout(120_000);
 	await sitDown(page, 3);
 	const tableId = await tableIdOf(page);
 	const bob = await stranger(browser);
@@ -39,7 +44,7 @@ test('two people find each other in the lobby and play together', async ({
 	await expect(page.locator('.seat .bot')).toHaveCount(1); // one bot left, still labelled
 	// Both play on; each sees only their own cards.
 	const target = (await handNumber(page)) + 2;
-	await Promise.all([playUntilHand(page, target, 60_000), playUntilHand(bob, target, 60_000)]);
+	await Promise.all([playUntilHand(page, target, 90_000), playUntilHand(bob, target, 90_000)]);
 	await expect(seated(bob).locator('img')).toHaveCount(2);
 	await bob.context().close();
 	expect(cspViolations).toEqual([]);

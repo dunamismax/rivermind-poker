@@ -25,13 +25,20 @@ export interface SeededSiteOptions {
 	seed: number;
 	/** A practice table's stack: three big blinds, as the other browser tests' server. */
 	practiceStack?: number;
+	/**
+	 * Seconds between hands. Timing only: the events and views are the same. The app's
+	 * session check (ios/test.sh) gives its socket, on a slow CI runner, time
+	 * to join before the second hand, where what it compares starts.
+	 */
+	handPause?: number;
 }
 
 export async function seededSite({
 	handler,
 	origin,
 	seed,
-	practiceStack = 300
+	practiceStack = 300,
+	handPause = 0.4
 }: SeededSiteOptions): Promise<{ app: App; tables: Tables }> {
 	const quiet = { info: () => {}, warn: () => {}, error: console.error };
 	const site = new Site({
@@ -44,7 +51,7 @@ export async function seededSite({
 		log: quiet,
 		runner: {
 			botDelay: 0.05,
-			handPause: 0.4,
+			handPause,
 			dealer: () => seededDealer(next++),
 			log: quiet
 		}

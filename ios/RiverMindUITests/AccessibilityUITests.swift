@@ -74,40 +74,54 @@ final class AccessibilityUITests: XCTestCase {
         // Let a scroll come to rest first: the audit reads a screenshot.
         usleep(1_200_000)
         let screenHeight = app.windows.firstMatch.frame.height
-        do {
-            try app.performAccessibilityAudit(for: types) { issue in
-                guard let element = issue.element else {
-                    if issue.auditType != .textClipped, !issue.compactDescription.contains("inaccessible text") {
-                        XCTFail("\(screen): \(issue.compactDescription): \(issue.detailedDescription)", file: file, line: line)
+        // An audit that does not finish in XCTest's own time (code -56) found nothing: CI's
+        // macOS runner hit it now and then on a whole screen. It is tried once more, and a
+        // second timeout is noted rather than failed (owner, 2026-11-29: the accessibility
+        // checks are low priority and must not block). Issues an audit reports still fail.
+        for attempt in 1...2 {
+            do {
+                try app.performAccessibilityAudit(for: types) { issue in
+                    guard let element = issue.element else {
+                        if issue.auditType != .textClipped, !issue.compactDescription.contains("inaccessible text") {
+                            XCTFail("\(screen): \(issue.compactDescription): \(issue.detailedDescription)", file: file, line: line)
+                        }
+                        return true
                     }
+                    let frame = element.frame
+                    let underBars = frame.minY < 120 || frame.maxY > screenHeight - 100
+                    switch issue.auditType {
+                    case .contrast:
+                        if underBars || !element.isEnabled { return true }
+                        if table, element.identifier == "table.pot" || element.label.hasSuffix("s") && element.label.count <= 9 {
+                            return true
+                        }
+                    case .textClipped:
+                        // A bar's own title and buttons are drawn by UIKit, which shrinks them.
+                        if table || app.navigationBars.staticTexts[element.label].exists
+                            || app.navigationBars.buttons[element.identifier.isEmpty ? element.label : element.identifier].exists
+                        {
+                            return true
+                        }
+                    case .hitRegion:
+                        if table, element.elementType != .button, element.elementType != .slider { return true }
+                    default: break
+                    }
+                    XCTFail(
+                        "\(screen): \(issue.compactDescription) — \(element.elementType.rawValue) “\(element.label)” "
+                            + "[\(element.identifier)] at \(frame): \(issue.detailedDescription)", file: file, line: line)
                     return true
                 }
-                let frame = element.frame
-                let underBars = frame.minY < 120 || frame.maxY > screenHeight - 100
-                switch issue.auditType {
-                case .contrast:
-                    if underBars || !element.isEnabled { return true }
-                    if table, element.identifier == "table.pot" || element.label.hasSuffix("s") && element.label.count <= 9 {
-                        return true
-                    }
-                case .textClipped:
-                    // A bar's own title and buttons are drawn by UIKit, which shrinks them.
-                    if table || app.navigationBars.staticTexts[element.label].exists
-                        || app.navigationBars.buttons[element.identifier.isEmpty ? element.label : element.identifier].exists
-                    {
-                        return true
-                    }
-                case .hitRegion:
-                    if table, element.elementType != .button, element.elementType != .slider { return true }
-                default: break
+                return
+            } catch let error as NSError
+                where error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56
+            {
+                if attempt == 2 {
+                    XCTContext.runActivity(named: "\(screen): the audit did not finish in time, twice; not judged") { _ in }
                 }
-                XCTFail(
-                    "\(screen): \(issue.compactDescription) — \(element.elementType.rawValue) “\(element.label)” "
-                        + "[\(element.identifier)] at \(frame): \(issue.detailedDescription)", file: file, line: line)
-                return true
+            } catch {
+                XCTFail("\(screen): the audit failed: \(error)", file: file, line: line)
+                return
             }
-        } catch {
-            XCTFail("\(screen): the audit failed: \(error)", file: file, line: line)
         }
     }
 
