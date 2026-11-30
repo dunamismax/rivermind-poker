@@ -14,8 +14,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / ".github" / "ci-changes.py"
+SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "ci-changes.py"
 
 
 def load():
@@ -108,15 +107,25 @@ def test_a_diff_that_cannot_be_read_runs_everything(capsys, monkeypatch):
     assert out == [f"{job}=true" for job in ci_changes.JOBS]
 
 
-def test_it_reads_gits_diff_and_standard_input(capsys, monkeypatch):
-    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
-    base = subprocess.run(["git", "rev-parse", "HEAD~1"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
-    monkeypatch.chdir(ROOT)
-    files = ci_changes.changed(base, head)
-    expected = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", base, head], capture_output=True, text=True, cwd=ROOT
-    ).stdout.split()
-    assert files == expected
+def test_it_reads_gits_diff_and_standard_input(capsys, monkeypatch, tmp_path):
+    # A repository of its own: CI checks this one out a commit deep.
+    def git(*args):
+        command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args]
+        return subprocess.run(command, capture_output=True, text=True, cwd=tmp_path, check=True).stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "BUILD.md").write_text("a\n")
+    (tmp_path / "old.py").write_text("a\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "one")
+    base = git("rev-parse", "HEAD")
+    (tmp_path / "BUILD.md").write_text("b\n")
+    git("mv", "old.py", "new.py")
+    git("commit", "-q", "-am", "two")
+    head = git("rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    # A rename counts as both paths.
+    assert sorted(ci_changes.changed(base, head)) == ["BUILD.md", "new.py", "old.py"]
     monkeypatch.setattr("sys.stdin", io.StringIO("BUILD.md\nweb/src/routes/+page.svelte\n"))
     assert ci_changes.main(["ci-changes.py", "--files"]) == 0
     lines = capsys.readouterr().out.split()
