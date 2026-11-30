@@ -167,9 +167,11 @@ export class TableVoice {
 	#log = (line: string) => console.info(line);
 
 	#at: SiteAt | null;
+	#autoplay: boolean;
 
-	constructor(options: { at?: SiteAt } = {}) {
+	constructor(options: { at?: SiteAt; autoplay?: boolean } = {}) {
 		this.#at = options.at ?? null;
+		this.#autoplay = options.autoplay ?? false;
 		if (typeof document !== 'undefined') {
 			document.addEventListener('visibilitychange', this.#visibility);
 			window.addEventListener('blur', this.#blur);
@@ -536,6 +538,7 @@ export class TableVoice {
 				// this browser plays Chromium's mix without the loopback, to hear
 				// whether echo is still cancelled and what the loopback's delay buys.
 				...(storage()?.getItem('rivermind.voice.direct') === '1' ? { loopback: false } : {}),
+				autoplay: this.#autoplay,
 				log: this.#log
 			});
 			playback.onchange = () => this.#syncPlayback();
@@ -575,7 +578,7 @@ export class TableVoice {
 				mic.meter(this.#playback?.context ?? null);
 				void this.#room?.setTrack(track);
 			};
-			mic.track.addEventListener('ended', () => {
+			mic.raw.addEventListener('ended', () => {
 				if (this.#mic === mic && !document.hidden) void this.#micEnded();
 			});
 			this.mode = 'talk';
@@ -606,8 +609,9 @@ export class TableVoice {
 	}
 
 	#closeMic(): void {
-		this.#mic?.close();
+		const mic = this.#mic;
 		this.#mic = null;
+		mic?.close();
 		this.denoiseProblem = null;
 		this.level = 0;
 		this.#mySpeaking = false;

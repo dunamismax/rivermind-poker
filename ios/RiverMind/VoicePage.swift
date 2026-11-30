@@ -1,6 +1,6 @@
-import AVFoundation
 import RiverMindKit
 import SwiftUI
+import UIKit
 import WebKit
 
 /// Table voice's page (P5D.10, D-24): the site's own voice code, built into the app by
@@ -74,7 +74,16 @@ import WebKit
 
     fileprivate func received(_ body: Any) {
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        if let map = body as? [String: Any], map["kind"] as? String == "interrupted",
+           UIApplication.shared.applicationState == .background
+        {
+            return
+        }
+        let priorProblem = voice.problem
         voice.receive(data)
+        if let problem = voice.problem, problem != priorProblem {
+            Self.log("page error: \(problem)")
+        }
         #if DEBUG
             // `RIVERMIND_VOICE_VECTORS=1`: RFC 9605's vectors in this page once it is ready,
             // for the UI tests, which read the answer in the panel.
@@ -269,6 +278,12 @@ import WebKit
 }
 
 /// The page's view: a transparent point in the window, where WebKit runs it.
+///
+/// WebKit runs voice audio in its own GPU process and owns that process's `AVAudioSession`
+/// (configured from `bridge.svelte.ts` via `navigator.audioSession`). The host app stays in
+/// `.ambient` (`TableSounds.ambient`) so it never competes with WebKit's audio session or
+/// self-interrupts remote playback; real phone-call interruptions come back from WebKit's
+/// own audio session as `{ "kind": "interrupted" }`.
 struct VoicePageView: UIViewRepresentable {
     let page: VoicePage
     func makeUIView(context: Context) -> WKWebView {
@@ -280,43 +295,4 @@ struct VoicePageView: UIViewRepresentable {
         return page.webView
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
-}
-
-/// The phone's audio while the guest is in voice: play and record for a voice chat, to
-/// the speaker unless a headset is in, Bluetooth headsets included. Out of voice the app
-/// lets the audio go, so music elsewhere plays on. A call that takes the audio ends voice,
-/// as the background does (Q-16).
-@MainActor final class VoiceAudio {
-    private var active = false
-    private var observer: (any NSObjectProtocol)?
-
-    init(voice: AppVoice) {
-        observer = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
-        ) { [weak voice] note in
-            let began =
-                (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
-                .flatMap(AVAudioSession.InterruptionType.init) == .began
-            MainActor.assumeIsolated { if began { voice?.end(.interruption) } }
-        }
-    }
-
-    func follow(_ phase: String?) {
-        let wanted = phase == "joining" || phase == "in" || phase == "reconnecting"
-        guard wanted != active else { return }
-        active = wanted
-        let session = AVAudioSession.sharedInstance()
-        do {
-            if wanted {
-                try session.setCategory(
-                    .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
-                try session.setActive(true)
-            } else {
-                try session.setActive(false, options: .notifyOthersOnDeactivation)
-                TableSounds.ambient()
-            }
-        } catch {
-            VoicePage.log("the audio session: \(error.localizedDescription)")
-        }
-    }
 }

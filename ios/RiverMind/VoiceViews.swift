@@ -89,6 +89,9 @@ struct VoiceSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if let state = voice.state {
                         if state.inVoice { panel(state) } else { card(state) }
+                    } else if let problem = voice.problem {
+                        Text(problem).kitFont(Metrics.textS).foregroundStyle(Palette.redLight.color)
+                            .accessibilityIdentifier("voice.failure")
                     } else {
                         ProgressView()
                     }
@@ -111,7 +114,7 @@ struct VoiceSheet: View {
     // MARK: The card
 
     @ViewBuilder private func card(_ state: VoiceState) -> some View {
-        if let failure = state.failure {
+        if let failure = state.failure ?? voice.problem {
             Text(failure).kitFont(Metrics.textS).foregroundStyle(Palette.redLight.color)
                 .accessibilityIdentifier("voice.failure")
         }
@@ -122,9 +125,11 @@ struct VoiceSheet: View {
         HStack(spacing: 10) {
             Button("Join voice") { voice.send(.choose("join")) }
                 .buttonStyle(.kit(.amber))
+                .disabled(state.phase == "joining")
                 .accessibilityIdentifier("voice.join")
             Button("Listen only") { voice.send(.choose("listen")) }
                 .buttonStyle(.kit())
+                .disabled(state.phase == "joining")
                 .accessibilityIdentifier("voice.listen")
             Button("Not now") {
                 voice.send(.choose("not-now"))
@@ -165,6 +170,7 @@ struct VoiceSheet: View {
         }
         if let notice = state.notice { line(notice, Palette.gold) }
         if let problem = state.micProblem { line(problem, Palette.redLight) }
+        if let problem = state.denoiseProblem { line(problem, Palette.mist) }
         if let code = state.code {
             VStack(alignment: .leading, spacing: 4) {
                 line(VoiceWords.codeHint, Palette.paperShade)

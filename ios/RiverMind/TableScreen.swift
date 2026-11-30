@@ -76,7 +76,6 @@ struct TableContent: View {
     // Table voice (P5D.10): the site's voice code in a page the person never sees.
     @State private var voice = AppVoice()
     @State private var voicePage: VoicePage?
-    @State private var voiceAudio: VoiceAudio?
     @State private var showingVoice = false
     /// V held to talk on a hardware keyboard (P6A.10).
     @State private var talkKey = TalkKeyReader()
@@ -207,7 +206,12 @@ struct TableContent: View {
                     shortcuts: preferences.shortcuts, editing: false, modified: false)
             } send: { voice.send($0) }
         }
-        .onDisappear { talkKey.stop() }
+        .onDisappear {
+            talkKey.stop()
+            if voice.state?.inVoice == true || voice.state?.phase == "joining" {
+                voice.send(.leave)
+            }
+        }
         // The voice page only where voice can be offered, never at a practice table (Q-10),
         // and a second after the table appeared: a web view's start held the first second's
         // frames (P6A.9). The settings make a page of their own when the table has none.
@@ -217,7 +221,6 @@ struct TableContent: View {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, voicePage == nil else { return }
             voicePage = VoicePage(voice: voice, client: lobby.client)
-            voiceAudio = VoiceAudio(voice: voice)
         }
         .onChange(of: table.view, initial: true) { _, view in
             model.runout.follow(view)
@@ -225,7 +228,6 @@ struct TableContent: View {
             model.ahead.follow(view)
         }
         .onChange(of: model.relations) { _, relations in voice.update(view: table.view, relations: relations) }
-        .onChange(of: voice.state?.phase) { _, phase in voiceAudio?.follow(phase) }
         .onChange(of: voice.state?.inVoice) { _, inVoice in if inVoice == false && voice.state?.phase == "out" { showingVoice = false } }
         .onChange(of: scenePhase) { _, phase in
             // Q-16: WebKit stops the page's audio in the background, so voice ends cleanly.

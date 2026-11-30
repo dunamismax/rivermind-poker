@@ -33,8 +33,7 @@ nonisolated final class TableSounds: @unchecked Sendable {
         }
         guard start else { return }
         Task.detached(priority: .utility) { [self] in
-            // Voice may have taken the session meanwhile: it gives it back as ambient itself.
-            if AVAudioSession.sharedInstance().category != .playAndRecord { Self.ambient() }
+            Self.ambient()
             let made: [Cue: AVAudioPlayer] = [
                 .turn: Self.player(notes: [(659.26, 0.09), (987.77, 0.16)], level: 0.22),
                 .win: Self.player(notes: [(523.25, 0.08), (659.26, 0.08), (783.99, 0.2)], level: 0.2),
@@ -53,8 +52,8 @@ nonisolated final class TableSounds: @unchecked Sendable {
         player.play()
     }
 
-    /// The category out of voice: ambient, which the silent switch mutes and which mixes
-    /// with other apps' audio. `VoiceAudio` takes the session for voice and gives it back.
+    /// The host app's audio category: ambient, which the silent switch mutes and which mixes
+    /// cleanly with other apps' audio and with WebKit's GPU-process voice session.
     static func ambient() {
         try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
     }

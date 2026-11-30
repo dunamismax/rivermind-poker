@@ -71,6 +71,7 @@ type Stream = {
 	key: string;
 	track: MediaStreamTrack;
 	element: HTMLAudioElement;
+	onunmute: () => void;
 	volume: number;
 	pan: number;
 	gate: SpeakingGate;
@@ -95,6 +96,10 @@ export type PlaybackOptions = {
 	) => Promise<{ totalAudioEnergy?: number; totalSamplesDuration?: number } | null>;
 	// Whether to send the mix through the loopback: by default, in Chromium.
 	loopback?: boolean;
+	// True in a WKWebView whose native configuration permits autoplay without a
+	// DOM gesture (`mediaTypesRequiringUserActionForPlayback = []`), where
+	// `evaluateJavaScript` has `navigator.userActivation.isActive === false`.
+	autoplay?: boolean;
 	log?: (line: string) => void;
 };
 
@@ -180,7 +185,15 @@ export class Playback {
 				() => this.#checkBlocked(),
 				() => this.#checkBlocked()
 			);
-			context.onstatechange = () => this.#checkBlocked();
+			context.onstatechange = () => {
+				this.#checkBlocked();
+				// WebKit can transiently mark an AudioContext `'interrupted'` while
+				// reconfiguring audio hardware (e.g. when `getUserMedia` starts); ask it to
+				// resume right away and let `#poll` fall back to elements if it stays stuck.
+				if ((context.state as string) === 'interrupted' && !document.hidden) {
+					void context.resume().catch(() => {});
+				}
+			};
 			this.#clock = { time: context.currentTime, at: performance.now() };
 			this.#noteGesture();
 		} catch (error) {
@@ -204,11 +217,20 @@ export class Playback {
 		this.remove(key);
 		const element = new Audio();
 		element.autoplay = true;
+		element.setAttribute('playsinline', '');
+		(element as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+		element.hidden = true;
+		if (typeof document !== 'undefined') document.body?.append(element);
 		element.srcObject = new MediaStream([track]);
+		const onunmute = () => {
+			if (element.paused) void this.#play(element);
+		};
+		track.addEventListener('unmute', onunmute);
 		const stream: Stream = {
 			key,
 			track,
 			element,
+			onunmute,
 			volume,
 			pan,
 			gate: new SpeakingGate(),
@@ -225,9 +247,11 @@ export class Playback {
 		const stream = this.#streams.get(key);
 		if (!stream) return;
 		this.#streams.delete(key);
+		stream.track.removeEventListener('unmute', stream.onunmute);
 		this.#unwire(stream);
 		stream.element.pause();
 		stream.element.srcObject = null;
+		stream.element.remove();
 		if (stream.speaking) this.#options.onspeaking?.(key, false);
 	}
 
@@ -313,6 +337,7 @@ export class Playback {
 		if (this.#out) {
 			this.#out.pause();
 			this.#out.srcObject = null;
+			this.#out.remove();
 		}
 		void this.#context?.close().catch(() => {});
 		this.#context = null;
@@ -321,7 +346,7 @@ export class Playback {
 	#noteGesture(): void {
 		const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } })
 			.userActivation;
-		if (activation?.isActive !== false) this.#asked = performance.now();
+		if (this.#options.autoplay || activation?.isActive !== false) this.#asked = performance.now();
 	}
 
 	async #play(element: HTMLAudioElement): Promise<void> {
@@ -334,7 +359,8 @@ export class Playback {
 	}
 
 	#checkBlocked(): void {
-		const contextHeld = this.#context !== null && this.#context.state === 'suspended';
+		const state = this.#context?.state as string | undefined;
+		const contextHeld = state === 'suspended' || state === 'interrupted';
 		const elementHeld = [...this.#streams.values()].some(
 			(stream) => this.#mode === 'elements' && stream.element.paused
 		);
@@ -380,6 +406,10 @@ export class Playback {
 	async #startLoopback(context: AudioContext, master: GainNode): Promise<void> {
 		const out = new Audio();
 		out.autoplay = true;
+		out.setAttribute('playsinline', '');
+		(out as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+		out.hidden = true;
+		if (typeof document !== 'undefined') document.body?.append(out);
 		this.#out = out;
 		try {
 			const destination = context.createMediaStreamDestination();
@@ -433,6 +463,7 @@ export class Playback {
 			this.#loop = [];
 			this.#out = null;
 			out.srcObject = null;
+			out.remove();
 			if (this.#context === context) {
 				master.connect(context.destination);
 				this.#mode = 'direct';
@@ -511,6 +542,7 @@ export class Playback {
 		for (const connection of this.#loop) connection.close();
 		this.#loop = [];
 		this.#out?.pause();
+		this.#out?.remove();
 		this.#out = null;
 		void this.#context?.close().catch(() => {});
 		this.#context = null;

@@ -127,6 +127,25 @@ import Testing
         #expect(scripts.last == #"window.rivermind.command({"choice":"join","name":"choose"})"#)
     }
 
+    @Test func aWebKitInterruptionLeavesVoiceOnceAndSaysSo() {
+        let voice = AppVoice()
+        var scripts: [String] = []
+        voice.run = { scripts.append($0) }
+        voice.receive(Self.ready)
+        let interrupted = Data(#"{"kind":"interrupted"}"#.utf8)
+        voice.receive(interrupted)
+        #expect(scripts.isEmpty && voice.ended == nil, "out of voice, an interruption changes nothing")
+        voice.receive(Self.state())
+        voice.receive(interrupted)
+        #expect(scripts == [#"window.rivermind.command({"name":"leave"})"#])
+        #expect(voice.ended == .interruption)
+        voice.receive(interrupted)
+        #expect(scripts.count == 1, "a duplicate interruption before state settles does not leave twice")
+        voice.joinAgain(talking: false)
+        #expect(voice.ended == nil)
+        #expect(scripts.last == #"window.rivermind.command({"choice":"listen","name":"choose"})"#)
+    }
+
     @Test func aReloadedPageIsToldTheTableAgain() {
         let voice = AppVoice()
         var scripts: [String] = []

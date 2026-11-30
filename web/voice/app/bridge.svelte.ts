@@ -67,11 +67,46 @@ declare global {
 	}
 }
 
+type AudioSessionType =
+	'auto' | 'playback' | 'transient' | 'transient-solo' | 'ambient' | 'play-and-record';
+type BrowserAudioSession = EventTarget & {
+	type: AudioSessionType;
+	readonly state?: 'inactive' | 'active' | 'interrupted';
+};
+
+const audioSession = (navigator as Navigator & { audioSession?: BrowserAudioSession }).audioSession;
+let wantMic: boolean | null = null;
+let interruptionSent = false;
+
+function setAudioSession(type: AudioSessionType): void {
+	if (!audioSession || audioSession.type === type) return;
+	try {
+		audioSession.type = type;
+	} catch {
+		// WebKit builds without this session type keep their own default.
+	}
+}
+
 const server = new URL(
 	new URLSearchParams(location.search).get('server') ?? 'https://rivermindpoker.com'
 );
-const voice = new TableVoice({ at: { protocol: server.protocol, host: server.host } });
 const post = (message: unknown) => window.webkit?.messageHandlers?.voice?.postMessage(message);
+
+function notifyInterrupted(): void {
+	if (document.hidden || interruptionSent) return;
+	if (!voice.inVoice && voice.phase !== 'joining') return;
+	interruptionSent = true;
+	post({ kind: 'interrupted' });
+}
+
+const voice = new TableVoice({
+	at: { protocol: server.protocol, host: server.host },
+	autoplay: true
+});
+
+audioSession?.addEventListener('statechange', () => {
+	if (audioSession.state === 'interrupted') notifyInterrupted();
+});
 
 let view = $state<TableView | null>(null);
 
@@ -120,7 +155,29 @@ window.rivermind = {
 	command(command) {
 		switch (command.name) {
 			case 'choose':
+				if (command.choice === 'join') {
+					wantMic = true;
+					setAudioSession('play-and-record');
+				} else if (command.choice === 'listen') {
+					wantMic = false;
+					setAudioSession('playback');
+				} else {
+					wantMic = null;
+					setAudioSession('auto');
+				}
 				return voice.choose(command.choice);
+			case 'speak':
+				wantMic = true;
+				setAudioSession('play-and-record');
+				return voice.speak();
+			case 'listenOnly':
+				wantMic = false;
+				setAudioSession('playback');
+				return voice.listenOnly();
+			case 'leave':
+				wantMic = null;
+				setAudioSession('auto');
+				return voice.leave();
 			case 'toggleMute':
 				return voice.toggleMute(command.ref);
 			case 'setVolume':
@@ -171,6 +228,21 @@ $effect.root(() => {
 		if (level === last) return;
 		last = level;
 		post({ kind: 'level', level });
+	});
+	// WebKit owns voice's AVAudioSession in its GPU process; mirror the active
+	// mode into `navigator.audioSession` and release it when voice ends.
+	$effect(() => {
+		const active = voice.inVoice || voice.phase === 'joining';
+		if (!active) {
+			wantMic = null;
+			interruptionSent = false;
+			setAudioSession('auto');
+			return;
+		}
+		const talking =
+			voice.mode === 'talk' ||
+			(voice.phase === 'joining' && (wantMic ?? voice.settings.choice === 'join'));
+		setAudioSession(talking ? 'play-and-record' : 'playback');
 	});
 });
 

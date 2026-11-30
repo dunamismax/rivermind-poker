@@ -213,6 +213,8 @@ public enum VoiceEnding: String, Sendable, Equatable {
             heard = message.heard ?? []
         case "level":
             level = message.level ?? 0
+        case "interrupted":
+            end(.interruption)
         case "error":
             problem = message.message
         default:
@@ -235,6 +237,7 @@ public enum VoiceEnding: String, Sendable, Equatable {
     /// audio and ends its microphone, so leave voice cleanly, and say so on return.
     public func end(_ why: VoiceEnding) {
         guard let state, state.inVoice || state.phase == "joining" else { return }
+        guard ended == nil else { return }
         send(.leave)
         ended = why
     }
