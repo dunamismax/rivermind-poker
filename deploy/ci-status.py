@@ -15,10 +15,13 @@ queued or still running, there is no run for the commit, or GitHub could not
 be read (no network, an API error, a rate limit). update.sh then runs the
 suites as before, so an answer of 1 is always the safe one.
 
-The repository is public, so no token is needed. RIVERMIND_CI_API names
-another API root (to simulate GitHub being away), RIVERMIND_CI_JOBS other
-required jobs (space-separated), and RIVERMIND_CI_WAIT a number of seconds to
-wait for a run that is still going before answering.
+The repository is public, so no token is needed, but GitHub allows an address
+60 requests an hour without one: a check makes two, and a wait one more every
+90 seconds once the run is known. GITHUB_TOKEN, when set, is sent and raises
+that limit. RIVERMIND_CI_API names another API root (to simulate GitHub being
+away), RIVERMIND_CI_JOBS other required jobs (space-separated), and
+RIVERMIND_CI_WAIT a number of seconds to wait for a run that is still going
+before answering.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ import urllib.request
 REPOSITORY = "dunamismax/rivermind-poker"
 WORKFLOW = ".github/workflows/test.yml"
 REQUIRED = ("test", "web")
-POLL_SECONDS = 30
+POLL_SECONDS = 90
 
 
 class Unreadable(Exception):
@@ -42,19 +45,22 @@ class Unreadable(Exception):
 
 
 def get(api: str, path: str) -> dict:
-    request = urllib.request.Request(
-        f"{api}/repos/{REPOSITORY}/{path}",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "rivermind-poker-deploy",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "rivermind-poker-deploy",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token := os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{api}/repos/{REPOSITORY}/{path}", headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
-        raise Unreadable(f"GitHub's API answered {error.code}") from error
+        limited = error.headers.get("X-RateLimit-Remaining") == "0"
+        raise Unreadable(
+            f"GitHub's API answered {error.code}" + (" (its rate limit is used up)" if limited else "")
+        ) from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         reason = getattr(error, "reason", error)
         raise Unreadable(f"GitHub's API could not be reached ({reason})") from error
@@ -62,15 +68,22 @@ def get(api: str, path: str) -> dict:
         raise Unreadable("GitHub's API answered with something other than JSON") from error
 
 
-def status(api: str, commit: str, required: tuple[str, ...]) -> tuple[bool | None, str]:
-    """(True, why) passed; (False, why) failed for good; (None, why) not decided yet."""
+def find_run(api: str, commit: str) -> dict | None:
+    """The newest Test run for `commit`'s push to main, or None."""
     runs = get(api, f"actions/runs?head_sha={commit}&branch=main&event=push&per_page=20")
     runs = [run for run in runs.get("workflow_runs", []) if run.get("path") == WORKFLOW]
-    if not runs:
-        return None, f"no {WORKFLOW} run on main for {commit[:12]} yet"
     # A re-run keeps its id and counts attempts; two runs for one push are rare,
     # and the newest decides.
-    run = max(runs, key=lambda run: (run.get("created_at", ""), run.get("run_attempt", 0)))
+    return max(runs, key=lambda run: (run.get("created_at", ""), run.get("run_attempt", 0)), default=None)
+
+
+def status(
+    api: str, commit: str, required: tuple[str, ...], run: dict | None = None
+) -> tuple[bool | None, str, dict | None]:
+    """(True, why, run) passed; (False, …) failed for good; (None, …) not decided yet."""
+    run = run or find_run(api, commit)
+    if run is None:
+        return None, f"no {WORKFLOW} run on main for {commit[:12]} yet", None
     url = run.get("html_url", f"run {run.get('id')}")
     jobs = get(api, f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100").get("jobs", [])
     by_name = {job.get("name"): job for job in jobs}
@@ -79,15 +92,15 @@ def status(api: str, commit: str, required: tuple[str, ...]) -> tuple[bool | Non
         job = by_name.get(name)
         if job is None:
             if run.get("status") == "completed":
-                return False, f"{url} has no {name!r} job"
+                return False, f"{url} has no {name!r} job", run
             waiting.append(name)
         elif job.get("status") != "completed":
             waiting.append(name)
         elif job.get("conclusion") != "success":
-            return False, f"{url}: job {name!r} ended {job.get('conclusion')}"
+            return False, f"{url}: job {name!r} ended {job.get('conclusion')}", run
     if waiting:
-        return None, f"{url}: {', '.join(waiting)} still running"
-    return True, f"{url}: {', '.join(required)} passed"
+        return None, f"{url}: {', '.join(waiting)} still running", run
+    return True, f"{url}: {', '.join(required)} passed", run
 
 
 def main(argv: list[str]) -> int:
@@ -102,9 +115,11 @@ def main(argv: list[str]) -> int:
     except ValueError:
         wait = 0
     deadline = time.monotonic() + wait
+    run = None
     while True:
         try:
-            passed, why = status(api, commit, required)
+            # Once the run is known, only its jobs are asked for again.
+            passed, why, run = status(api, commit, required, run)
         except Unreadable as error:
             print(f"CI not read: {error}")
             return 1
