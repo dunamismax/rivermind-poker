@@ -1,4 +1,4 @@
-"""Simple bots: random, calling station and a tight-aggressive heuristic."""
+"""Simple bots: random, calling station, two evaluation probes and a tight-aggressive heuristic."""
 
 from __future__ import annotations
 
@@ -84,6 +84,23 @@ class MinBetPolicy:
         return _passive(legal)
 
 
+class ShovePolicy:
+    """An evaluation probe: it goes all-in whenever it may bet or raise, and otherwise checks or calls.
+
+    It never folds. Against it a bot faces a bet for its whole stack before
+    the flop in nearly every hand, which shows whether it calls a shove with
+    the hands it would have raised with (P6A.2, ``docs/bots.md``).
+    """
+
+    name = "shover"
+
+    def act(self, view: SeatView, rng: random.Random) -> Action:
+        legal = _legal(view)
+        if legal.raise_kind is not None:
+            return Action(legal.raise_kind, legal.max_to)
+        return _passive(legal)
+
+
 # Hand strength
 
 
@@ -128,6 +145,19 @@ def _hand_strength(hole: tuple[int, ...], board: tuple[int, ...]) -> float:
     return (wins + ties / 2) / total
 
 
+def unbeatable(hole: tuple[int, int], board: tuple[int, ...]) -> bool:
+    """Whether no two cards an opponent could hold beat this hand on this board."""
+    return _unbeatable(tuple(sorted(hole)), tuple(sorted(board)))
+
+
+@lru_cache(maxsize=4096)
+def _unbeatable(hole: tuple[int, ...], board: tuple[int, ...]) -> bool:
+    mine = evaluate(hole + board)
+    seen = set(hole) | set(board)
+    rest = [c for c in range(52) if c not in seen]
+    return all(evaluate((a, b) + board) >= mine for i, a in enumerate(rest) for b in rest[i + 1 :])
+
+
 class HeuristicPolicy:
     """A rule-based tight-aggressive bot: the "easy" bot and an evaluation opponent.
 
@@ -147,7 +177,10 @@ class HeuristicPolicy:
         if view.street is Street.PREFLOP:
             return self._preflop(view, legal, chen_score(hole))
         strength = hand_strength(hole, view.board) ** max(1, len(view.opponents))
-        return self._postflop(view, legal, strength)
+        action = self._postflop(view, legal, strength)
+        if action.kind is ActionKind.FOLD and view.street is Street.RIVER and unbeatable(hole, view.board):
+            return Action.call()  # nothing can beat it, though a tie may split the pot (P6A.2)
+        return action
 
     @staticmethod
     def _raise_to(legal: LegalActions, target: int) -> Action:
@@ -170,18 +203,20 @@ class HeuristicPolicy:
                 need = 9
             else:
                 need = 10
-            if score >= need and can_raise:
-                return self._raise_to(legal, int(2.5 * big) + limpers * big)
+            if score >= need:
+                return self._raise_to(legal, int(2.5 * big) + limpers * big) if can_raise else _passive(legal)
             return _passive(legal) if legal.can_check else Action.fold()
         call_share = legal.call / max(1, view.stack)
+        # A hand it would raise with it calls with where no raise is legal,
+        # as when the bet it faces is all-in for it (P6A.2).
         if raises == 1:
-            if score >= 12 and can_raise:
-                return self._raise_to(legal, 3 * view.current_bet)
+            if score >= 12:
+                return self._raise_to(legal, 3 * view.current_bet) if can_raise else _passive(legal)
             if score >= 10 and call_share <= 0.15:
                 return Action.call()
         else:
-            if score >= 14 and can_raise:
-                return self._raise_to(legal, legal.max_to)
+            if score >= 14:
+                return self._raise_to(legal, legal.max_to) if can_raise else _passive(legal)
             if score >= 12 and call_share <= 0.3:
                 return Action.call()
         return _passive(legal) if legal.can_check else Action.fold()

@@ -73,9 +73,10 @@ from .policies import (
     MinBetPolicy,
     Policy,
     RandomPolicy,
+    ShovePolicy,
 )
 
-SIMPLE = ("random", "calling_station", "heuristic", "min_bettor")
+SIMPLE = ("random", "calling_station", "heuristic", "min_bettor", "shover")
 MAX_ACTIONS = 4_000
 
 
@@ -85,6 +86,7 @@ def simple_bots() -> dict[str, Policy]:
         "calling_station": CallingStationPolicy(),
         "heuristic": HeuristicPolicy(),
         "min_bettor": MinBetPolicy(),
+        "shover": ShovePolicy(),
     }
 
 

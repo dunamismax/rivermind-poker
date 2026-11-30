@@ -25,17 +25,18 @@ async function practise(page: Page): Promise<void> {
 
 // The seed the bust test's table deals from (e2e/seeded-server.ts). The guest
 // checks or calls at every turn and the bot is seeded with the deck, so the
-// hands go the same way every run: with seed 10 the guest is out of chips in
+// hands go the same way every run: with seed 27 the guest is out of chips in
 // the fourth hand, three seconds in. Before the table was seeded the test
 // waited for a bust on live random cards, which took 3 to 72 seconds and once
-// in a while longer than any limit.
+// in a while longer than any limit. Seed 10 did it until P6A.2 changed how
+// RiverMind Easy answers a bet it cannot raise over.
 //
 // A change to the engine, the dealing or RiverMind Easy changes how a seed
 // plays out. If the bust then comes late, find another seed:
 //
 //   for seed in 1 2 3 4 5 6 7 8 9 10 11 12; do BUST_SEED=$seed BUST_TIMES=1 \
 //     pnpm e2e practice -g 'after a bust' --project chromium | grep bust; done
-const BUST_SEED = Number(process.env.BUST_SEED ?? 10);
+const BUST_SEED = Number(process.env.BUST_SEED ?? 27);
 
 /** Check or call at every turn until the guest is out of practice chips. */
 async function callUntilBust(page: Page): Promise<void> {

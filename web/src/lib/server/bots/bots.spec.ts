@@ -21,7 +21,9 @@ import {
 	handStrength,
 	HeuristicPolicy,
 	MinBetPolicy,
-	RandomPolicy
+	RandomPolicy,
+	ShovePolicy,
+	unbeatable
 } from './policies.ts';
 import { writeBundle, type TestBundle } from './testing.ts';
 import { compileTree } from './tree.ts';
@@ -142,6 +144,49 @@ describe('the simple bots', () => {
 		} else {
 			expect(bot.act(seatView(state, 0)).kind).toBe('fold');
 		}
+	});
+});
+
+describe('RiverMind Easy facing a shove (P6A.2)', () => {
+	const bot = new HeuristicPolicy();
+
+	/** Heads-up with the button's and the big blind's cards given. */
+	function dealt(button: string, big: string): HandState {
+		// Cards go round one at a time, the big blind first heads-up.
+		const b = cards(button);
+		const g = cards(big);
+		const top = [g[0], b[0], g[1], b[1]];
+		const rest = DECK.filter((c) => !top.includes(c));
+		return startHand(handConfig(50, 100), [10_000, 10_000], 0, { deck: [...top, ...rest] });
+	}
+
+	it('the probe goes all-in, then calls', () => {
+		const probe = new ShovePolicy();
+		const state = hand();
+		expect(probe.act(seatView(state, 0))).toEqual(Action.raiseTo(10_000));
+		expect(probe.act(seatView(apply(hand(), Action.raiseTo(250)), 1))).toEqual(
+			Action.raiseTo(10_000)
+		);
+	});
+
+	it('calls an all-in with the hands it would raise with, and folds the rest', () => {
+		for (const [hole, kind] of [
+			['AsAd', 'call'],
+			['JhJd', 'call'],
+			['8h3d', 'fold']
+		] as const) {
+			const state = apply(dealt('7c2d', hole), Action.raiseTo(10_000));
+			expect(state.holeCards[1]).toEqual(cards(hole));
+			expect(bot.act(seatView(state, 1)).kind).toBe(kind);
+		}
+		const state = apply(apply(dealt('KhKd', '7c2d'), Action.raiseTo(250)), Action.raiseTo(10_000));
+		expect(bot.act(seatView(state, 0))).toEqual(Action.call());
+	});
+
+	it('knows a hand nothing beats, a tie on the board included', () => {
+		expect(unbeatable(cards('2c3c') as [number, number], cards('AsKsQsJsTs'))).toBe(true);
+		expect(unbeatable(cards('AhAd') as [number, number], cards('AsKs7d4c9h'))).toBe(true);
+		expect(unbeatable(cards('AhAd') as [number, number], cards('AsKsQs4c2h'))).toBe(false);
 	});
 });
 

@@ -21,7 +21,7 @@ import type * as p from '../../protocol-v2.ts';
 
 const FIXTURE = new URL('../../../../../ios/RiverMindKit/Fixtures/session.json', import.meta.url);
 /** The seed whose practice table puts a guest who checks or calls out of chips in its fourth hand (practice.e2e.ts). */
-export const SESSION_SEED = 10;
+export const SESSION_SEED = 27;
 const GUEST = '<guest>';
 
 export interface TurnRecord {

@@ -35,13 +35,14 @@ from typing import Any
 from rivermind.engine import HandConfig, apply, start_hand
 from rivermind.engine.view import seat_view
 
-from .policies import CallingStationPolicy, HeuristicPolicy, MinBetPolicy, Policy, RandomPolicy
+from .policies import CallingStationPolicy, HeuristicPolicy, MinBetPolicy, Policy, RandomPolicy, ShovePolicy
 
 SIMPLE = {
     "random": RandomPolicy,
     "calling_station": CallingStationPolicy,
     "heuristic": HeuristicPolicy,
     "min_bettor": MinBetPolicy,
+    "shover": ShovePolicy,
 }
 """Opponents by name. ``heuristic`` is RiverMind Easy on the site."""
 BLOCK = 50

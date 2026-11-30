@@ -85,7 +85,7 @@ echo "server: $RIVERMIND_SERVER"
 
 if [ "$what" != app ]; then
 	# A fresh seeded site for the session check (TableConnectionSessionTests.swift): its
-	# first table deals from seed 10, as the session fixture was recorded. What the check
+	# first table deals from seed 27, as the session fixture was recorded. What the check
 	# compares starts at the second hand, so its socket must join before that is dealt; a
 	# long pause between hands gives it time on a slow runner, where it once joined after
 	# the first hand's 0.4 s pause (CI, 2026-11-29). The pause changes only the timing.
@@ -94,7 +94,7 @@ if [ "$what" != app ]; then
 		echo "web/build is missing: run pnpm build in web/ first" >&2
 		exit 1
 	fi
-	(cd "$root/web" && exec env PORT="$seeded_port" SEED=10 PRACTICE_STACK=300 HAND_PAUSE=3 \
+	(cd "$root/web" && exec env PORT="$seeded_port" SEED=27 PRACTICE_STACK=300 HAND_PAUSE=3 \
 		node e2e/seeded-server.ts) >"$logs/seeded.log" 2>&1 &
 	seeded_pid=$!
 	wait_for "http://127.0.0.1:$seeded_port/healthz" "$seeded_pid" "$logs/seeded.log"
@@ -140,10 +140,10 @@ print(ios[-1]["identifier"])')
 	# own voice code; a build without it offers no voice.
 	(cd "$root/web" && pnpm voice:bundle) >"$logs/voice-bundle.log" 2>&1 || { cat "$logs/voice-bundle.log" >&2; exit 1; }
 	# A fresh seeded site of the app's own for the table's UI tests (TablePlayUITests.swift):
-	# its first table, the bust test's practice table, deals from seed 10, where a guest who
+	# its first table, the bust test's practice table, deals from seed 27, where a guest who
 	# checks or calls is out of chips in the fourth hand (e2e/practice.e2e.ts).
 	app_seeded_port=$((port + 4))
-	(cd "$root/web" && exec env PORT="$app_seeded_port" SEED=10 PRACTICE_STACK=300 \
+	(cd "$root/web" && exec env PORT="$app_seeded_port" SEED=27 PRACTICE_STACK=300 \
 		node e2e/seeded-server.ts) >"$logs/app-seeded.log" 2>&1 &
 	app_seeded_pid=$!
 	wait_for "http://127.0.0.1:$app_seeded_port/healthz" "$app_seeded_pid" "$logs/app-seeded.log"

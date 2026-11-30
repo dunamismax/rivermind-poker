@@ -30,6 +30,7 @@ export {
 	HeuristicPolicy,
 	MinBetPolicy,
 	RandomPolicy,
+	ShovePolicy,
 	type BotRandom,
 	type Policy
 } from './policies.ts';

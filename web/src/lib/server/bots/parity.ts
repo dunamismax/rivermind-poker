@@ -14,6 +14,7 @@ import {
 	HeuristicPolicy,
 	MinBetPolicy,
 	RandomPolicy,
+	ShovePolicy,
 	type BotRandom,
 	type Policy
 } from './policies.ts';
@@ -26,7 +27,8 @@ export function simpleBots(): Record<string, Policy> {
 		random: new RandomPolicy(),
 		calling_station: new CallingStationPolicy(),
 		heuristic: new HeuristicPolicy(),
-		min_bettor: new MinBetPolicy()
+		min_bettor: new MinBetPolicy(),
+		shover: new ShovePolicy()
 	};
 }
 

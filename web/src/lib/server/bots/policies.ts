@@ -1,4 +1,4 @@
-// Simple bots: random, calling station, the min-bet probe and the
+// Simple bots: random, calling station, the min-bet and shove probes and the
 // tight-aggressive heuristic (RiverMind Easy). A port of
 // rivermind/bots/policies.py, which stays the reference (P4B.6): given the
 // same view and a generator seeded the same way, each picks the same action.
@@ -7,6 +7,7 @@ import { evaluate } from '../../engine/evaluator.ts';
 import {
 	Action,
 	PREFLOP,
+	RIVER,
 	type ActionKind,
 	type HoleCards,
 	type LegalActions
@@ -73,6 +74,17 @@ export class MinBetPolicy implements Policy {
 	}
 }
 
+/** An evaluation probe: it goes all-in whenever it may bet or raise, and otherwise checks or calls (P6A.2). */
+export class ShovePolicy implements Policy {
+	readonly name = 'shover';
+
+	act(view: SeatView): Action {
+		const legal = legalOf(view);
+		if (legal.raiseKind !== null) return Action.of(legal.raiseKind, legal.maxTo);
+		return passive(legal);
+	}
+}
+
 // Hand strength
 
 const rankOf = (card: number) => card >> 2;
@@ -124,6 +136,36 @@ export function handStrength(hole: HoleCards, board: readonly number[]): number 
 	return value;
 }
 
+const unbeatableCache = new Map<string, boolean>();
+
+/** Whether no two cards an opponent could hold beat this hand on this board. */
+export function unbeatable(hole: HoleCards, board: readonly number[]): boolean {
+	const h = [...hole].sort((a, b) => a - b);
+	const b = [...board].sort((x, y) => x - y);
+	const key = `${h.join(',')}|${b.join(',')}`;
+	const cached = unbeatableCache.get(key);
+	if (cached !== undefined) return cached;
+	const mine = evaluate([...h, ...b]);
+	const seen = new Set([...h, ...b]);
+	const rest: number[] = [];
+	for (let c = 0; c < 52; c++) if (!seen.has(c)) rest.push(c);
+	const cards = [0, 0, ...b];
+	let value = true;
+	outer: for (let i = 0; i < rest.length; i++) {
+		cards[0] = rest[i];
+		for (let j = i + 1; j < rest.length; j++) {
+			cards[1] = rest[j];
+			if (evaluate(cards) < mine) {
+				value = false;
+				break outer;
+			}
+		}
+	}
+	if (unbeatableCache.size >= STRENGTH_CACHE) unbeatableCache.clear();
+	unbeatableCache.set(key, value);
+	return value;
+}
+
 /**
  * A rule-based tight-aggressive bot: the "easy" bot and an evaluation opponent.
  * Pre-flop it opens and re-raises by Chen score, looser in late position; after
@@ -139,7 +181,11 @@ export class HeuristicPolicy implements Policy {
 		if (hole === null) throw new Error('the seat to act has no cards');
 		if (view.street === PREFLOP) return this.preflop(view, legal, chenScore(hole));
 		const strength = handStrength(hole, view.board) ** Math.max(1, opponents(view).length);
-		return this.postflop(view, legal, strength);
+		const action = this.postflop(view, legal, strength);
+		if (action.kind === 'fold' && view.street === RIVER && unbeatable(hole, view.board)) {
+			return Action.call(); // nothing can beat it, though a tie may split the pot (P6A.2)
+		}
+		return action;
 	}
 
 	private static raiseTo(legal: LegalActions, target: number): Action {
@@ -163,17 +209,24 @@ export class HeuristicPolicy implements Policy {
 			else if (behind <= 2 || view.seat === view.smallBlindSeat) need = 8;
 			else if (behind <= 4) need = 9;
 			else need = 10;
-			if (score >= need && canRaise) {
-				return HeuristicPolicy.raiseTo(legal, Math.trunc(2.5 * big) + limpers * big);
+			if (score >= need) {
+				return canRaise
+					? HeuristicPolicy.raiseTo(legal, Math.trunc(2.5 * big) + limpers * big)
+					: passive(legal);
 			}
 			return fallback();
 		}
 		const callShare = legal.call / Math.max(1, stackOf(view));
+		// A hand it would raise with it calls with where no raise is legal,
+		// as when the bet it faces is all-in for it (P6A.2).
 		if (raises === 1) {
-			if (score >= 12 && canRaise) return HeuristicPolicy.raiseTo(legal, 3 * view.currentBet);
+			if (score >= 12) {
+				return canRaise ? HeuristicPolicy.raiseTo(legal, 3 * view.currentBet) : passive(legal);
+			}
 			if (score >= 10 && callShare <= 0.15) return Action.call();
 		} else {
-			if (score >= 14 && canRaise) return HeuristicPolicy.raiseTo(legal, legal.maxTo);
+			if (score >= 14)
+				return canRaise ? HeuristicPolicy.raiseTo(legal, legal.maxTo) : passive(legal);
 			if (score >= 12 && callShare <= 0.3) return Action.call();
 		}
 		return fallback();

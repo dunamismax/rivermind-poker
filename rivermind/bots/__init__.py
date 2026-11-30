@@ -10,6 +10,7 @@ from .policies import (
     MinBetPolicy,
     Policy,
     RandomPolicy,
+    ShovePolicy,
     chen_score,
     hand_strength,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "MinBetPolicy",
     "Policy",
     "RandomPolicy",
+    "ShovePolicy",
     "chen_score",
     "hand_strength",
 ]
