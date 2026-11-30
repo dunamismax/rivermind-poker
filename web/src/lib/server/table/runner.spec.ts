@@ -344,12 +344,18 @@ describe('table runners', () => {
 			name: 'Old table',
 			lobby: { fill: 'random', private: true, invite: 'code', practice: 'p_guest' }
 		});
+		// A save from before P6A.18 names no human use: the table counts from its restore.
 		expect(runner.lobbyState()).toEqual({
 			fill: 'random',
 			private: true,
 			invite: 'code',
-			practice: 'p_guest'
+			practice: 'p_guest',
+			human_at: runner.options.clock.now()
 		});
+		// One that does keeps it, so six unused hours run on across a restart.
+		const used = manager.restore('used', new Table(heads), { lobby: { human_at: 123.5 } });
+		expect(used.humanAt).toBe(123.5);
+		expect(used.lobbyState().human_at).toBe(123.5);
 		expect(await runner.seatBot(2, 'random')).toBe('bot:random:8');
 		expect(() => manager.restore('restored', new Table(heads))).toThrow(/exists/);
 		// A bot this server does not run plays on as RiverMind Easy; with none to stand in, the table cannot run.

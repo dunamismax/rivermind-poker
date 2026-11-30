@@ -7,10 +7,17 @@
  * server at P4B.8, and print what it printed, with the reporter's handle
  * added. `scripts/moderation.ts` runs them against `DATABASE_URL`.
  *
+ * Two more reach the live server's tables, which are in its memory (P6A.18):
+ * `tables` lists the open tables and `close TABLE_ID` closes one, through the
+ * server's admin socket (`server/admin.ts`), which only root on the host opens.
+ *
  * Kept free of `$lib` imports, so Node runs the script directly.
  */
 import type { PlayerStore } from './players.ts';
 import type { SafetyStore } from './safety.ts';
+
+/** Where the live server listens for the owner's table commands (deploy/rivermind-poker-web.service). */
+export const ADMIN_SOCKET = '/run/rivermind-poker-web/admin.sock';
 
 export const USAGE = `Usage: moderation <command>
 
@@ -19,9 +26,16 @@ export const USAGE = `Usage: moderation <command>
   rename PLAYER_ID      give a player a new random handle
   suspensions           players who may not speak in voice now, and until when
   lift PLAYER_ID        let a player speak in voice again
+  tables                the open tables, least recently used first
+  close TABLE_ID        close a table: its people get their chips back
 
 Reads DATABASE_URL. Tables a renamed player sits at show the new handle after
-they sit down again. A lifted player speaks again when they next join voice.`;
+they sit down again. A lifted player speaks again when they next join voice.
+tables and close talk to the running server through RIVERMIND_ADMIN_SOCKET
+(${ADMIN_SOCKET} by default) and need no database.`;
+
+/** The commands that reach the running server rather than the database. */
+export const TABLE_COMMANDS: readonly string[] = ['tables', 'close'];
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
@@ -109,4 +123,93 @@ export async function moderate(
 		default:
 			throw new ModerationError(USAGE);
 	}
+}
+
+/** An answer from the server's admin socket. */
+export interface AdminAnswer {
+	status: number;
+	body: unknown;
+}
+
+/** One open table as the server lists it (`OwnerTable` in tables.ts). */
+interface ListedTable {
+	table_id: string;
+	name: string;
+	kind: string;
+	seats: number;
+	hand: number | null;
+	people: {
+		seat: number;
+		player_id: string;
+		name: string;
+		chips: number;
+		connected: boolean;
+		sitting_out: boolean;
+	}[];
+	bots: { seat: number; name: string; kind: string }[];
+	followers: number;
+	voice_at: number | null;
+	human_at: number;
+	active_at: number;
+}
+
+/** “3 h 05 min ago”, “12 min ago”, “just now”. */
+export function ago(seconds: number): string {
+	const minutes = Math.max(0, Math.floor(seconds / 60));
+	if (minutes === 0) return 'just now';
+	if (minutes < 60) return `${minutes} min ago`;
+	return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min ago`;
+}
+
+function detailOf(answer: AdminAnswer): string {
+	const body = answer.body as { detail?: unknown } | null;
+	return typeof body?.detail === 'string' ? body.detail : `The server answered ${answer.status}.`;
+}
+
+/**
+ * Run `tables` or `close TABLE_ID` through `request`, which sends one request to the
+ * server's admin socket, and return the lines to print (P6A.18).
+ */
+export async function tableCommand(
+	args: readonly string[],
+	request: (method: string, path: string) => Promise<AdminAnswer>,
+	now: number = Date.now() / 1000
+): Promise<string[]> {
+	const [command, ...rest] = args;
+	if (command === 'tables') {
+		if (rest.length) throw new ModerationError(USAGE);
+		const answer = await request('GET', '/tables');
+		if (answer.status !== 200) throw new ModerationError(detailOf(answer));
+		const tables = (answer.body as { tables: ListedTable[] }).tables;
+		if (!tables.length) return ['No open tables.'];
+		const lines: string[] = [];
+		for (const t of tables) {
+			const hand = t.hand === null ? 'between hands' : `hand ${t.hand}`;
+			const voice = t.voice_at === null ? 'no voice' : `voice joined ${ago(now - t.voice_at)}`;
+			lines.push(
+				`${t.table_id}  ${t.kind}  ${t.name}  ${t.seats} seats, ${hand}  ` +
+					`used ${ago(now - t.human_at)} (${when(t.human_at)})  ` +
+					`${t.followers} following  ${voice}`
+			);
+			const seats = [
+				...t.people.map((one) => ({
+					seat: one.seat,
+					text:
+						`${one.name} (${one.player_id})  ${one.chips.toLocaleString('en-US')} chips  ` +
+						`${one.connected ? 'connected' : 'away'}${one.sitting_out ? ', sitting out' : ''}`
+				})),
+				...t.bots.map((bot) => ({ seat: bot.seat, text: `${bot.name} (bot: ${bot.kind})` }))
+			].sort((a, b) => a.seat - b.seat);
+			for (const one of seats) lines.push(`    seat ${one.seat + 1}  ${one.text}`);
+		}
+		return lines;
+	}
+	if (command === 'close') {
+		if (rest.length !== 1 || rest[0].startsWith('-')) throw new ModerationError(USAGE);
+		const [tableId] = rest;
+		const answer = await request('POST', `/tables/${encodeURIComponent(tableId)}/close`);
+		if (answer.status !== 200) throw new ModerationError(detailOf(answer));
+		return [`Closed table ${tableId}: its people got their chips back and went to the lobby.`];
+	}
+	throw new ModerationError(USAGE);
 }

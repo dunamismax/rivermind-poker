@@ -9,7 +9,10 @@
  * A player's seat is marked disconnected when their last socket following
  * that table closes, and connected again when one follows it; the table's
  * clock then sits them out if they stay away. A table closes when no person
- * holds a seat, and idle tables are evicted when the server needs room.
+ * holds a seat. A table no person has used for six hours closes, and so does a
+ * practice table after an hour (P6A.18): a sweep looks every minute, and idle
+ * tables are also evicted when the server needs room. The owner can list the
+ * tables and close any of them from the host (`list`, `close`; P6A.18).
  *
  * Buy-ins and rebuys are paid from the wallet before they reach the table
  * and refunded if the table refuses them; chips come back when the player
@@ -50,6 +53,7 @@ import {
 	type RunnerOptions,
 	type TableRunner
 } from '../table/runner.ts';
+import { Signal } from '../table/clock.ts';
 import { tableFromDict } from '../table/snapshot.ts';
 import { TableSaver, type FinishedHand, type TableStorage } from '../table/store.ts';
 import { tableConfig, TableError, type TableConfig, type TableEvent } from '../table/table.ts';
@@ -72,8 +76,20 @@ export const DEFAULT_BIG_BLIND = 100;
 export const GONE = 'That table no longer exists.';
 /** RiverMind Easy, the labelled bot a guest practises against (P6.0b). */
 export const PRACTICE_BOT = 'heuristic';
-/** A practice table nobody follows closes after this long without a change. */
+/** A practice table nobody uses closes after this long (P6A.18 kept its hour). */
 export const PRACTICE_IDLE_SECONDS = 3600;
+/**
+ * A shared table closes after this long with no person using it (P6A.18, the owner):
+ * nobody following it, so nobody seated and connected or watching, and no person's
+ * request at it, its voice's included. Bots' play does not count.
+ */
+export const TABLE_IDLE_SECONDS = 6 * 3600;
+/** How often the sweep for unused tables looks (P6A.18). */
+export const IDLE_SWEEP_SECONDS = 60;
+/** What the people at a table the sweep closes are told. */
+export const IDLE_CLOSED = 'The table closed after six hours without anyone using it.';
+/** What the people at a table the owner closes are told (P6A.18). */
+export const OWNER_CLOSED = 'The owner closed this table.';
 /** What a practice table closed to make room for another says (P6A.5). */
 export const PRACTICE_MADE_ROOM = 'Your practice table closed to make room. Start practice again.';
 /** What a request for a table is told when every table of its kind is open and in use. */
@@ -154,7 +170,7 @@ export interface TablesOptions {
 	maxTables?: number;
 	/** The most practice tables open at once (P6A.5). */
 	maxPractice?: number;
-	/** A table nobody follows is evicted after this long without a change. */
+	/** A shared table no person uses closes after this long (six hours, `TABLE_IDLE_SECONDS`). */
 	idleSeconds?: number;
 	/** With a store, tables are saved after every change and restored at start-up. */
 	store?: TableStorage | null;
@@ -166,6 +182,33 @@ export interface TablesOptions {
 	/** Table voice (P4C.5): told who each table has in voice whenever that changes. */
 	voice?: Voice | null;
 	log?: Log;
+}
+
+/** One open table in the owner's listing (P6A.18). Times are seconds since the epoch. */
+export interface OwnerTable {
+	table_id: string;
+	name: string;
+	kind: 'public' | 'private' | 'practice';
+	seats: number;
+	/** The hand under way, if one is. */
+	hand: number | null;
+	people: {
+		seat: number;
+		player_id: string;
+		name: string;
+		chips: number;
+		connected: boolean;
+		sitting_out: boolean;
+	}[];
+	bots: { seat: number; name: string; kind: string }[];
+	/** People following the table: seated and connected, or watching. */
+	followers: number;
+	/** When a person last asked to join its voice since the server started, or null. */
+	voice_at: number | null;
+	/** When a person last used it. */
+	human_at: number;
+	/** When it last changed, bots' play included. */
+	active_at: number;
 }
 
 type ClientMessage = Exclude<p.ClientMessage, undefined>;
@@ -190,6 +233,8 @@ export class Tables {
 	private stopping = false;
 	private wakeStopped: () => void = () => {};
 	private readonly stopped = new Promise<void>((resolve) => (this.wakeStopped = resolve));
+	/** Set by {@link stop}, for the sweep's wait on the table clock. */
+	private readonly stopSignal = new Signal();
 	/** Guest id -> their practice table's id (P6.0b). */
 	readonly practice = new Map<string, string>();
 	/** Guest id -> the last request to start practice, which the next one waits for. */
@@ -215,7 +260,7 @@ export class Tables {
 		this.log = options.log ?? this.options.log;
 		this.maxTables = options.maxTables ?? 200;
 		this.maxPractice = options.maxPractice ?? 300;
-		this.idleSeconds = options.idleSeconds ?? 24 * 3600;
+		this.idleSeconds = options.idleSeconds ?? TABLE_IDLE_SECONDS;
 		this.store = options.store ?? null;
 		this.inviteCodes = options.inviteCodes ?? (() => randomBytes(12).toString('base64url'));
 		this.onTable = options.onTable ?? null;
@@ -237,6 +282,36 @@ export class Tables {
 		for (const playerId of await this.site.players.pendingDeletions()) {
 			await this.deleteGuest(playerId);
 		}
+		void this.sweepUnused();
+	}
+
+	/**
+	 * Every minute of the table clock, close the tables nobody has used for their idle
+	 * time (P6A.18). The first look is a minute after the start, by which time the people
+	 * at restored tables have reconnected and count as using them again.
+	 */
+	private async sweepUnused(): Promise<void> {
+		const clock = this.options.clock;
+		while (!this.stopping) {
+			await clock.wait(this.stopSignal, clock.now() + IDLE_SWEEP_SECONDS);
+			if (this.stopping) return;
+			try {
+				this.evict();
+			} catch (error) {
+				this.log.error('Could not close the unused tables', error);
+			}
+		}
+	}
+
+	/** A person used the table: followed it, acted at it or asked for its voice (P6A.18). */
+	used(runner: TableRunner): void {
+		runner.humanAt = this.options.clock.now();
+	}
+
+	/** A person asked to join the table's voice: that is a use, and the owner's listing shows it. */
+	usedVoice(runner: TableRunner): void {
+		this.used(runner);
+		runner.voiceAt = runner.humanAt;
 	}
 
 	/**
@@ -337,6 +412,7 @@ export class Tables {
 	async stop(): Promise<void> {
 		this.stopping = true;
 		this.wakeStopped();
+		this.stopSignal.set();
 		this.voice?.stop();
 		await Promise.allSettled([...this.closing.values()]);
 		await this.manager.shutdown();
@@ -575,13 +651,22 @@ export class Tables {
 		return false;
 	}
 
+	/**
+	 * Close every table no person has used for its idle time: a followed table is in use
+	 * now, and any other counts from the last time a person used it (P6A.18). Bots' play
+	 * never counts, so a table of bots and a person who walked away closes too, paying the
+	 * person back.
+	 */
 	private evict(): void {
 		const now = this.options.clock.now();
 		for (const [tableId, runner] of [...this.manager.tables]) {
-			const idle = runner.practice !== null ? PRACTICE_IDLE_SECONDS : this.idleSeconds;
-			if (!this.isWatched(tableId) && now - runner.lastActive > idle) {
-				this.scheduleClose(tableId, 'The table closed after being idle.');
+			if (this.closing.has(tableId)) continue;
+			if (this.isWatched(tableId)) {
+				runner.humanAt = now;
+				continue;
 			}
+			const idle = runner.practice !== null ? PRACTICE_IDLE_SECONDS : this.idleSeconds;
+			if (now - runner.humanAt >= idle) this.scheduleClose(tableId, IDLE_CLOSED);
 		}
 	}
 
@@ -611,7 +696,7 @@ export class Tables {
 		for (const runner of this.manager.tables.values()) {
 			if (runner.practice === null || this.closing.has(runner.tableId)) continue;
 			if (this.isWatched(runner.tableId)) continue;
-			if (oldest === null || runner.lastActive < oldest.lastActive) oldest = runner;
+			if (oldest === null || runner.humanAt < oldest.humanAt) oldest = runner;
 		}
 		if (oldest === null) throw new HttpError(503, PRACTICE_FULL);
 		this.scheduleClose(oldest.tableId, PRACTICE_MADE_ROOM);
@@ -797,6 +882,7 @@ export class Tables {
 		if (runner.private && !runner.isMember(playerId) && !inviteMatches(runner, invite)) {
 			throw new HttpError(404, GONE);
 		}
+		this.used(runner);
 		return runner;
 	}
 
@@ -969,6 +1055,49 @@ export class Tables {
 	}
 
 	/**
+	 * The open tables as the owner's listing shows them (P6A.18, `moderation tables`):
+	 * who sits where, people and bots, who follows each, when a person last asked for its
+	 * voice, and when a person last used it. Oldest use first.
+	 */
+	ownerList(): OwnerTable[] {
+		const list: OwnerTable[] = [];
+		for (const [tableId, runner] of this.manager.tables) {
+			if (this.closing.has(tableId)) continue;
+			const table = runner.table;
+			const prefix = `${tableId}\n`;
+			let followers = 0;
+			for (const key of this.watchers.keys()) if (key.startsWith(prefix)) followers++;
+			list.push({
+				table_id: tableId,
+				name: runner.name,
+				kind: runner.practice !== null ? 'practice' : runner.private ? 'private' : 'public',
+				seats: table.config.seatCount,
+				hand: table.hand === null ? null : table.handNo,
+				people: table
+					.players()
+					.filter(([, player]) => player.bot === null)
+					.map(([seat, player]) => ({
+						seat,
+						player_id: player.playerId,
+						name: player.name,
+						chips: table.stackOf(seat),
+						connected: player.connected,
+						sitting_out: player.sittingOut
+					})),
+				bots: table
+					.players()
+					.filter(([, player]) => player.bot !== null)
+					.map(([seat, player]) => ({ seat, name: player.name, kind: player.bot as string })),
+				followers,
+				voice_at: runner.voiceAt,
+				human_at: runner.humanAt,
+				active_at: runner.lastActive
+			});
+		}
+		return list.sort((a, b) => a.human_at - b.human_at);
+	}
+
+	/**
 	 * Close a table now, as eviction does: its people are told why, and anyone
 	 * still seated gets their chips back, with what they had put into a hand that
 	 * was under way. Resolves once it has closed.
@@ -1105,6 +1234,7 @@ export class Tables {
 		if (!connection.tables.has(tableId) && connection.tables.size >= MAX_SUBSCRIPTIONS) {
 			throw new RequestError('bad_request', `follow at most ${MAX_SUBSCRIPTIONS} tables`);
 		}
+		this.used(runner);
 		// Someone seated is connected before their first view, not after it: the view then
 		// shows their own seat as it is, where it read "Away" until a second message came,
 		// and their hand log is not told that they "reconnected". The others at the table
@@ -1170,6 +1300,7 @@ export class Tables {
 		if (!connection.tables.has(tableId)) {
 			throw new RequestError('not_subscribed', 'join the table first');
 		}
+		this.used(runner);
 		switch (message.type) {
 			case 'refresh':
 				await runner.lock.run(() => connection.send(this.tableMessage(runner, playerId)));

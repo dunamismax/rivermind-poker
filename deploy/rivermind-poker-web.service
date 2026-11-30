@@ -55,6 +55,13 @@ Environment=RIVERMIND_MODELS=/srv/rivermind-poker/models/champions
 # The iPhone app (P5D.8a): /.well-known/apple-app-site-association names it, so an
 # invite (/?invite=) opens the app where it is installed. The team is the owner's (D-20).
 Environment=RIVERMIND_APPLE_APP_IDS=D9QMP3LP8H.com.rivermindpoker.app
+# The owner's table commands (P6A.18): `moderation.js tables` and `close TABLE_ID`,
+# run as root, reach the tables on this Unix socket, which no guest can reach. The
+# directory is named for the unit, so a release candidate (a copy of this unit) has
+# its own and never removes this one's; a candidate opens no socket anyway.
+RuntimeDirectory=%N
+RuntimeDirectoryMode=0700
+Environment=RIVERMIND_ADMIN_SOCKET=%t/%N/admin.sock
 # DATABASE_URL for the rivermind_poker_web role, from deploy/setup-database.sh.
 EnvironmentFile=/etc/web-apps/rivermind_poker/web.env
 # The secret that signs session cookies, made by the first table server, so

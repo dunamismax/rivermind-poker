@@ -422,6 +422,12 @@ activate)
     [[ $exe == "$NODE_REAL" && $cwd == "$release" && $revision == "$commit" ]] ||
         die "the running process is $exe in $cwd at $revision, not $release on Node 26"
     echo "live: $exe in $cwd at $revision"
+    # The owner's table commands reach the server on its admin socket (P6A.18).
+    tables=$("$NODE" "$release/build/moderation.js" tables) ||
+        die "the owner's admin socket does not answer: fix it in a new commit"
+    open_tables=0
+    [[ $tables == "No open tables." ]] || open_tables=$(grep -c '^[^ ]' <<<"$tables" || true)
+    echo "admin socket: answers, $open_tables open table(s)"
 
     step "7. voice"
     voice_file=/etc/systemd/system/$VOICE_UNIT.service

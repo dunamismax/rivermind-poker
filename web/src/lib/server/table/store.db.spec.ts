@@ -172,7 +172,13 @@ describe.skipIf(!url)('durable tables on PostgreSQL', () => {
 		const live = tableToDict(runner.table);
 		const before = (await savedState(tableId)) as Record<string, unknown>;
 		// The table's lobby settings (P4.3) are saved beside its snapshot.
-		expect(before.lobby).toEqual({ fill: 'calling_station', private: false, invite: null });
+		// With the time a person last used it (P6A.18).
+		expect(before.lobby).toEqual({
+			fill: 'calling_station',
+			private: false,
+			invite: null,
+			human_at: expect.any(Number)
+		});
 		delete before.lobby;
 		expect(published.length).toBeGreaterThan(25);
 		// Nothing was shown before it was saved.
@@ -343,8 +349,18 @@ describe.skipIf(!url)('durable tables on PostgreSQL', () => {
 				return [id, { state: tableToDict(runner.table), lobby: runner.lobbyState() }] as const;
 			})
 		);
-		expect(before.get(full)!.lobby).toEqual({ fill: null, private: true, invite: code });
-		expect(before.get(bots)!.lobby).toEqual({ fill: 'random', private: false, invite: null });
+		expect(before.get(full)!.lobby).toEqual({
+			fill: null,
+			private: true,
+			invite: code,
+			human_at: expect.any(Number)
+		});
+		expect(before.get(bots)!.lobby).toEqual({
+			fill: 'random',
+			private: false,
+			invite: null,
+			human_at: expect.any(Number)
+		});
 		await server.stop();
 		servers.length = 0;
 

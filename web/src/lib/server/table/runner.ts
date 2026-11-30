@@ -196,6 +196,12 @@ export interface LobbyState {
 	private: boolean;
 	invite: string | null;
 	practice?: string;
+	/**
+	 * When a person last used the table, in seconds (P6A.18): saved with it, so the six
+	 * hours an unused table waits before it closes run on across a restart. A save from
+	 * before P6A.18 has none, and the table counts from its restore.
+	 */
+	human_at?: number;
 }
 
 export interface RunnerSettings {
@@ -204,6 +210,8 @@ export interface RunnerSettings {
 	private?: boolean;
 	invite?: string | null;
 	practice?: string | null;
+	/** When a person last used the table (`LobbyState.human_at`); now by default. */
+	humanAt?: number;
 }
 
 export class TableRunner {
@@ -226,7 +234,15 @@ export class TableRunner {
 	listeners: Listener[] = [];
 	/** Hooks run under the lock before listeners hear of a change (the table is saved here). */
 	beforePublish: Listener[] = [];
+	/** When the table last changed, bots' play included. */
 	lastActive: number;
+	/**
+	 * When a person last used the table (P6A.18): followed it, acted, sat, asked to join
+	 * its voice. Bots' play never moves it. `Tables` closes a table unused for six hours.
+	 */
+	humanAt: number;
+	/** When a person last asked to join the table's voice, for the owner's listing (P6A.18). */
+	voiceAt: number | null = null;
 	private readonly wake = new Signal();
 	private readonly stopped = new Signal();
 	private task: Promise<void> | null = null;
@@ -259,6 +275,7 @@ export class TableRunner {
 		this.rng = options.dealer();
 		this.botRng = new PythonRandom(this.rng.botSeed());
 		this.lastActive = options.clock.now();
+		this.humanAt = settings.humanAt ?? this.lastActive;
 	}
 
 	// Lifecycle
@@ -287,6 +304,7 @@ export class TableRunner {
 	lobbyState(): LobbyState {
 		const state: LobbyState = { fill: this.fill, private: this.private, invite: this.invite };
 		if (this.practice !== null) state.practice = this.practice;
+		state.human_at = this.humanAt;
 		return state;
 	}
 
@@ -783,7 +801,11 @@ export class TableManager {
 			fill,
 			private: lobby.private === true,
 			invite: text(lobby.invite),
-			practice: text(lobby.practice)
+			practice: text(lobby.practice),
+			humanAt:
+				typeof lobby.human_at === 'number' && Number.isFinite(lobby.human_at)
+					? lobby.human_at
+					: undefined
 		});
 		runner.adoptBots();
 		this.tables.set(tableId, runner);

@@ -17,6 +17,10 @@
 //                           table, and leaves /api/* and /ws unanswered, so it can
 //                           start beside the live server on the same database.
 //                           /healthz reports `database`, `tables` and `champions`.
+//   RIVERMIND_ADMIN_SOCKET  a Unix socket for the owner's table commands (P6A.18,
+//                           server/admin.ts): `moderation tables` and `close`. The
+//                           live unit names one in its RuntimeDirectory; a candidate
+//                           never opens it.
 //   RIVERMIND_VOICE_PROXY   the voice service, such as http://127.0.0.1:4323, to
 //                           pass /voice handshakes on to (P4C.6): for development
 //                           and the browser tests. Never on the live unit, where
@@ -32,6 +36,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '../src/lib/server/api/runtime.ts';
+import { createAdmin, listenAdmin } from './admin.ts';
 import { appIdsFrom, createApp, type Handler } from './app.ts';
 
 // Bundled as build/start.js the handler sits beside this file; run from the source
@@ -85,9 +90,18 @@ app.server.listen(port, host, () => {
 	console.log(`RiverMind Poker listening on http://${host}:${port}${serving}`);
 });
 
+// The owner's commands reach the tables here, and only here (P6A.18).
+const adminSocket = process.env.RIVERMIND_ADMIN_SOCKET;
+const admin = !candidate && runtime && adminSocket ? createAdmin(runtime.tables) : null;
+if (admin && adminSocket) {
+	await listenAdmin(admin, adminSocket);
+	console.log(`The owner's table commands listen on ${adminSocket}`);
+}
+
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 	process.once(signal, () => {
 		console.log(`${signal}: finishing open requests`);
+		admin?.close();
 		app
 			.close()
 			.then(() => runtime?.close())

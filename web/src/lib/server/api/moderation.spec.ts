@@ -1,7 +1,7 @@
 // The moderator's commands (P4.5, P4B.8a) on the memory stores: what each
 // prints, and what it refuses.
 import { describe, expect, it } from 'vitest';
-import { moderate, ModerationError, USAGE, when } from './moderation.ts';
+import { ago, moderate, ModerationError, tableCommand, USAGE, when } from './moderation.ts';
 import { MemoryPlayers } from './players.ts';
 import { handleAllowed, MemorySafety } from './safety.ts';
 
@@ -97,5 +97,30 @@ describe('moderation', () => {
 			expect(failure, args.join(' ')).toBeInstanceOf(ModerationError);
 			expect((failure as Error).message).toBe(USAGE);
 		}
+	});
+
+	it('writes how long ago a table was used (P6A.18)', () => {
+		expect([ago(20), ago(60 * 12), ago(3 * 3600 + 5 * 60), ago(-5)]).toEqual([
+			'just now',
+			'12 min ago',
+			'3 h 05 min ago',
+			'just now'
+		]);
+	});
+
+	it('sends the table commands to the server and refuses them misspelt (P6A.18)', async () => {
+		const asked: string[] = [];
+		const server = async (method: string, path: string) => {
+			asked.push(`${method} ${path}`);
+			return { status: 200, body: { tables: [] } };
+		};
+		expect(await tableCommand(['tables'], server)).toEqual(['No open tables.']);
+		await tableCommand(['close', 't/1'], server);
+		expect(asked).toEqual(['GET /tables', 'POST /tables/t%2F1/close']);
+		for (const wrong of [['tables', 'x'], ['close'], ['close', '--all'], ['close', 'a', 'b']]) {
+			await expect(tableCommand(wrong, server)).rejects.toThrow(USAGE);
+		}
+		const down = async () => ({ status: 500, body: { detail: 'The request failed.' } });
+		await expect(tableCommand(['tables'], down)).rejects.toThrow('The request failed.');
 	});
 });

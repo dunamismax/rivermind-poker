@@ -545,6 +545,10 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			}
 			const runner = tables.lobbyRunner(tableId, player.playerId);
 			const { token, seat } = await tables.voice.token(runner, player.playerId);
+			// Joining voice is using the table (P6A.18). Speaking itself never reaches this
+			// server, which hears no audio and no levels (D-15): a person in voice is seated
+			// and follows the table, which keeps it in use as long as they stay.
+			tables.usedVoice(runner);
 			const response: VoiceTokenResponse = { table: tableId, seat, token, url: VOICE_PATH };
 			return json(response);
 		};
