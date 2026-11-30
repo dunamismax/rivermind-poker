@@ -45,9 +45,9 @@ When choosing between two ways of doing something, prefer the one that is measur
 
 [BUILD.md](BUILD.md#how-to-keep-this-file)’s **How to keep this file** is the full procedure. The essentials:
 
-1. **Orient.** Read **Now** in BUILD.md, then run `git status --short --branch` and `git log -5 --oneline --decorate`. Preserve unrelated work in the tree. Check whether a training run or another session is using the machine ([section 5](#5-parallel-sessions-and-background-runs)).
+1. **Orient.** Read **Now** in BUILD.md, then run `git status --short --branch` and `git log -5 --oneline --decorate`. Preserve unrelated work in the tree. Check whether a training run or another session is using the machine ([section 5](#5-parallel-sessions-and-background-runs)). Read CI for the last pushes (`gh run list --limit 3`): a failed run is the session's first job, before any step ([section 4](#4-git)).
 2. **Choose.** The owner’s current request comes first. Otherwise take **Next step**, or the first unchecked step in the current phase whose dependencies are checked. Claim it under **In progress** before you start.
-3. **Build and verify.** Write tests with the code. Verify every criterion of the step through the real entry point (the CLI, the browser, the server or the live site) as well as with tests. For engine changes, exercise a reproducible hand or action sequence. For training changes, record the rules, seat count, settings and artifacts used. Run the full suites before committing ([section 7](#7-commands)).
+3. **Build and verify.** Write tests with the code. Verify every criterion of the step through the real entry point (the CLI, the browser, the server or the live site) as well as with tests. For engine changes, exercise a reproducible hand or action sequence. For training changes, record the rules, seat count, settings and artifacts used. While working, run only the tests the change touches; run the full local gate once, before the session's last push (**Testing in two tiers**, [section 4](#4-git)).
 4. **Record.** Tick verified criteria and add an `Evidence:` line with the commit and the checks you ran. For partial work, add a `Remaining:` line instead of ticking the step. Update **Now**.
 5. **Hand off.** Prepend a dated entry to the handoff log (keep three; move older ones to [docs/build-history.md](docs/build-history.md) at its marker line). Move each finished step whose record is complete out of BUILD.md the same way, so BUILD.md holds only what is left. Review the final working tree and diff, including new files. Report what was done, what is next and what waits on the owner.
 
@@ -79,7 +79,11 @@ Approval for one of these does not carry over to the next.
 
 - **`main` only.** Never create branches, worktrees or pull requests, and never force-push.
 - **Commit** verified work to `main` when a step or a coherent part of one is done, or when the owner asks. **Push** at the end of each session's work (D-21), with `git push origin main`. `origin` has two push URLs, so one push updates both GitHub and Codeberg.
-- **Before committing:** run the full Python suite with the database tests and, for any change under `web/`, the full web suite ([section 7](#7-commands)). Check `git status` for stray files, make sure every intended change is staged (including files edited after a rename), and never commit anything `.gitignore` excludes.
+- **Testing in two tiers** (owner, 2026-11-30, so the build moves faster):
+  - **While working on a step:** run only what the change touches: the affected pytest files, `pnpm check`, Vitest on the affected files (the database tests too when the change touches the database), and Playwright in Chromium on the affected files (`pnpm e2e --project chromium --project chromium-phone e2e/<file>`). Commit each step once it passes this tier and its criteria are verified. Don't run the full suites after every step.
+  - **Once per session, before the last push:** the full local gate. Always: `uv run --locked pytest`; from `web/`, `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL` set, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set, so the journey runs. Then only the checks the session's changes call for ([section 7](#7-commands)): `ios/test.sh` when `ios/`, the API, protocol v2, voice signalling or a ported file changed; `pnpm voice:check` (and `ios/voice-crossplay.sh` for the app's voice) when voice changed; `pnpm visual` when styles or markup changed; the parity checks when an engine or a bot changed; `pnpm voice:mls` when the MLS group changed. A failure here is fixed by a new commit before the push.
+  - **The other browsers are CI's.** CI runs Playwright in all six projects, `pnpm voice:check`, `pnpm voice:mls` and `ios/test.sh` on every push. Run Firefox or WebKit locally only for a change aimed at one of them or to reproduce a CI failure. Nobody waits for CI after a push: the next session reads it when it orients and fixes a failure first, forward.
+- **Before committing:** check `git status` for stray files, make sure every intended change is staged (including files edited after a rename), and never commit anything `.gitignore` excludes.
 - **Messages:** a short imperative summary line, then a brief body saying what changed and why, naming the BUILD.md step (`P4B.5a`) where there is one.
 - **Shared checkout:** stage explicit paths. Commit only your own files (`git commit -- <paths>`, or a temporary index when a file mixes your hunks with another session’s).
 - **No AI attribution** (see the top of this file).
@@ -91,6 +95,7 @@ The owner runs several sessions at once, often in this checkout, and long traini
 - **Claim one step per session** under **In progress**, and stay out of the files another session’s step owns. Shared files (BUILD.md, AGENTS.md, `web/package.json`, `web/pnpm-lock.yaml`, `pyproject.toml`, `uv.lock`) take small edits, made right before committing.
 - **Expect half-finished work.** Another session may leave staged or uncommitted changes. If its edits break the build, verify yours in a scratch copy of `main` plus your changes. Do the same before `pnpm add` or `uv add` while another session’s tests are running.
 - **Don’t rebuild `web/build` while Playwright is running**, yours or anyone else’s: the run breaks.
+- **One heavy test run at a time.** Never start Playwright, `ios/test.sh`, a voice crossplay or a screenshot run while another of them is running, yours or another session's: look first (`pgrep -fl 'playwright|xcodebuild|simctl'`, and the load average). Overlapping runs pushed the load past 150 and turned timing-sensitive tests into re-runs that cost more than waiting.
 - **Ask before heavy local work.** A training run, a card-table build or a long evaluation takes every core of this Mac for minutes to days. **Now** in BUILD.md says whether the owner has put such work on hold; when it has, do the code, tests and documentation and leave the run for later.
 - **Training runs in the background.** **Now** names any run in progress and the command that resumes it. Leave it running. Stop it only with SIGTERM (or Ctrl-C), which finishes the batch and writes a checkpoint first, and resume it with `--resume` at low priority (`nice -n 19`).
 - **Heavy load changes timing.** With training and other sessions running, the load average can pass 100. A timing-sensitive test that fails under load and passes alone is still worth a look before you call it flaky: a ledger check that failed once under load turned out to be a real race in `serve-nl` (see the P4.2/P4.4 handoff in [docs/build-history.md](docs/build-history.md)). Record the load when you report a failure.
@@ -254,7 +259,7 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 
 ### Web
 
-From `web/`, with Node 26.13.1 (`web/.node-version`) and pnpm 12.18.0 (`packageManager`; on ubuntu-vm prefix each command with `node-26`, which puts both first on `PATH`). CI runs the same steps in its `web` job. Run them before committing any web change. The Vitest database tests (`*.db.spec.ts`) need `RIVERMIND_TEST_DATABASE_URL`, a disposable database whose name contains `test`; they are skipped without one locally but fail in CI, and the full run before a commit must include them ([CONTRIBUTING.md](CONTRIBUTING.md#postgresql)).
+From `web/`, with Node 26.13.1 (`web/.node-version`) and pnpm 12.18.0 (`packageManager`; on ubuntu-vm prefix each command with `node-26`, which puts both first on `PATH`). CI runs the same steps in its `web` job. Run them in the session's gate before pushing a web change ([section 4](#4-git)). The Vitest database tests (`*.db.spec.ts`) need `RIVERMIND_TEST_DATABASE_URL`, a disposable database whose name contains `test`; they are skipped without one locally but fail in CI, and the session's gate must include them ([CONTRIBUTING.md](CONTRIBUTING.md#postgresql)).
 
 ```sh
 pnpm install --frozen-lockfile
@@ -264,11 +269,11 @@ pnpm e2e        # Chromium, Firefox and WebKit, desktop and phone, against the N
 pnpm e2e:live   # against https://rivermindpoker.com (or LIVE_URL)
 ```
 
-The journey tests (`journey.e2e.ts`) share one database-backed server and empty `RIVERMIND_TEST_DATABASE_URL` when the run starts, so never run `pnpm e2e` beside `pnpm test` with that variable set; without it they are skipped locally, and the full run before a commit must include them.
+The journey tests (`journey.e2e.ts`) share one database-backed server and empty `RIVERMIND_TEST_DATABASE_URL` when the run starts, so never run `pnpm e2e` beside `pnpm test` with that variable set; without it they are skipped locally, and the session's gate must include them.
 
 `pnpm visual` and `pnpm visual:compare` capture fixed scenes and compare two commits pixel for pixel; run them for any change to styles or markup ([CONTRIBUTING.md](CONTRIBUTING.md#comparing-screenshots-p4b2)).
 
-`pnpm voice:check` runs SFrame's test vectors and a WebRTC call through the encoded-transform worker in all three browsers, on a page it builds and serves itself under the site's CSP (P4C.2), and puts people in each browser in a table's voice room on the voice service, which it starts from the source on 127.0.0.1:4392 (P4C.4; `VOICE_REMOTE=1` starts none and uses whatever answers there, such as ubuntu-vm's through an SSH tunnel). CI runs it; run it before committing a change under `web/src/lib/voice/` or `web/voice/`, on a Mac, because CI's Linux WebKit cannot run the call. It has its own `test-results-voice-check`. `scripts/voice-check-linux.sh` runs the same checks in Playwright's Linux browsers in Docker, as CI will, without a push: use it for a change to the checks themselves or to how audio is judged, since the Linux engines differ ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
+`pnpm voice:check` runs SFrame's test vectors and a WebRTC call through the encoded-transform worker in all three browsers, on a page it builds and serves itself under the site's CSP (P4C.2), and puts people in each browser in a table's voice room on the voice service, which it starts from the source on 127.0.0.1:4392 (P4C.4; `VOICE_REMOTE=1` starts none and uses whatever answers there, such as ubuntu-vm's through an SSH tunnel). CI runs it; run it in the session's gate before pushing a change under `web/src/lib/voice/` or `web/voice/`, on a Mac, because CI's Linux WebKit cannot run the call. It has its own `test-results-voice-check`. `scripts/voice-check-linux.sh` runs the same checks in Playwright's Linux browsers in Docker, as CI will, without a push: use it for a change to the checks themselves or to how audio is judged, since the Linux engines differ ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
 
 `pnpm voice:measure` (P4C.7) prints measurements and asserts little, so it is run by hand on a quiet machine and never in CI: `pnpm voice:measure delay` times a marked tone from one page's audio thread to another's, through RNNoise and the playback graph as the site uses them, and `pnpm voice:measure loss` puts two people's audio through a network that loses and delays packets (the relay in `voice/check/relay.ts`; `scripts/voice-measure-linux.sh` runs it in Docker with Linux's own `tc netem`). `scripts/voice-measure-linux.sh denoise` compares RNNoise with the browser's own noise suppression through Chromium's capture path there. `pnpm voice:load` fills a mediasoup worker with synthetic nine-person rooms and reads its CPU and memory; run it on the machine being sized ([docs/voice.md](docs/voice.md#audio-quality-resilience-and-capacity-p4c7)).
 
@@ -280,7 +285,7 @@ The journey tests (`journey.e2e.ts`) share one database-backed server and empty 
 
 `pnpm voice:proto` runs the voice prototype's checks (P4C.1) against a mediasoup service it starts itself; it is not part of `pnpm e2e` or CI, has its own `test-results-voice`, and is for changes under `web/voice/` ([CONTRIBUTING.md](CONTRIBUTING.md#table-voice)).
 
-`pnpm format` is the quickest way to satisfy the Prettier half of `pnpm lint`. Pass `--project chromium` to `pnpm e2e` for a quick run.
+`pnpm format` is the quickest way to satisfy the Prettier half of `pnpm lint`. Pass `--project chromium` (and `--project chromium-phone`) to `pnpm e2e` for a quick run, and name the files to run; that is the normal local run ([section 4](#4-git)), and CI runs the other browsers.
 
 ### The iPhone app
 
@@ -303,7 +308,7 @@ ios/release.sh         # a release archive signed with the owner's team, exporte
                        # the account signed in to Xcode
 ```
 
-`RIVERMIND_SERVER` points the checks at a server already running, and `RIVERMIND_TEST_PORT` moves the one the script starts. To look at the app, build it, then launch it in the script's simulator with `SIMCTL_CHILD_RIVERMIND_SERVER=http://127.0.0.1:4380 xcrun simctl launch <udid> com.rivermindpoker.app`. Run `ios/test.sh` before committing a change under `ios/` (and `build-apple.sh` with the MLS package's `swift test` for one under `ios/mls/`), and after a change to `web/` that the app reads (the API, protocol v2, voice signalling or a ported file).
+`RIVERMIND_SERVER` points the checks at a server already running, and `RIVERMIND_TEST_PORT` moves the one the script starts. To look at the app, build it, then launch it in the script's simulator with `SIMCTL_CHILD_RIVERMIND_SERVER=http://127.0.0.1:4380 xcrun simctl launch <udid> com.rivermindpoker.app`. Run `ios/test.sh` in the session's gate before pushing a change under `ios/` (and `build-apple.sh` with the MLS package's `swift test` for one under `ios/mls/`), and after a change to `web/` that the app reads (the API, protocol v2, voice signalling or a ported file).
 
 ### Database, art and protocol
 
