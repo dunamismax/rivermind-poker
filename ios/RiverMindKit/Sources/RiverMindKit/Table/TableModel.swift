@@ -80,6 +80,8 @@ public final class TableModel {
     public private(set) var asked: String?
     /// What the last report came to.
     public private(set) var reported: String?
+    /// The box ticked ahead of the turn (P6.5): “Check/fold” or “Call any”.
+    public var ahead = AheadOfTurn()
 
     public init(connection: TableConnection, client: APIClient) {
         self.connection = connection

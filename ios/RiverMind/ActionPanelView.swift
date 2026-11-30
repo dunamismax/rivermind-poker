@@ -10,6 +10,8 @@ struct ActionPanelView: View {
     let hand: HandInfo
     let turnSeq: Int
     let disabled: Bool
+    /// A hardware keyboard's keys (P6.5, P5D.12): F, C, R and 1 to 5, as the page's.
+    var keys = false
     let act: (ActionKind, Int?) -> Void
 
     @State private var sizing = ActionSizing()
@@ -93,6 +95,7 @@ struct ActionPanelView: View {
             .frame(height: TableMetrics.main)
         }
         .disabled(disabled)
+        .background { if keys && !disabled { shortcuts(presets: presets, target: target) } }
         .padding(Self.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .kitFrame(.panel)
@@ -112,6 +115,32 @@ struct ActionPanelView: View {
                 Button("Done") { typing = false }
             }
         }
+    }
+}
+
+extension ActionPanelView {
+    /// The keys as shortcuts that need no focus, each acting as its button would and only
+    /// where that button is offered.
+    @ViewBuilder fileprivate func shortcuts(presets: [BetPreset], target: Int) -> some View {
+        Group {
+            if legal.canFold {
+                Button("Fold") { act(.fold, nil) }.keyboardShortcut("f", modifiers: [])
+            }
+            Button("Check or call") { act(legal.canCheck ? .check : .call, nil) }
+                .keyboardShortcut("c", modifiers: [])
+            if ActionSizing.canRaise(legal), let kind = legal.raiseKind {
+                Button("Bet or raise") { act(kind == .bet ? .bet : .raise, target) }
+                    .keyboardShortcut("r", modifiers: [])
+            }
+            if ActionSizing.hasSizing(legal) {
+                ForEach(Array(presets.prefix(5).enumerated()), id: \.offset) { index, preset in
+                    Button(preset.label) { sizing.pick(preset) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+                }
+            }
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 }
 

@@ -16,6 +16,9 @@ import Testing
         #expect(preferences.cardBack == .burgundy)
         #expect(preferences.haptics)
         #expect(preferences.sounds)
+        #expect(preferences.speed == .normal)
+        #expect(preferences.shortcuts)
+        #expect(preferences.motion(reduced: false) == 1)
     }
 
     @Test func choicesAreKept() {
@@ -24,10 +27,27 @@ import Testing
         preferences.cardBack = .green
         preferences.haptics = false
         preferences.sounds = false
+        preferences.speed = .fast
+        preferences.shortcuts = false
         let again = Preferences(defaults: store)
         #expect(again.cardBack == .green)
         #expect(!again.haptics)
         #expect(!again.sounds)
+        #expect(again.speed == .fast)
+        #expect(!again.shortcuts)
+    }
+
+    /// The speed scales the table's motion (P6.5); off, or reduced motion, stills it.
+    @Test func theSpeedScalesTheTablesMotion() {
+        let preferences = Preferences(defaults: defaults())
+        preferences.speed = .fast
+        #expect(preferences.motion(reduced: false) == 0.5)
+        #expect(preferences.motion(reduced: true) == nil)
+        preferences.speed = .off
+        #expect(preferences.motion(reduced: false) == nil)
+        let store = defaults()
+        store.set("slow", forKey: Preferences.Keys.speed)
+        #expect(Preferences(defaults: store).speed == .normal)
     }
 
     @Test func anUnknownBackIsTheDefault() {

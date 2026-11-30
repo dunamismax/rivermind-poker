@@ -15,6 +15,10 @@ struct TableArena: View {
     var sideways = false
     let onSelect: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(Preferences.self) private var preferences
+
+    /// The settings' speed (P6.5) against reduced motion: nil when the table stands still.
+    private var motion: Double? { preferences.motion(reduced: reduceMotion) }
 
     /// What hangs below the felt for the guest's own seat.
     static let hang = 44.0
@@ -115,6 +119,8 @@ struct TableArena: View {
                 }
             }
             .frame(width: width, height: geometry.size.height, alignment: .topLeading)
+            // Chips move (P6.5): a bet lands, and at the street's end slides into the pot.
+            .animation(motion.map { .easeInOut(duration: 0.36 * $0) }, value: view.seats.map { $0?.bet ?? 0 })
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Table")
@@ -137,6 +143,8 @@ struct TableArena: View {
                 if let hand, result == nil {
                     ArtView(named: "pot").frame(width: 40, height: 22)
                     Text("Pot \(hand.pot)")
+                        .contentTransition(motion == nil ? .identity : .numericText(value: Double(hand.pot)))
+                        .animation(motion.map { .easeOut(duration: 0.3 * $0) }, value: hand.pot)
                         .font(.system(size: Metrics.textM, weight: .semibold))
                         .foregroundStyle(Palette.goldLight.color)
                         .inkShadow()
@@ -148,7 +156,7 @@ struct TableArena: View {
                 ForEach(0..<5, id: \.self) { index in
                     if let card = hand?.board[safe: index] {
                         CardView(card, k: k)
-                            .transition(reduceMotion ? .identity : .scale(scale: 0.8).combined(with: .opacity))
+                            .transition(motion == nil ? .identity : .scale(scale: 0.8).combined(with: .opacity))
                     } else {
                         CardView(.slot, k: k)
                     }
@@ -222,10 +230,17 @@ struct TableArena: View {
             let x = Self.betLeft(bet, at: at.x, seat: point.x, shape: shape, scale: scale)
             // The guest's bet stands clear of their own cards, which are larger than a pod.
             let top = place == 0 ? min(y, stage.height + Self.hang - mine.height - 16) : y
+            // Landing, it pops in; collected, it slides to the pot, where the pot's line stands.
+            let pot = CGPoint(x: stage.width / 2, y: stage.height * (shape == .wide ? 0.46 : 0.5) - 70)
             BetChip(amount: info.bet, bigBlind: view.settings.bigBlind)
                 .scaleEffect(scale)
                 .position(x: x, y: top)
-                .transition(reduceMotion ? .identity : .scale(scale: 0.6).combined(with: .opacity))
+                .transition(
+                    motion == nil
+                        ? .identity
+                        : .asymmetric(
+                            insertion: .scale(scale: 0.6).combined(with: .opacity),
+                            removal: .offset(x: pot.x - x, y: pot.y - top).combined(with: .opacity)))
                 .accessibilityIdentifier("table.bet.\(seat)")
         }
     }

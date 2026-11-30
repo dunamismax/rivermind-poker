@@ -55,6 +55,7 @@ final class TablePlayUITests: XCTestCase {
     private static let main = ["table.fold", "table.call", "table.raise"]
     private static let tools = [
         "table.sitOut", "table.sitIn", "table.react", "table.rebuy", "table.opponent", "table.refill", "table.reviewHand",
+        "table.pre.check-fold", "table.pre.call-any",
     ]
 
     /// Checks or calls at each turn until `done`, keeping the main buttons' frames.
@@ -81,8 +82,13 @@ final class TablePlayUITests: XCTestCase {
                 usleep(300_000)
             } else {
                 if !element(app, "table.actions").exists {
-                    for id in Self.tools where app.buttons[id].exists && app.buttons[id].isHittable {
-                        frames.others[id] = app.buttons[id].frame
+                    // `exists` first, which is quick, then a snapshot, which fails softly: a
+                    // control seen by `exists` can be gone by the next query (a review button
+                    // at the next deal), and asking a gone element whether it is hittable
+                    // fails the test. (A snapshot of a missing control retries for seconds.)
+                    for id in Self.tools where app.buttons[id].exists {
+                        guard let shot = try? app.buttons[id].snapshot(), !shot.frame.isEmpty else { continue }
+                        frames.others[id] = shot.frame
                     }
                 }
                 usleep(150_000)

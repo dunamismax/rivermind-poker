@@ -210,7 +210,29 @@ struct DisplayFixture: Decodable {
     let table: TableCases
     let content: ContentCases
     let stats: StatsCases
+    let settings: SettingsCases
     let voice: VoiceCases
+
+    struct SettingsCases: Decodable {
+        struct Move: Decodable {
+            let legal: Legal
+            let move: ActionKind
+        }
+        struct Choice: Decodable {
+            let choice: PreAction
+            let text: String
+            let hint: String
+            let moves: [Move]
+        }
+        struct SpeedText: Decodable {
+            let speed: Speed
+            let text: String
+        }
+        let preActions: [Choice]
+        let speeds: [SpeedText]
+        let speedHint: String
+        let shortcuts: [TableKeys.Shortcut]
+    }
 
     struct StatsCases: Decodable {
         struct Case: Decodable {
@@ -328,6 +350,7 @@ struct DisplayFixture: Decodable {
             let empty: [TableWords.EmptySeat]
             let handLine: String
             let dockLine: String
+            let preActions: Bool
             let joinLines: [JoinLine]
             let buyInHint: String
             let refill: String
@@ -579,6 +602,7 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             #expect(view.seats.indices.map { TableWords.emptySeat(view, $0) } == case_.empty, "\(what)")
             #expect(TableWords.handLine(view) == case_.handLine, "\(what)")
             #expect(TableWords.dockLine(view) == case_.dockLine, "\(what)")
+            #expect(PreAction.offered(view) == case_.preActions, "\(what)")
             for line in case_.joinLines {
                 #expect(TableWords.joinLine(view, holdLeft: line.holdLeft, short: line.short) == line.text, "\(what)")
             }
@@ -626,6 +650,50 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             ContentWords.reportURL("docs/evaluations/hu-m1-s0-1024m-served.md")?.absoluteString
                 == "\(content.repository)/docs/evaluations/hu-m1-s0-1024m-served.md")
         #expect(ContentWords.reportURL("../secret") == nil)
+    }
+
+    /// P6.5: acting ahead of the turn, the speeds and the keys, as the page has them.
+    @Test func theSettingsAndPreActionsMatchThePage() {
+        let settings = fixture.settings
+        #expect(settings.preActions.map(\.choice) == PreAction.allCases)
+        for choice in settings.preActions {
+            #expect(choice.choice.text == choice.text)
+            #expect(choice.choice.hint == choice.hint)
+            for move in choice.moves { #expect(choice.choice.move(move.legal) == move.move, "\(move.legal)") }
+        }
+        #expect(settings.speeds.map(\.speed) == Speed.allCases)
+        for speed in settings.speeds { #expect(speed.speed.title == speed.text) }
+        #expect(Speed.hint == settings.speedHint)
+        #expect(TableKeys.shortcuts == settings.shortcuts)
+        #expect(fixture.table.cases.contains { $0.preActions })
+    }
+
+    /// A box ticked ahead of the turn is for its hand alone, and taken once on the guest's turn.
+    @Test func aBoxTickedAheadIsTakenOnceOnTheTurn() throws {
+        let views = fixture.table.cases.map(\.view)
+        let turn = try #require(views.first { TableWords.myTurn($0) && $0.you.legal?.canCheck == false })
+        var ahead = AheadOfTurn()
+        ahead.choose(.callAny, true, in: turn)
+        ahead.choose(.checkFold, true, in: turn)
+        #expect(ahead.choice == .checkFold)
+        ahead.choose(.checkFold, false, in: turn)
+        #expect(ahead.choice == nil)
+        ahead.choose(.callAny, true, in: turn)
+        #expect(ahead.due(turn) == .call)
+        #expect(ahead.choice == nil)
+        // The same turn is never taken twice.
+        ahead.choose(.callAny, true, in: turn)
+        #expect(ahead.due(turn) == nil)
+        // Another hand forgets the choice.
+        let other = try #require(views.first { $0.hand != nil && $0.hand?.handNo != turn.hand?.handNo })
+        ahead.follow(other)
+        #expect(ahead.choice == nil)
+        // Not the guest's turn: nothing is taken yet.
+        let waiting = try #require(views.first { PreAction.offered($0) })
+        var later = AheadOfTurn()
+        later.choose(.checkFold, true, in: waiting)
+        #expect(later.due(waiting) == nil)
+        #expect(later.choice == .checkFold)
     }
 
     @Test func theStatsWordsMatchThePage() {

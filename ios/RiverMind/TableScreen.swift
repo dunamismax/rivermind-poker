@@ -130,7 +130,7 @@ struct TableContent: View {
         // only while in voice, as shortcuts that need no focus. (The page's V held to talk needs
         // the key's release, which a shortcut does not give: the talk button does that.)
         .background {
-            if voice.state?.inVoice == true {
+            if voice.state?.inVoice == true && preferences.shortcuts {
                 Group {
                     Button("Mute") { voice.send(.toggleSelfMute) }.keyboardShortcut("m", modifiers: [])
                     Button("Deafen") { voice.send(.toggleDeafen) }.keyboardShortcut("d", modifiers: [])
@@ -144,7 +144,9 @@ struct TableContent: View {
         // The keyboard covers the zone rather than moving the table; the amount it edits is
         // shown above it (`ActionPanelView`).
         .ignoresSafeArea(.keyboard)
-        .animation(reduceMotion ? nil : .easeOut(duration: Motion.drop.duration), value: table.view?.hand?.board)
+        .animation(
+            preferences.motion(reduced: reduceMotion).map { .easeOut(duration: Motion.drop.duration * $0) },
+            value: table.view?.hand?.board)
         .modifier(TableFeel(turnKey: turnKey, winKey: winKey, newest: table.log.last?.event.seq, react: react))
         .sheet(isPresented: $showingSettings) {
             SettingsView(preferences: preferences, voice: voicePage == nil ? nil : voice, client: lobby.client)
@@ -188,7 +190,10 @@ struct TableContent: View {
             voicePage = VoicePage(voice: voice, client: lobby.client)
             voiceAudio = VoiceAudio(voice: voice)
         }
-        .onChange(of: table.view, initial: true) { _, view in voice.update(view: view, relations: model.relations) }
+        .onChange(of: table.view, initial: true) { _, view in
+            voice.update(view: view, relations: model.relations)
+            model.ahead.follow(view)
+        }
         .onChange(of: model.relations) { _, relations in voice.update(view: table.view, relations: relations) }
         .onChange(of: voice.state?.phase) { _, phase in voiceAudio?.follow(phase) }
         .onChange(of: voice.state?.inVoice) { _, inVoice in if inVoice == false && voice.state?.phase == "out" { showingVoice = false } }
@@ -235,6 +240,11 @@ struct TableContent: View {
     private func react(_ change: TableFeel.Change) {
         switch change {
         case .turn:
+            // A box ticked ahead of the turn (P6.5) takes it, without the chime.
+            if let view = table.view, let move = model.ahead.due(view) {
+                if table.connected && !table.pending { _ = table.act(move) }
+                return
+            }
             TableSounds.shared.play(.turn, if: preferences.sounds)
             if let view = table.view, let text = TableWords.turnText(view) { Self.announce(text, high: true) }
         case .win:
@@ -451,6 +461,7 @@ struct TableZone: View {
     @Binding var rebuying: Bool
     let voice: AppVoice
     @Binding var showingVoice: Bool
+    @Environment(Preferences.self) private var preferences
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -471,7 +482,7 @@ struct TableZone: View {
                 if let legal = view.you.legal, let hand = view.hand, let turn = view.turn {
                     ActionPanelView(
                         legal: legal, hand: hand, turnSeq: turn.seq,
-                        disabled: !table.connected || table.pending
+                        disabled: !table.connected || table.pending, keys: preferences.shortcuts
                     ) { action, amount in
                         table.act(action, amount: amount)
                     }
@@ -512,6 +523,27 @@ struct DockLine: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Out of practice chips")
             .accessibilityIdentifier("table.outOfChips")
+        } else if PreAction.offered(view) {
+            // Ahead of the turn (P6.5): in the line's place, above the main buttons' row and
+            // never in it. The seat to act shows its clock, so the line is not missed.
+            HStack(spacing: 8) {
+                ForEach(PreAction.allCases, id: \.self) { choice in
+                    let on = model.ahead.choice == choice
+                    Button {
+                        model.ahead.choose(choice, !on, in: view)
+                    } label: {
+                        Label(choice.text, systemImage: on ? "checkmark.square.fill" : "square")
+                    }
+                    .buttonStyle(.kit(chosen: on, small: true))
+                    .accessibilityLabel(choice.text)
+                    .accessibilityHint(choice.hint)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("table.pre.\(choice.rawValue)")
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 20)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Before your turn")
         } else {
             HStack(spacing: 8) {
                 Text(TableWords.dockLine(view))

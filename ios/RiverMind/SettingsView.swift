@@ -1,8 +1,9 @@
 import RiverMindKit
 import SwiftUI
 
-/// The app's settings (P5D.13): what the site keeps, the card back and the voice settings,
-/// and what an app adds, its haptics and its sounds with their mute. Opened from the
+/// The app's settings (P5D.13, P6.5): what the site keeps, the card back, the table's speed,
+/// the keys and the voice settings, and what an app adds, its haptics and its sounds with
+/// their mute. Opened from the
 /// lobby's toolbar and from the table's bar, as a sheet over either.
 ///
 /// Voice's settings are the voice page's own, kept in its storage as the site keeps them
@@ -52,6 +53,29 @@ struct SettingsView: View {
                     Text("At the table")
                 } footer: {
                     Text("A chime when your turn comes and another when you win a pot. Turning Sounds off mutes them; the phone's silent switch mutes them too.")
+                }
+                Section {
+                    Picker("Speed", selection: $preferences.speed) {
+                        ForEach(Speed.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings.speed")
+                } header: {
+                    Text("Speed")
+                } footer: {
+                    Text(Speed.hint)
+                }
+                Section {
+                    Toggle("Keyboard shortcuts", isOn: $preferences.shortcuts)
+                        .accessibilityIdentifier("settings.shortcuts")
+                    ForEach(TableKeys.shortcuts, id: \.keys) { shortcut in
+                        LabeledContent(shortcut.text, value: shortcut.keys)
+                            .foregroundStyle(preferences.shortcuts ? Palette.mist.text : Palette.haze.text)
+                    }
+                } header: {
+                    Text("Keyboard")
+                } footer: {
+                    Text("With a keyboard attached: the table's keys work on your turn, voice's while you are in voice.")
                 }
                 voiceSection
             }

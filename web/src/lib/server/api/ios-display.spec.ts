@@ -79,6 +79,15 @@ import {
 } from '../../nl/content.ts';
 import { NO_STATS, practiceLine, STATS_NOTE, STATS_TITLE, statLines } from '../../nl/stats.ts';
 import {
+	PRE_ACTIONS,
+	PRE_ACTION_HINT,
+	PRE_ACTION_TEXT,
+	offersPreActions,
+	preActionMove
+} from '../../nl/preaction.ts';
+import { SPEEDS, SPEED_HINT, SPEED_TEXT } from '../../nl/preferences.ts';
+import { SHORTCUTS } from '../../nl/shortcuts.ts';
+import {
 	buyInHint,
 	busted,
 	dealtIn,
@@ -885,6 +894,7 @@ function tableCases(messages: p.TableMessage[]) {
 		empty: view.seats.map((_, seat) => emptySeat(view, seat)),
 		handLine: handLine(view),
 		dockLine: dockLine(view),
+		preActions: offersPreActions(view),
 		joinLines: [
 			[null, false],
 			[null, true],
@@ -955,6 +965,7 @@ function tableCases(messages: p.TableMessage[]) {
 // ---- The fixture.
 
 describe('the iPhone app display fixture', () => {
+	// Replaying every recorded hand takes seconds, more on a busy machine: a minute is allowed.
 	it('holds what the page shows for seeded cases of every kind', () => {
 		const rng = seededRandom(20261127);
 		const hands = handCases(rng);
@@ -1016,6 +1027,35 @@ describe('the iPhone app display fixture', () => {
 				repository: REPOSITORY
 			},
 			stats: statsCases(seededRandom(62)),
+			settings: {
+				preActions: PRE_ACTIONS.map((choice) => ({
+					choice,
+					text: PRE_ACTION_TEXT[choice],
+					hint: PRE_ACTION_HINT[choice],
+					moves: [
+						{
+							can_fold: false,
+							can_check: true,
+							call: 0,
+							raise_kind: 'bet',
+							min_to: 100,
+							max_to: 900
+						},
+						{
+							can_fold: true,
+							can_check: false,
+							call: 50,
+							raise_kind: 'raise',
+							min_to: 200,
+							max_to: 900
+						},
+						{ can_fold: true, can_check: false, call: 900, raise_kind: null, min_to: 0, max_to: 0 }
+					].map((legal) => ({ legal, move: preActionMove(choice, legal as p.Legal) }))
+				})),
+				speeds: SPEEDS.map((speed) => ({ speed, text: SPEED_TEXT[speed] })),
+				speedHint: SPEED_HINT,
+				shortcuts: SHORTCUTS
+			},
 			replays,
 			actions,
 			stepKeys: keys.flatMap((key) =>
@@ -1088,5 +1128,5 @@ describe('the iPhone app display fixture', () => {
 		expect(committed === text, 'the iOS display fixture is stale: run pnpm ios:fixtures').toBe(
 			true
 		);
-	});
+	}, 60_000);
 });
