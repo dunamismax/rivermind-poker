@@ -24,6 +24,20 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!-- Debug builds only, for the UI tests (P6A.3): rivermind-test://open?invite=CODE opens
+	     an invite through the same onOpenURL as the site's universal link, which the
+	     Simulator cannot resolve to a server on this Mac. A release build has no scheme. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.rivermindpoker.app.test</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>rivermind-test</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -90,7 +90,7 @@ struct TableModelLocalServerTests {
         connection.follow(made.tableID)
         await until { connection.view != nil }
         let model = TableModel(connection: connection, client: client)
-        await model.load(config: try await client.config())
+        await model.load()
         #expect(model.relations.isEmpty)
         let view = try #require(connection.view)
         let seat = try #require(view.seats.firstIndex { $0?.kind == .human })
@@ -128,9 +128,9 @@ struct TableModelLocalServerTests {
         let client = APIClient(server: server)
         _ = try await client.startSession()
         let connection = TableConnection(client: client)
-        let model = TableModel(connection: connection, client: client)
         let config = try await client.config()
-        await model.load(config: config)
+        let model = TableModel(connection: connection, client: client) { config }
+        await model.load()
         // RiverMind Easy always, and a trained bot only where the server has a champion.
         #expect(model.opponents.contains { $0.kind == "heuristic" })
         #expect(model.opponents.allSatisfy { $0.kind == "heuristic" || $0.champion != nil })

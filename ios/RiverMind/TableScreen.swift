@@ -23,9 +23,12 @@ struct TableScreen: View {
             }
         }
         .task(id: table.tableID) {
-            let made = TableModel(connection: table, client: model.client)
+            // The practice opponents come from the lobby's config whenever it arrives: a
+            // launch straight into a remembered table can get here first (P6A.3).
+            let lobby = model
+            let made = TableModel(connection: table, client: model.client) { lobby.config }
             tableModel = made
-            await made.load(config: model.config)
+            await made.load()
         }
         // A container, so the controls inside keep identifiers of their own.
         .accessibilityElement(children: .contain)
@@ -82,30 +85,14 @@ struct TableContent: View {
     var body: some View {
         VStack(spacing: 0) {
             if !wide { bar }
-            if let view = table.view {
-                TableArena(view: view, model: model, table: table, sideways: wide && screenWidth < 1000) { seat in
-                    model.forgetReport()
-                    menuSeat = seat
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // The review lies over the felt, never in the zone, so the next hand can be
-                // played with it open and nothing at the foot moves (P5D.8).
+            felt
+                // An invite opened at the table (P6A.3) lies over the felt as the review does,
+                // so the zone and the turn's buttons stay where they are and can be played.
                 .overlay {
-                    if let detail = model.review.detail {
-                        ReviewPanel(model: model, table: table, detail: detail)
+                    if let invite = lobby.invite {
+                        InviteCard(lobby: lobby, table: table, invite: invite)
                     }
                 }
-                .overlay(alignment: .top) {
-                    VStack(spacing: 4) {
-                        NoticeBanner(notice: table.notice)
-                        VoiceEndedBanner(voice: voice)
-                    }
-                }
-            } else {
-                ProgressView("Joining the table")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("table.joining")
-            }
         }
         // The zone is pinned to the foot of the safe area, and the table takes what is left,
         // so the main buttons stand in the same place whatever the table holds. On a wide
@@ -179,6 +166,18 @@ struct TableContent: View {
             InviteSheet(link: link)
                 .presentationDetents([.height(300)])
         }
+        // An invite opened at the table (P6A.3) closes what is open over the table, so its
+        // card is seen: a sheet would stand in front of it.
+        .onChange(of: lobby.invite?.code) { _, code in
+            guard code != nil else { return }
+            showingLog = false
+            showingSettings = false
+            settingsAfterLog = false
+            menuSeat = nil
+            rebuying = false
+            sharing = nil
+            showingVoice = false
+        }
         .onChange(of: table.view?.invite, initial: true) { _, invite in
             guard let invite, let id = table.tableID, lobby.madePrivate == id else { return }
             lobby.madePrivate = nil
@@ -218,6 +217,34 @@ struct TableContent: View {
             // The menu closes when its player leaves the seat.
             if let seat = menuSeat, table.view?.seats[safe: seat]??.kind != .human { menuSeat = nil }
             _ = refs
+        }
+    }
+
+    /// The felt: the table, or a wait while it is joined.
+    @ViewBuilder private var felt: some View {
+        if let view = table.view {
+            TableArena(view: view, model: model, table: table, sideways: wide && screenWidth < 1000) { seat in
+                model.forgetReport()
+                menuSeat = seat
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The review lies over the felt, never in the zone, so the next hand can be
+            // played with it open and nothing at the foot moves (P5D.8).
+            .overlay {
+                if let detail = model.review.detail {
+                    ReviewPanel(model: model, table: table, detail: detail)
+                }
+            }
+            .overlay(alignment: .top) {
+                VStack(spacing: 4) {
+                    NoticeBanner(notice: table.notice)
+                    VoiceEndedBanner(voice: voice)
+                }
+            }
+        } else {
+            ProgressView("Joining the table")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("table.joining")
         }
     }
 

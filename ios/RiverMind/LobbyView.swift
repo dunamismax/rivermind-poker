@@ -15,7 +15,8 @@ struct RootView: View {
             }
         }
         .task { await model.load() }
-        // An invite link opens the lobby at it (P5D.8 makes the site's links open the app).
+        // An invite link opens it in the lobby, or over the table the guest is at (P6A.3:
+        // `InviteCard`), launch included (P5D.8 makes the site's links open the app).
         .onOpenURL { url in
             guard let code = LobbyWords.inviteCode(in: url.absoluteString) else { return }
             Task { await model.openInvite(code) }

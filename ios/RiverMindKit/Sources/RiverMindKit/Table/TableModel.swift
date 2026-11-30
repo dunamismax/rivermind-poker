@@ -74,8 +74,15 @@ public final class TableModel {
     public private(set) var relations: [RelationItem] = []
     /// A request from the table is under way (the seat menu, holding a seat, the opponent).
     public private(set) var busy = false
-    /// The bots a practice table may switch to: RiverMind Easy and the trained bots for two seats.
-    public private(set) var opponents: [BotOption] = []
+    /// The bots a practice table may switch to: RiverMind Easy and the trained bots for two
+    /// seats, from the server's config whenever it has arrived. A launch straight into a
+    /// remembered table can open it before the lobby has read the config (P6A.3), so this is
+    /// read from the lobby each time, never copied once.
+    public var opponents: [BotOption] {
+        config()?.bots.filter { $0.kind == "heuristic" || ($0.champion != nil && $0.plays(seats: 2)) } ?? []
+    }
+    /// The server's config as the lobby holds it, or nil until it has read it.
+    private let config: @MainActor () -> ConfigResponse?
     /// The kind asked for that has not sat down yet.
     public private(set) var asked: String?
     /// What the last report came to.
@@ -83,9 +90,12 @@ public final class TableModel {
     /// The box ticked ahead of the turn (P6.5): “Check/fold” or “Call any”.
     public var ahead = AheadOfTurn()
 
-    public init(connection: TableConnection, client: APIClient) {
+    public init(
+        connection: TableConnection, client: APIClient, config: @escaping @MainActor () -> ConfigResponse? = { nil }
+    ) {
         self.connection = connection
         self.client = client
+        self.config = config
         review = HandReview(client: client)
     }
 
@@ -95,12 +105,9 @@ public final class TableModel {
         await review.open(table: tableID, handNo: handNo, on: connection)
     }
 
-    /// Reads the guest's mutes and blocks, and the practice opponents the server offers.
-    public func load(config: ConfigResponse?) async {
+    /// Reads the guest's mutes and blocks.
+    public func load() async {
         if let read = try? await client.relations() { relations = read.players }
-        if let config {
-            opponents = config.bots.filter { $0.kind == "heuristic" || ($0.champion != nil && $0.plays(seats: 2)) }
-        }
     }
 
     public func relationOf(_ ref: String?) -> RelationKind? {

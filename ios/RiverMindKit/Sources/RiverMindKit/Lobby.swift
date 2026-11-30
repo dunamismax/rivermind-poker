@@ -58,7 +58,10 @@ public final class LobbyModel {
     public struct InviteState: Sendable, Hashable {
         public var code: String
         public var table: TableSummary?
+        /// The invite could not be read: closed, expired or unknown, in the server's words.
         public var error: String?
+        /// The invited table refused the seat or the line asked for from another table (P6A.3).
+        public var refused: String?
     }
     /// The guest's API client, shared with the table screen.
     public let client: APIClient
@@ -201,6 +204,36 @@ public final class LobbyModel {
             if error == nil { invite = nil }
         } else if await joinWaitlist(at: listed.tableID, invite: state.code) != nil {
             await openInvite(state.code)
+        }
+    }
+
+    /// “Leave and join” an invite opened while the guest is at a table (P6A.3). The invited
+    /// table's seat is taken first, and the table the guest is at is left only once it has
+    /// been, so a refusal leaves them where they were, seated and dealt in. A full table's
+    /// line is joined the same way, and leaving then goes to the lobby, which shows the
+    /// guest's place in it. An invite to the table the guest is watching takes a seat there.
+    public func leaveAndAcceptInvite(on table: TableConnection) async {
+        guard busy == nil, let state = invite, let listed = state.table else { return }
+        let here = table.tableID == listed.tableID
+        busy = .invite
+        defer { busy = nil }
+        invite?.refused = nil
+        do {
+            if LobbyWords.hasRoom(listed) || listed.hold != nil {
+                let seat = try await client.takeSeat(table: listed.tableID, SeatRequest(invite: state.code))
+                if !here { table.leave() }
+                if invite?.code == state.code { invite = nil }
+                arrive(seat, on: table)
+            } else {
+                _ = try await client.joinWaitlist(table: listed.tableID, WaitlistRequest(invite: state.code))
+                if !here { table.leave() }
+                await openInvite(state.code)
+                await refreshWallet()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if invite?.code == state.code { invite?.refused = error.localizedDescription }
         }
     }
 
