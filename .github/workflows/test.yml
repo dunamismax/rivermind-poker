@@ -126,6 +126,24 @@ jobs:
       - run: ios/mls/build-apple.sh
       - run: swift test -Xswiftc -warnings-as-errors
         working-directory: ios/mls/swift
+      # PostgreSQL 18 for the app's restart check (P6A.11: a server restarted
+      # mid-hand, on 4382), which ios/test.sh runs only with a test database.
+      # A macOS runner has no service containers, so Homebrew's, on a cluster
+      # of its own over TCP alone; PostgreSQL will not start on macOS without
+      # a valid locale.
+      - name: Start PostgreSQL 18
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          LC_ALL: en_US.UTF-8
+        run: |
+          brew install --quiet postgresql@18
+          pg="$(brew --prefix postgresql@18)/bin"
+          "$pg/initdb" --pgdata "$RUNNER_TEMP/pg" --username rivermind --auth trust --encoding UTF8 >/dev/null
+          "$pg/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --log "$RUNNER_TEMP/pg.log" --wait \
+            --options "-p 5433 -c listen_addresses=127.0.0.1 -c unix_socket_directories=" start
+          "$pg/createdb" --host 127.0.0.1 --port 5433 --username rivermind rivermind_test
+          echo "RIVERMIND_TEST_DATABASE_URL=postgresql://rivermind@127.0.0.1:5433/rivermind_test" >> "$GITHUB_ENV"
       - run: ios/test.sh
       - if: failure()
         uses: actions/upload-artifact@v7
