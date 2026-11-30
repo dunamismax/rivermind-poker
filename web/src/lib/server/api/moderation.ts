@@ -28,13 +28,16 @@ export const USAGE = `Usage: moderation <command>
   suspensions           players who may not speak in voice now, and until when
   lift PLAYER_ID        let a player speak in voice again
   tables                the open tables, least recently used first
-  close TABLE_ID        close a table: its people get their chips back
+  close [--] TABLE_ID   close a table: its people get their chips back
   counts                what the server and voice have seen: numbers, never who
 
 Reads DATABASE_URL. Tables a renamed player sits at show the new handle after
 they sit down again. A lifted player speaks again when they next join voice.
 tables, close and counts talk to the running server through RIVERMIND_ADMIN_SOCKET
 (${ADMIN_SOCKET} by default) and need no database.`;
+
+/** A table's id: 9 random bytes in base64url (`runner.ts`). */
+const TABLE_ID = /^[A-Za-z0-9_-]{12}$/;
 
 /** The commands that reach the running server rather than the database. */
 export const TABLE_COMMANDS: readonly string[] = ['tables', 'close', 'counts'];
@@ -251,8 +254,14 @@ export async function tableCommand(
 		return countLines(answer.body as SiteCounts);
 	}
 	if (command === 'close') {
-		if (rest.length !== 1 || rest[0].startsWith('-')) throw new ModerationError(USAGE);
-		const [tableId] = rest;
+		// A table's id is 12 base64url characters (runner.ts), so it may start with “-”:
+		// such an id is taken as it is, or after `--`; anything else with a dash is a flag
+		// this command does not have.
+		const ids = rest[0] === '--' ? rest.slice(1) : rest;
+		const [tableId] = ids;
+		if (ids.length !== 1 || (ids === rest && tableId.startsWith('-') && !TABLE_ID.test(tableId))) {
+			throw new ModerationError(USAGE);
+		}
 		const answer = await request('POST', `/tables/${encodeURIComponent(tableId)}/close`);
 		if (answer.status !== 200) throw new ModerationError(detailOf(answer));
 		return [`Closed table ${tableId}: its people got their chips back and went to the lobby.`];

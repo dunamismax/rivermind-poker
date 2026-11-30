@@ -116,8 +116,26 @@ describe('moderation', () => {
 		};
 		expect(await tableCommand(['tables'], server)).toEqual(['No open tables.']);
 		await tableCommand(['close', 't/1'], server);
-		expect(asked).toEqual(['GET /tables', 'POST /tables/t%2F1/close']);
-		for (const wrong of [['tables', 'x'], ['close'], ['close', '--all'], ['close', 'a', 'b']]) {
+		// An id may start with a dash (2026-11-30: `-xqX32FODPWc` was refused as a flag).
+		await tableCommand(['close', '-xqX32FODPWc'], server);
+		await tableCommand(['close', '--', '-xqX32FODPWc'], server);
+		await tableCommand(['close', '--', '--all'], server);
+		expect(asked).toEqual([
+			'GET /tables',
+			'POST /tables/t%2F1/close',
+			'POST /tables/-xqX32FODPWc/close',
+			'POST /tables/-xqX32FODPWc/close',
+			'POST /tables/--all/close'
+		]);
+		for (const wrong of [
+			['tables', 'x'],
+			['close'],
+			['close', '--'],
+			['close', '--all'],
+			['close', '-h'],
+			['close', 'a', 'b'],
+			['close', '--', 'a', 'b']
+		]) {
 			await expect(tableCommand(wrong, server)).rejects.toThrow(USAGE);
 		}
 		const down = async () => ({ status: 500, body: { detail: 'The request failed.' } });
