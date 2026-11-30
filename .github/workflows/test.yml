@@ -18,7 +18,9 @@ jobs:
       e2e: ${{ steps.diff.outputs.e2e }}
       voice_check: ${{ steps.diff.outputs.voice_check }}
       voice_mls: ${{ steps.diff.outputs.voice_mls }}
-      ios: ${{ steps.diff.outputs.ios }}
+      ios_package: ${{ steps.diff.outputs.ios_package }}
+      ios_ui: ${{ steps.diff.outputs.ios_ui }}
+      ios_mls: ${{ steps.diff.outputs.ios_mls }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -218,17 +220,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm voice:mls
 
-  # The iPhone app (Phase 5D, docs/ios.md): RiverMindKit's tests with swift test,
-  # then the app's UI tests in a simulator, both against the Node server built
-  # from web/ with no database, as ios/test.sh runs them on a Mac. Warnings fail
-  # the build. GitHub's newest stable runner has Xcode 26.6 and iOS 26.5, not the
-  # Xcode 27.2 this Mac has; 26.6 is pinned, which also proves the app builds with
-  # Swift 6.2 for its oldest iOS, 26.
-  ios:
+  # The iPhone app (Phase 5D, docs/ios.md), in three jobs (P6A.13, D-27). GitHub's
+  # newest stable runner has Xcode 26.6 and iOS 26.5, not the Xcode 27.2 this Mac
+  # has; 26.6 is pinned, which also proves the app builds with Swift 6.2 for its
+  # oldest iOS, 26. Warnings fail the build.
+  #
+  # ios-package (a few minutes): RiverMindKit's tests with swift test against the
+  # Node server built from web/, on the app's or the server's changes. PostgreSQL
+  # 18 is there for the app's restart check (P6A.11: a server restarted mid-hand,
+  # on 4382), which ios/test.sh runs only with a test database. A macOS runner has
+  # no service containers, so Homebrew's, on a cluster of its own over TCP alone;
+  # PostgreSQL will not start on macOS without a valid locale.
+  ios-package:
     needs: changes
-    if: needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.ios_package == 'true'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
@@ -246,16 +253,6 @@ jobs:
         working-directory: web
       - run: pnpm build
         working-directory: web
-      # The app's MLS member (P5D.9): mls-rs built for an iPhone, the Simulator
-      # and the Mac, and its Swift wrapper's tests through the C interface.
-      - run: ios/mls/build-apple.sh
-      - run: swift test -Xswiftc -warnings-as-errors
-        working-directory: ios/mls/swift
-      # PostgreSQL 18 for the app's restart check (P6A.11: a server restarted
-      # mid-hand, on 4382), which ios/test.sh runs only with a test database.
-      # A macOS runner has no service containers, so Homebrew's, on a cluster
-      # of its own over TCP alone; PostgreSQL will not start on macOS without
-      # a valid locale.
       - name: Start PostgreSQL 18
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -269,7 +266,45 @@ jobs:
             --options "-p 5433 -c listen_addresses=127.0.0.1 -c unix_socket_directories=" start
           "$pg/createdb" --host 127.0.0.1 --port 5433 --username rivermind rivermind_test
           echo "RIVERMIND_TEST_DATABASE_URL=postgresql://rivermind@127.0.0.1:5433/rivermind_test" >> "$GITHUB_ENV"
-      - run: ios/test.sh
+      - run: ios/test.sh package
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-package-logs
+          path: ios/DerivedData/logs/
+          retention-days: 7
+
+  # ios-ui (about 30 minutes): the app's UI tests in a simulator, against the
+  # Node server built from web/, only on a change to the app, the kit's sources
+  # or the voice page the app carries. A push while one runs waits for it, and a
+  # later push replaces a run still waiting, so a burst of pushes runs the app's
+  # tests on its first and last commits alone.
+  ios-ui:
+    needs: changes
+    if: needs.changes.outputs.ios_ui == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    concurrency:
+      group: ios-ui-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: xcodebuild -version && swift --version
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - run: ios/test.sh app
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -278,3 +313,21 @@ jobs:
             ios/DerivedData/results/
             ios/DerivedData/logs/
           retention-days: 7
+
+  # ios-mls: the app's MLS member (P5D.9), mls-rs built for an iPhone, the
+  # Simulator and the Mac, and its Swift wrapper's tests through the C interface,
+  # only when ios/mls/ changes. cargo comes with the runner;
+  # ios/mls/rust-toolchain.toml pins Rust.
+  ios-mls:
+    needs: changes
+    if: needs.changes.outputs.ios_mls == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+      - run: xcodebuild -version && swift --version
+      - run: ios/mls/build-apple.sh
+      - run: swift test -Xswiftc -warnings-as-errors
+        working-directory: ios/mls/swift

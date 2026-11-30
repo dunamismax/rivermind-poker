@@ -34,6 +34,7 @@ def runs(*files: str) -> set[str]:
 
 def test_text_alone_runs_nothing():
     assert runs("BUILD.md", "AGENTS.md", "README.md", "docs/roadmap.md", "docs/build-history.md") == set()
+    assert runs("web/AGENTS.md", "ios/AGENTS.md", "rivermind/AGENTS.md") == set()
     assert runs("licenses/Deuces.txt", "LICENSE") == set()
     assert runs() == set()
 
@@ -51,8 +52,8 @@ def test_the_workflow_and_this_script_run_everything():
         ("docs/models.md", {"test", "web"}),
         ("docs/models.json", {"test", "web"}),
         ("docs/evaluations/hu-m1-s0-128m.md", {"test", "web"}),
-        ("web/src/lib/champions.json", {"test", "web", "e2e", "ios"}),
-        ("web/src/lib/server/engine/rules.json", {"test", "web", "e2e", "ios"}),
+        ("web/src/lib/champions.json", {"test", "web", "e2e", "ios_package"}),
+        ("web/src/lib/server/engine/rules.json", {"test", "web", "e2e", "ios_package"}),
         ("rivermind/engine/state.py", {"test", "web"}),
         ("test/engine/fixtures.py", {"test", "web"}),
         ("uv.lock", {"test", "web"}),
@@ -65,30 +66,38 @@ def test_the_workflow_and_this_script_run_everything():
         ("web/src/lib/nl/table.spec.ts", {"web"}),
         ("web/e2e/table.e2e.ts", {"web", "e2e"}),
         ("web/scripts/engine-parity.ts", {"web"}),
-        ("web/scripts/voice-files.js", {"web", "e2e", "ios"}),
+        ("web/scripts/voice-files.js", {"web", "e2e", "ios_package"}),
         # What the app is tested against, or ports.
-        ("web/src/lib/nl/table.ts", {"web", "e2e", "ios"}),
-        ("web/src/lib/server/api/http.ts", {"web", "e2e", "ios"}),
-        ("web/src/lib/protocol-v2.ts", {"web", "e2e", "ios"}),
-        ("web/src/styles/theme.css", {"web", "e2e", "ios"}),
-        ("web/e2e/seeded-server.ts", {"web", "e2e", "ios"}),
-        ("web/e2e/seeded-site.ts", {"web", "e2e", "ios"}),
+        ("web/src/lib/nl/table.ts", {"web", "e2e", "ios_package"}),
+        ("web/src/lib/server/api/http.ts", {"web", "e2e", "ios_package"}),
+        ("web/src/lib/protocol-v2.ts", {"web", "e2e", "ios_package"}),
+        ("web/src/styles/theme.css", {"web", "e2e", "ios_package"}),
+        ("web/e2e/seeded-server.ts", {"web", "e2e", "ios_package"}),
+        ("web/e2e/seeded-site.ts", {"web", "e2e", "ios_package"}),
         # Voice.
-        ("web/src/lib/voice/group.ts", {"web", "e2e", "voice_check", "voice_mls", "ios"}),
-        ("web/src/lib/server/voice/service.ts", {"web", "e2e", "voice_check", "ios"}),
-        ("web/voice/server.ts", {"web", "e2e", "voice_check", "ios"}),
+        ("web/src/lib/voice/group.ts", {"web", "e2e", "voice_check", "voice_mls", "ios_package"}),
+        ("web/src/lib/server/voice/service.ts", {"web", "e2e", "voice_check", "ios_package"}),
+        ("web/voice/server.ts", {"web", "e2e", "voice_check", "ios_package"}),
         ("web/voice/check/room.check.ts", {"web", "voice_check"}),
-        ("web/voice/app/bridge.svelte.ts", {"web", "e2e", "ios"}),
-        ("web/patches/ts-mls@1.6.4.patch", {"web", "e2e", "voice_check", "voice_mls", "ios"}),
-        ("web/pnpm-lock.yaml", {"web", "e2e", "voice_check", "voice_mls", "ios"}),
+        ("web/voice/app/bridge.svelte.ts", {"web", "e2e", "ios_ui"}),
+        ("web/patches/ts-mls@1.6.4.patch", {"web", "e2e", "voice_check", "voice_mls", "ios_package"}),
+        ("web/pnpm-lock.yaml", {"web", "e2e", "voice_check", "voice_mls", "ios_package"}),
         # The app: Vitest reads its fixtures and its generated look and protocol.
-        ("ios/RiverMind/TableScreen.swift", {"ios"}),
-        ("ios/RiverMindKit/Sources/RiverMindKit/Display/Runout.swift", {"ios"}),
-        ("ios/RiverMindKit/Fixtures/display.json", {"web", "ios"}),
-        ("ios/RiverMindKit/Sources/RiverMindKit/Look/Tokens.swift", {"web", "ios"}),
-        ("ios/RiverMindKit/Sources/RiverMindKit/Protocol/ProtocolV2.swift", {"web", "ios"}),
-        ("ios/RiverMind/Assets.xcassets/AppIcon.appiconset/Contents.json", {"web", "ios"}),
-        ("ios/mls/src/lib.rs", {"voice_mls", "ios"}),
+        # The screens and UI tests run the app's UI tests alone, the kit's sources
+        # both of the app's jobs, its fixtures the package alone (P6A.13).
+        ("ios/RiverMind/TableScreen.swift", {"ios_ui"}),
+        ("ios/RiverMindUITests/UITestSupport.swift", {"ios_ui"}),
+        ("ios/RiverMindKit/Sources/RiverMindKit/Display/Runout.swift", {"ios_package", "ios_ui"}),
+        ("ios/RiverMindKit/Tests/RiverMindKitTests/ConfigTests.swift", {"ios_package"}),
+        ("ios/RiverMindKit/Package.resolved", {"ios_package", "ios_ui"}),
+        ("ios/RiverMind.xcodeproj/project.pbxproj", {"ios_package", "ios_ui"}),
+        ("ios/test.sh", {"ios_package", "ios_ui"}),
+        ("ios/RiverMindKit/Fixtures/display.json", {"web", "ios_package"}),
+        ("ios/RiverMindKit/Sources/RiverMindKit/Look/Tokens.swift", {"web", "ios_package", "ios_ui"}),
+        ("ios/RiverMindKit/Sources/RiverMindKit/Protocol/ProtocolV2.swift", {"web", "ios_package", "ios_ui"}),
+        ("ios/RiverMind/Assets.xcassets/AppIcon.appiconset/Contents.json", {"web", "ios_ui"}),
+        ("ios/mls/src/lib.rs", {"voice_mls", "ios_mls"}),
+        ("ios/release.sh", set()),
         ("ios/AppStore/screenshots/1.png", set()),
     ],
 )
@@ -129,4 +138,13 @@ def test_it_reads_gits_diff_and_standard_input(capsys, monkeypatch, tmp_path):
     monkeypatch.setattr("sys.stdin", io.StringIO("BUILD.md\nweb/src/routes/+page.svelte\n"))
     assert ci_changes.main(["ci-changes.py", "--files"]) == 0
     lines = capsys.readouterr().out.split()
-    assert lines == ["test=false", "web=true", "e2e=true", "voice_check=false", "voice_mls=false", "ios=false"]
+    assert lines == [
+        "test=false",
+        "web=true",
+        "e2e=true",
+        "voice_check=false",
+        "voice_mls=false",
+        "ios_package=false",
+        "ios_ui=false",
+        "ios_mls=false",
+    ]

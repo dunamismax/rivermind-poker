@@ -30,8 +30,16 @@ final class LobbyPlayUITests: XCTestCase {
     }
 
     /// Swipes the lobby up until `element` can be tapped.
+    /// A row swiped up under the navigation bar still counts as hittable, but a tap there
+    /// lands on the bar (CI's run 46487637012 tapped a waitlist button at the bar's edge and
+    /// nothing came), so such a row is dragged back down into the list.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 12) {
         for _ in 0..<swipes where !(element.exists && element.isHittable) { app.swipeUp() }
+        let bar = app.navigationBars.firstMatch
+        if element.exists && bar.exists && element.frame.minY < bar.frame.maxY + 44 {
+            let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 200)))
+        }
         XCTAssertTrue(element.exists && element.isHittable, "\(element) is not on screen")
     }
 

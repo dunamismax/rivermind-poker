@@ -20,13 +20,27 @@ extension XCUIApplication {
         toLobby(file: file, line: line)
     }
 
-    /// Leaves the table the app shows, if it shows one, and waits for the lobby.
+    /// Leaves the table the app shows, if it shows one, and waits for the lobby. A lobby
+    /// that could not reach the server is tried again, as a person would, three times at
+    /// most: CI's runner once took longer than the app's request timeout (P6A.13).
     func toLobby(file: StaticString = #filePath, line: UInt = #line) {
         let lobby = descendants(matching: .any)["lobby.ready"].firstMatch
+        let failed = descendants(matching: .any)["lobby.failed"].firstMatch
+        let retry = buttons["Try again"]
         let leave = buttons["table.leave"]
-        let end = Date().addingTimeInterval(UIWait.screen)
-        while !lobby.exists && !leave.exists && Date() < end { usleep(500_000) }
-        if leave.exists && !lobby.exists { leave.tap() }
+        var retries = 0
+        let end = Date().addingTimeInterval(UIWait.screen * 2)
+        while !lobby.exists && Date() < end {
+            if leave.exists {
+                leave.tap()
+                break
+            }
+            if failed.exists && retry.exists && retries < 3 {
+                retries += 1
+                retry.tap()
+            }
+            usleep(500_000)
+        }
         XCTAssertTrue(lobby.waitForExistence(timeout: UIWait.screen), "the lobby did not come", file: file, line: line)
     }
 

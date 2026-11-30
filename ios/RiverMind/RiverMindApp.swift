@@ -3,10 +3,10 @@ import SwiftUI
 
 @main
 struct RiverMindApp: App {
-    @State private var lobby = LobbyModel(client: .app(server: RiverMindApp.server), build: RiverMindApp.build)
+    @State private var lobby = LobbyModel(client: RiverMindApp.client, build: RiverMindApp.build)
     /// The guest's table, followed across launches (P5D.3).
     @State private var table = TableConnection(
-        client: .app(server: RiverMindApp.server), memory: DefaultsTableMemory(server: RiverMindApp.server))
+        client: RiverMindApp.client, memory: DefaultsTableMemory(server: RiverMindApp.server))
     /// What the guest chose in the settings (P5D.13).
     @State private var preferences = Preferences()
     @Environment(\.scenePhase) private var scenePhase
@@ -99,5 +99,21 @@ struct RiverMindApp: App {
             }
         #endif
         return .live
+    }
+
+    /// The app's client for `server`.
+    static var client: APIClient { .app(server: server, timeout: requestTimeout) }
+
+    /// The app's request timeout. In a debug build against a local server (the UI tests),
+    /// `RIVERMIND_REQUEST_TIMEOUT` seconds, or 60: CI's macOS runner once took longer than
+    /// the app's 15 s to answer a lobby request, and the test saw "No connection" (P6A.13).
+    static var requestTimeout: TimeInterval {
+        #if DEBUG
+            let environment = ProcessInfo.processInfo.environment
+            if Server.from(environment: environment) != nil {
+                return environment["RIVERMIND_REQUEST_TIMEOUT"].flatMap(TimeInterval.init) ?? 60
+            }
+        #endif
+        return APIClient.defaultTimeout
     }
 }

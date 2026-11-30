@@ -50,20 +50,26 @@ public struct APIClient: Sendable {
         self.transport = transport
     }
 
+    /// How long a request may wait for the server before it fails: a phone on a poor network
+    /// gets a clear "No connection" and a way to try again instead of a long spinner.
+    public static let defaultTimeout: TimeInterval = 15
+
     /// A client over an ephemeral `URLSession` that keeps no cookies or cache.
-    public init(server: Server, session: any SessionStore = MemorySessionStore()) {
+    public init(
+        server: Server, session: any SessionStore = MemorySessionStore(), timeout: TimeInterval = APIClient.defaultTimeout
+    ) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
-        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForRequest = timeout
         let urlSession = URLSession(configuration: configuration)
         self.init(server: server, session: session) { request in try await urlSession.data(for: request) }
     }
 
     /// The app's own client: the session kept in the Keychain for this server.
-    public static func app(server: Server) -> APIClient {
-        APIClient(server: server, session: KeychainSessionStore(server: server))
+    public static func app(server: Server, timeout: TimeInterval = APIClient.defaultTimeout) -> APIClient {
+        APIClient(server: server, session: KeychainSessionStore(server: server), timeout: timeout)
     }
 
     // MARK: - The routes

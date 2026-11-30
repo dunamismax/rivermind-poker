@@ -27,7 +27,7 @@ final class InviteUITests: XCTestCase {
             "\(element.exists ? element.label : "missing") is not \(format) \(value)")
     }
 
-    private func gone(_ element: XCUIElement, timeout: TimeInterval = 10) {
+    private func gone(_ element: XCUIElement, timeout: TimeInterval = UIWait.screen) {
         let away = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
         XCTAssertEqual(XCTWaiter().wait(for: [away], timeout: timeout), .completed, "\(element) is still there")
     }

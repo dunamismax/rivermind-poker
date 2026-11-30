@@ -24,11 +24,12 @@ import re
 import subprocess
 import sys
 
-JOBS = ("test", "web", "e2e", "voice_check", "voice_mls", "ios")
+JOBS = ("test", "web", "e2e", "voice_check", "voice_mls", "ios_package", "ios_ui", "ios_mls")
 
 # Prose no check reads. docs/models.md is generated and checked by pytest, and
 # docs/evaluations/ holds the reports the registry pins by hash, so neither is here.
-TEXT = r"^[^/]+\.md$|^docs/(?!models\.md$)[^/]+\.md$|^licenses/|^LICENSE$"
+# The scoped manuals (web/AGENTS.md, ios/AGENTS.md, rivermind/AGENTS.md) are prose too (D-28).
+TEXT = r"^[^/]+\.md$|(^|/)AGENTS\.md$|^docs/(?!models\.md$)[^/]+\.md$|^licenses/|^LICENSE$"
 
 # Anything here runs every job.
 EVERYTHING = r"^\.github/(workflows/test\.yml|ci-changes\.py)$"
@@ -77,16 +78,28 @@ RULES: dict[str, tuple[str, str]] = {
         r"^ios/mls/|^web/(src/lib/voice/|patches/|scripts/mls-native\.ts$|package\.json$|pnpm-lock\.yaml$)",
         r"\.md$",
     ),
-    # The app, and the server it is tested against: everything in web/ but the
-    # pages, the page-only components, unit tests, the browser tests and the
-    # voice checks. ios/test.sh runs e2e/seeded-server.ts and restart-server.ts,
-    # so e2e/'s helpers count.
-    "ios": (
-        r"^ios/|^web/",
-        r"\.md$|\.spec\.ts$|^ios/AppStore/|^web/src/routes/|^web/src/lib/nl/[^/]*\.svelte$"
-        r"|^web/voice/(check|prototype)/|^web/e2e/([^/]*\.(e2e|live)\.ts$|visual/)|^web/playwright[^/]*$|"
+    # The app's package (P6A.13): RiverMindKit's tests with swift test, against the
+    # Node server built from web/: everything in web/ but the pages, the page-only
+    # components, unit tests, the browser tests, the voice checks and the app's
+    # voice page. ios/test.sh runs e2e/seeded-server.ts and restart-server.ts, so
+    # e2e/'s helpers count, and it reads the project's build number.
+    "ios_package": (
+        r"^ios/(RiverMindKit/|RiverMind\.xcodeproj/|test\.sh$)|^web/",
+        r"\.md$|\.spec\.ts$|^web/src/routes/|^web/src/lib/nl/[^/]*\.svelte$"
+        r"|^web/voice/(check|prototype|app)/|^web/e2e/([^/]*\.(e2e|live)\.ts$|visual/)|^web/playwright[^/]*$|"
         + TOOLS,
     ),
+    # The app's UI tests in a simulator, about 30 minutes on CI's runner: only for
+    # a change to the app itself, the kit's sources, or the voice page it carries
+    # (D-27). A server change is the package's to catch.
+    "ios_ui": (
+        r"^ios/(RiverMind/|RiverMindUITests/|Config/|RiverMind\.xcodeproj/|test\.sh$"
+        r"|RiverMindKit/(Sources/|Package\.(swift|resolved)$))|^web/voice/app/",
+        r"\.md$",
+    ),
+    # The app's MLS member built for Apple's platforms, and its Swift wrapper's
+    # tests: only when ios/mls/ changes (D-27).
+    "ios_mls": (r"^ios/mls/", r"\.md$"),
 }
 
 
