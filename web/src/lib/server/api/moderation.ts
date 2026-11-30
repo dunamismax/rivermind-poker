@@ -176,6 +176,10 @@ export function countLines(counts: SiteCounts): string[] {
 					`Hands stored: ${n(s.hands)} (${n(s.hands_day)} in the last 24 hours).`
 			: 'Guests and hands: no database.'
 	);
+	if (s)
+		lines.push(
+			`Guests who played a hand: ${n(s.guests_played)}; of them, ${n(s.guests_returned)} played on two days or more.`
+		);
 	lines.push(`Errors logged since start: ${n(counts.errors)}.`);
 	const v = counts.voice;
 	if (v === null) lines.push('Voice: no voice service.');

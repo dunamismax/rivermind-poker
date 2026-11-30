@@ -29,6 +29,12 @@ test('each content page arrives whole, with its metadata and social card', async
 	}
 	const card = await request.get('/social-card.png');
 	expect(card.headers()['content-type']).toBe('image/png');
+	// The web app manifest the head links (P7.7), and the icons it names.
+	const manifest = await request.get('/manifest.webmanifest');
+	expect(manifest.status()).toBe(200);
+	expect(manifest.headers()['content-type']).toMatch(/^application\/manifest\+json/);
+	for (const icon of ((await manifest.json()) as { icons: { src: string }[] }).icons)
+		expect((await request.get(icon.src)).status(), icon.src).toBe(200);
 });
 
 test('the lobby’s own head names it for link previews, and an invite’s stays generic and unlisted', async ({

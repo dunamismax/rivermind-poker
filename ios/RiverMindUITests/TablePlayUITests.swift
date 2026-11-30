@@ -329,13 +329,9 @@ final class TablePlayUITests: XCTestCase {
         leave(app)
     }
 
-    /// Scrolls the lobby until `target` can be tapped.
+    /// Scrolls the lobby until `target` stands whole on the screen, where a tap reaches it.
     private func scrollTo(_ app: XCUIApplication, _ target: XCUIElement) -> Bool {
-        for _ in 0..<12 {
-            if target.exists && target.isHittable { return true }
-            app.swipeUp()
-        }
-        return target.exists && target.isHittable
+        app.reveal(target)
     }
 
     func testBustsAndPlaysAgainAtPractice() throws {

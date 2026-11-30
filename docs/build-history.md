@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-11-30 · Handoff moved out of BUILD.md (P6A.13 CI split, P6A.11, P7.5 audits)
+
+**2026-11-30 · P6A.13: the app's CI failures traced to a request timeout, and CI split into `ios-package`, `ios-ui` and `ios-mls`; P6A.11 closed; P7.5 audits.**
+- **Root cause:** runs 46487637012 and 46514487595 failed three UI tests the same way: the recordings show the app's 15 s request timing out on CI's starved runner (“The server could not be reached”). A debug build against a local server now waits 60 s (`RiverMindApp.requestTimeout`, `RIVERMIND_REQUEST_TIMEOUT`); `toLobby` presses “Try again”, `gone` waits 60 s, the waitlist row is kept off the navigation bar. Gallery/LobbyPlay/Invite 9 of 9, `ios/test.sh package` 157 (DB).
+- **CI split:** `ios-package` (package + PostgreSQL), app-only `ios-ui` (later push replaces a queued run) and `ios-mls`; `**/AGENTS.md` is text. `test_ci_changes.py` 47, actionlint, pytest 372. This push changes the workflow, so every job runs once.
+- **P6A.11 closed:** `artifacts/visual` (7.6 GB) deleted, `blueprint champions --verify` clean, moved to the history. **P7.5:** `docs/security-review.md`; `curve25519-dalek` 5.1.0 in `ios/mls` (build-apple, Swift tests, `pnpm voice:mls` pass).
+- **Changes what is deployed:** no, but deployed as the task asked: `31a1977` live as `20261130T223458Z-31a1977bd9db` (suites ran: pytest 369, Vitest 1,393; the web server listened ~4 s after start and restored 16 tables), `pnpm e2e:live` 25 passed / 3 skipped. The owner then had every live table closed (17, all paid back); `moderation.js close` refused an id starting with “-” (table ids are 12 base64url characters), so one went through the admin socket with curl; fixed after: `close` takes such an id as it is or after `--` (`moderation.spec.ts`, and a dash-leading practice table closed through `build/moderation.js` on a local admin socket; Vitest 1,394 with the database, Playwright Chromium desktop and phone 107 passed / 9 skipped), deployed as `dc96ebb`. **Waiting on the owner:** the P5D.16 sitting; an OK to leave the dev-only `esbuild` advisory. **Next:** read the new `ios-*` runs, P7.5's voice review, P7.2.
+
 ### 2026-11-30 · Handoff: real-iPhone table voice fix (`bebbdeb`), TestFlight build 8
 
 **2026-11-30 · Real-iPhone table voice fix (`bebbdeb`), deployed live and uploaded as TestFlight build 8 (`P5D.10`, `P5D.16`).**

@@ -31,6 +31,20 @@ final class SettingsUITests: XCTestCase {
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
+    /// Flips a voice setting and waits for the voice page to take it: the switch shows what
+    /// the page answers, not the tap. The page runs in WebKit's own process, which a starved
+    /// runner reaches late (CI's run 46527423658 waited 10 s for it), so the wait is a
+    /// sheet's; a tap that never arrived is tried once more, which asks for the same value.
+    private func flipVoice(_ toggle: XCUIElement, to value: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let taken = NSPredicate(format: "value == %@", value ? "1" : "0")
+        for _ in 0..<2 {
+            flip(toggle)
+            let flipped = XCTNSPredicateExpectation(predicate: taken, object: toggle)
+            if XCTWaiter().wait(for: [flipped], timeout: UIWait.sheet) == .completed { return }
+        }
+        XCTFail("the voice page did not take \(toggle.identifier) = \(value)", file: file, line: line)
+    }
+
     func testChoicesAreKeptAcrossALaunch() throws {
         var app = try launch()
         openSettings(app)
@@ -40,15 +54,13 @@ final class SettingsUITests: XCTestCase {
         flip(sounds)
         XCTAssertNotEqual(isOn(sounds), soundsWere)
 
-        // Voice's settings come from the voice page once it has loaded.
+        // Voice's settings come from the voice page once it has loaded, at the foot of the list.
         let pushToTalk = app.switches["settings.voice.pushToTalk"]
-        for _ in 0..<6 where !pushToTalk.isHittable { app.swipeUp() }
+        app.reveal(pushToTalk, swipes: 6)
         XCTAssertTrue(pushToTalk.waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.reveal(pushToTalk, swipes: 6))
         let talkWas = isOn(pushToTalk)
-        flip(pushToTalk)
-        let flipped = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", talkWas ? "0" : "1"), object: pushToTalk)
-        XCTAssertEqual(XCTWaiter().wait(for: [flipped], timeout: 10), .completed, "the page took the change")
+        flipVoice(pushToTalk, to: !talkWas)
         app.buttons["settings.done"].tap()
 
         app.terminate()
@@ -56,15 +68,13 @@ final class SettingsUITests: XCTestCase {
         openSettings(app)
         XCTAssertNotEqual(isOn(app.switches["settings.sounds"]), soundsWere)
         let again = app.switches["settings.voice.pushToTalk"]
-        for _ in 0..<6 where !again.isHittable { app.swipeUp() }
+        app.reveal(again, swipes: 6)
         XCTAssertTrue(again.waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.reveal(again, swipes: 6))
         XCTAssertNotEqual(isOn(again), talkWas, "the voice page kept it")
 
         // Put both back.
-        flip(again)
-        let back = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", talkWas ? "1" : "0"), object: again)
-        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 10), .completed)
+        flipVoice(again, to: talkWas)
         for _ in 0..<6 where !app.switches["settings.sounds"].isHittable { app.swipeDown() }
         flip(app.switches["settings.sounds"])
         XCTAssertEqual(isOn(app.switches["settings.sounds"]), soundsWere)

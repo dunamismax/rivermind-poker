@@ -234,11 +234,11 @@ test('the icons are the mark, drawn as their generator draws them, and the page 
 	expect([...svgs.keys(), ...images.keys()].sort()).toEqual(
 		[...Object.keys(icons.ICONS), card].sort()
 	);
-	// Nothing else is in static/ but robots.txt.
+	// Nothing else is in static/ but robots.txt and the web app manifest.
 	expect(readdirSync(new URL('static/', WEB)).sort()).toEqual(
 		[...Object.keys(icons.ICONS), card]
 			.map((p) => p.replace('static/', ''))
-			.concat('robots.txt')
+			.concat('robots.txt', 'manifest.webmanifest')
 			.sort()
 	);
 	const colours = new Set(palette.values());
@@ -298,6 +298,31 @@ test('the icons are the mark, drawn as their generator draws them, and the page 
 		'<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />'
 	);
 	expect(head).toContain(`<meta name="theme-color" content="${night}" />`);
+	// The web app manifest (P7.7, from P6.8): linked from the head, the same name, colours
+	// and icons, each icon one the generator draws at the size it says.
+	expect(head).toContain('<link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />');
+	const manifest = JSON.parse(read('static/manifest.webmanifest')) as {
+		name: string;
+		start_url: string;
+		display: string;
+		background_color: string;
+		theme_color: string;
+		icons: { src: string; sizes: string; type: string }[];
+	};
+	expect([manifest.name, manifest.start_url, manifest.display]).toEqual([
+		'RiverMind Poker',
+		'/',
+		'standalone'
+	]);
+	expect([manifest.background_color, manifest.theme_color]).toEqual([night, night]);
+	expect(manifest.icons.map((icon) => `static${icon.src}`).sort()).toEqual(
+		Object.keys(icons.ICONS).sort()
+	);
+	for (const icon of manifest.icons) {
+		const { size } = icons.ICONS[`static${icon.src}`];
+		if (icon.type === 'image/svg+xml') expect(icon.sizes).toBe('any');
+		else expect([icon.type, icon.sizes]).toEqual(['image/png', `${size}x${size}`]);
+	}
 	// Drawing the 1200 × 630 social card takes a few seconds, more on a busy host.
 }, 60_000);
 

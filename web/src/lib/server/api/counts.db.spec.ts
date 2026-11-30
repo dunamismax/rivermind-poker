@@ -1,5 +1,6 @@
 // The owner's counts on PostgreSQL (P7.1): guests and stored hands, in all and in the
-// last 24 hours, with deleted guests and the stand-in for them left out.
+// last 24 hours, and the guests who played and came back on another day (P7.7), with
+// deleted guests and the stand-in for them left out.
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, createPool, type Database } from '../db/index.ts';
@@ -32,7 +33,9 @@ describe.skipIf(!url)("the owner's stored counts, on PostgreSQL", () => {
 			guests_new_day: 0,
 			guests_seen_day: 0,
 			hands: 0,
-			hands_day: 0
+			hands_day: 0,
+			guests_played: 0,
+			guests_returned: 0
 		});
 		const old = sql`now() - interval '3 days'`;
 		await db.execute(sql`
@@ -53,12 +56,29 @@ describe.skipIf(!url)("the owner's stored counts, on PostgreSQL", () => {
 				('t1', 2, 1, now() - interval '2 hours', now() - interval '2 hours'),
 				('t1', 3, 0, now(), NULL)
 		`);
+		// Who was dealt in: a guest on two days, one on one day, one today, a deleted guest
+		// and the stand-in for deleted guests on two days, and a bot.
+		const hand = (no: number) => sql`(SELECT id FROM hands WHERE hand_no = ${no})`;
+		await db.execute(sql`
+			INSERT INTO hand_players (hand_id, seat_no, player_id, display_name, bot_kind, net) VALUES
+				(${hand(1)}, 0, 'p_old_seen', 'Old seen', NULL, 0),
+				(${hand(1)}, 1, 'p_old', 'Old', NULL, 0),
+				(${hand(1)}, 2, 'p_gone', 'Gone', NULL, 0),
+				(${hand(1)}, 3, ${DELETED_PLAYER}, 'Former guest', NULL, 0),
+				(${hand(1)}, 4, NULL, 'Bot', 'calling_station', 0),
+				(${hand(2)}, 0, 'p_old_seen', 'Old seen', NULL, 0),
+				(${hand(3)}, 0, 'p_new', 'New', NULL, 0),
+				(${hand(3)}, 1, 'p_gone', 'Gone', NULL, 0),
+				(${hand(3)}, 2, ${DELETED_PLAYER}, 'Former guest', NULL, 0)
+		`);
 		expect(await storedCounts(db)).toEqual({
 			guests: 3,
 			guests_new_day: 1,
 			guests_seen_day: 2,
 			hands: 3,
-			hands_day: 1
+			hands_day: 1,
+			guests_played: 3,
+			guests_returned: 1
 		});
 	});
 });

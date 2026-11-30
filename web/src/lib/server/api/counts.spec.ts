@@ -70,13 +70,16 @@ describe("the owner's counts (P7.1)", () => {
 				guests_new_day: 40,
 				guests_seen_day: 90,
 				hands: 51234,
-				hands_day: 800
+				hands_day: 800,
+				guests_played: 700,
+				guests_returned: 150
 			},
 			errors: 0,
 			voice: tally
 		});
 		expect(lines.slice(3)).toEqual([
 			'Guests: 1,200 (40 new and 90 seen in the last 24 hours). Hands stored: 51,234 (800 in the last 24 hours).',
+			'Guests who played a hand: 700; of them, 150 played on two days or more.',
 			'Errors logged since start: 0.',
 			'Voice, up since 2026-11-30 00:53 UTC: 1 rooms open with 3 people; 4 rooms opened and 9 joins since start.',
 			'Voice failures since start: refused bad-token 2, not-seated 1; 1 sockets dropped, 0 requests failed, ' +

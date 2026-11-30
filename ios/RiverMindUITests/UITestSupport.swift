@@ -66,6 +66,44 @@ extension XCUIApplication {
         return false
     }
 
+    /// Scrolls until `element` stands whole on the screen, below the navigation bar and above
+    /// the home indicator's strip, and says whether it does. XCUITest calls an element hittable
+    /// when any sliver of it shows, and taps that sliver: a row swiped up under the bar took a
+    /// tap meant for it (CI's run 46487637012), and so did “Your hands” left at 862 to 915
+    /// points of an 874-point screen, where the tap went to the strip and nothing opened (run
+    /// 46527423658). A row near its place is dragged there slowly, so the list stops where
+    /// it is put; one far below is swiped up to.
+    @discardableResult
+    func reveal(_ element: XCUIElement, swipes: Int = 12) -> Bool {
+        for attempt in 0...swipes {
+            let shown = element.exists && element.isHittable
+            var offset: CGFloat?
+            if shown {
+                let screen = windows.firstMatch.frame
+                let bar = navigationBars.firstMatch
+                let top = (bar.exists ? bar.frame.maxY : screen.minY) + 16
+                let bottom = screen.maxY - 44
+                let frame = element.frame
+                if frame.minY >= top && frame.maxY <= bottom { return true }
+                // Taller than the room between them: shown is as far as it goes.
+                if frame.height > bottom - top && frame.minY < bottom && frame.maxY > top { return true }
+                // Up (negative) when it hangs below the bottom, down when it is under the bar.
+                offset = frame.maxY > bottom ? bottom - 24 - frame.maxY : top + 24 - frame.minY
+            }
+            if attempt == swipes { break }
+            if let offset {
+                let middle = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                middle.press(
+                    forDuration: 0.05,
+                    thenDragTo: middle.withOffset(CGVector(dx: 0, dy: max(-300, min(300, offset)))),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+            } else {
+                swipeUp()
+            }
+        }
+        return false
+    }
+
     /// Waits, at most 15 s, while the system shows a notification banner.
     func waitOutBanners() {
         let banner = XCUIApplication(bundleIdentifier: "com.apple.springboard")

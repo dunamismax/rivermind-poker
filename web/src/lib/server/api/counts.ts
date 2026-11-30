@@ -4,7 +4,7 @@
 // nothing here leaves the host.
 //
 // Three sources: the open tables in this process's memory, totals from the database
-// (guests and stored hands), and the voice service's own tally on its loopback port
+// (guests, stored hands, and how many guests played and came back to play), and the voice service's own tally on its loopback port
 // (`GET /counts`, `VoiceTally`), which counts rooms, people in voice and failed
 // connections, never who spoke or for how long.
 
@@ -39,6 +39,12 @@ export interface StoredCounts {
 	/** Hands stored, and hands that ended in the last 24 hours. */
 	hands: number;
 	hands_day: number;
+	/**
+	 * Guests dealt into at least one stored hand, and of them those dealt in on two or more
+	 * days (UTC) at least: whether people play, and whether they come back (P7.7, from P8.3).
+	 */
+	guests_played: number;
+	guests_returned: number;
 }
 
 /** What `GET /counts` on the admin socket answers. */
@@ -88,7 +94,18 @@ export async function storedCounts(db: Database): Promise<StoredCounts> {
 			(SELECT count(*) FROM players
 				WHERE deleted_at IS NULL AND id <> ${DELETED_PLAYER} AND last_seen_at > ${day}) AS guests_seen_day,
 			(SELECT count(*) FROM hands) AS hands,
-			(SELECT count(*) FROM hands WHERE ended_at > ${day}) AS hands_day
+			(SELECT count(*) FROM hands WHERE ended_at > ${day}) AS hands_day,
+			(SELECT count(*) FROM (
+				SELECT hp.player_id FROM hand_players hp
+					JOIN players p ON p.id = hp.player_id
+					JOIN hands h ON h.id = hp.hand_id
+				WHERE p.deleted_at IS NULL AND p.id <> ${DELETED_PLAYER}
+				GROUP BY hp.player_id
+				HAVING count(DISTINCT (h.started_at AT TIME ZONE 'UTC')::date) >= 2
+			) AS returned) AS guests_returned,
+			(SELECT count(DISTINCT hp.player_id) FROM hand_players hp
+				JOIN players p ON p.id = hp.player_id
+				WHERE p.deleted_at IS NULL AND p.id <> ${DELETED_PLAYER}) AS guests_played
 	`);
 	const row = result.rows[0] as Record<keyof StoredCounts, string | number>;
 	return {
@@ -96,7 +113,9 @@ export async function storedCounts(db: Database): Promise<StoredCounts> {
 		guests_new_day: Number(row.guests_new_day),
 		guests_seen_day: Number(row.guests_seen_day),
 		hands: Number(row.hands),
-		hands_day: Number(row.hands_day)
+		hands_day: Number(row.hands_day),
+		guests_played: Number(row.guests_played),
+		guests_returned: Number(row.guests_returned)
 	};
 }
 
