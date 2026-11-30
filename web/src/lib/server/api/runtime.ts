@@ -92,6 +92,7 @@ import { Site, sizes, type TrainedBot } from './site.ts';
 import { createSocketServer, type SocketServer } from './socket.ts';
 import { Tables } from './tables.ts';
 import { Voice, httpVoiceLink } from './voice.ts';
+import { errorCount, storedCounts, tableCounts, voiceTally, type SiteCounts } from './counts.ts';
 import { voiceKey } from '../voice/tokens.ts';
 
 export const SECRET_ENV = 'RIVERMIND_SECRET';
@@ -136,6 +137,8 @@ export interface Runtime {
 	 * format the server plays was loaded).
 	 */
 	candidateChecks: Record<string, () => Promise<boolean>>;
+	/** The owner's counts (P7.1): the open tables, the database's totals and the voice service's tally. */
+	counts(): Promise<SiteCounts>;
 }
 
 /** A setting that must be a number no smaller than `least`, or missing. */
@@ -382,6 +385,7 @@ function trainedBot(
 }
 
 export function createRuntime(env: Env = process.env): Runtime {
+	const since = Date.now() / 1000;
 	let secret = loadSecret(env);
 	if (!secret) {
 		console.warn('No secret given: sessions will not survive a restart');
@@ -447,6 +451,20 @@ export function createRuntime(env: Env = process.env): Runtime {
 		sockets: createSocketServer(tables, { allowedOrigins }),
 		checks,
 		candidateChecks,
+		counts: async () => {
+			const [stored, voiceCounts] = await Promise.all([
+				db ? storedCounts(db) : null,
+				env.RIVERMIND_VOICE_URL ? voiceTally(env.RIVERMIND_VOICE_URL) : null
+			]);
+			return {
+				since,
+				now: Date.now() / 1000,
+				tables: tableCounts(tables.ownerList()),
+				stored,
+				errors: errorCount(),
+				voice: voiceCounts
+			};
+		},
 		start: async () => {
 			await tables.start();
 			// Hands the release before stored after `build/migrate.js` filled their

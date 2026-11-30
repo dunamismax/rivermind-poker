@@ -911,6 +911,7 @@ describe('speaking suspended by voice reports, and limits on players (P4C.8)', (
 		expect(silent.closed).toEqual({ code: CLOSE.protocol, reason: 'no hello' });
 		expect(prompt.closed).toBeNull();
 		expect(lines).toContain('closed a socket that said no hello');
+		expect(voice.tally).toMatchObject({ joins: 1, dropped: 1 });
 		prompt.leave();
 	});
 
@@ -958,6 +959,8 @@ describe('recovery and capacity (P4C.7)', () => {
 		expect(again.iceParameters.usernameFragment).not.toBe(send.iceParameters.usernameFragment);
 		expect(again.iceParameters.password).not.toBe(send.iceParameters.password);
 		expect(again.iceParameters.iceLite).toBe(true);
+		// Counted for the owner (P7.1), as nothing more than a number.
+		expect(voice.tally.ice_restarts).toBe(1);
 		// The producer is still there: a second is refused as before.
 		expect(
 			await a.ask('produce', { transport: send.transport, rtpParameters: OPUS(5555) as never })
@@ -999,6 +1002,16 @@ describe('recovery and capacity (P4C.7)', () => {
 		for (const page of [pages[0], reloaded, next]) page.leave();
 		await settle();
 		expect(voice.counts).toEqual({ rooms: 0, people: 0 });
+		// The owner's counts (P7.1): five let in, two refused as full, two rooms opened.
+		expect(voice.tally).toMatchObject({
+			rooms: 0,
+			people: 0,
+			rooms_opened: 2,
+			joins: 5,
+			refused: { full: 2 },
+			dropped: 0,
+			media_deaths: 0
+		});
 	});
 
 	it('opens only as many rooms as it is set to', async () => {
@@ -1081,6 +1094,7 @@ describe('recovery and capacity (P4C.7)', () => {
 		).toBeTruthy();
 		expect(back).toBeLessThan(5000);
 		expect(lines.some((line) => line.startsWith('the media worker died'))).toBe(true);
+		expect(voice.tally.media_deaths).toBe(1);
 		expect(lines).toContain('the media worker started again');
 		c.leave();
 		d.leave();

@@ -496,6 +496,10 @@ activate)
     [[ $exe == "$NODE_REAL" && $cwd == "$voice_from" ]] ||
         die "the voice process is $exe in $cwd, not $voice_from on Node 26"
     echo "voice: $exe in $cwd at $revision"
+    # The owner's counts (P7.1), through the admin socket, with the voice service's tally.
+    counts=$("$NODE" "$release/build/moderation.js" counts) ||
+        die "the owner's counts do not answer: fix it in a new commit"
+    echo "$counts" | sed 's/^/counts: /'
 
     step "8. Caddy"
     fragment=$release/deploy/$SITE.caddy

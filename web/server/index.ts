@@ -18,7 +18,8 @@
 //                           start beside the live server on the same database.
 //                           /healthz reports `database`, `tables` and `champions`.
 //   RIVERMIND_ADMIN_SOCKET  a Unix socket for the owner's table commands (P6A.18,
-//                           server/admin.ts): `moderation tables` and `close`. The
+//                           server/admin.ts): `moderation tables`, `close` and
+//                           `counts` (P7.1). The
 //                           live unit names one in its RuntimeDirectory; a candidate
 //                           never opens it.
 //   RIVERMIND_VOICE_PROXY   the voice service, such as http://127.0.0.1:4323, to
@@ -35,6 +36,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { countErrors } from '../src/lib/server/api/counts.ts';
 import { createRuntime } from '../src/lib/server/api/runtime.ts';
 import { createAdmin, listenAdmin } from './admin.ts';
 import { appIdsFrom, createApp, type Handler } from './app.ts';
@@ -59,6 +61,8 @@ function readRevision(file: string): string | null {
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
 const candidate = process.env.RIVERMIND_CANDIDATE === '1';
+// The owner's counts include the errors this server logs (P7.1).
+if (!candidate) countErrors();
 const runtime = process.env.RIVERMIND_API === '1' ? createRuntime() : null;
 // Restore the open tables before taking a request, so nobody finds theirs missing.
 // A candidate never does: the live server owns them.
@@ -92,7 +96,8 @@ app.server.listen(port, host, () => {
 
 // The owner's commands reach the tables here, and only here (P6A.18).
 const adminSocket = process.env.RIVERMIND_ADMIN_SOCKET;
-const admin = !candidate && runtime && adminSocket ? createAdmin(runtime.tables) : null;
+const admin =
+	!candidate && runtime && adminSocket ? createAdmin(runtime.tables, runtime.counts) : null;
 if (admin && adminSocket) {
 	await listenAdmin(admin, adminSocket);
 	console.log(`The owner's table commands listen on ${adminSocket}`);

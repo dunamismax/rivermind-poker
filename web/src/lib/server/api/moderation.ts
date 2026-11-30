@@ -13,6 +13,7 @@
  *
  * Kept free of `$lib` imports, so Node runs the script directly.
  */
+import type { SiteCounts } from './counts.ts';
 import type { PlayerStore } from './players.ts';
 import type { SafetyStore } from './safety.ts';
 
@@ -28,14 +29,15 @@ export const USAGE = `Usage: moderation <command>
   lift PLAYER_ID        let a player speak in voice again
   tables                the open tables, least recently used first
   close TABLE_ID        close a table: its people get their chips back
+  counts                what the server and voice have seen: numbers, never who
 
 Reads DATABASE_URL. Tables a renamed player sits at show the new handle after
 they sit down again. A lifted player speaks again when they next join voice.
-tables and close talk to the running server through RIVERMIND_ADMIN_SOCKET
+tables, close and counts talk to the running server through RIVERMIND_ADMIN_SOCKET
 (${ADMIN_SOCKET} by default) and need no database.`;
 
 /** The commands that reach the running server rather than the database. */
-export const TABLE_COMMANDS: readonly string[] = ['tables', 'close'];
+export const TABLE_COMMANDS: readonly string[] = ['tables', 'close', 'counts'];
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
@@ -153,6 +155,44 @@ interface ListedTable {
 	active_at: number;
 }
 
+/** `moderation counts`' lines (P7.1). */
+export function countLines(counts: SiteCounts): string[] {
+	const n = (value: number) => value.toLocaleString('en-US');
+	const t = counts.tables;
+	const lines = [
+		`Server up since ${when(counts.since)} (${ago(counts.now - counts.since).replace(' ago', '')}).`,
+		`Tables open: ${n(t.public + t.private + t.practice)} (${n(t.public)} public, ${n(t.private)} private, ` +
+			`${n(t.practice)} practice), ${n(t.in_hand)} with a hand under way.`,
+		`People seated: ${n(t.people)} (${n(t.connected)} connected), beside ${n(t.bots)} bots; ` +
+			`${n(t.following)} sockets following a table.`
+	];
+	const s = counts.stored;
+	lines.push(
+		s
+			? `Guests: ${n(s.guests)} (${n(s.guests_new_day)} new and ${n(s.guests_seen_day)} seen in the last 24 hours). ` +
+					`Hands stored: ${n(s.hands)} (${n(s.hands_day)} in the last 24 hours).`
+			: 'Guests and hands: no database.'
+	);
+	lines.push(`Errors logged since start: ${n(counts.errors)}.`);
+	const v = counts.voice;
+	if (v === null) lines.push('Voice: no voice service.');
+	else if (v === 'unreachable') lines.push('Voice: the voice service did not answer.');
+	else {
+		const refused = Object.entries(v.refused)
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([code, count]) => `${code} ${n(count)}`);
+		lines.push(
+			`Voice, up since ${when(v.since)}: ${n(v.rooms)} rooms open with ${n(v.people)} people; ` +
+				`${n(v.rooms_opened)} rooms opened and ${n(v.joins)} joins since start.`,
+			`Voice failures since start: ${refused.length ? `refused ${refused.join(', ')}` : 'none refused'}; ` +
+				`${n(v.dropped)} sockets dropped, ${n(v.failed_requests)} requests failed, ` +
+				`${n(v.paths_lost)} paths lost, ${n(v.ice_restarts)} ICE restarts, ` +
+				`${n(v.dtls_failed)} DTLS failures, ${n(v.media_deaths)} media worker deaths.`
+		);
+	}
+	return lines;
+}
+
 /** “3 h 05 min ago”, “12 min ago”, “just now”. */
 export function ago(seconds: number): string {
 	const minutes = Math.max(0, Math.floor(seconds / 60));
@@ -203,6 +243,12 @@ export async function tableCommand(
 			for (const one of seats) lines.push(`    seat ${one.seat + 1}  ${one.text}`);
 		}
 		return lines;
+	}
+	if (command === 'counts') {
+		if (rest.length) throw new ModerationError(USAGE);
+		const answer = await request('GET', '/counts');
+		if (answer.status !== 200) throw new ModerationError(detailOf(answer));
+		return countLines(answer.body as SiteCounts);
 	}
 	if (command === 'close') {
 		if (rest.length !== 1 || rest[0].startsWith('-')) throw new ModerationError(USAGE);

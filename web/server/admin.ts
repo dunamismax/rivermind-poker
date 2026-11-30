@@ -9,12 +9,17 @@
 //
 //   GET  /tables                  the open tables (`Tables.ownerList`)
 //   POST /tables/TABLE_ID/close   close one as every close does, paying its people back
+//   GET  /counts                  the owner's counts (P7.1, `SiteCounts`): numbers, never who
 
 import { chmodSync, existsSync, lstatSync, unlinkSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { SiteCounts } from '../src/lib/server/api/counts.ts';
 import { OWNER_CLOSED, type Tables } from '../src/lib/server/api/tables.ts';
 
 export type AdminTables = Pick<Tables, 'ownerList' | 'close' | 'manager'>;
+
+/** What the admin socket counts with: the runtime's `counts` (P7.1). */
+export type AdminCounts = () => Promise<SiteCounts>;
 
 function send(response: ServerResponse, status: number, body: unknown): void {
 	const text = JSON.stringify(body);
@@ -26,12 +31,16 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 }
 
 /** The owner's HTTP handler over `tables`. */
-export function adminHandler(tables: AdminTables) {
+export function adminHandler(tables: AdminTables, counts?: AdminCounts) {
 	return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
 		// Nothing here takes a body: a request that sends one is not the owner's command.
 		request.resume();
 		const path = new URL(request.url ?? '/', 'http://admin').pathname;
 		try {
+			if (path === '/counts' && counts) {
+				if (request.method !== 'GET') return send(response, 405, { detail: 'Use GET.' });
+				return send(response, 200, await counts());
+			}
 			if (path === '/tables') {
 				if (request.method !== 'GET') return send(response, 405, { detail: 'Use GET.' });
 				return send(response, 200, { tables: tables.ownerList() });
@@ -54,8 +63,8 @@ export function adminHandler(tables: AdminTables) {
 	};
 }
 
-export function createAdmin(tables: AdminTables): Server {
-	const handler = adminHandler(tables);
+export function createAdmin(tables: AdminTables, counts?: AdminCounts): Server {
+	const handler = adminHandler(tables, counts);
 	return createServer((request, response) => void handler(request, response));
 }
 

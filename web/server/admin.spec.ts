@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../src/lib/protocol-v2.ts';
+import { tableCounts, type SiteCounts } from '../src/lib/server/api/counts.ts';
 import { tableCommand, type AdminAnswer } from '../src/lib/server/api/moderation.ts';
 import { OWNER_CLOSED, type OwnerTable } from '../src/lib/server/api/tables.ts';
 import { Player, TestServer } from '../src/lib/server/api/tables.testing.ts';
@@ -25,7 +26,15 @@ async function serveAdmin(): Promise<{ server: TestServer; socket: string }> {
 	const dir = mkdtempSync(join(tmpdir(), 'rivermind-admin-'));
 	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 	const socket = join(dir, 'admin.sock');
-	const admin = createAdmin(server.tables);
+	const counts = async (): Promise<SiteCounts> => ({
+		since: 1_796_000_000,
+		now: 1_796_003_900,
+		tables: tableCounts(server.tables.ownerList()),
+		stored: null,
+		errors: 2,
+		voice: 'unreachable'
+	});
+	const admin = createAdmin(server.tables, counts);
 	await listenAdmin(admin, socket);
 	cleanups.push(() => new Promise<void>((resolve) => admin.close(() => resolve())));
 	return { server, socket };
@@ -109,6 +118,36 @@ describe("the owner's admin socket (P6A.18)", () => {
 		expect(before[0] + before[1]).toBeLessThan(2 * STARTING_GRANT);
 		expect([await alice.balance(), await bob.balance()]).toEqual([STARTING_GRANT, STARTING_GRANT]);
 		expect((await ask(socket, 'GET', '/tables')).body).toEqual({ tables: [] });
+	});
+
+	it('counts the open tables, and `moderation counts` prints them (P7.1)', async () => {
+		const { server, socket } = await serveAdmin();
+		const alice = await Player.create(server);
+		await alice.newTable(3, 'calling_station');
+		const bob = await Player.create(server);
+		await bob.newTable(2, null, { private: true });
+		const answer = await ask(socket, 'GET', '/counts');
+		expect(answer.status).toBe(200);
+		expect((answer.body as SiteCounts).tables).toEqual({
+			public: 1,
+			private: 1,
+			practice: 0,
+			in_hand: 1,
+			people: 2,
+			connected: 2,
+			bots: 2,
+			following: 0
+		});
+		const lines = await tableCommand(['counts'], (method, path) => ask(socket, method, path));
+		expect(lines).toEqual([
+			'Server up since 2026-11-30 00:53 UTC (1 h 05 min).',
+			'Tables open: 2 (1 public, 1 private, 0 practice), 1 with a hand under way.',
+			'People seated: 2 (2 connected), beside 2 bots; 0 sockets following a table.',
+			'Guests and hands: no database.',
+			'Errors logged since start: 2.',
+			'Voice: the voice service did not answer.'
+		]);
+		expect((await ask(socket, 'POST', '/counts')).status).toBe(405);
 	});
 
 	it('says so for a table that is not open, and refuses the wrong method', async () => {

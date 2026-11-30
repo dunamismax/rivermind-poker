@@ -1,8 +1,8 @@
 // The moderator's commands against DATABASE_URL (P4.5, P4B.8a): the newest
-// reports and collusion signals, and a new random handle for a player. Two more,
-// `tables` and `close TABLE_ID` (P6A.18), reach the running server's tables
-// through its admin socket, RIVERMIND_ADMIN_SOCKET (server/admin.ts), and need no
-// database.
+// reports and collusion signals, and a new random handle for a player. Three more,
+// `tables` and `close TABLE_ID` (P6A.18) and `counts` (P7.1), reach the running
+// server through its admin socket, RIVERMIND_ADMIN_SOCKET (server/admin.ts), and
+// need no database.
 //
 //   DATABASE_URL=postgresql://localhost/rivermind pnpm moderation reports
 //   pnpm moderation signals --limit 20

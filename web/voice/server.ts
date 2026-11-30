@@ -32,6 +32,7 @@
 // /healthz answers {"status":"ok","revision":"<commit>","media":"ok","address":"ok",
 // "rooms":0,"people":0}, and 503 while the media worker is gone or when the
 // announced name never resolved.
+// GET /counts answers what the service has seen since it started (`VoiceTally`, P7.1).
 // POST /seats takes the table server's list of who may be in a table's room,
 // signed with the voice key (src/lib/server/voice/seats.ts, P4C.5): 204, or 401.
 import { existsSync, readFileSync } from 'node:fs';
@@ -196,6 +197,15 @@ const http = createServer((request, response) => {
 	const path = (request.url ?? '/').split('?')[0];
 	if (path === SEATS_PATH && request.method === 'POST') {
 		seats(request, response);
+		return;
+	}
+	// What the service has seen since it started, counts alone (P7.1): read by the web
+	// server for the owner's `moderation counts`. Like /healthz, only on loopback:
+	// Caddy routes /voice alone here.
+	if (path === '/counts' && request.method === 'GET') {
+		response
+			.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+			.end(`${JSON.stringify(service.tally)}\n`);
 		return;
 	}
 	if (path !== '/healthz') {
