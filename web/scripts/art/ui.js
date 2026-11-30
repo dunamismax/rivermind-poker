@@ -148,10 +148,13 @@ function emblem(c) {
 	return svg(30, 34, markShapes(c));
 }
 
-/** Two card backs fanned, the deck's burgundy in miniature: a pod's hidden hand. */
-function miniCards(c) {
+/**
+ * Two card backs fanned, in miniature: a pod's hidden hand, in each back's colour, so a
+ * phone's pods follow the back chosen in the settings (P6.5). The burgundy is `mini-cards`.
+ */
+function miniCards(c, back = 'burgundy') {
 	const card = (x, angle) =>
-		`<g transform="rotate(${angle} ${x + 7} 21)"><rect x="${x}" y="3" width="14" height="19" rx="2" fill="${c('card-back-burgundy')}" stroke="${c('card')}" stroke-width="1.4"/><rect x="${x + 3}" y="6" width="8" height="13" rx="1" fill="none" stroke="${c('card-back-mark')}" stroke-width="0.8"/></g>`;
+		`<g transform="rotate(${angle} ${x + 7} 21)"><rect x="${x}" y="3" width="14" height="19" rx="2" fill="${c(`card-back-${back}`)}" stroke="${c('card')}" stroke-width="1.4"/><rect x="${x + 3}" y="6" width="8" height="13" rx="1" fill="none" stroke="${c('card-back-mark')}" stroke-width="0.8"/></g>`;
 	return svg(28, 26, [card(4, -10), card(10, 10)]);
 }
 
@@ -200,6 +203,8 @@ export function renderUi(palette = readPalette()) {
 		files.set(`${DIR}/avatar-${kind}.svg`, robot(colour, c));
 	files.set(`${DIR}/emblem.svg`, emblem(c));
 	files.set(`${DIR}/mini-cards.svg`, miniCards(c));
+	for (const back of ['navy', 'green'])
+		files.set(`${DIR}/mini-cards-${back}.svg`, miniCards(c, back));
 	files.set(`${DIR}/voice-mic.svg`, svg(22, 22, mic(c)));
 	files.set(`${DIR}/voice-mic-muted.svg`, svg(22, 22, [...mic(c), ...slash(c)]));
 	files.set(`${DIR}/voice-phones.svg`, svg(22, 22, phones(c)));

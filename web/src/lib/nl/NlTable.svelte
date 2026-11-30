@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { tableCardUrls } from '../card-assets.ts';
 	import ConnectionStatus from '../components/ConnectionStatus.svelte';
 	import PlayingCard from '../components/PlayingCard.svelte';
@@ -40,6 +40,17 @@
 	} from './table.ts';
 	import NlSeat from './NlSeat.svelte';
 	import NlVoice from './NlVoice.svelte';
+	import {
+		PRE_ACTIONS,
+		PRE_ACTION_HINT,
+		PRE_ACTION_TEXT,
+		offersPreActions,
+		preActionMove,
+		type PreAction
+	} from './preaction.ts';
+	import { preferences } from './preferences.svelte.ts';
+	import SettingsPanel from './SettingsPanel.svelte';
+	import { play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
 	import { TableVoice } from './voice.svelte.ts';
 	import './seat-places.css';
@@ -57,8 +68,33 @@
 
 	// Fetch the faces and the back, so no card pops in mid-deal.
 	$effect(() => {
-		for (const src of tableCardUrls()) new Image().src = src;
+		for (const src of tableCardUrls(preferences.back)) new Image().src = src;
 	});
+
+	// The settings (P6.5), over the table from the bar as the other menus open.
+	let settingsOpen = $state(false);
+	/** The button that opened them: the bar's, or on a phone the hand log's. */
+	let settingsOpener: HTMLElement | null = null;
+	function toggleSettings(event: MouseEvent) {
+		settingsOpener = event.currentTarget as HTMLElement;
+		settingsOpen = !settingsOpen;
+		sharing = false;
+		picked = null;
+	}
+	function closeSettings() {
+		settingsOpen = false;
+		settingsOpener?.focus({ preventScroll: true });
+	}
+
+	// The keys (P6.5): voice's here, the table's in the action panel. The settings'
+	// “Keyboard shortcuts” turns both off; a key let go always ends talking.
+	function keydown(event: KeyboardEvent) {
+		if (event.key === 'Escape' && settingsOpen) {
+			closeSettings();
+			return;
+		}
+		if (preferences.shortcuts) voice.keydown(event);
+	}
 
 	// The turn clocks tick on the local clock, shifted to the server's.
 	let localNow = $state(Date.now() / 1000);
@@ -81,6 +117,88 @@
 		result ? potLines(result, nameOf).map((text, i) => ({ key: i, text })) : []
 	);
 	const myTurn = $derived(myTurnAt(view));
+
+	// Acting ahead of the turn (P6.5): one choice at a time, for this hand only, taken
+	// once when the turn comes. The boxes stand in the dock where the action panel's
+	// sizes rise, never where Fold, Call or Raise land.
+	let preAction = $state<PreAction | null>(null);
+	let preHand = $state<number | null>(null);
+	const offersPre = $derived(offersPreActions(view));
+	function choosePre(choice: PreAction, on: boolean) {
+		preAction = on ? choice : preAction === choice ? null : preAction;
+		preHand = hand?.hand_no ?? null;
+	}
+	$effect.pre(() => {
+		if (preAction !== null && hand?.hand_no !== preHand) preAction = null;
+	});
+
+	// The turn's chime and a won pot's (P6.5), each once; a turn a ticked box takes is silent.
+	let heardTurn: number | null = null;
+	let heardWin: number | null = null;
+	$effect(() => {
+		const legal = view.you.legal;
+		const turn = view.turn;
+		if (!myTurn || !legal || !turn || turn.seq === heardTurn) return;
+		heardTurn = turn.seq;
+		const choice = preAction;
+		if (choice === null) {
+			play('turn', preferences.sound);
+			return;
+		}
+		preAction = null;
+		if (connection.connected && !connection.pending) connection.act(preActionMove(choice, legal));
+	});
+	$effect(() => {
+		if (!result || !hand || mine === null || heardWin === hand.hand_no) return;
+		heardWin = hand.hand_no;
+		if ((result.winnings[mine] ?? 0) > 0) play('win', preferences.sound);
+	});
+
+	// Chips that move (P6.5): a street's bets slide into the pot, and a settled pot goes
+	// to each winner. They are drawn over the table and gone when they land; at the
+	// speed “Off”, or with reduced motion, there are none.
+	type Ghost = { id: number; kind: 'collect' | 'award'; at: string; chip: string };
+	let ghosts = $state<Ghost[]>([]);
+	let ghostId = 0;
+	let lastBets: number[] = [];
+	let lastHand: number | null = null;
+	let lastSettled = false;
+	$effect(() => {
+		const handNo = hand?.hand_no ?? null;
+		const bets = view.seats.map((seat) => (result ? 0 : (seat?.bet ?? 0)));
+		const settled = result !== null;
+		const moving = preferences.motion > 0;
+		const born: Ghost[] = [];
+		if (moving && handNo !== null && handNo === lastHand) {
+			lastBets.forEach((was, seat) => {
+				if (was > 0 && bets[seat] === 0)
+					born.push({
+						id: ++ghostId,
+						kind: 'collect',
+						at: betClass(seat, mine, count),
+						chip: chipFor(was, view.settings.big_blind)
+					});
+			});
+			if (settled && !lastSettled && result)
+				result.winnings.forEach((won, seat) => {
+					if (won > 0)
+						born.push({
+							id: ++ghostId,
+							kind: 'award',
+							at: placeClass(seat, mine, count),
+							chip: chipFor(won, view.settings.big_blind)
+						});
+				});
+		}
+		if (handNo !== lastHand) ghosts = [];
+		if (born.length) ghosts = [...untrack(() => ghosts), ...born].slice(-24);
+		lastBets = bets;
+		lastHand = handNo;
+		lastSettled = settled;
+	});
+	function landed(id: number) {
+		ghosts = ghosts.filter((ghost) => ghost.id !== id);
+	}
 
 	// At a practice table the guest can change opponents between hands (P5.7a):
 	// RiverMind Easy, or a trained bot the server offers for two seats.
@@ -210,6 +328,7 @@
 
 	function pick(seat: number) {
 		reported = null;
+		settingsOpen = false;
 		picked = picked === seat ? null : seat;
 	}
 
@@ -272,7 +391,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={voice.keydown} onkeyup={voice.keyup} />
+<svelte:window onkeydown={keydown} onkeyup={voice.keyup} />
 
 <!-- Wide screens: the table on the left; the action dock, the seat tools and the hand log in a
      column on the right, narrower on a laptop (`lap:`). Narrow landscape screens (`tall:`): one
@@ -318,11 +437,24 @@
 				type="button"
 				class="ui-btn small"
 				aria-expanded={sharing}
-				onclick={() => (sharing = !sharing)}
+				onclick={() => {
+					sharing = !sharing;
+					settingsOpen = false;
+				}}
 			>
 				Invite
 			</button>
 		{/if}
+		<!-- A phone's bar has no room beside voice's buttons: there the hand log's heading has it. -->
+		<button
+			type="button"
+			class="ui-btn small settings-open pocket:hidden side:px-2"
+			aria-expanded={settingsOpen}
+			aria-controls="table-settings"
+			onclick={toggleSettings}
+		>
+			Settings
+		</button>
 		{#if voice.phase !== 'idle'}
 			<NlVoice {voice} />
 		{/if}
@@ -370,6 +502,20 @@
 					{copied ? 'Copied' : 'Copy'}
 				</button>
 				<span class={note}>This private table is not listed: anyone with the link can join.</span>
+			</div>
+		{/if}
+		{#if settingsOpen}
+			<div
+				id="table-settings"
+				class="table-settings ui-inset {popover} grid max-h-[min(640px,calc(100svh_-_120px))] w-[min(100%,560px)] gap-4 overflow-y-auto pocket:fixed pocket:top-[calc(max(4px,env(safe-area-inset-top))_+_48px)] pocket:max-h-[calc(100svh_-_64px)]"
+				role="dialog"
+				aria-label="Settings"
+			>
+				<div class="flex items-center justify-between gap-4">
+					<h2 class="text-m text-gold text-shadow-ink">Settings</h2>
+					<button type="button" class="ui-btn small" onclick={closeSettings}>Close</button>
+				</div>
+				<SettingsPanel {voice} />
 			</div>
 		{/if}
 		{#if picked !== null && pickedInfo}
@@ -483,7 +629,9 @@
 				<div class="pot-line flex min-h-16 items-center gap-5">
 					{#if hand && !result}
 						<span class="sprite pot-pile" aria-hidden="true"></span>
-						<span class="pot text-gold-light text-shadow-ink">Pot {hand.pot}</span>
+						{#key hand.pot}
+							<span class="pot animate-bump text-gold-light text-shadow-ink">Pot {hand.pot}</span>
+						{/key}
 					{/if}
 				</div>
 				<!-- On a phone the board's places overlap by 6px; that much is cut off each
@@ -520,16 +668,18 @@
 						onselect={info.kind === 'human' && seat !== mine ? () => pick(seat) : undefined}
 					/>
 					{#if info.bet > 0 && !result}
-						<div class="{bet} {betClass(seat, mine, count)}">
-							<span
-								class="sprite chip size-11 phone:size-7 {chipFor(
-									info.bet,
-									view.settings.big_blind
-								)}"
-								aria-hidden="true"
-							></span>
-							<span>Bet {info.bet}</span>
-						</div>
+						{#key info.bet}
+							<div class="{bet} {betClass(seat, mine, count)}">
+								<span
+									class="sprite chip size-11 phone:size-7 {chipFor(
+										info.bet,
+										view.settings.big_blind
+									)}"
+									aria-hidden="true"
+								></span>
+								<span>Bet {info.bet}</span>
+							</div>
+						{/key}
 					{/if}
 				{:else if emptyAt(view, seat) === 'mine' || emptyAt(view, seat) === 'held'}
 					<div class="held border-amber-dark text-amber {empty} {placeClass(seat, mine, count)}">
@@ -553,16 +703,30 @@
 					</div>
 				{/if}
 			{/each}
+			{#each ghosts as ghost (ghost.id)}
+				<span
+					class={[
+						'ghost pointer-events-none absolute z-2 size-11 -translate-1/2 phone:size-7',
+						ghost.kind === 'collect' ? 'animate-collect' : 'animate-award',
+						ghost.at
+					]}
+					aria-hidden="true"
+					onanimationend={(e) => e.target === e.currentTarget && landed(ghost.id)}
+				>
+					<span class="sprite chip block size-full {ghost.chip}"></span>
+				</span>
+			{/each}
 		</div>
 	</div>
 
 	<!-- The dock keeps its height whether or not it is the viewer's turn, so nothing below it moves
-	     when the action panel opens. -->
+	     when the action panel opens. On a wide screen it is tall enough for the panel and, under
+	     it, the boxes for acting ahead of the turn (P6.5). -->
 	<div
 		class={[
-			'dock col-2 row-2 grid min-h-98 content-start tall:sticky tall:bottom-0 tall:z-5 tall:col-1 tall:min-h-0 tall:pb-[env(safe-area-inset-bottom)] phone:row-6',
+			'dock col-2 row-2 grid min-h-112 grid-rows-[auto_1fr] content-start tall:sticky tall:bottom-0 tall:z-5 tall:col-1 tall:min-h-0 tall:pb-[env(safe-area-inset-bottom)] phone:row-6',
 			review ? 'tall:row-5' : 'tall:row-4',
-			'side:static side:col-2 side:row-3 side:min-h-[calc(176px_+_env(safe-area-inset-bottom))] side:content-end',
+			'side:static side:col-2 side:row-3 side:grid-rows-none side:min-h-[calc(176px_+_env(safe-area-inset-bottom))] side:content-end',
 			myTurn && 'tall:bg-[linear-gradient(to_bottom,transparent,var(--color-night)_12px)]'
 		]}
 	>
@@ -655,6 +819,7 @@
 				{hand}
 				turnSeq={view.turn.seq}
 				disabled={!connection.connected || connection.pending}
+				keys={preferences.shortcuts}
 				onact={(action, amount) => connection.act(action, amount)}
 			/>
 		{:else if busted && view.practice}
@@ -684,6 +849,31 @@
 				{/if}
 			</div>
 		{:else}
+			{#if offersPre}
+				<!-- Above the waiting line where the dock stands at the screen's foot, and at the
+				     dock's foot on a wide screen: where the panel's sizes and slider rise, never
+				     where Fold, Call or Raise land. -->
+				<div
+					class="pre-actions order-2 flex flex-wrap items-center justify-center gap-4 self-end pt-4 tall:order-first tall:pt-0 tall:pb-8 side:order-first side:pt-0 side:pb-8"
+					role="group"
+					aria-label="Before your turn"
+				>
+					{#each PRE_ACTIONS as choice (choice)}
+						<label
+							class="ui-btn small flex cursor-pointer items-center gap-3"
+							title={PRE_ACTION_HINT[choice]}
+						>
+							<input
+								type="checkbox"
+								class="size-10 accent-gold"
+								checked={preAction === choice}
+								onchange={(e) => choosePre(choice, e.currentTarget.checked)}
+							/>
+							{PRE_ACTION_TEXT[choice]}
+						</label>
+					{/each}
+				</div>
+			{/if}
 			<div
 				class="waiting ui-inset flex min-h-32 flex-wrap items-center justify-center gap-x-6 gap-y-2 px-6 py-2 text-center text-mist phone:min-h-28 phone:py-0 phone:text-s"
 			>
@@ -856,6 +1046,15 @@
 		>
 			<div class="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 				<h2 class="text-m text-gold text-shadow-ink">Hand log</h2>
+				<button
+					type="button"
+					class="ui-btn small settings-open hidden pocket:ml-auto pocket:inline-flex"
+					aria-expanded={settingsOpen}
+					aria-controls="table-settings"
+					onclick={toggleSettings}
+				>
+					Settings
+				</button>
 				{#if me}
 					<button
 						type="button"

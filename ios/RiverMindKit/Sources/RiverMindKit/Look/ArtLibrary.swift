@@ -629,6 +629,18 @@ public enum ArtLibrary {
             ArtShape(.rect(10, 3, 14, 19, 2), transform: [0.9848, 0.1736, -0.1736, 0.9848, 3.9049, -2.633], fill: Paint(Palette.cardBackBurgundy), stroke: Pen(Paint(Palette.card), width: 1.4, cap: .butt, join: .miter)),
             ArtShape(.rect(13, 6, 8, 13, 1), transform: [0.9848, 0.1736, -0.1736, 0.9848, 3.9049, -2.633], fill: nil, stroke: Pen(Paint(Palette.cardBackMark), width: 0.8, cap: .butt, join: .miter)),
         ]),
+        "mini-cards-navy": Art(width: 28, height: 26, shapes: [
+            ArtShape(.rect(4, 3, 14, 19, 2), transform: [0.9848, -0.1736, 0.1736, 0.9848, -3.4795, 2.2292], fill: Paint(Palette.cardBackNavy), stroke: Pen(Paint(Palette.card), width: 1.4, cap: .butt, join: .miter)),
+            ArtShape(.rect(7, 6, 8, 13, 1), transform: [0.9848, -0.1736, 0.1736, 0.9848, -3.4795, 2.2292], fill: nil, stroke: Pen(Paint(Palette.cardBackMark), width: 0.8, cap: .butt, join: .miter)),
+            ArtShape(.rect(10, 3, 14, 19, 2), transform: [0.9848, 0.1736, -0.1736, 0.9848, 3.9049, -2.633], fill: Paint(Palette.cardBackNavy), stroke: Pen(Paint(Palette.card), width: 1.4, cap: .butt, join: .miter)),
+            ArtShape(.rect(13, 6, 8, 13, 1), transform: [0.9848, 0.1736, -0.1736, 0.9848, 3.9049, -2.633], fill: nil, stroke: Pen(Paint(Palette.cardBackMark), width: 0.8, cap: .butt, join: .miter)),
+        ]),
+        "mini-cards-green": Art(width: 28, height: 26, shapes: [
+            ArtShape(.rect(4, 3, 14, 19, 2), transform: [0.9848, -0.1736, 0.1736, 0.9848, -3.4795, 2.2292], fill: Paint(Palette.cardBackGreen), stroke: Pen(Paint(Palette.card), width: 1.4, cap: .butt, join: .miter)),
+            ArtShape(.rect(7, 6, 8, 13, 1), transform: [0.9848, -0.1736, 0.1736, 0.9848, -3.4795, 2.2292], fill: nil, stroke: Pen(Paint(Palette.cardBackMark), width: 0.8, cap: .butt, join: .miter)),
+            ArtShape(.rect(10, 3, 14, 19, 2), transform: [0.9848, 0.1736, -0.1736, 0.9848, 3.9049, -2.633], fill: Paint(Palette.cardBackGreen), stroke: Pen(Paint(Palette.card), width: 1.4, cap: .butt, join: .miter)),
+            ArtShape(.rect(13, 6, 8, 13, 1), transform: [0.9848, 0.1736, -0.1736, 0.9848, 3.9049, -2.633], fill: nil, stroke: Pen(Paint(Palette.cardBackMark), width: 0.8, cap: .butt, join: .miter)),
+        ]),
         "voice-mic": Art(width: 22, height: 22, shapes: [
             ArtShape(.path("M5.6 10.6C5.6 13.9 8 16.4 11 16.4C14 16.4 16.4 13.9 16.4 10.6M11 16.4V19.2M7.8 19.2H14.2"), fill: nil, stroke: Pen(Paint(Palette.ink), width: 4, cap: .round, join: .round)),
             ArtShape(.path("M5.6 10.6C5.6 13.9 8 16.4 11 16.4C14 16.4 16.4 13.9 16.4 10.6M11 16.4V19.2M7.8 19.2H14.2"), fill: nil, stroke: Pen(Paint(Palette.paper), width: 1.8, cap: .round, join: .round)),

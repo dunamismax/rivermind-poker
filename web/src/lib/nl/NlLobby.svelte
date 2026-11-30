@@ -253,6 +253,7 @@
 			<a class="ui-btn small" href={resolve('/rules')}>Rules</a>
 			<a class="ui-btn small" href={resolve('/fairness')}>Fair dealing</a>
 			<a class="ui-btn small" href={resolve('/bots')}>The bots</a>
+			<a class="ui-btn small" href={resolve('/settings')}>Settings</a>
 			<a class="ui-btn small" href={resolve('/guest')}>Your guest</a>
 		</nav>
 		<PolicyLinks inline />

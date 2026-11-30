@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { CARD_SLOT, cardBackPath, cardFacePath, type CardBack } from '../card-assets.ts';
+	import { preferences } from '../nl/preferences.svelte.ts';
 	import type { Card } from '../protocol.ts';
 	import { cardName } from '../wording.ts';
 
@@ -18,6 +19,7 @@
 		card: Card | null | undefined;
 		/** Older layouts: half a size up. */
 		large?: boolean;
+		/** By default the back the guest chose in the settings (P6.5). */
 		back?: CardBack;
 	} = $props();
 </script>
@@ -28,7 +30,7 @@
 	<img
 		class="card back"
 		class:large
-		src={cardBackPath(back)}
+		src={cardBackPath(back ?? preferences.back)}
 		alt="Face-down card"
 		draggable="false"
 	/>
@@ -62,7 +64,7 @@
 		-webkit-user-select: none;
 		/* Smooth, with a soft shadow and an eased deal (P5C.3). */
 		filter: drop-shadow(0 calc(1.5 * var(--card-a)) calc(2 * var(--card-a)) rgb(0 0 0 / 0.35));
-		animation: deal 0.24s cubic-bezier(0.2, 0.7, 0.2, 1);
+		animation: deal calc(0.24s * var(--motion, 1)) cubic-bezier(0.2, 0.7, 0.2, 1);
 	}
 	.slot {
 		filter: none;

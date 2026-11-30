@@ -169,8 +169,9 @@ export function renderTokens(palette = readPalette()) {
 				`    public static let ${swiftName(`ease-${n}`)} = Curve(${a}, ${b}, ${c}, ${d})`
 		)
 	);
+	// A duration the settings' speed scales (P6.5) is read as drawn; the app scales its own.
 	for (const [, name, kf, seconds, ease, infinite] of theme.matchAll(
-		/--animate-([a-z]+): ([a-z]+) ([\d.]+)s var\(--ease-([a-z-]+)\)( infinite)?;/g
+		/--animate-([a-z]+): ([a-z]+) (?:calc\()?([\d.]+)s(?: \* var\(--motion, 1\)\))? var\(--ease-([a-z-]+)\)( infinite)?;/g
 	)) {
 		lines.push(
 			`    /// \`--animate-${name}\` (keyframes \`${kf}\`).`,

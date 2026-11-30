@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PlayingCard from '../components/PlayingCard.svelte';
+	import { preferences } from './preferences.svelte.ts';
 	import type { SeatInfo, Turn } from '../protocol-v2.ts';
 	import { avatarClass, botLabel, podName, seatLabel, seatStatus } from './faces.ts';
 	import { clockLeft } from './layout.ts';
@@ -248,6 +249,7 @@
 			<span
 				class={[
 					'sprite mini-cards hidden',
+					preferences.back,
 					!me && 'phone:absolute phone:-top-12 phone:-z-1 phone:block phone:h-13 phone:w-14',
 					!me && BADGE[side]
 				]}

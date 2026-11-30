@@ -71,6 +71,12 @@
 .mini-cards {
 	background-image: url('../lib/art/ui/mini-cards.svg');
 }
+.mini-cards.lattice-navy {
+	background-image: url('../lib/art/ui/mini-cards-navy.svg');
+}
+.mini-cards.lattice-green {
+	background-image: url('../lib/art/ui/mini-cards-green.svg');
+}
 .voice-mic {
 	background-image: url('../lib/art/ui/voice-mic.svg');
 }

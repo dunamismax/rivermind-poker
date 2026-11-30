@@ -101,13 +101,21 @@
 	/* A lamp or a line of text that is waiting. */
 	--animate-blink: blink 1.2s var(--ease-in-out) infinite;
 	--animate-wait: wait 1.4s var(--ease-in-out) infinite;
-	/* A notice rising into place, the action panel sliding up, a bet landing. */
-	--animate-drop: drop 0.24s var(--ease-out);
-	--animate-slide: slide 0.18s var(--ease-out);
-	--animate-pop: pop 0.2s var(--ease-out);
+	/* A notice rising into place, the action panel sliding up, a bet landing. Each lasts
+	   as long as the settings' speed says (P6.5): `--motion` is 1, or 0.5 when fast. */
+	--animate-drop: drop calc(0.24s * var(--motion, 1)) var(--ease-out);
+	--animate-slide: slide calc(0.18s * var(--motion, 1)) var(--ease-out);
+	--animate-pop: pop calc(0.2s * var(--motion, 1)) var(--ease-out);
 	/* A reaction appearing, and winnings rising from the seat. */
-	--animate-fade: fade 0.24s var(--ease-out);
-	--animate-rise: rise 0.6s var(--ease-out);
+	--animate-fade: fade calc(0.24s * var(--motion, 1)) var(--ease-out);
+	--animate-rise: rise calc(0.6s * var(--motion, 1)) var(--ease-out);
+	/* The pot's figure when it changes, a street's bets sliding into the pot, and a won
+	   pot going to its winner (P6.5). The chips move by their place's left and top, which
+	   the seat map sets, so the keyframes name only the pot's end. */
+	--animate-bump: bump calc(0.3s * var(--motion, 1)) var(--ease-out);
+	--animate-collect: collect calc(0.36s * var(--motion, 1)) var(--ease-in-out) forwards;
+	--animate-award: award calc(0.5s * var(--motion, 1)) var(--ease-out) calc(0.3s * var(--motion, 1))
+		both;
 	/* The seat to act breathes in place: its ring brightens and fades, and nothing moves,
 	   so a name or a menu under a finger stays where it is (P5C.6). */
 	--animate-nudge: turn 1.6s var(--ease-in-out) infinite;
@@ -150,6 +158,32 @@
 	@keyframes rise {
 		from {
 			transform: translateY(60%);
+			opacity: 0;
+		}
+	}
+	@keyframes bump {
+		from {
+			transform: scale(1.18);
+			color: var(--color-paper);
+		}
+	}
+	@keyframes collect {
+		to {
+			left: 50%;
+			top: calc(48% - var(--board-above, 82px) - 12px);
+			opacity: 0.3;
+		}
+	}
+	@keyframes award {
+		from {
+			left: 50%;
+			top: calc(48% - var(--board-above, 82px) - 12px);
+			opacity: 0;
+		}
+		15% {
+			opacity: 1;
+		}
+		to {
 			opacity: 0;
 		}
 	}

@@ -56,7 +56,8 @@
 			<p>
 				Your browser keeps a cookie that says which guest you are, signed so that nobody else can
 				make one. It lasts {SESSION_DAYS} days after your last visit. In the iPhone app the same value
-				is kept in the phone’s Keychain instead.
+				is kept in the phone’s Keychain instead. Your settings (the card back, the table’s speed, sounds
+				and keys, and voice’s settings) stay in your browser’s own storage and are never sent to the site.
 			</p>
 		</section>
 

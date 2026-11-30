@@ -204,6 +204,8 @@ public enum Motion {
     public static let fade = KitAnimation(duration: 0.24, curve: easeOut, repeats: false)
     /// `--animate-rise` (keyframes `rise`).
     public static let rise = KitAnimation(duration: 0.6, curve: easeOut, repeats: false)
+    /// `--animate-bump` (keyframes `bump`).
+    public static let bump = KitAnimation(duration: 0.3, curve: easeOut, repeats: false)
     /// `--animate-nudge` (keyframes `turn`).
     public static let nudge = KitAnimation(duration: 1.6, curve: easeInOut, repeats: true)
     /// `--animate-speak` (keyframes `speak`).

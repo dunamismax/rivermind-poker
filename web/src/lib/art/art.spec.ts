@@ -130,7 +130,7 @@ test('there is a sprite for every sprite class, drawn at the size the kit gives 
 				? [58, 32]
 				: name === 'emblem'
 					? [30, 34]
-					: name === 'mini-cards'
+					: name.startsWith('mini-cards')
 						? [28, 26]
 						: [22, 22];
 	for (const [path, svg] of sprites) {

@@ -643,8 +643,24 @@
 			"sha256": "4f5e8aa9ca77b89a9627602e1a64437015ee51a570174431988efefab61cb83e"
 		},
 		{
-			"name": "voice-mic",
+			"name": "mini-cards-navy",
 			"x": 504,
+			"y": 576,
+			"width": 28,
+			"height": 26,
+			"sha256": "e971eb7728e57a2ee1c6032282d9d629eb321ebfeaaf3ff5b81f0fdbc54588b5"
+		},
+		{
+			"name": "mini-cards-green",
+			"x": 576,
+			"y": 576,
+			"width": 28,
+			"height": 26,
+			"sha256": "cadc566d6e07998d1adf87493f0c1ec1adf6b1b1f7631444cc06560c2a5c70c3"
+		},
+		{
+			"name": "voice-mic",
+			"x": 648,
 			"y": 576,
 			"width": 22,
 			"height": 22,
@@ -652,7 +668,7 @@
 		},
 		{
 			"name": "voice-mic-muted",
-			"x": 576,
+			"x": 720,
 			"y": 576,
 			"width": 22,
 			"height": 22,
@@ -660,7 +676,7 @@
 		},
 		{
 			"name": "voice-phones",
-			"x": 648,
+			"x": 792,
 			"y": 576,
 			"width": 22,
 			"height": 22,
@@ -668,16 +684,16 @@
 		},
 		{
 			"name": "voice-phones-muted",
-			"x": 720,
-			"y": 576,
+			"x": 0,
+			"y": 672,
 			"width": 22,
 			"height": 22,
 			"sha256": "ed8dc0654c948b933cbef4bec74a4a251cf30970ccbdf2b4d6296693535707fa"
 		},
 		{
 			"name": "voice-out",
-			"x": 792,
-			"y": 576,
+			"x": 72,
+			"y": 672,
 			"width": 22,
 			"height": 22,
 			"sha256": "0ec35d23589c9a51c1199b7ab02beebd424806af3b14ba56ee8b05a326245ebc"

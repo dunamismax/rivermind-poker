@@ -1,12 +1,14 @@
 <script lang="ts">
 	import type { ActionKind, HandInfo, Legal } from '../protocol-v2.ts';
 	import { callLabel, clampAmount, presets, raiseLabel } from './bet.ts';
+	import { ownKey, tableKey } from './shortcuts.ts';
 
 	let {
 		legal,
 		hand,
 		turnSeq,
 		disabled,
+		keys = false,
 		onact
 	}: {
 		legal: Legal;
@@ -14,6 +16,8 @@
 		/** Identifies the turn, so the amount resets for each new one. */
 		turnSeq: number;
 		disabled: boolean;
+		/** The table's keys (P6.5): F, C, R and 1 to 5 for the sizes. */
+		keys?: boolean;
 		onact: (action: ActionKind, amount?: number) => void;
 	} = $props();
 
@@ -43,10 +47,34 @@
 		)?.label ?? null
 	);
 
+	// The keys act as the buttons would, and only when one of them could be pressed.
+	function keydown(event: KeyboardEvent) {
+		if (!keys || disabled || event.repeat || ownKey(event)) return;
+		const key = tableKey(event.key);
+		if (key === null) return;
+		if (key === 'fold') {
+			if (!legal.can_fold) return;
+			onact('fold');
+		} else if (key === 'call') {
+			onact(legal.can_check ? 'check' : 'call');
+		} else if (key === 'raise') {
+			if (!canRaise) return;
+			onact(legal.raise_kind ?? 'bet', target);
+		} else {
+			const size = sizes[key.size];
+			if (!size || !(canRaise && legal.max_to > legal.min_to)) return;
+			amount = size.amount;
+			picked = size.label;
+		}
+		event.preventDefault();
+	}
+
 	// The three main buttons: tall, with room for a label on two lines.
 	const main =
 		'min-h-30 px-2 text-center leading-[1.1] whitespace-normal lt-640:min-h-28 lt-640:text-s';
 </script>
+
+<svelte:window onkeydown={keydown} />
 
 <div class="panel ui-panel grid animate-slide gap-4 p-2" role="group" aria-label="Your action">
 	{#if canRaise && legal.max_to > legal.min_to}

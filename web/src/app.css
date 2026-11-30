@@ -204,4 +204,17 @@
 			transition-duration: 0.01ms !important;
 		}
 	}
+
+	/* The settings' speed (P6.5, preferences.svelte.ts): fast halves every move the table
+	   makes, and off stills them as reduced motion does. */
+	:root[data-motion='fast'] {
+		--motion: 0.5;
+	}
+	:root[data-motion='off'] *,
+	:root[data-motion='off'] *::before,
+	:root[data-motion='off'] *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
 }
