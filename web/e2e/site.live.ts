@@ -151,19 +151,23 @@ test('continues a hand across a service restart', async ({ page }) => {
 	const hand = await handNumber(page);
 	const cards = await myCards(page);
 	const call = await panel.getByRole('button', { name: /^(Check|Call \d+)$/ }).textContent();
-	// The connection's own status: a seat has a `.status` label too, and for a moment after
-	// rejoining the player's own seat reads "Away", until the server sees them connected.
-	const status = page.locator('.status[data-state]');
+	// The connection's own status, the table's lamp: the page's header shows the same one,
+	// a seat has a `.status` label too, and for a moment after rejoining the player's own
+	// seat reads "Away", until the server sees them connected.
+	const status = page.getByRole('region', { name: 'Table' }).locator('.status[data-state]');
 	// Note every state it passes through: a restart command that waits for the service to
 	// answer can return after the page has already lost the connection and found it again.
+	// Each change is timed too, on the page's clock, for the restart time P7.2 records.
 	await status.evaluate((lamp) => {
 		const seen: string[] = [];
-		(window as unknown as { __states: string[] }).__states = seen;
-		new MutationObserver(() => seen.push((lamp as HTMLElement).dataset.state ?? '')).observe(lamp, {
-			attributes: true,
-			attributeFilter: ['data-state']
-		});
+		const at: number[] = [];
+		Object.assign(window, { __states: seen, __stateTimes: at });
+		new MutationObserver(() => {
+			seen.push((lamp as HTMLElement).dataset.state ?? '');
+			at.push(Date.now());
+		}).observe(lamp, { attributes: true, attributeFilter: ['data-state'] });
 	});
+	const asked = await page.evaluate(() => Date.now());
 	execSync(restart!, { stdio: 'inherit' });
 	await expect
 		.poll(() => page.evaluate(() => (window as unknown as { __states: string[] }).__states), {
@@ -171,6 +175,15 @@ test('continues a hand across a service restart', async ({ page }) => {
 		})
 		.toContain('closed');
 	await expect(status).toHaveAttribute('data-state', 'open', { timeout: 120_000 });
+	const { states, times } = await page.evaluate(() => {
+		const held = window as unknown as { __states: string[]; __stateTimes: number[] };
+		return { states: [...held.__states], times: [...held.__stateTimes] };
+	});
+	const lost = states.indexOf('closed');
+	const back = states.indexOf('open', lost);
+	const timing = `connection lost ${times[lost] - asked} ms after the restart was asked for, open again ${times[back] - times[lost]} ms later (${states.join(' > ')})`;
+	test.info().annotations.push({ type: 'restart', description: timing });
+	console.log(`restart: ${timing}`);
 	// The same hand, the same cards, and still our turn with the same choice.
 	expect(await handNumber(page)).toBe(hand);
 	expect(await myCards(page)).toEqual(cards);

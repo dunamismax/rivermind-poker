@@ -15,6 +15,13 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-11-30 · P7.2 finished (backups verified by a restore drill, live mid-hand restart; P7.4 folded in)
+
+- [x] **P7.2 · Backups, recovery and restart time** · Depends on: P3.1 · Folded P7.4 here (D-28)
+  - [x] PostgreSQL and the bot artifacts are backed up nightly, integrated with the owner’s existing ubuntu-vm backup setup. A restore onto a scratch database is performed and documented.
+  - [x] **Restart time (P7.4):** measure and record the web service's restart time on ubuntu-vm and run a live mid-hand restart (`LIVE_RESTART_COMMAND` with `pnpm e2e:live`, or watch a deploy during live play). Optimize only if a reconnect takes longer than ~10 seconds or loses an action.
+  - Evidence (2026-11-30): ubuntu-vm-backup already dumps `rivermind_poker` nightly to restic in B2 and restore-verifies it (run of 18:51 UTC passed), and `media-backup` copies the 2.3 GB of models nightly; new `deploy/restore-drill.sh` restored the off-site snapshot `38e0ffc3` onto a scratch database in 0.4 s (4/4 migrations, every ledger balanced, the release's `moderation.js` read it), documented in CONTRIBUTING.md. Live mid-hand restart (`site.live.ts`, chromium, after fixing its ambiguous status locator): the server listened 4.3 s after start (3 s verifying bundles, 4 tables restored) and the page was back on the same hand, cards and turn 7.05 s after the restart, under the 10 s bar.
+
 ### 2026-11-30 · Handoff moved out of BUILD.md (strategy review, D-27, D-28)
 
 **2026-11-30 · Strategy review: reshaped path to 1.0, shrunk Phase 8, started Phase 9 in parallel, and cut context/CI overhead (D-27, D-28).**
