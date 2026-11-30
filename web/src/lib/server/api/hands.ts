@@ -10,11 +10,13 @@
  * `views.handDetail` leaves out every card they may not see. Hands from a
  * practice table (P6.0b) are marked `practice`.
  */
-import { desc, eq, inArray, lt, and, asc } from 'drizzle-orm';
+import { desc, eq, inArray, lt, and, asc, gt, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.ts';
 import { handHistories, handPlayers, hands, pokerTables } from '../db/schema.ts';
-import { handRecord, type JsonObject } from '../engine/history.ts';
+import { handRecord, replayRecord, type JsonObject } from '../engine/history.ts';
 import type { HandState } from '../engine/state.ts';
+import type { StatsResponse } from '../../protocol-v2.ts';
+import { playerStats, seatStats, statsFromGroups, STATS_HANDS, type SeatStats } from './stats.ts';
 import { epochOf, wallClock } from './time.ts';
 
 /** Hands a server without a database keeps, newest first. */
@@ -29,6 +31,8 @@ export interface HandSeatRecord {
 	bot: string | null;
 	/** Chips won (positive) or lost in the hand. */
 	net: number;
+	/** What the stats read (P6A.4), when the hand was just finished; never read back. */
+	stats?: SeatStats;
 }
 
 export interface PlayedHand {
@@ -82,7 +86,8 @@ export function seatRecords(finished: FinishedHand): HandSeatRecord[] {
 			playerId: who.bot ? null : who.playerId,
 			name: who.name,
 			bot: who.bot,
-			net: state.stacks[seat] - (state.startingStacks[seat] ?? 0)
+			net: state.stacks[seat] - (state.startingStacks[seat] ?? 0),
+			stats: seatStats(state, seat)
 		});
 	});
 	return records;
@@ -92,6 +97,8 @@ export interface HandArchive {
 	/** The player's hands, newest first, older than `before` if given. */
 	played(playerId: string, limit: number, before?: string | null): Promise<PlayedHand[]>;
 	get(handId: string): Promise<PlayedHand | null>;
+	/** The player's competitive stats (P6.2), from their newest `limit` wallet hands. */
+	stats(playerId: string, limit?: number): Promise<StatsResponse>;
 	/**
 	 * Make a deleted guest anonymous in every hand they played (P5D.11): their seat
 	 * becomes {@link DELETED_PLAYER} with the name {@link DELETED_NAME}. The hands
@@ -167,6 +174,10 @@ export class MemoryHands implements HandArchive {
 	async get(handId: string): Promise<PlayedHand | null> {
 		const n = number(handId);
 		return n === null ? null : (this.kept.get(n) ?? null);
+	}
+
+	async stats(playerId: string, limit = STATS_HANDS): Promise<StatsResponse> {
+		return playerStats(await this.played(playerId, Number.MAX_SAFE_INTEGER), playerId, limit);
 	}
 
 	async anonymize(playerId: string): Promise<void> {
@@ -261,10 +272,109 @@ export class DatabaseHands implements HandArchive {
 		return found ?? null;
 	}
 
+	/**
+	 * One aggregate over the columns the table store writes with each hand (P6A.4): the
+	 * newest `limit` wallet hands, summed by big blind, and the number of
+	 * practice hands, up to as many. A row not yet filled by `fillSeatStats` waits out.
+	 */
+	async stats(playerId: string, limit = STATS_HANDS): Promise<StatsResponse> {
+		const result = await this.db.execute<{
+			big_blind: number | null;
+			hands: number;
+			net: number;
+			vpip: number;
+			pfr: number;
+		}>(sql`
+			WITH mine AS NOT MATERIALIZED (
+				SELECT hp.hand_id, hp.net, hp.big_blind, hp.vpip, hp.pfr, t.practice
+				FROM hand_players hp
+				JOIN hands h ON h.id = hp.hand_id
+				JOIN poker_tables t ON t.id = h.table_id
+				WHERE hp.player_id = ${playerId}
+			), wallet AS (
+				SELECT net, big_blind, vpip, pfr FROM mine
+				WHERE NOT practice AND big_blind IS NOT NULL
+				ORDER BY hand_id DESC LIMIT ${limit}
+			)
+			SELECT big_blind::float8 AS big_blind, count(*)::int AS hands, sum(net)::float8 AS net,
+				(count(*) FILTER (WHERE vpip))::int AS vpip, (count(*) FILTER (WHERE pfr))::int AS pfr
+			FROM wallet GROUP BY big_blind
+			UNION ALL
+			SELECT NULL, (SELECT count(*) FROM (SELECT 1 FROM mine WHERE practice LIMIT ${limit}) p)::int, 0, 0, 0
+		`);
+		let practice = 0;
+		const groups = [];
+		for (const row of result.rows) {
+			if (row.big_blind === null) practice = row.hands;
+			else groups.push({ ...row, bigBlind: row.big_blind });
+		}
+		return statsFromGroups(groups, practice);
+	}
+
 	async anonymize(playerId: string): Promise<void> {
 		await this.db
 			.update(handPlayers)
 			.set({ playerId: DELETED_PLAYER, displayName: DELETED_NAME })
 			.where(eq(handPlayers.playerId, playerId));
+	}
+}
+
+/**
+ * Fill the stats columns (P6A.4) of `hand_players` rows stored before them, by
+ * replaying each hand once, `batch` hands at a time. `build/migrate.js` runs it after
+ * migrating, and the server once more as it starts, for hands the release before
+ * stored in between. Safe to run beside a live server: it only fills empty rows.
+ * Returns the number of hands filled; a hand whose record does not replay is logged
+ * by its id and left for the next run.
+ */
+export async function fillSeatStats(
+	db: Database,
+	options: { batch?: number; log?: (message: string) => void } = {}
+): Promise<number> {
+	const batch = options.batch ?? 500;
+	let after = 0;
+	let filled = 0;
+	for (;;) {
+		const due = await db
+			.selectDistinct({ handId: handPlayers.handId })
+			.from(handPlayers)
+			.where(and(isNull(handPlayers.bigBlind), gt(handPlayers.handId, after)))
+			.orderBy(asc(handPlayers.handId))
+			.limit(batch);
+		if (!due.length) return filled;
+		const ids = due.map((row) => row.handId);
+		after = ids[ids.length - 1];
+		const records = await db
+			.select({ handId: handHistories.handId, record: handHistories.record })
+			.from(handHistories)
+			.where(inArray(handHistories.handId, ids));
+		const rows = await db
+			.select({ handId: handPlayers.handId, seat: handPlayers.seatNo })
+			.from(handPlayers)
+			.where(and(inArray(handPlayers.handId, ids), isNull(handPlayers.bigBlind)));
+		const states = new Map<number, HandState>();
+		for (const { handId, record } of records) {
+			try {
+				states.set(handId, replayRecord(record as JsonObject));
+			} catch (error) {
+				options.log?.(`hand ${handId} did not replay: ${(error as Error).message}`);
+			}
+		}
+		const values = rows.flatMap(({ handId, seat }) => {
+			const state = states.get(handId);
+			if (!state) return [];
+			const { bigBlind, vpip, pfr } = seatStats(state, seat);
+			return [
+				sql`(${handId}::bigint, ${seat}::smallint, ${bigBlind}::bigint, ${vpip}::boolean, ${pfr}::boolean)`
+			];
+		});
+		if (values.length) {
+			await db.execute(sql`
+				UPDATE hand_players AS hp SET big_blind = v.big_blind, vpip = v.vpip, pfr = v.pfr
+				FROM (VALUES ${sql.join(values, sql`, `)}) AS v(hand_id, seat_no, big_blind, vpip, pfr)
+				WHERE hp.hand_id = v.hand_id AND hp.seat_no = v.seat_no AND hp.big_blind IS NULL
+			`);
+		}
+		filled += states.size;
 	}
 }

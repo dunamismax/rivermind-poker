@@ -22,6 +22,13 @@
       "when": 1795838708684,
       "tag": "0002_guest_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796039022089,
+      "tag": "0003_hand_player_stats",
+      "breakpoints": true
     }
   ]
 }

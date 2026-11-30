@@ -116,18 +116,21 @@ async function adoptAlembicSchema(client: pg.Client, folder: string): Promise<bo
 	return true;
 }
 
+/** `SET ROLE` to `role`, such as the owner on ubuntu-vm, after checking its name. */
+export async function setRole(client: pg.Client, role: string): Promise<void> {
+	if (!ROLE_NAME.test(role)) {
+		throw new Error(`bad RIVERMIND_MIGRATION_ROLE: ${JSON.stringify(role)}`);
+	}
+	await client.query(`SET ROLE "${role}"`);
+}
+
 /** Bring the database at `url` up to the newest migration. */
 export async function migrate(url: string, options: MigrateOptions = {}): Promise<MigrateResult> {
 	const folder = options.folder ?? MIGRATIONS_FOLDER;
 	const client = new pg.Client({ connectionString: url, application_name: 'rivermind-migrate' });
 	await client.connect();
 	try {
-		if (options.role) {
-			if (!ROLE_NAME.test(options.role)) {
-				throw new Error(`bad RIVERMIND_MIGRATION_ROLE: ${JSON.stringify(options.role)}`);
-			}
-			await client.query(`SET ROLE "${options.role}"`);
-		}
+		if (options.role) await setRole(client, options.role);
 		await client.query('SELECT pg_advisory_lock($1)', [ADVISORY_LOCK]);
 		try {
 			const adopted = await adoptAlembicSchema(client, folder);

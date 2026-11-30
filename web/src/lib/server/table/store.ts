@@ -183,7 +183,10 @@ export class TableStore implements TableStorage {
 								playerId: seat.playerId,
 								displayName: seat.name,
 								botKind: seat.bot,
-								net: seat.net
+								net: seat.net,
+								bigBlind: seat.stats?.bigBlind ?? null,
+								vpip: seat.stats?.vpip ?? null,
+								pfr: seat.stats?.pfr ?? null
 							}))
 						)
 						.onConflictDoNothing({ target: [handPlayers.handId, handPlayers.seatNo] });

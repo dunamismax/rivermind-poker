@@ -202,6 +202,28 @@ describe('rate limits', () => {
 		expect((await visit()).response.status).toBe(200);
 	});
 
+	it('limit reads of a guest’s hands and stats per player (P6A.4)', async () => {
+		let now = 1000;
+		const limits: Limits = { ...DEFAULT_LIMITS, readRate: 0.5, readBurst: 3, clock: () => now };
+		const { send, visit } = setup({ limits });
+		const alice = await visit();
+		const bob = await visit();
+		expect((await send('GET', '/api/stats', { headers: alice.headers })).status).toBe(200);
+		expect((await send('GET', '/api/hands', { headers: alice.headers })).status).toBe(200);
+		expect((await send('GET', '/api/hands/1', { headers: alice.headers })).status).toBe(404);
+		for (const path of ['/api/stats', '/api/hands', '/api/hands/1']) {
+			const refused = await send('GET', path, { headers: alice.headers });
+			expect(refused.status, path).toBe(429);
+			expect(refused.headers.get('retry-after'), path).toBe('2');
+		}
+		// Another guest has their own allowance, and other reads are not counted.
+		expect((await send('GET', '/api/stats', { headers: bob.headers })).status).toBe(200);
+		expect((await send('GET', '/api/wallet', { headers: alice.headers })).status).toBe(200);
+		now += 2;
+		expect((await send('GET', '/api/stats', { headers: alice.headers })).status).toBe(200);
+		expect((await send('GET', '/api/stats', { headers: alice.headers })).status).toBe(429);
+	});
+
 	it('count a forwarded address only from this machine', async () => {
 		let now = 0;
 		const limits: Limits = {

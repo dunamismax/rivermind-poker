@@ -29,7 +29,6 @@ import {
 import { CLIENT_HEADER, clientKind } from './clients.ts';
 import { HttpError } from './errors.ts';
 import { seatOf } from './hands.ts';
-import { playerStats, STATS_HANDS } from './stats.ts';
 import {
 	DeleteGuestRequest,
 	NewTableRequest,
@@ -208,6 +207,18 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return session.player;
 	}
 
+	/** The player, for a read of their hands or stats, or a 429 when they read too often (P6A.4). */
+	async function readerOf(request: Request): Promise<PlayerRecord> {
+		const player = await playerOf(request);
+		if (!limiters.read.allow(player.playerId)) {
+			const wait = limiters.read.retryAfter(player.playerId);
+			throw new HttpError(429, TOO_MANY, {
+				'retry-after': String(Math.max(1, Math.round(wait)))
+			});
+		}
+		return player;
+	}
+
 	async function relationsResponse(playerId: string): Promise<Response> {
 		const mine = await site.relationsOf(playerId);
 		const response: p.RelationsResponse = {
@@ -296,7 +307,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 	const handList: Route = async (request) => {
 		const params = new URL(request.url).searchParams;
 		const asked = queryInt(params, 'limit', HAND_PAGE.default);
-		const player = await playerOf(request);
+		const player = await readerOf(request);
 		const limit = Math.max(HAND_PAGE.min, Math.min(asked, HAND_PAGE.max));
 		const played = await site.hands.played(player.playerId, limit + 1, params.get('before'));
 		const hands: p.HandSummary[] = [];
@@ -310,14 +321,13 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 
 	/** The player's competitive stats, from their hands at wallet tables (P6.2). */
 	const stats: Route = async (request) => {
-		const player = await playerOf(request);
-		const played = await site.hands.played(player.playerId, STATS_HANDS);
-		return json(playerStats(played, player.playerId));
+		const player = await readerOf(request);
+		return json(await site.hands.stats(player.playerId));
 	};
 
 	/** A hand the player was dealt into, with every card they may see. */
 	const hand: Route = async (request, [handId]) => {
-		const player = await playerOf(request);
+		const player = await readerOf(request);
 		const played = await site.hands.get(handId);
 		const seat = played === null ? null : seatOf(played, player.playerId);
 		if (played === null || seat === null) {

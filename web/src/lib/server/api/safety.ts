@@ -114,6 +114,12 @@ export interface Limits {
 	voiceBurst: number;
 	voiceAddressRate: number;
 	voiceAddressBurst: number;
+	/**
+	 * Reads that reach the database for a guest (P6A.4): their stats, their hand list
+	 * and a hand of theirs. GETs, so `httpRate` does not cover them.
+	 */
+	readRate: number;
+	readBurst: number;
 	clock: Clock;
 }
 
@@ -136,6 +142,10 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
 	// Several guests can share an address, as a household does.
 	voiceAddressRate: 1 / 2,
 	voiceAddressBurst: 30,
+	// Opening a hand from the table reads up to three pages of the list and the hand,
+	// and "Your hands" a page and the stats: sixty at once, then one a second.
+	readRate: 1,
+	readBurst: 60,
 	clock: monotonic
 });
 
@@ -155,7 +165,9 @@ export const UNLIMITED: Readonly<Limits> = Object.freeze({
 	voiceRate: 1e9,
 	voiceBurst: 1e9,
 	voiceAddressRate: 1e9,
-	voiceAddressBurst: 1e9
+	voiceAddressBurst: 1e9,
+	readRate: 1e9,
+	readBurst: 1e9
 });
 
 /** One {@link RateLimiter} per limit in {@link Limits}. */
@@ -167,6 +179,7 @@ export class Limiters {
 	readonly report: RateLimiter;
 	readonly voice: RateLimiter;
 	readonly voiceAddress: RateLimiter;
+	readonly read: RateLimiter;
 
 	constructor(limits: Readonly<Limits> = DEFAULT_LIMITS) {
 		this.limits = limits;
@@ -177,6 +190,7 @@ export class Limiters {
 		this.report = new RateLimiter(limits.reportRate, limits.reportBurst, clock);
 		this.voice = new RateLimiter(limits.voiceRate, limits.voiceBurst, clock);
 		this.voiceAddress = new RateLimiter(limits.voiceAddressRate, limits.voiceAddressBurst, clock);
+		this.read = new RateLimiter(limits.readRate, limits.readBurst, clock);
 	}
 
 	/** A bucket for one socket. */

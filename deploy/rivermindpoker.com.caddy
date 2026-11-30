@@ -82,6 +82,17 @@ rivermindpoker.com {
 			events 30
 			window 1m
 		}
+		# A guest's stats and hands (P6A.4) read the database; the app limits them
+		# per player too. Generous for a household behind one address.
+		zone reads {
+			match {
+				method GET
+				path /api/stats /api/hands /api/hands/*
+			}
+			key {remote_host}
+			events 300
+			window 1m
+		}
 	}
 
 	# The Node server sends each page's policy itself, with the hash of SvelteKit's

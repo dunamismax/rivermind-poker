@@ -114,6 +114,8 @@ describe.skipIf(!url)('the table server on PostgreSQL', () => {
 					net: row.net,
 					practice_hands: row.practice
 				});
+				// And the aggregate over the stored columns (P6A.4) gives the same figures.
+				expect(await server.site.hands.stats(id), id).toEqual(stats);
 			}
 		}
 	);

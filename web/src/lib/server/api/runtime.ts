@@ -77,6 +77,7 @@ import {
 } from '../table/runner.ts';
 import { TableStore } from '../table/store.ts';
 import { createApi, type ApiHandler } from './api.ts';
+import { fillSeatStats } from './hands.ts';
 import type { Secret } from './auth.ts';
 import { Site, sizes, type TrainedBot } from './site.ts';
 import { createSocketServer, type SocketServer } from './socket.ts';
@@ -436,7 +437,18 @@ export function createRuntime(env: Env = process.env): Runtime {
 		sockets: createSocketServer(tables, { allowedOrigins }),
 		checks,
 		candidateChecks,
-		start: () => tables.start(),
+		start: async () => {
+			await tables.start();
+			// Hands the release before stored after `build/migrate.js` filled their
+			// stats columns (P6A.4). In the background: stats only wait for them.
+			if (db) {
+				const log = (message: string) => console.warn(`stats fill: ${message}`);
+				fillSeatStats(db, { log }).then(
+					(filled) => filled && console.log(`stats fill: filled ${filled} stored hands`),
+					(error) => log(error instanceof Error ? error.message : String(error))
+				);
+			}
+		},
 		close: async () => {
 			await tables.stop();
 			await pool?.end();

@@ -328,7 +328,15 @@ export const handPlayers = pgTable(
 		displayName: text('display_name').notNull(),
 		botKind: varchar('bot_kind', { length: 64 }),
 		/** Chips won (positive) or lost in the hand. */
-		net: chips('net').notNull()
+		net: chips('net').notNull(),
+		/**
+		 * What the stats read (P6A.4), written with the hand: its big blind, whether the
+		 * seat put chips in by choice before the flop, and whether it bet or raised there.
+		 * Null only on a row stored before P6A.4 until `fillSeatStats` reaches it.
+		 */
+		bigBlind: chips('big_blind'),
+		vpip: boolean('vpip'),
+		pfr: boolean('pfr')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_hand_players', columns: [t.handId, t.seatNo] }),
@@ -338,6 +346,11 @@ export const handPlayers = pgTable(
 			foreignColumns: [hands.id]
 		}).onDelete('cascade'),
 		index('ix_hand_players_player_id').on(t.playerId),
+		index('ix_hand_players_player_id_hand_id').on(t.playerId, t.handId),
+		// Rows stored before P6A.4, for `fillSeatStats`; empty once it has run.
+		index('ix_hand_players_unfilled')
+			.on(t.handId)
+			.where(sql`big_blind IS NULL`),
 		check('ck_hand_players_seat_no', sql`seat_no BETWEEN 0 AND 8`),
 		check('ck_hand_players_bot_kind', sql`(player_id IS NULL) = (bot_kind IS NOT NULL)`)
 	]
