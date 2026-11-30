@@ -78,6 +78,8 @@ struct TableContent: View {
     @State private var voicePage: VoicePage?
     @State private var voiceAudio: VoiceAudio?
     @State private var showingVoice = false
+    /// V held to talk on a hardware keyboard (P6A.10).
+    @State private var talkKey = TalkKeyReader()
     /// The screen is wider than tall: the bar and the zone stand at the side (P5D.12).
     @State private var wide = false
     @State private var screenWidth = 0.0
@@ -116,8 +118,8 @@ struct TableContent: View {
             screenWidth = size.width
         }
         // A hardware keyboard's voice keys, as the page's (P5D.12): M mutes and D deafens,
-        // only while in voice, as shortcuts that need no focus. (The page's V held to talk needs
-        // the key's release, which a shortcut does not give: the talk button does that.)
+        // only while in voice, as shortcuts that need no focus. V held to talk needs the key's
+        // release, which a shortcut does not give: `TalkKeyReader` reads it (P6A.10).
         .background {
             if voice.state?.inVoice == true && preferences.shortcuts {
                 Group {
@@ -199,7 +201,13 @@ struct TableContent: View {
                 FrameMeter.shared.tableAppeared()
             #endif
             TableSounds.shared.prepare()
+            talkKey.start {
+                TalkKey.Context(
+                    inVoice: voice.state?.inVoice == true, pushToTalk: voice.state?.pushToTalk == true,
+                    shortcuts: preferences.shortcuts, editing: false, modified: false)
+            } send: { voice.send($0) }
         }
+        .onDisappear { talkKey.stop() }
         // The voice page only where voice can be offered, never at a practice table (Q-10),
         // and a second after the table appeared: a web view's start held the first second's
         // frames (P6A.9). The settings make a page of their own when the table has none.
@@ -222,6 +230,8 @@ struct TableContent: View {
         .onChange(of: scenePhase) { _, phase in
             // Q-16: WebKit stops the page's audio in the background, so voice ends cleanly.
             if phase == .background { voice.end(.background) }
+            // A hold ends when the app loses the keyboard: its release may never come.
+            if phase != .active { talkKey.cancel() }
         }
         .onChange(of: table.view?.seats.compactMap { $0?.ref }) { _, refs in
             // The menu closes when its player leaves the seat.
