@@ -18,11 +18,14 @@
 #              bot and table parity checks against the Python references) and
 #              the build. Playwright's browsers are not on this host: CI runs them.
 #              When GitHub's CI has passed the commit's `test` and `web` jobs
-#              (deploy/ci-status.py, P6A.14), the Python suite, Vitest and the
+#              (deploy/ci-status.py, P6A.14; a job the push left out counts as
+#              the earlier push's, P6A.17), the Python suite, Vitest and the
 #              parity checks are not run again here; the champions, check, lint
-#              and the build always are. RIVERMIND_DEPLOY_SUITES=always runs them
-#              whatever CI says, and RIVERMIND_CI_WAIT=<seconds> waits that long
-#              for a CI run still going. The log says which and why.
+#              and the build always are. `web` is CI's quick job, so a deploy
+#              does not wait for CI. RIVERMIND_DEPLOY_SUITES=always runs them
+#              whatever CI says, and RIVERMIND_CI_WAIT=<seconds>, for a run by
+#              hand, waits that long for a CI run still going. The log says
+#              which and why.
 # Inside one with-deploy-lock process, as root:
 #   2. stage      the release under /srv/rivermindpoker.com/<UTC time>-<commit12>,
 #                 root-owned, with REVISION, .node-version, package.json, build/

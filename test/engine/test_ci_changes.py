@@ -1,0 +1,123 @@
+""".github/ci-changes.py (P6A.17): which of CI's jobs a push calls for.
+
+A job left out takes the previous push's result in deploy/ci-status.py, so a
+file a job reads must never leave it out; these cases are the files each check
+is known to read.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / ".github" / "ci-changes.py"
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("ci_changes", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ci_changes = load()
+ALL = set(ci_changes.JOBS)
+
+
+def runs(*files: str) -> set[str]:
+    return {job for job, run in ci_changes.jobs_for(list(files)).items() if run}
+
+
+def test_text_alone_runs_nothing():
+    assert runs("BUILD.md", "AGENTS.md", "README.md", "docs/roadmap.md", "docs/build-history.md") == set()
+    assert runs("licenses/Deuces.txt", "LICENSE") == set()
+    assert runs() == set()
+
+
+def test_the_workflow_and_this_script_run_everything():
+    assert runs("BUILD.md", ".github/workflows/test.yml") == ALL
+    assert runs(".github/ci-changes.py") == ALL
+
+
+@pytest.mark.parametrize(
+    ("path", "jobs"),
+    [
+        # pytest holds the registry, its page and the reports to each other, and
+        # the two files in web/ written from the Python.
+        ("docs/models.md", {"test", "web"}),
+        ("docs/models.json", {"test", "web"}),
+        ("docs/evaluations/hu-m1-s0-128m.md", {"test", "web"}),
+        ("web/src/lib/champions.json", {"test", "web", "e2e", "ios"}),
+        ("web/src/lib/server/engine/rules.json", {"test", "web", "e2e", "ios"}),
+        ("rivermind/engine/state.py", {"test", "web"}),
+        ("test/engine/fixtures.py", {"test", "web"}),
+        ("uv.lock", {"test", "web"}),
+        # deploy/: pytest checks ci-status.py, Vitest reads the Caddy site.
+        ("deploy/ci-status.py", {"test", "web"}),
+        ("deploy/rivermindpoker.com.caddy", {"test", "web"}),
+        # The site.
+        ("web/src/routes/learn/+page.svelte", {"web", "e2e"}),
+        ("web/src/lib/nl/NlTable.svelte", {"web", "e2e"}),
+        ("web/src/lib/nl/table.spec.ts", {"web"}),
+        ("web/e2e/table.e2e.ts", {"web", "e2e"}),
+        ("web/scripts/engine-parity.ts", {"web"}),
+        ("web/scripts/voice-files.js", {"web", "e2e", "ios"}),
+        # What the app is tested against, or ports.
+        ("web/src/lib/nl/table.ts", {"web", "e2e", "ios"}),
+        ("web/src/lib/server/api/http.ts", {"web", "e2e", "ios"}),
+        ("web/src/lib/protocol-v2.ts", {"web", "e2e", "ios"}),
+        ("web/src/styles/theme.css", {"web", "e2e", "ios"}),
+        ("web/e2e/seeded-server.ts", {"web", "e2e", "ios"}),
+        ("web/e2e/seeded-site.ts", {"web", "e2e", "ios"}),
+        # Voice.
+        ("web/src/lib/voice/group.ts", {"web", "e2e", "voice_check", "voice_mls", "ios"}),
+        ("web/src/lib/server/voice/service.ts", {"web", "e2e", "voice_check", "ios"}),
+        ("web/voice/server.ts", {"web", "e2e", "voice_check", "ios"}),
+        ("web/voice/check/room.check.ts", {"web", "voice_check"}),
+        ("web/voice/app/bridge.svelte.ts", {"web", "e2e", "ios"}),
+        ("web/patches/ts-mls@1.6.4.patch", {"web", "e2e", "voice_check", "voice_mls", "ios"}),
+        ("web/pnpm-lock.yaml", {"web", "e2e", "voice_check", "voice_mls", "ios"}),
+        # The app: Vitest reads its fixtures and its generated look and protocol.
+        ("ios/RiverMind/TableScreen.swift", {"ios"}),
+        ("ios/RiverMindKit/Sources/RiverMindKit/Display/Runout.swift", {"ios"}),
+        ("ios/RiverMindKit/Fixtures/display.json", {"web", "ios"}),
+        ("ios/RiverMindKit/Sources/RiverMindKit/Look/Tokens.swift", {"web", "ios"}),
+        ("ios/RiverMindKit/Sources/RiverMindKit/Protocol/ProtocolV2.swift", {"web", "ios"}),
+        ("ios/RiverMind/Assets.xcassets/AppIcon.appiconset/Contents.json", {"web", "ios"}),
+        ("ios/mls/src/lib.rs", {"voice_mls", "ios"}),
+        ("ios/AppStore/screenshots/1.png", set()),
+    ],
+)
+def test_each_file_calls_for_the_jobs_that_read_it(path, jobs):
+    assert runs(path) == jobs
+    # Text beside it changes nothing.
+    assert runs(path, "BUILD.md") == jobs
+
+
+def test_a_diff_that_cannot_be_read_runs_everything(capsys, monkeypatch):
+    assert ci_changes.changed("0" * 40, "HEAD") is None
+    assert ci_changes.changed("none", "HEAD") is None
+    assert ci_changes.changed("e" * 40, "HEAD") is None  # not in this history
+    assert ci_changes.main(["ci-changes.py", "0" * 40, "f" * 40]) == 0
+    out = capsys.readouterr().out.split()
+    assert out == [f"{job}=true" for job in ci_changes.JOBS]
+
+
+def test_it_reads_gits_diff_and_standard_input(capsys, monkeypatch):
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
+    base = subprocess.run(["git", "rev-parse", "HEAD~1"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
+    monkeypatch.chdir(ROOT)
+    files = ci_changes.changed(base, head)
+    expected = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", base, head], capture_output=True, text=True, cwd=ROOT
+    ).stdout.split()
+    assert files == expected
+    monkeypatch.setattr("sys.stdin", io.StringIO("BUILD.md\nweb/src/routes/+page.svelte\n"))
+    assert ci_changes.main(["ci-changes.py", "--files"]) == 0
+    lines = capsys.readouterr().out.split()
+    assert lines == ["test=false", "web=true", "e2e=true", "voice_check=false", "voice_mls=false", "ios=false"]

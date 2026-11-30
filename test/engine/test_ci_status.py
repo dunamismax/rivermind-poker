@@ -1,6 +1,8 @@
 """deploy/ci-status.py (P6A.14): a deploy skips the suites only on a clear pass.
 
-A fake GitHub API on loopback answers the two requests the script makes.
+A fake GitHub API on loopback answers the requests the script makes: a
+commit's runs, a run's jobs, and, for a job the push left out (P6A.17), the
+commit's ancestors and main's runs.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ class FakeGitHub:
     def __init__(self):
         self.runs: list[dict] = []
         self.jobs: dict[int, list[dict]] = {}
+        self.commits: list[str] = [COMMIT]
         self.status = 200
         self.queries: list[dict] = []
         self.on_request = None
@@ -52,8 +55,13 @@ class FakeGitHub:
                 if fake.on_request:
                     fake.on_request(fake)
                 prefix = "/repos/dunamismax/rivermind-poker/actions/runs"
-                if url.path == prefix:
-                    body = {"workflow_runs": fake.runs}
+                query = parse_qs(url.query)
+                if url.path == "/repos/dunamismax/rivermind-poker/commits":
+                    start = fake.commits.index(query["sha"][0])
+                    body = [{"sha": sha} for sha in fake.commits[start:]]
+                elif url.path == prefix:
+                    sha = query.get("head_sha", [None])[0]
+                    body = {"workflow_runs": [run for run in fake.runs if sha in (None, run["head_sha"])]}
                 else:
                     run = int(url.path.removeprefix(prefix + "/").removesuffix("/jobs"))
                     body = {"jobs": fake.jobs.get(run, [])}
@@ -70,10 +78,11 @@ class FakeGitHub:
         self.api = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def run(self, id, status="completed", jobs=(), path=WORKFLOW, created="2026-11-30T10:00:00Z"):
+    def run(self, id, status="completed", jobs=(), path=WORKFLOW, created="2026-11-30T10:00:00Z", commit=COMMIT):
         self.runs.append(
             {
                 "id": id,
+                "head_sha": commit,
                 "path": path,
                 "status": status,
                 "created_at": created,
@@ -185,3 +194,73 @@ def test_a_wait_asks_for_the_run_once_and_then_only_its_jobs(github, monkeypatch
     paths = [query["path"] for query in github.queries]
     assert paths[0].endswith("/actions/runs")
     assert all(path.endswith("/runs/7/jobs") for path in paths[1:]) and len(paths) == 4
+
+
+# P6A.17: a job the push left out (.github/ci-changes.py) has the previous push's result.
+EARLIER = "b" * 40
+UNPUSHED = "c" * 40
+OLDEST = "d" * 40
+
+
+def test_a_job_left_out_takes_the_previous_pushs_result(github, monkeypatch, capsys):
+    # This commit changed BUILD.md alone: the run left `test` and `web` out. The
+    # commit before it was pushed with it, so the push before that decides.
+    github.commits = [COMMIT, UNPUSHED, EARLIER, OLDEST]
+    github.run(9, jobs=[("changes", "success"), ("test", "skipped"), ("web", "skipped"), ("ios", "skipped")])
+    github.run(8, commit=EARLIER, jobs=[("changes", "success"), ("test", "success"), ("web", "success")])
+    github.run(5, commit=OLDEST, jobs=[("test", "failure"), ("web", "failure")])
+    code, out = check(github, monkeypatch=monkeypatch, capsys=capsys)
+    assert code == 0
+    assert out == (
+        "CI passed: https://github.com/run/9: test, web unchanged since bbbbbbbbbbbb, "
+        "https://github.com/run/8: test, web passed"
+    )
+
+
+def test_one_job_left_out_and_one_run(github, monkeypatch, capsys):
+    github.commits = [COMMIT, EARLIER]
+    github.run(9, jobs=[("changes", "success"), ("test", "skipped"), ("web", "success")])
+    github.run(8, commit=EARLIER, jobs=[("changes", "success"), ("test", "success"), ("web", "failure")])
+    code, out = check(github, monkeypatch=monkeypatch, capsys=capsys)
+    assert code == 0
+    assert out == (
+        "CI passed: https://github.com/run/9: web passed; test unchanged since bbbbbbbbbbbb, "
+        "https://github.com/run/8: test passed"
+    )
+
+
+def test_a_job_left_out_goes_back_as_far_as_it_was_left_out(github, monkeypatch, capsys):
+    github.commits = [COMMIT, EARLIER, OLDEST]
+    github.run(9, jobs=[("changes", "success"), ("test", "success"), ("web", "skipped")])
+    github.run(8, commit=EARLIER, jobs=[("changes", "success"), ("test", "success"), ("web", "skipped")])
+    github.run(5, commit=OLDEST, jobs=[("changes", "success"), ("test", "success"), ("web", "failure")])
+    code, out = check(github, monkeypatch=monkeypatch, capsys=capsys)
+    assert code == 1
+    assert out.endswith("web unchanged since dddddddddddd, https://github.com/run/5: job 'web' ended failure")
+
+
+@pytest.mark.parametrize(
+    ("earlier", "said"),
+    [
+        ([("changes", "success"), ("test", "success"), ("web", None)], "web still running"),
+        (None, "no earlier run on main was found"),
+    ],
+)
+def test_a_job_left_out_with_no_earlier_pass_runs_them(github, monkeypatch, capsys, earlier, said):
+    github.commits = [COMMIT, EARLIER]
+    github.run(9, jobs=[("changes", "success"), ("test", "success"), ("web", "skipped")])
+    if earlier:
+        github.run(8, commit=EARLIER, status="in_progress", jobs=earlier)
+    code, out = check(github, monkeypatch=monkeypatch, capsys=capsys)
+    assert code == 1 and said in out
+
+
+@pytest.mark.parametrize("changes", [None, "failure", "skipped"])
+def test_a_skip_the_changes_job_did_not_decide_proves_nothing(github, monkeypatch, capsys, changes):
+    github.commits = [COMMIT, EARLIER]
+    jobs = [("test", "skipped"), ("web", "skipped")] + ([("changes", changes)] if changes else [])
+    github.run(9, jobs=jobs)
+    github.run(8, commit=EARLIER, jobs=[("changes", "success"), ("test", "success"), ("web", "success")])
+    code, out = check(github, monkeypatch=monkeypatch, capsys=capsys)
+    assert code == 1
+    assert out == "CI not passed: https://github.com/run/9: test, web skipped, and its 'changes' job did not pass"

@@ -3,9 +3,36 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  # Which jobs this push calls for (P6A.17): .github/ci-changes.py reads the
+  # diff from the previous push (or a pull request's base) and leaves out the
+  # jobs whose files did not change, so a commit to BUILD.md alone runs nothing
+  # heavy. Every job runs for a new branch, an unreadable diff, or a change to
+  # this workflow. deploy/ci-status.py takes a job left out as the previous
+  # push's result for it.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      test: ${{ steps.diff.outputs.test }}
+      web: ${{ steps.diff.outputs.web }}
+      e2e: ${{ steps.diff.outputs.e2e }}
+      voice_check: ${{ steps.diff.outputs.voice_check }}
+      voice_mls: ${{ steps.diff.outputs.voice_mls }}
+      ios: ${{ steps.diff.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -I .github/ci-changes.py "${BASE:-none}" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
   # The offline Python: the reference engine, bots, card tables, training and
   # evaluation. Python 3.12 from .python-version, packages from uv.lock.
   test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -15,15 +42,16 @@ jobs:
       - run: uv run --locked rivermind-poker --help
       - run: uv run --locked pytest
 
-  # The SvelteKit app and the TypeScript table server: types, lint, unit and
-  # database tests, the parity checks against the Python references, the
-  # production build, and Playwright in three browsers against the built Node
-  # server serving the tables itself, as the live site does.
+  # The SvelteKit app and the TypeScript table server, the quick job a deploy
+  # relies on (P6A.17): types, lint, unit and database tests, the parity checks
+  # against the Python references and the production build, which is what
+  # deploy/update.sh would otherwise run again on the host. Its browsers, voice
+  # and the app are the jobs after it.
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    # A run takes about 15 minutes, but Playwright's
-    # system packages come from Ubuntu's mirror, which has taken half an hour on a slow day.
-    timeout-minutes: 60
+    timeout-minutes: 20
     # PostgreSQL for the Vitest database tests (*.db.spec.ts), which fail
     # rather than skip in CI. The parity checks run the Python references, so
     # the job needs uv as well.
@@ -70,30 +98,125 @@ jobs:
       # bots on fuzz deals, 2,000 blueprint decisions and bucket lookups on a
       # synthetic serving bundle (the real trees, random strategies and tables).
       - run: pnpm bots:parity
-      # The iPhone app's MLS member (mls-rs, ios/mls) against the site's
-      # (ts-mls, group.ts) in one voice group under the service's delivery
-      # rules: scripted and seeded rooms, every member's epoch, tree, pending
-      # removals, authenticator and SFrame base key compared at every step.
-      # cargo comes with the runner; ios/mls/rust-toolchain.toml pins Rust.
-      - run: pnpm voice:mls
       - run: pnpm build
-      - run: pnpm exec playwright install --with-deps chromium firefox webkit
-      - run: pnpm e2e
+
+  # Playwright against the built Node server serving the tables itself, as the
+  # live site does: one job per project, side by side, each with its own build
+  # (seconds) and, for the P5.9 journey, its own PostgreSQL.
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    name: e2e (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    # Playwright's system packages come from Ubuntu's mirror, which has taken
+    # half an hour on a slow day.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [chromium, chromium-phone, firefox, firefox-phone, webkit, webkit-phone]
+    services:
+      postgres:
+        image: postgres:18
         env:
-          E2E_SKIP_BUILD: '1'
-      # Table voice (Phase 4C): RFC 9605's test vectors on each engine's own
-      # WebCrypto, and a WebRTC call whose frames are sealed and opened in the
-      # encoded-transform worker, built as the client is and under the site's CSP.
+          POSTGRES_USER: rivermind
+          POSTGRES_PASSWORD: rivermind
+          POSTGRES_DB: rivermind_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rivermind -d rivermind_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RIVERMIND_TEST_DATABASE_URL: postgresql://rivermind:rivermind@localhost:5432/rivermind_test
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps "${PROJECT%-phone}"
+        env:
+          PROJECT: ${{ matrix.project }}
+      - run: pnpm e2e --project "$PROJECT"
+        env:
+          PROJECT: ${{ matrix.project }}
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ matrix.project }}
+          path: |
+            web/playwright-report/
+            web/test-results/
+          retention-days: 7
+
+  # Table voice (Phase 4C): RFC 9605's test vectors on each engine's own
+  # WebCrypto, a WebRTC call whose frames are sealed and opened in the
+  # encoded-transform worker, built as the client is and under the site's CSP,
+  # and people in a room on the voice service, in all three browsers.
+  voice-check:
+    needs: changes
+    if: needs.changes.outputs.voice_check == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm voice:check
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
-          path: |
-            web/playwright-report/
-            web/test-results/
-            web/test-results-voice-check/
+          name: voice-check-results
+          path: web/test-results-voice-check/
           retention-days: 7
+
+  # The iPhone app's MLS member (mls-rs, ios/mls) against the site's (ts-mls,
+  # group.ts) in one voice group under the service's delivery rules: scripted
+  # and seeded rooms, every member's epoch, tree, pending removals,
+  # authenticator and SFrame base key compared at every step. cargo comes with
+  # the runner; ios/mls/rust-toolchain.toml pins Rust.
+  voice-mls:
+    needs: changes
+    if: needs.changes.outputs.voice_mls == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm voice:mls
 
   # The iPhone app (Phase 5D, docs/ios.md): RiverMindKit's tests with swift test,
   # then the app's UI tests in a simulator, both against the Node server built
@@ -102,6 +225,8 @@ jobs:
   # Xcode 27.2 this Mac has; 26.6 is pinned, which also proves the app builds with
   # Swift 6.2 for its oldest iOS, 26.
   ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     env:
