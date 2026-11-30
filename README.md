@@ -1,35 +1,159 @@
+<div align="center">
+
+<a href="https://rivermindpoker.com"><img src="web/static/favicon.svg" alt="" width="88" height="88"></a>
+
 # RiverMind Poker
 
-**Free no-limit Texas hold’em against honest poker bots, for play money only.** At [rivermindpoker.com](https://rivermindpoker.com) you sit down at a table of 2 to 9 seats against anonymous people, bots or both, in a desktop or phone browser. There is nothing to install and no sign-up, and the chips can never be bought, sold or cashed out.
+**Free no-limit Texas hold’em against honest poker bots and anonymous people,
+for play money only. Nothing to install, no sign-up, and chips that can never
+be bought, sold or cashed out.**
 
-RiverMind is also a poker AI project. Its bots are trained offline with Monte Carlo counterfactual regret minimization (MCCFR), the approach behind Pluribus. They are always labelled as bots, and every claim about their strength links to a published, reproducible evaluation.
+## [Play at rivermindpoker.com &rarr;](https://rivermindpoker.com)
+
+[How to play](https://rivermindpoker.com/learn) &middot;
+[Hand rankings](https://rivermindpoker.com/hand-rankings) &middot;
+[The bots](https://rivermindpoker.com/bots) &middot;
+[Fair dealing](https://rivermindpoker.com/fairness)
+
+Free &middot; Open source &middot; No sign-up &middot; Play money only &middot; No ads or third-party trackers
 
 [![Test](https://github.com/dunamismax/rivermind-poker/actions/workflows/test.yml/badge.svg)](https://github.com/dunamismax/rivermind-poker/actions/workflows/test.yml)
 
-| | |
+<br>
+
+<a href="https://rivermindpoker.com">
+  <img src="docs/screenshots/table.png" alt="A six-seat RiverMind Poker table on the flop: five labelled bots still in the hand, the board showing a queen, a five and an ace, the player holding ace-king, and Check and Bet buttons beside the hand log." width="900">
+</a>
+
+</div>
+
+## The game
+
+**[rivermindpoker.com](https://rivermindpoker.com) is no-limit Texas hold’em
+at tables of 2 to 9 seats**, in a desktop or phone browser. You sit down as an
+anonymous guest with a wallet of play chips and play against other people,
+labelled bots, or both.
+
+- **Play in one click.** “Practice vs bots” deals a heads-up hand at once, at
+  any balance, without touching your wallet. “Start a table” lets you choose
+  the seats, the bots, the blinds and the buy-in.
+- **Find a game, or bring your own.** The lobby lists open tables, with quick
+  seat and waitlists. A private table is not listed: you send its invite link,
+  and bots keep the seats warm until your friends come.
+- **Talk at the table.** People seated together can join live table voice. It
+  is end-to-end encrypted, so the site relays sound it cannot hear, and
+  nothing is recorded or stored.
+- **Review any hand you played.** Step through it action by action, from
+  “Your hands” or from the table without leaving your seat, next to your
+  stats: hands, net chips, VPIP, PFR and big blinds won per 100.
+- **Bots that say what they are.** Every bot is labelled, and every claim
+  about how well one plays links to a published, reproducible evaluation.
+- **Fair dealing.** The server owns the deck and shuffles it with the
+  operating system’s cryptographic randomness. Your browser is sent your own
+  cards and the board, never anyone else’s.
+- **Safe by default.** No free-text chat, only preset reactions, and you can
+  mute, block or report anyone at your table.
+- **Made to be comfortable.** Keyboard shortcuts (`F` folds, `C` checks or
+  calls, `R` raises, `1` to `5` pick a bet size), acting ahead of your turn,
+  settings for motion and sound, automated WCAG 2.2 AA accessibility checks,
+  and tables that survive a reload, a dropped connection and a server restart,
+  mid-hand included.
+
+<table>
+  <tr>
+    <td width="50%">
+      <a href="https://rivermindpoker.com">
+        <img src="docs/screenshots/lobby.png" alt="The lobby: Start a table, Play with a friend and Practice vs bots, the guest's play chips, and a list of open tables with Sit down and Watch buttons.">
+      </a>
+      <p align="center"><sub>The lobby: practice in one click, or pick a table</sub></p>
+    </td>
+    <td width="50%">
+      <a href="https://rivermindpoker.com/hands">
+        <img src="docs/screenshots/replay.png" alt="Your hands: the guest's stats, and a finished hand opened at its result with the board, the hands shown at showdown and First, Back, Next and Last buttons.">
+      </a>
+      <p align="center"><sub>Your stats, and every hand you played, step by step</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <a href="https://rivermindpoker.com/bots">
+        <img src="docs/screenshots/bots.png" alt="The bots page: how each bot plays, how RiverMind Hard was trained, and a table of its measured results with 95% intervals.">
+      </a>
+      <p align="center"><sub>The bots, with the measurements behind each claim</sub></p>
+    </td>
+    <td width="50%">
+      <a href="https://rivermindpoker.com/hand-rankings">
+        <img src="docs/screenshots/hand-rankings.png" alt="The poker hand rankings page, from a straight flush down, each with an example drawn in the site's own deck.">
+      </a>
+      <p align="center"><sub>New to poker? The rules and hand rankings are a click away</sub></p>
+    </td>
+  </tr>
+</table>
+
+## On the iPhone
+
+RiverMind Poker is also a native iPhone app, written in Swift and SwiftUI. It
+is one more client of the same server, so people in the app and people in any
+browser share every table, invite and voice room. It has no purchases, no ads
+and no third-party SDKs. The app is in TestFlight testing now and comes to the
+App Store with 1.0; [docs/ios.md](docs/ios.md) is its design.
+
+<table>
+  <tr>
+    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-lobby.png" alt="The iPhone app's lobby: Start a table, Play with a friend, Practice vs bots and the guest's play chips."></a></td>
+    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-table.png" alt="A six-seat table in the iPhone app before the flop, with the player's cards, the pot and Fold, Call and Raise buttons."></a></td>
+    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-replay.png" alt="A finished hand in the iPhone app: its result, the board, each seat's outcome and the written hand history."></a></td>
+    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-fairness.png" alt="The iPhone app's rules and fair dealing screen, explaining how the cards are dealt."></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The lobby</sub></td>
+    <td align="center"><sub>The table</sub></td>
+    <td align="center"><sub>Hand replay</sub></td>
+    <td align="center"><sub>Fair dealing</sub></td>
+  </tr>
+</table>
+
+## Bots you can check
+
+RiverMind is also a poker AI project. Its trained bots learn offline by
+playing against themselves with Monte Carlo counterfactual regret minimization
+(MCCFR), the approach behind Pluribus, and the site serves the result.
+
+| Bot | How it plays |
 | --- | --- |
-| **Play** | [rivermindpoker.com](https://rivermindpoker.com) |
-| **Progress** | [BUILD.md](BUILD.md), starting at **Now** |
-| **Roadmap** | [docs/roadmap.md](docs/roadmap.md): where 1.0 is going and why the phases come in this order |
-| **Source** | [GitHub](https://github.com/dunamismax/rivermind-poker) · [Codeberg](https://codeberg.org/dunamismax/rivermind-poker) |
+| **RiverMind Hard** | The trained champion for the table’s size: heads-up at two seats, six-max at three to six, and a nine-seat model built on the six-seat champion at seven to nine |
+| **RiverMind Medium** | Plays each hand as Hard half the time and as Easy otherwise |
+| **RiverMind Easy** | Hand-written rules: raises strong hands, folds weak ones and rarely bluffs |
+| **Calling bot**, **Random bot** | The baselines: one checks or calls almost anything, the other picks any legal action |
 
-## Status
+A model is served only after it passes a promotion gate: in duplicate matches,
+where each deal is played twice with the seats swapped so that luck largely
+cancels, the lower end of its 95% interval must be above zero against both
+RiverMind Easy and the calling bot, and against the champion it would replace.
+The gate must hold twice, for the trained checkpoint and for the rounded
+strategy the site actually plays. These are the champions on 2026-11-30, in
+big blinds won per 100 hands by the served strategy, over 20,000 duplicate
+deals each at 100 big blinds:
 
-**Phase 5D, the iPhone app. Pre-1.0, live and playable.**
+| Format | Champion | Training iterations | Against RiverMind Easy | Against the calling bot | Evaluations |
+| --- | --- | --- | --- | --- | --- |
+| Heads-up | `hu-m1-s0-1024m` | 1,024,000,000 | +58.79 (+50.09 to +67.48) | +224.92 (+208.64 to +241.20) | [checkpoint](docs/evaluations/hu-m1-s0-1024m.md), [served](docs/evaluations/hu-m1-s0-1024m-served.md) |
+| 6-max | `6max-s1-s0-3600m` | 3,600,000,000 | +20.30 (+15.02 to +25.59) | +596.27 (+540.14 to +652.41) | [checkpoint](docs/evaluations/6max-s1-s0-3600m.md), [served](docs/evaluations/6max-s1-s0-3600m-served.md) |
+| 9-max | `9max-o1-s0` | 30,000,000 | +6.48 (+2.16 to +10.81) | +1254.71 (+1207.46 to +1301.95) | [checkpoint](docs/evaluations/9max-o1-s0.md), [served](docs/evaluations/9max-o1-s0-served.md) |
 
-The live site has no-limit hold’em at 2 to 9 seats against labelled bots: random, calling station, RiverMind Easy, a tight-aggressive rule-based player, and the trained RiverMind Medium and RiverMind Hard, each with a [published evaluation](https://rivermindpoker.com/bots). Hard plays a heads-up champion at two seats, a six-seat champion at three to six and a nine-seat model built on it at seven to nine. Guests keep a play-chip wallet and find each other in a lobby with quick seat, waitlists and private tables with invite links. They can react with presets, mute, block and report, and step through any hand they played, from “Your hands” or from the table without leaving their seat. A guest at any balance can start a practice hand in one click. People seated together can talk over table voice, end-to-end encrypted so that the site relays sound it cannot hear. Tables, mid-hand included, are stored in PostgreSQL and survive restarts.
-
-**Now:** RiverMind Poker comes to the iPhone as a native app (decision D-19 in [BUILD.md](BUILD.md#settled-decisions)), written in Swift and SwiftUI and sharing every table, invite and voice room with people in browsers. Its design is in [docs/ios.md](docs/ios.md). Its protocol, table connection, the site's look, drawn natively from the site's own art, its lobby, its table, and its hands and replay are built; table voice is next: its design check has begun, and the app's end-to-end encryption, SFrame in Swift and MLS on mls-rs, already agrees with the site's. The site has one clean, professional look, drawn in CSS and SVG (D-18).
-
-**Next:** after the app, the rest of the site (Phase 6): basic stats, settings, accessibility, content pages and friend invites. Then hardening and the 1.0 release (Phase 7), and after it much stronger bots (Phase 9). Tournaments and leaderboards come after 1.0.
+[docs/models.md](docs/models.md) is the registry: every champion and every run
+put to the gate, with the hashes of its files, so each report can be
+reproduced from its recorded inputs. [docs/bots.md](docs/bots.md) covers the
+design, the card abstraction, training and evaluation.
 
 ## What RiverMind is
 
 - **Play money only, forever.** Chips can never be bought, sold, cashed out or transferred for value, and the site says so.
 - **Bots are honest.** They are always labelled, never pose as people, and their strength claims come from published evaluations.
 - **The server decides.** It owns the deck, turn order, validation and payouts. Each browser sees only its own seat’s cards.
-- **Fair dealing.** Live tables shuffle with the operating system’s cryptographic randomness. Seeded generators are only for tests, training and evaluation. The site’s fairness page explains how dealing works.
+- **Fair dealing.** Live tables shuffle with the operating system’s cryptographic randomness. Seeded generators are only for tests, training and evaluation. The site’s [fairness page](https://rivermindpoker.com/fairness) explains how dealing works.
 - **Guests, not accounts.** Players stay anonymous with a signed session cookie until at least 1.0.
+- **Voice the site cannot hear.** Table voice is end-to-end encrypted with no unencrypted fallback, and nothing is recorded, transcribed or stored.
 - **Self-hosted, with no third-party tracking.** No ads, no analytics services and no trackers.
 
 ### What it is not
@@ -39,9 +163,16 @@ The live site has no-limit hold’em at 2 to 9 seats against labelled bots: rand
 - No free-text chat in 1.0, only preset reactions.
 - No bot that pretends to be a person, and no strength claim without an evaluation behind it.
 
-## Roadmap
+## Status and roadmap
 
-[BUILD.md](BUILD.md) has every step with its acceptance criteria and evidence.
+**Pre-1.0, live and playable.** The site’s features for 1.0 are built and the
+iPhone app is in testing. What remains is the app’s App Store release, a round
+of review fixes and the hardening that leads to the 1.0 tag. Much stronger bots
+are a separate, offline track that runs alongside and is served after 1.0.
+
+[BUILD.md](BUILD.md) has every open step with its acceptance criteria, starting
+at **Now**, and [docs/roadmap.md](docs/roadmap.md) explains why the phases come
+in this order.
 
 | Phase | What | Status |
 | --- | --- | --- |
@@ -54,33 +185,41 @@ The live site has no-limit hold’em at 2 to 9 seats against labelled bots: rand
 | 4C | Table voice, end-to-end encrypted with SFrame under MLS keys | Done |
 | 5A | One-click practice, an evaluated heads-up opponent, replay from the table | Done |
 | 5B | 6-max and 9-max bots, difficulty levels | Done |
-| 5C | A clean, professional look, now the site's only one | Done |
-| 5D | A native iPhone app on the App Store, with cross-play | In progress |
-| 6 | The rest of the site: stats, settings, accessibility, content pages, invites | |
-| 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | |
+| 5C | A clean, professional look, now the site’s only one | Done |
+| 5D | A native iPhone app on the App Store, with cross-play | In progress: built and in TestFlight, App Store release to come |
+| 6 | The rest of the site: stats, settings, acting ahead of the turn, accessibility, content pages, friend invites | Done |
+| 6A | Fixes from a code review | In progress |
+| 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | In progress |
+| 8 | After 1.0: a guest transfer code, “What would Hard do?” in replay, shared replay links | |
+| 9 | Much stronger bots: better measurement, a Rust core and trainer, real-time search | A parallel offline track; served after 1.0 |
 
 ## How it works
 
-| Layer | Target (D-14) | Live today |
-| --- | --- | --- |
-| Pages and assets | SvelteKit 3, Svelte 5 and strict TypeScript on Node through `adapter-node` | The same, since P4B.1 |
-| Styling | Tailwind CSS 4 on the site's own theme, one look drawn in CSS and SVG | Tailwind since P4B.2; the look since Phase 5C |
-| Table server and API | TypeScript in the same Node server, with the `/ws` WebSocket on the same port | The same, since the P4B.7 cutover. The Python `serve-nl` was retired at P4B.8 |
-| Game engine | A TypeScript engine kept byte-identical to the Python reference engine by differential tests | The same, since P4B.7 |
-| Bots | Trained and evaluated offline in Python, exported as serving bundles that Node reads | The same: the rule-based bots since P4B.7, the heads-up champion since P5.7a, six seats and nine seats since Phase 5B |
-| Database | PostgreSQL 18 with Drizzle ORM migrations | The same, since P4B.7. Alembic was retired at P4B.8 |
-| Table voice | SFrame (RFC 9605) under MLS (RFC 9420) keys, relayed by a mediasoup service that cannot decrypt it | The same, since P4C.9 |
-| Hosting | The owner’s server, with Caddy for HTTPS and systemd services | The same |
+| Layer | What runs |
+| --- | --- |
+| Pages and assets | SvelteKit 3, Svelte 5 and strict TypeScript on Node through `adapter-node` |
+| Styling | Tailwind CSS 4 on the site’s own theme, one look drawn in CSS and SVG |
+| Table server and API | TypeScript in the same Node server, with the `/ws` WebSocket on the same port |
+| Game engine | A TypeScript engine kept byte-identical to the Python reference engine by differential tests |
+| Bots | Trained and evaluated offline in Python, exported as serving bundles that Node reads and checks against the registry |
+| Database | PostgreSQL 18 with Drizzle ORM migrations |
+| Table voice | SFrame (RFC 9605) under MLS (RFC 9420) keys, relayed by a mediasoup service that cannot decrypt it |
+| iPhone app | Swift and SwiftUI on the same protocol, API and voice signalling as a browser |
+| Hosting | The owner’s server, with Caddy for HTTPS and systemd services |
 
-Hands follow the written [no-limit rules](docs/rules.md). The engines are pure: states are immutable and randomness comes only from the caller, so every hand can be replayed exactly. The bot design, card abstraction, training and evaluation method are in [docs/bots.md](docs/bots.md), and the art rules in [docs/design.md](docs/design.md).
+Hands follow the written [no-limit rules](docs/rules.md). The engines are pure:
+states are immutable and randomness comes only from the caller, so every hand
+can be replayed exactly. Table voice is described in
+[docs/voice.md](docs/voice.md), the site’s look in
+[docs/design.md](docs/design.md), and the security review in
+[docs/security-review.md](docs/security-review.md).
 
 ## Play locally
 
-Use [uv](https://docs.astral.sh/uv/getting-started/installation/) from the repository root. The project develops on Python 3.12.15 (`.python-version`), with the packages pinned in `uv.lock`.
-
-### In the browser
-
-The browser game is the no-limit game from the live site. Build the SvelteKit client once, with Node and pnpm as in [CONTRIBUTING.md](CONTRIBUTING.md#sveltekit-client), and start the Node server, which serves the pages, the API and the tables.
+The browser game is the no-limit game from the live site. Build the SvelteKit
+client once, with Node and pnpm as in
+[CONTRIBUTING.md](CONTRIBUTING.md#sveltekit-client), and start the Node server,
+which serves the pages, the API and the tables.
 
 ```sh
 cd web
@@ -88,7 +227,15 @@ pnpm install --frozen-lockfile && pnpm build
 PORT=8000 ORIGIN=http://127.0.0.1:8000 RIVERMIND_API=1 pnpm start
 ```
 
-Open http://127.0.0.1:8000, choose the seats, bots, blinds and buy-in, and sit down. A reload or dropped connection rejoins your table. Set `DATABASE_URL` to a migrated PostgreSQL database ([CONTRIBUTING.md](CONTRIBUTING.md#postgresql)) to keep tables, mid-hand included, across server restarts.
+Open http://127.0.0.1:8000, choose the seats, bots, blinds and buy-in, and sit
+down. A reload or dropped connection rejoins your table. Set `DATABASE_URL` to
+a migrated PostgreSQL database ([CONTRIBUTING.md](CONTRIBUTING.md#postgresql))
+to keep tables, mid-hand included, across server restarts.
+
+The offline work (the reference engine, training and evaluation) uses
+[uv](https://docs.astral.sh/uv/getting-started/installation/) from the
+repository root, on Python 3.12.15 (`.python-version`) with the packages pinned
+in `uv.lock`.
 
 ## Repository layout
 
@@ -98,7 +245,8 @@ rivermind-poker/
 ├── web/                    The site: SvelteKit app, its Node server and the TypeScript serving code
 │   ├── src/lib/nl/         The lobby and no-limit table UI
 │   ├── src/lib/engine/     Browser-safe cards and hand evaluator
-│   ├── src/lib/server/     Server-only code: engine, bots, Drizzle schema and migrator, CSP
+│   ├── src/lib/server/     Server-only code: engine, bots, tables, API, voice, Drizzle schema
+│   ├── src/lib/voice/      Table voice in the browser: SFrame, the MLS group, signalling
 │   ├── server/             The Node server: SvelteKit's handler plus the /ws WebSocket
 │   ├── drizzle/            SQL migrations
 │   └── e2e/                Playwright tests
@@ -109,20 +257,20 @@ rivermind-poker/
 ├── ios/                    The iPhone app: SwiftUI screens and the RiverMindKit package
 ├── test/engine/            pytest: the engine, bots, card tables, training and evaluation
 ├── deploy/                 systemd units, the Caddy site, database setup and the update script
-├── docs/                   Rules, bots, design, roadmap, evaluations and build history
+├── docs/                   Rules, bots, design, voice, the app, roadmap, evaluations and build history
 └── artifacts/              Generated card tables, checkpoints and bundles (ignored by Git)
 ```
 
 ## Develop
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the engine, the database, training and evaluation, the table server, the client and deploys. The two test suites, which CI runs on every push, are:
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the engine, the database, training and evaluation, the table server, the client, voice, the iPhone app and deploys. The two main test suites, which CI runs, are:
 
 ```sh
 uv run --locked pytest
 (cd web && pnpm check && pnpm lint && pnpm test && pnpm build && pnpm e2e)
 ```
 
-The database tests need a disposable PostgreSQL database whose name contains `test` ([how](CONTRIBUTING.md#postgresql)). The installed command is `rivermind-poker`, with `tables` and `blueprint` for the bots' card tables and training. The short-deck prototype RiverMind started from (`poker_ai`, with its terminal client) was removed at P7.6 and is in Git history.
+The database tests need a disposable PostgreSQL database whose name contains `test` ([how](CONTRIBUTING.md#postgresql)). The installed command is `rivermind-poker`, with `tables` and `blueprint` for the bots’ card tables and training. The short-deck prototype RiverMind started from (`poker_ai`, with its terminal client) was removed at P7.6 and is in Git history.
 
 | Area | Start here |
 | --- | --- |
@@ -132,10 +280,12 @@ The database tests need a disposable PostgreSQL database whose name contains `te
 | Published bot evaluations | [docs/evaluations](docs/evaluations/) |
 | Champions and promotion decisions | [docs/models.md](docs/models.md) |
 | SvelteKit client, Node server and TypeScript ports | [web](web/) |
+| Table voice | [docs/voice.md](docs/voice.md) |
+| The iPhone app | [ios](ios/) and [docs/ios.md](docs/ios.md) |
 | The look and the design kit | [docs/design.md](docs/design.md) and [web/scripts/art](web/scripts/art/) |
 | Live site operations | [deploy](deploy/) and [CONTRIBUTING.md](CONTRIBUTING.md#deploy-rivermindpokercom) |
 
-[AGENTS.md](AGENTS.md) is the working manual for anyone changing the code, people and coding agents alike.
+[AGENTS.md](AGENTS.md) is the working manual for anyone changing the code, people and coding agents alike. The source is on [GitHub](https://github.com/dunamismax/rivermind-poker) and [Codeberg](https://codeberg.org/dunamismax/rivermind-poker).
 
 ## Feedback
 

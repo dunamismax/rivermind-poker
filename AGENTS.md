@@ -210,6 +210,9 @@ test/engine/                     every Python test: the engine, the bots, card t
 deploy/                          systemd units (web, voice), Caddy site, setup-database.sh, update.sh
                                  (fix-forward deploy with release candidates), smoke.sh (the site's smoke check)
 docs/                            rules, bots, design, roadmap, ios, voice, evaluations/, build-history
+  screenshots/                   the README's screenshots: the site's are captures of e2e/visual/server.ts in Chromium
+                                 at 1.5 device pixels (the table at 1440 x 900, the rest at 1280 x 1050), the app's
+                                 half-size copies of ios/AppStore/screenshots; remake them after a change to the look
 artifacts/                       ignored: tables/, blueprints/, bundles/, fuzz/, rm06/
 ```
 

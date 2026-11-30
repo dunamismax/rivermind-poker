@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-11-30 · Handoff: real-iPhone table voice fix (`bebbdeb`), TestFlight build 8
+
+**2026-11-30 · Real-iPhone table voice fix (`bebbdeb`), deployed live and uploaded as TestFlight build 8 (`P5D.10`, `P5D.16`).**
+- **Root cause (live Caddy & voice logs from two-iPhone beta test):** both iPhones completed signalling, MLS, produce, consume and `consumer.resume`, then cleanly closed `/voice` within 0.89 s (34 ms apart) the instant remote audio began playing. `VoiceAudio` in `ios/RiverMind/VoicePage.swift` was activating a non-mixable `.playAndRecord` `AVAudioSession` in the host app process, competing with WebKit's GPU process (`com.apple.WebKit.GPU`) and triggering `AVAudioSessionInterruptionTypeBegan` → `voice.end(.interruption)` on both phones.
+- **Fix (`bebbdeb`):** removed `VoiceAudio` so the host app stays `.ambient` (`TableSounds.swift`); `web/voice/app/bridge.svelte.ts` now drives WebKit's GPU-process session via `navigator.audioSession` (`'play-and-record'` / `'playback'` / `'auto'`) and forwards real system interruptions (`state === 'interrupted'`) to `AppVoice`; hardened `Playback` and `TableVoice` for `WKWebView` (attached `playsinline` `<audio>` elements, track `unmute` retry, `autoplay` fallback without DOM `userActivation`, transient `AudioContext` interruption retry, `mic.raw` `ended` listener when RNNoise runs, visible bridge/denoise errors and disabled join buttons while joining). Documented in `docs/voice.md` and `ios/AGENTS.md`.
+- **Verified:** web check, lint, build, Vitest 1,394 passed (DB), `pnpm voice:check` 81 passed / 6 skipped, Playwright E2E `chromium` + `chromium-phone` green (`voice.e2e.ts` 7/7); `ios/test.sh package` 157 passed (DB), `ios/voice-crossplay.sh` call + controls passed (zero `AVAudioSession` / Main Thread Checker warnings), `ios/test.sh app` 26 passed / 9 skipped.
+- **Deployed & uploaded:** `deploy/update.sh` staged `20261130T212047Z-bebbdebe3419` (voice unchanged on `68d258ce6e4b`), `pnpm e2e:live` 25 passed / 3 skipped; `ios/release.sh upload` archived, signed and uploaded TestFlight build 8 (2.8 MB `.ipa`, `VALID`, `IN_BETA_TESTING` in both “Owner” and “Friends” groups). **Waiting on owner:** re-test voice with both iPhones on build 8 and run the `P5D.16` sitting. **Next:** Track A `P6A.13` & `P6A.11`; Track B `P9.1` & `P9.3`.
+
 ### 2026-11-30 · P7.2 finished (backups verified by a restore drill, live mid-hand restart; P7.4 folded in)
 
 - [x] **P7.2 · Backups, recovery and restart time** · Depends on: P3.1 · Folded P7.4 here (D-28)
