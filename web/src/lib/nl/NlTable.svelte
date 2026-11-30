@@ -36,7 +36,9 @@
 		pendingRebuyText,
 		rebuyRoom as rebuyRoomAt,
 		refillText,
-		reviewable as reviewableAt
+		reviewable as reviewableAt,
+		spokenEvent,
+		turnText
 	} from './table.ts';
 	import NlSeat from './NlSeat.svelte';
 	import NlVoice from './NlVoice.svelte';
@@ -80,17 +82,33 @@
 		settingsOpen = !settingsOpen;
 		sharing = false;
 		picked = null;
+		if (settingsOpen) giveKeys('#table-settings');
 	}
 	function closeSettings() {
 		settingsOpen = false;
 		settingsOpener?.focus({ preventScroll: true });
 	}
 
+	/**
+	 * A menu opened from the bar or a seat takes the keyboard (P6.6): it stands in the bar,
+	 * away from a button that opened it from a seat or the hand log, so Tab would not reach it.
+	 */
+	function giveKeys(selector: string) {
+		void tick().then(() =>
+			document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+		);
+	}
+
 	// The keys (P6.5): voice's here, the table's in the action panel. The settings'
-	// “Keyboard shortcuts” turns both off; a key let go always ends talking.
+	// “Keyboard shortcuts” turns both off; a key let go always ends talking. Escape
+	// closes a menu and gives the keyboard back to what opened it.
 	function keydown(event: KeyboardEvent) {
 		if (event.key === 'Escape' && settingsOpen) {
 			closeSettings();
+			return;
+		}
+		if (event.key === 'Escape' && picked !== null) {
+			closePlayer();
 			return;
 		}
 		if (preferences.shortcuts) voice.keydown(event);
@@ -133,6 +151,8 @@
 	});
 
 	// The turn's chime and a won pot's (P6.5), each once; a turn a ticked box takes is silent.
+	// A screen reader hears the turn too (P6.6), ahead of what it is reading, and the
+	// keyboard is given the action panel when it was in the dock or nowhere.
 	let heardTurn: number | null = null;
 	let heardWin: number | null = null;
 	$effect(() => {
@@ -143,16 +163,61 @@
 		const choice = preAction;
 		if (choice === null) {
 			play('turn', preferences.sound);
+			turnSpoken = { id: turn.seq, text: turnText(view) ?? '' };
+			void tick().then(focusPanel);
 			return;
 		}
 		preAction = null;
 		if (connection.connected && !connection.pending) connection.act(preActionMove(choice, legal));
 	});
 	$effect(() => {
+		if (myTurn) return;
+		turnSpoken = null;
+		void tick().then(focusDock);
+	});
+	$effect(() => {
 		if (!result || !hand || mine === null || heardWin === hand.hand_no) return;
 		heardWin = hand.hand_no;
 		if ((result.winnings[mine] ?? 0) > 0) play('win', preferences.sound);
 	});
+
+	// What a screen reader hears of the table (P6.6, as the app's VoiceOver does): each new
+	// event of the hand log, the board's cards and the pots, from two regions only it reads.
+	// What was there when the table opened is not read out.
+	let turnSpoken = $state<{ id: number; text: string } | null>(null);
+	let spoken = $state<{ id: number; text: string }[]>([]);
+	let spokenSeq: number | null = null;
+	$effect(() => {
+		const log = connection.log;
+		const newest = log.at(-1)?.seq ?? null;
+		const last = spokenSeq;
+		spokenSeq = newest;
+		if (last === null || newest === null || newest <= last) return;
+		const lines = log
+			.filter((event) => event.seq > last)
+			.map((event) => spokenEvent(event, view))
+			.filter((line): line is string => line !== null);
+		if (lines.length)
+			spoken = [...untrack(() => spoken), { id: newest, text: lines.join('. ') }].slice(-6);
+	});
+
+	// The keyboard at the table (P6.6). When the turn comes, the action panel takes the
+	// focus if the keyboard was last in the dock, or nowhere (a removed button leaves it on
+	// the page's body); when the turn ends, the dock keeps it, so Tab goes on from there.
+	// Never with a scroll: nothing moves when the turn comes round.
+	let dock = $state<HTMLElement>();
+	let keysInDock = false;
+	function focusin(event: FocusEvent) {
+		keysInDock = Boolean(dock && event.target instanceof Node && dock.contains(event.target));
+	}
+	const lost = () => !document.activeElement || document.activeElement === document.body;
+	function focusPanel() {
+		if (!keysInDock && !lost()) return;
+		dock?.querySelector<HTMLElement>('.panel')?.focus({ preventScroll: true });
+	}
+	function focusDock() {
+		if (keysInDock && lost()) dock?.focus({ preventScroll: true });
+	}
 
 	// Chips that move (P6.5): a street's bets slide into the pot, and a settled pot goes
 	// to each winner. They are drawn over the table and gone when they land; at the
@@ -274,8 +339,10 @@
 		}
 	}
 
-	function closeReview() {
+	// The hand log's “Review last hand” comes back with the log, so it takes the keyboard once drawn.
+	async function closeReview() {
 		review = null;
+		await tick();
 		reviewButton?.focus({ preventScroll: true });
 	}
 
@@ -326,10 +393,20 @@
 		if (picked !== null && (!pickedInfo || pickedInfo.kind !== 'human')) picked = null;
 	});
 
+	/** The seat whose name opened the player menu. */
+	let playerOpener: HTMLElement | null = null;
 	function pick(seat: number) {
 		reported = null;
 		settingsOpen = false;
 		picked = picked === seat ? null : seat;
+		if (picked !== null) {
+			playerOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			giveKeys('.player-menu');
+		}
+	}
+	function closePlayer() {
+		picked = null;
+		playerOpener?.focus({ preventScroll: true });
 	}
 
 	async function safetyTask(task: () => Promise<void>) {
@@ -391,7 +468,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={keydown} onkeyup={voice.keyup} />
+<svelte:window onkeydown={keydown} onkeyup={voice.keyup} onfocusin={focusin} />
 
 <!-- Wide screens: the table on the left; the action dock, the seat tools and the hand log in a
      column on the right, narrower on a laptop (`lap:`). Narrow landscape screens (`tall:`): one
@@ -411,6 +488,12 @@
 	class:my-turn={myTurn}
 	aria-label="Table"
 >
+	<div class="sr-only" role="log" aria-label="Table events">
+		{#each spoken as line (line.id)}<p>{line.text}</p>{/each}
+	</div>
+	<div class="sr-only" aria-live="assertive">
+		{#if turnSpoken}{#key turnSpoken.id}<p>{turnSpoken.text}</p>{/key}{/if}
+	</div>
 	<div
 		class="bar relative z-6 col-span-full row-1 flex min-h-24 flex-wrap items-center gap-6 phone:min-h-20 phone:gap-4 pocket:gap-2 side:col-2 side:min-h-0 side:gap-x-3 side:gap-y-2 side:pt-[max(4px,env(safe-area-inset-top))] side:pb-2"
 	>
@@ -440,6 +523,7 @@
 				onclick={() => {
 					sharing = !sharing;
 					settingsOpen = false;
+					if (sharing) giveKeys('.share input');
 				}}
 			>
 				Invite
@@ -507,9 +591,10 @@
 		{#if settingsOpen}
 			<div
 				id="table-settings"
-				class="table-settings ui-inset {popover} grid max-h-[min(640px,calc(100svh_-_120px))] w-[min(100%,560px)] gap-4 overflow-y-auto pocket:fixed pocket:top-[calc(max(4px,env(safe-area-inset-top))_+_48px)] pocket:max-h-[calc(100svh_-_64px)]"
+				class="table-settings ui-inset {popover} grid outline-none max-h-[min(640px,calc(100svh_-_120px))] w-[min(100%,560px)] gap-4 overflow-y-auto pocket:fixed pocket:top-[calc(max(4px,env(safe-area-inset-top))_+_48px)] pocket:max-h-[calc(100svh_-_64px)]"
 				role="dialog"
 				aria-label="Settings"
+				tabindex="-1"
 			>
 				<div class="flex items-center justify-between gap-4">
 					<h2 class="text-m text-gold text-shadow-ink">Settings</h2>
@@ -520,9 +605,10 @@
 		{/if}
 		{#if picked !== null && pickedInfo}
 			<div
-				class="player-menu ui-inset {popover} grid w-[min(100%,460px)] gap-4 text-mist"
+				class="player-menu ui-inset {popover} grid w-[min(100%,460px)] gap-4 text-mist outline-none"
 				role="dialog"
 				aria-label="Player {pickedInfo.name}"
+				tabindex="-1"
 			>
 				<p class="who-menu">
 					<strong class="text-gold-light">{pickedInfo.name}</strong>{#if pickedRelation}<span
@@ -550,7 +636,7 @@
 					>
 						{pickedRelation === 'block' ? 'Unblock' : 'Block'}
 					</button>
-					<button type="button" class="ui-btn small" onclick={() => (picked = null)}>Close</button>
+					<button type="button" class="ui-btn small" onclick={closePlayer}>Close</button>
 				</div>
 				<p class="hint text-s text-paper-shade">
 					Muting hides their reactions. Blocking also keeps quick seat from seating you together.
@@ -638,6 +724,7 @@
 				     empty slot's drawn edge, so the row reads as single edges, as the replay's does. -->
 				<div
 					class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card+.card]:-ml-3 phone:[&>.card+.slot]:[clip-path:inset(0_0_0_6px)]"
+					role="group"
 					aria-label="Board"
 				>
 					{#each board as card, i (i)}
@@ -727,8 +814,11 @@
 			'dock col-2 row-2 grid min-h-112 grid-rows-[auto_1fr] content-start tall:sticky tall:bottom-0 tall:z-5 tall:col-1 tall:min-h-0 tall:pb-[env(safe-area-inset-bottom)] phone:row-6',
 			review ? 'tall:row-5' : 'tall:row-4',
 			'side:static side:col-2 side:row-3 side:grid-rows-none side:min-h-[calc(176px_+_env(safe-area-inset-bottom))] side:content-end',
-			myTurn && 'tall:bg-[linear-gradient(to_bottom,transparent,var(--color-night)_12px)]'
+			myTurn && 'tall:bg-[linear-gradient(to_bottom,transparent,var(--color-night)_12px)]',
+			'outline-none'
 		]}
+		tabindex="-1"
+		bind:this={dock}
 	>
 		{#if !me}
 			<div

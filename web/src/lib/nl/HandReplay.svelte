@@ -146,6 +146,7 @@
 				? 'gap-2 lt-600:[&>.card+.card]:-ml-7 lt-600:[&>.card+.slot]:[clip-path:inset(0_0_0_14px)]'
 				: '[&>.card+.card]:-ml-12 [&>.card+.slot]:[clip-path:inset(0_0_0_24px)]'
 		]}
+		role="group"
 		aria-label="Board"
 	>
 		{#each board as card, i (i)}
@@ -168,11 +169,11 @@
 			>
 				<span class="who flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
 					{#if acting}<span class="text-gold-light" aria-hidden="true">→</span>{/if}
+					<!-- A folded name is dimmed by its colour, not by opacity, so it keeps its contrast (P6.6). -->
 					<span
 						class={[
 							'max-w-full truncate',
-							seat.you && 'text-gold-light',
-							seat.folded && 'opacity-55'
+							seat.folded ? 'text-haze' : seat.you && 'text-gold-light'
 						]}
 					>
 						{seat.name}
@@ -194,7 +195,8 @@
 						roomy && whole,
 						seat.folded && 'opacity-55'
 					]}
-					aria-label={seat.cards ? 'Cards' : seat.folded ? 'Folded' : 'Cards not shown'}
+					role={seat.cards || !seat.folded ? 'group' : undefined}
+					aria-label={seat.cards ? 'Cards' : seat.folded ? undefined : 'Cards not shown'}
 				>
 					{#if seat.cards}
 						{#each seat.cards as card (`${card.rank}${card.suit}`)}<PlayingCard {card} />{/each}

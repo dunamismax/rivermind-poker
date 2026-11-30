@@ -176,8 +176,8 @@
 		<!-- First on the page: someone who followed a friend's link came for this, and on a
 		     phone anything below practice is a screen away. -->
 		{#if invited}
-			<section class="invite ui-gold grid gap-5 px-6 pt-5 pb-6" aria-labelledby="invite-title">
-				<h3 id="invite-title" class="text-l text-gold text-shadow-ink">You are invited</h3>
+			<section class="invite ui-gold grid gap-5 px-6 pt-5 pb-6" aria-label="You are invited">
+				<h3 class="text-l text-gold text-shadow-ink">You are invited</h3>
 				<p>{inviteLine(invited)}</p>
 				{#if invited.waitlist_position !== null}
 					<p>You are number {invited.waitlist_position} in line for a seat.</p>

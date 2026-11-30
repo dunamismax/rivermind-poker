@@ -151,7 +151,13 @@
 				<HandReplay detail={open} roomy />
 			</div>
 			<h4 class="mt-8 mb-4 text-m text-gold-light text-shadow-ink">Hand history</h4>
+			<!-- It scrolls, so the keyboard can reach it to scroll it (P6.6): a scrolling region
+			     is the one place a non-interactive element takes the tab order. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<pre
+				role="region"
+				aria-label="Hand history"
+				tabindex="0"
 				class="ui-inset max-h-[420px] overflow-auto p-5 text-s leading-[1.5] wrap-anywhere whitespace-pre-wrap text-paper">{open.text}</pre>
 		</section>
 	{/if}

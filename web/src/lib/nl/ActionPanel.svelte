@@ -76,7 +76,13 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="panel ui-panel grid animate-slide gap-4 p-2" role="group" aria-label="Your action">
+<!-- The table gives the panel the keyboard when the turn comes (P6.6), and Tab goes on from it. -->
+<div
+	class="panel ui-panel grid animate-slide gap-4 p-2 outline-none"
+	role="group"
+	aria-label="Your action"
+	tabindex="-1"
+>
 	{#if canRaise && legal.max_to > legal.min_to}
 		<div class="sizing grid gap-2">
 			<div class="presets grid grid-cols-[repeat(5,1fr)] gap-3 lt-640:gap-2">

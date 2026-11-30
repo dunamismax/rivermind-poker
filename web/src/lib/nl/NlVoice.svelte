@@ -3,6 +3,7 @@
 	// voice the microphone (mute, or hold to talk), deafen, the mark that the
 	// microphone is live, and the panel. The card and the panel open over the
 	// table from the bar, never pushing the table or the action panel.
+	import { tick } from 'svelte';
 	import type { TableVoice } from './voice.svelte.ts';
 	import VoiceSettingsFields from './VoiceSettingsFields.svelte';
 	import {
@@ -38,10 +39,16 @@
 		return () => watcher.disconnect();
 	});
 
+	// Opened by its button, the panel takes the keyboard (P6.6); the card that comes by
+	// itself on sitting down with someone does not take it from where it is.
+	let panel = $state<HTMLElement>();
 	function togglePanel() {
 		if (voice.inVoice) voice.panelOpen = !voice.panelOpen;
 		else if (voice.phase === 'offer') voice.choose('not-now');
 		else voice.offer();
+		void tick().then(() => {
+			if (open) panel?.focus({ preventScroll: true });
+		});
 	}
 
 	function close() {
@@ -183,10 +190,11 @@
 {#if open}
 	<div
 		id="voice-popover"
-		class="voice-panel ui-inset absolute top-[calc(100%+4px)] left-0 z-7 grid [box-shadow:0_0_0_1px_var(--edge),var(--elevation-3)] max-h-[calc(100svh-120px)] phone:max-h-[calc(100svh_-_var(--above)_-_var(--zone)_-_8px)] w-[min(100%,460px)] gap-4 overflow-auto p-4 text-mist phone:inset-x-0 phone:w-auto side:left-auto side:max-h-[calc(100svh_-_96px)] side:w-[min(460px,calc(100vw_-_32px))]"
+		class="voice-panel ui-inset absolute outline-none top-[calc(100%+4px)] left-0 z-7 grid [box-shadow:0_0_0_1px_var(--edge),var(--elevation-3)] max-h-[calc(100svh-120px)] phone:max-h-[calc(100svh_-_var(--above)_-_var(--zone)_-_8px)] w-[min(100%,460px)] gap-4 overflow-auto p-4 text-mist phone:inset-x-0 phone:w-auto side:left-auto side:max-h-[calc(100svh_-_96px)] side:w-[min(460px,calc(100vw_-_32px))]"
 		role="dialog"
 		aria-label="Table voice"
 		tabindex="-1"
+		bind:this={panel}
 		onkeydown={keydown}
 	>
 		<div class="flex items-center justify-between gap-4">
