@@ -8,6 +8,13 @@ Scoped invariants split out of [AGENTS.md](../AGENTS.md) (D-28). Read this befor
 - The TypeScript engine in `web/src/lib/server/engine` must stay byte-identical to the Python one: `dumps` writes what Python’s `json.dumps(..., separators=(",", ":"), sort_keys=True)` writes.
 - Keep the engine and bot files free of `$lib` imports and non-erasable TypeScript (enums, parameter properties), and import with relative `.ts` paths, so Node runs the parity and benchmark scripts directly.
 
+### The Rust core (`crates/`, P9.3)
+
+- `crates/rivermind-core` is a third port of the engine. A rule change lands in Python, TypeScript and Rust in the same commit; `cargo test` runs the rule hands of `rules.json` and `target/release/engine-parity` must agree with Python on the differential fuzz.
+- `history::dumps` relies on `serde_json` keeping object keys sorted (its default map, no `preserve_order` feature) and on every string the engine writes being ASCII. Never turn that feature on.
+- The bundle reader maps files read-only and reads multi-byte values as little-endian, whatever the machine. It does not recompile trees: `trees.json` is trusted only after its SHA-256 matches the manifest, so open a bundle with `verify` wherever it is served. Keep `rivermind.bots.differential buckets` and `lookups` and `bundle.rs`'s `bucket_report` and `lookup_report` drawing the same samples in the same order.
+- The crates are offline tooling and are not distributed, so their dependencies need no notice in `licenses/` until something ships them (a native addon on the site, say).
+
 ### Bots in two languages
 
 - The bots in `web/src/lib/server/bots` must play exactly as `rivermind/bots` does, seed for seed. Both draw from CPython’s `random.Random` (ported as `PythonRandom`), so keep every random draw in the same order in both languages, and land a bot change in both in the same commit.

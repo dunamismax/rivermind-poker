@@ -83,14 +83,14 @@ Approval for one of these does not carry over to the next.
   - **While working on a step:** run only the tests the edit touches (affected pytest files, `cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
   - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.py`, D-28):
     - **Python** (`rivermind/`, `test/`, `docs/models*`, `champions.json`, `rules.json`): `uv run --locked pytest` (plus `pnpm engine:parity` or `pnpm bots:parity` when engine or bot code changed).
-    - **Rust** (`crates/`): `cargo test` (plus differential parity against Python when engine or bundle code changed).
+    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-parity` when engine code changed or `target/release/bundle-parity <bundle>` when bundle code changed (P9.3).
     - **Web** (`web/`): `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL`, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set (plus `pnpm voice:check` when voice changed, `pnpm visual` when styles/markup changed, `pnpm voice:mls` when the MLS group or `ios/mls/` changed).
     - **iOS** (`ios/`, API, protocol v2, voice signalling or ported files): Simulator build + `ios/test.sh package` with the database.
     - **Deploy / ops only** (`deploy/`): run affected deploy/CI checks (e.g. `test_ci_changes.py`, `actionlint`, host smoke checks); no web Playwright run needed unless `web/` changed.
     - **Docs / prose only** (`BUILD.md`, `**/AGENTS.md`, `docs/` prose): no test suite required.
     A failure in the gate is fixed by a new commit before pushing.
   - **The app's slow checks and batched TestFlight builds are the coordinator's** (owner, 2026-11-30; batched under D-28). A build run never runs full `ios/test.sh` (`ios/test.sh app`), `ios/voice-crossplay.sh`, `ios/crossplay.sh` or `ios/release.sh`. It builds the app for the Simulator and runs `ios/test.sh package` when `ios/` changed. **Batch TestFlight builds (D-28):** only bump `AppBuild.number`, record a new `build-<n>.json`, run local `ios/test.sh app` and upload to TestFlight when a batch of app changes is ready, a protocol/API shape changed, or right before an owner test—not after every micro-tweak. Right before `P5D.17` App Store submission, bump `OLDEST_APP_BUILD` to the release build and prune pre-release `build-1..7.json` recordings.
-  - **CI jobs and slow macOS runners (P6A.17, D-27, D-28).** CI runs `test`, `web`, six `e2e` projects, `voice-check`, `voice-mls`, fast `ios-package` (`ios/test.sh package` with PostgreSQL, on kit or server/API changes), app-only `ios-ui` (`ios/test.sh app`, ~30 min, on `ios/RiverMind/`, `ios/RiverMindUITests/`, the kit's `Sources/` or `web/voice/app/`; a `concurrency` group lets a later push replace a queued run) and `ios-mls` (only when `ios/mls/` changes) (P6A.13). `.github/ci-changes.py` skips heavy jobs for prose (`BUILD.md`, `**/AGENTS.md`, `docs/` prose); update it and `test_ci_changes.py` if a check reads a new path from outside its tree. Run Firefox or WebKit locally only for changes aimed at them or to reproduce a CI failure. Nobody waits for CI after a push: the next session reads it on arrival and fixes real failures forward (check `ios-package`, `web` and `test` before letting a known macOS runner timeout/banner flake derail unrelated work).
+  - **CI jobs and slow macOS runners (P6A.17, D-27, D-28).** CI runs `test`, `web`, six `e2e` projects, `voice-check`, `voice-mls`, fast `ios-package` (`ios/test.sh package` with PostgreSQL, on kit or server/API changes), app-only `ios-ui` (`ios/test.sh app`, ~30 min, on `ios/RiverMind/`, `ios/RiverMindUITests/`, the kit's `Sources/` or `web/voice/app/`; a `concurrency` group lets a later push replace a queued run) `ios-mls` (only when `ios/mls/` changes) (P6A.13) and `rust` (P9.3: `crates/` and the Python it is held to). `.github/ci-changes.py` skips heavy jobs for prose (`BUILD.md`, `**/AGENTS.md`, `docs/` prose); update it and `test_ci_changes.py` if a check reads a new path from outside its tree. Run Firefox or WebKit locally only for changes aimed at them or to reproduce a CI failure. Nobody waits for CI after a push: the next session reads it on arrival and fixes real failures forward (check `ios-package`, `web` and `test` before letting a known macOS runner timeout/banner flake derail unrelated work).
 - **Before committing:** check `git status` for stray files, make sure every intended change is staged, and never commit anything `.gitignore` excludes.
 - **Messages:** a short imperative summary line, then a brief body saying what changed and why, naming the BUILD.md step (`P7.2`) where there is one.
 - **Shared checkout:** stage explicit paths (`git commit -- <paths>`).
@@ -195,6 +195,10 @@ rivermind/engine/                reference no-limit engine, fuzz, bench, differe
 rivermind/bots/                  simple bots, cards/ (card tables), blueprint/ (training, policy, bundles),
                                  match.py (evaluation), differential.py (bot parity reference)
 rivermind/cli.py                 the rivermind-poker command: tables and blueprint
+crates/                          the Rust core of Phase 9 (P9.3), a cargo workspace with its own rust-toolchain.toml:
+                                 rivermind-core/ ports the engine (cards, evaluator, pots, seating, state, history)
+                                 and reads serving bundles through read-only memory maps (bundle.rs, iso.rs);
+                                 src/bin/engine-parity.rs and bundle-parity.rs check both against Python
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
                                  RiverMindUITests/ (XCUITest), RiverMindKit/ (a Swift package with
@@ -247,6 +251,17 @@ From `web/`, after a change to either engine run `pnpm engine:parity` (CI runs i
 pnpm engine:parity -- --hands 100000 --evaluator-hands 10000000 --all-five
 pnpm engine:bench
 uv run --locked python -m test.engine.export_fixtures
+```
+
+### The Rust core
+
+From `crates/`, with Rust 1.99.1 from `crates/rust-toolchain.toml` and every crate from `Cargo.lock` (pass `--locked`). CI's `rust` job runs the same ([CONTRIBUTING.md](CONTRIBUTING.md#the-rust-core-p93)).
+
+```sh
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cargo build --release
+target/release/engine-parity                 # add --hands 100000 --evaluator-hands 10000000 --all-five for the long run
+target/release/bundle-parity <bundle>        # buckets and strategy lookups against Python; a synthetic bundle in CI
 ```
 
 ### Bots, card tables and training
@@ -425,6 +440,7 @@ Every version is exact: `web/package.json` pins each dependency (at the host's b
 | Drizzle ORM, drizzle-kit, pg | 0.45.4, 0.31.11, 8.23.1 | |
 | mediasoup, mediasoup-client, ts-mls | 3.32.2, 3.26.0, 1.6.4 | table voice (Phase 4C); mediasoup's worker binary comes with its install script; ts-mls patched (`web/patches/`) |
 | Rust, mls-rs, mls-rs-crypto-rustcrypto | 1.99.1, 0.58.0, 0.24.0 | the app's MLS member (P5D.9); `ios/mls/rust-toolchain.toml` and `Cargo.lock`, built with `--locked` |
+| Rust, serde, serde_json, sha2, memmap2 | 1.99.1, 1.0.229, 1.0.149, 0.10.9, 0.9.12 | the Phase 9 core (P9.3); `crates/rust-toolchain.toml` and `crates/Cargo.lock`; offline tooling, not distributed |
 | PostgreSQL | 18 | the host cluster on ubuntu-vm, and the `postgres:18` service in CI |
 | Xcode, Swift | 27.2 with Swift 6.4 on this Mac; 26.6 with Swift 6.2 in CI | the app (Phase 5D); `DEVELOPER_DIR` in the CI workflow, `swift-tools-version: 6.2` in `ios/RiverMindKit/Package.swift` |
 | iOS | 26.0 and later (`IPHONEOS_DEPLOYMENT_TARGET`); simulators on iOS 27.2 here and 26.5 in CI | [docs/ios.md](docs/ios.md#the-oldest-ios-26) says why 26 |

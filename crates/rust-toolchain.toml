@@ -1,0 +1,5 @@
+# The Rust that builds the Phase 9 core (P9.3), the same as ios/mls's.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

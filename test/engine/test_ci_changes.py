@@ -53,10 +53,17 @@ def test_the_workflow_and_this_script_run_everything():
         ("docs/models.json", {"test", "web"}),
         ("docs/evaluations/hu-m1-s0-128m.md", {"test", "web"}),
         ("web/src/lib/champions.json", {"test", "web", "e2e", "ios_package"}),
-        ("web/src/lib/server/engine/rules.json", {"test", "web", "e2e", "ios_package"}),
-        ("rivermind/engine/state.py", {"test", "web"}),
+        ("web/src/lib/server/engine/rules.json", {"test", "web", "e2e", "ios_package", "rust"}),
+        ("rivermind/engine/state.py", {"test", "web", "rust"}),
         ("test/engine/fixtures.py", {"test", "web"}),
-        ("uv.lock", {"test", "web"}),
+        ("uv.lock", {"test", "web", "rust"}),
+        # The Rust core (P9.3) and the Python it is held to.
+        ("crates/rivermind-core/src/state.rs", {"rust"}),
+        ("crates/Cargo.lock", {"rust"}),
+        ("crates/rivermind-core/AGENTS.md", set()),
+        ("rivermind/bots/differential.py", {"test", "web", "rust"}),
+        ("rivermind/bots/blueprint/bundle.py", {"test", "web", "rust"}),
+        ("rivermind/bots/match.py", {"test", "web"}),
         # deploy/: pytest checks ci-status.py, Vitest reads the Caddy site.
         ("deploy/ci-status.py", {"test", "web"}),
         ("deploy/rivermindpoker.com.caddy", {"test", "web"}),
@@ -150,4 +157,5 @@ def test_it_reads_gits_diff_and_standard_input(capsys, monkeypatch, tmp_path):
         "ios_package=false",
         "ios_ui=false",
         "ios_mls=false",
+        "rust=false",
     ]

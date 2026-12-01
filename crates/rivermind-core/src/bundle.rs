@@ -1,0 +1,523 @@
+//! Serving bundles read through read-only memory maps (P9.3): the Rust
+//! counterpart of `ServingBundle` in `rivermind/bots/blueprint/bundle.py` and
+//! of `web/src/lib/server/bots/bundle.ts`.
+//!
+//! A bundle is a directory of flat little-endian files with a `manifest.json`
+//! (`docs/bots.md`). Every array file and `strategy.u8` is mapped read-only,
+//! so processes that open the same bundle share one copy of its pages in the
+//! page cache, and opening one reads only `manifest.json` and `trees.json`.
+//! With `verify`, every file's SHA-256 is checked against the manifest first.
+//!
+//! Card buckets are looked up as `CardTables.bucket` does, and a decision's
+//! served probabilities are the info set's bytes at
+//! `base[d][s] + bucket × width[d][s] + offset[node]`, as `Game.slot` lays
+//! them out. The trees themselves are not recompiled here: `trees.json` is
+//! checked by its hash, and each tree's SHA-256 against the manifest's game.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use memmap2::Mmap;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::cards::Card;
+use crate::iso::{PAIRS, PERMS, pair_cards, pair_index, permute_card, set_rank};
+use crate::parity::{SplitMix32, hex};
+
+pub const FORMAT: i64 = 1;
+/// The format of a bundle whose trees are multiway graphs.
+pub const GRAPH_FORMAT: i64 = 2;
+pub const KIND: &str = "rivermind-serving-bundle";
+/// A served probability is a multiple of 1/255.
+pub const LEVELS: u32 = 255;
+/// A bucket table's value where the hand collides with the board.
+pub const INVALID: u16 = 0xFFFF;
+pub const STREETS: [&str; 3] = ["flop", "turn", "river"];
+pub const STREET_NAMES: [&str; 4] = ["preflop", "flop", "turn", "river"];
+const BOARD_SIZES: [usize; 4] = [0, 3, 4, 5];
+
+/// The bundle is missing, damaged, does not match what it is checked
+/// against, or cannot answer the lookup asked of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleError(pub String);
+
+impl std::fmt::Display for BundleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BundleError {}
+
+fn error(message: impl Into<String>) -> BundleError {
+    BundleError(message.into())
+}
+
+/// One file mapped read-only.
+pub struct Mapped {
+    map: Mmap,
+}
+
+impl Mapped {
+    fn open(path: &Path) -> Result<Mapped, BundleError> {
+        let file = File::open(path).map_err(|e| error(format!("{}: {e}", path.display())))?;
+        // Safety: the bundle's files are written once by `blueprint export`
+        // and never changed in place; a release keeps its own copy, and
+        // `verify` checks their hashes before they are used.
+        let map = unsafe { Mmap::map(&file) }.map_err(|e| error(format!("{}: {e}", path.display())))?;
+        Ok(Mapped { map })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.map
+    }
+
+    pub fn u16(&self, i: usize) -> u16 {
+        u16::from_le_bytes([self.map[2 * i], self.map[2 * i + 1]])
+    }
+
+    pub fn i32(&self, i: usize) -> i32 {
+        let b = &self.map[4 * i..4 * i + 4];
+        i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+    }
+
+    pub fn u8(&self, i: usize) -> u8 {
+        self.map[i]
+    }
+}
+
+/// A bundle's card-table arrays, looked up as `CardTables.bucket` does.
+pub struct BundleTables {
+    pub preflop: Mapped,
+    pub board_class: [Mapped; 3],
+    pub board_perm: [Mapped; 3],
+    /// Each street's bucket table, `classes × 1,326` values.
+    pub buckets: [Mapped; 3],
+    pub classes: [usize; 3],
+}
+
+fn map_array(
+    dir: &Path,
+    manifest: &Value,
+    name: &str,
+    dtype: &str,
+    width: usize,
+) -> Result<(Mapped, Vec<usize>), BundleError> {
+    let spec = &manifest["arrays"][name];
+    if spec["dtype"].as_str() != Some(dtype) {
+        return Err(error(format!("{name} is not {dtype}")));
+    }
+    let shape: Vec<usize> = spec["shape"]
+        .as_array()
+        .ok_or_else(|| error(format!("{name} has no shape")))?
+        .iter()
+        .map(|v| v.as_u64().map(|n| n as usize).ok_or_else(|| error(format!("{name} has a bad shape"))))
+        .collect::<Result<_, _>>()?;
+    let mapped = Mapped::open(&dir.join(name))?;
+    if mapped.bytes().len() != shape.iter().product::<usize>() * width {
+        return Err(error(format!("{name} does not hold its shape")));
+    }
+    Ok((mapped, shape))
+}
+
+impl BundleTables {
+    fn open(dir: &Path, manifest: &Value) -> Result<BundleTables, BundleError> {
+        let (preflop, shape) = map_array(dir, manifest, "preflop.u16", "<u2", 2)?;
+        if shape != [PAIRS] {
+            return Err(error("preflop.u16 is not 1,326 values"));
+        }
+        let mut class = Vec::new();
+        let mut perm = Vec::new();
+        let mut buckets = Vec::new();
+        let mut classes = [0usize; 3];
+        for (i, street) in STREETS.iter().enumerate() {
+            let boards = crate::iso::comb(52, BOARD_SIZES[i + 1] as u64) as usize;
+            let (c, shape) = map_array(dir, manifest, &format!("{street}_board_class.i32"), "<i4", 4)?;
+            if shape != [boards] {
+                return Err(error(format!("{street}_board_class.i32 does not cover every board")));
+            }
+            let (p, shape) = map_array(dir, manifest, &format!("{street}_board_perm.u8"), "u1", 1)?;
+            if shape != [boards] {
+                return Err(error(format!("{street}_board_perm.u8 does not cover every board")));
+            }
+            let (b, shape) = map_array(dir, manifest, &format!("{street}.u16"), "<u2", 2)?;
+            if shape.len() != 2 || shape[1] != PAIRS {
+                return Err(error(format!("{street}.u16 is not classes × 1,326")));
+            }
+            classes[i] = shape[0];
+            class.push(c);
+            perm.push(p);
+            buckets.push(b);
+        }
+        let three = |v: Vec<Mapped>| -> [Mapped; 3] { v.try_into().unwrap_or_else(|_| unreachable!()) };
+        Ok(BundleTables {
+            preflop,
+            board_class: three(class),
+            board_perm: three(perm),
+            buckets: three(buckets),
+            classes,
+        })
+    }
+
+    /// The bucket of the hole cards on a board of 0, 3, 4 or 5 cards.
+    pub fn bucket(&self, hole: [Card; 2], board: &[Card]) -> Result<u16, BundleError> {
+        let street = BOARD_SIZES.iter().position(|&n| n == board.len());
+        let mut seen = 0u64;
+        let distinct = hole.iter().chain(board).all(|&c| {
+            let fresh = c < 52 && seen & (1 << c) == 0;
+            if fresh {
+                seen |= 1 << c;
+            }
+            fresh
+        });
+        let Some(street) = street.filter(|_| distinct) else {
+            return Err(error("two hole cards and a board of 0, 3, 4 or 5 other cards are needed"));
+        };
+        let [a, b] = hole;
+        if street == 0 {
+            return Ok(self.preflop.u16(pair_index(a, b)));
+        }
+        let s = street - 1;
+        let rank = set_rank(board);
+        let cls = usize::try_from(self.board_class[s].i32(rank)).map_err(|_| error("a negative board class"))?;
+        let g = self.board_perm[s].u8(rank) as usize;
+        if cls >= self.classes[s] {
+            return Err(error(format!("this table set lacks {} board class {cls}", STREETS[s])));
+        }
+        let value = self.buckets[s].u16(cls * PAIRS + pair_index(permute_card(a, g), permute_card(b, g)));
+        if value == INVALID {
+            return Err(error("the hand collides with the board"));
+        }
+        Ok(value)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TokensDoc {
+    Lists(Vec<Vec<String>>),
+    Indexes(Vec<u32>),
+}
+
+#[derive(Deserialize)]
+struct TreeDoc {
+    depth: i64,
+    sha256: String,
+    width: [usize; 4],
+    player: Vec<i32>,
+    street: Vec<u8>,
+    offset: Vec<u32>,
+    tokens: TokensDoc,
+    #[serde(default)]
+    token_sets: Option<Vec<Vec<String>>>,
+    #[serde(default)]
+    history: Option<Vec<String>>,
+}
+
+/// A compiled tree or graph as `trees.json` stores it: what a lookup needs.
+pub struct Tree {
+    pub depth: i64,
+    pub sha256: String,
+    /// Slots per bucket on each street.
+    pub width: [usize; 4],
+    /// The seat to act at each node.
+    pub player: Vec<i32>,
+    pub street: Vec<u8>,
+    pub offset: Vec<u32>,
+    /// Each node's actions, as an index into `token_sets`.
+    pub tokens: Vec<u32>,
+    pub token_sets: Vec<Vec<String>>,
+    /// Each node's betting history (heads-up trees only).
+    pub history: Option<Vec<String>>,
+    history_index: HashMap<String, usize>,
+}
+
+impl Tree {
+    fn from_doc(doc: TreeDoc) -> Result<Tree, BundleError> {
+        let n = doc.player.len();
+        let (tokens, token_sets) = match (doc.tokens, doc.token_sets) {
+            (TokensDoc::Indexes(tokens), Some(sets)) => (tokens, sets),
+            (TokensDoc::Lists(lists), None) => {
+                let mut sets: Vec<Vec<String>> = Vec::new();
+                let mut index: HashMap<Vec<String>, u32> = HashMap::new();
+                let tokens = lists
+                    .into_iter()
+                    .map(|t| {
+                        *index.entry(t.clone()).or_insert_with(|| {
+                            sets.push(t);
+                            (sets.len() - 1) as u32
+                        })
+                    })
+                    .collect();
+                (tokens, sets)
+            }
+            _ => return Err(error("a tree's tokens are neither lists nor indexes into token_sets")),
+        };
+        if doc.street.len() != n || doc.offset.len() != n || tokens.len() != n {
+            return Err(error("a tree's columns differ in length"));
+        }
+        if tokens.iter().any(|&t| t as usize >= token_sets.len()) || doc.street.iter().any(|&s| s > 3) {
+            return Err(error("a tree points outside its tables"));
+        }
+        for v in 0..n {
+            let s = doc.street[v] as usize;
+            if doc.offset[v] as usize + token_sets[tokens[v] as usize].len() > doc.width[s] {
+                return Err(error("a node's actions run past its street's width"));
+            }
+        }
+        let history_index = doc
+            .history
+            .as_ref()
+            .map(|h| h.iter().enumerate().map(|(i, text)| (text.clone(), i)).collect())
+            .unwrap_or_default();
+        Ok(Tree {
+            depth: doc.depth,
+            sha256: doc.sha256,
+            width: doc.width,
+            player: doc.player,
+            street: doc.street,
+            offset: doc.offset,
+            tokens,
+            token_sets,
+            history: doc.history,
+            history_index,
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.player.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.player.is_empty()
+    }
+
+    /// A node's action tokens, such as `["f", "c", "r0", "a"]`.
+    pub fn actions(&self, node: usize) -> &[String] {
+        &self.token_sets[self.tokens[node] as usize]
+    }
+
+    /// The node reached by a betting history, in a heads-up tree.
+    pub fn node_of(&self, history: &str) -> Option<usize> {
+        self.history_index.get(history).copied()
+    }
+}
+
+/// A serving bundle opened for lookups.
+pub struct ServingBundle {
+    pub path: PathBuf,
+    pub manifest: Value,
+    pub format: i64,
+    pub trees: Vec<Tree>,
+    /// Buckets on each street.
+    pub buckets: [usize; 4],
+    /// The first slot of each depth class's street block.
+    pub base: Vec<[usize; 4]>,
+    pub size: usize,
+    pub strategy: Mapped,
+    pub tables: BundleTables,
+}
+
+/// The SHA-256 of every file in a bundle's directory but `manifest.json`.
+fn file_hashes(dir: &Path) -> Result<BTreeMap<String, String>, BundleError> {
+    let mut out = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| error(format!("{}: {e}", dir.display())))? {
+        let entry = entry.map_err(|e| error(e.to_string()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "manifest.json" || !entry.file_type().map_err(|e| error(e.to_string()))?.is_file() {
+            continue;
+        }
+        let mapped = Mapped::open(&entry.path())?;
+        out.insert(name, hex(&Sha256::digest(mapped.bytes())));
+    }
+    Ok(out)
+}
+
+impl ServingBundle {
+    /// Open a bundle. With `verify`, every file must match the manifest's
+    /// SHA-256 and no file may be missing or extra, as Python's reader checks.
+    pub fn open(path: impl AsRef<Path>, verify: bool) -> Result<ServingBundle, BundleError> {
+        let dir = path.as_ref().to_path_buf();
+        let text = std::fs::read_to_string(dir.join("manifest.json"))
+            .map_err(|_| error(format!("{} has no readable manifest.json", dir.display())))?;
+        let manifest: Value = serde_json::from_str(&text).map_err(|e| error(format!("manifest.json: {e}")))?;
+        let format = manifest["format"].as_i64().unwrap_or(0);
+        if manifest["kind"].as_str() != Some(KIND) || !(format == FORMAT || format == GRAPH_FORMAT) {
+            return Err(error(format!("{} is not a format {FORMAT} or {GRAPH_FORMAT} serving bundle", dir.display())));
+        }
+        if verify {
+            let expected: BTreeMap<String, String> = manifest["files"]
+                .as_object()
+                .ok_or_else(|| error("the manifest lists no files"))?
+                .iter()
+                .map(|(name, entry)| (name.clone(), entry["sha256"].as_str().unwrap_or("").to_string()))
+                .collect();
+            let found = file_hashes(&dir)?;
+            let bad: std::collections::BTreeSet<&str> = expected
+                .keys()
+                .chain(found.keys())
+                .filter(|n| expected.get(*n) != found.get(*n))
+                .map(String::as_str)
+                .collect();
+            if !bad.is_empty() {
+                let names: Vec<&str> = bad.into_iter().collect();
+                return Err(error(format!("files differ from the manifest: {}", names.join(", "))));
+            }
+        }
+        let trees_text = std::fs::read(dir.join("trees.json")).map_err(|e| error(format!("trees.json: {e}")))?;
+        let docs: Vec<TreeDoc> = serde_json::from_slice(&trees_text).map_err(|e| error(format!("trees.json: {e}")))?;
+        drop(trees_text);
+        let trees: Vec<Tree> = docs.into_iter().map(Tree::from_doc).collect::<Result<_, _>>()?;
+        let layout = &manifest["game"];
+        let listed: Vec<&str> =
+            layout["trees"].as_array().map_or(Vec::new(), |t| t.iter().filter_map(|t| t["sha256"].as_str()).collect());
+        if listed != trees.iter().map(|t| t.sha256.as_str()).collect::<Vec<_>>() {
+            return Err(error("trees.json does not hold the manifest's trees"));
+        }
+        if (format == GRAPH_FORMAT) != trees.first().is_some_and(|t| t.history.is_none()) {
+            return Err(error("the bundle's format does not suit its trees"));
+        }
+        let bucket_list: Vec<usize> = layout["buckets"]
+            .as_array()
+            .map_or(Vec::new(), |b| b.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect());
+        let buckets: [usize; 4] =
+            bucket_list.try_into().map_err(|_| error("the layout does not give four streets' buckets"))?;
+        let mut base = Vec::with_capacity(trees.len());
+        let mut at = 0usize;
+        for tree in &trees {
+            let mut row = [0usize; 4];
+            for s in 0..4 {
+                row[s] = at;
+                at += tree.width[s] * buckets[s];
+            }
+            base.push(row);
+        }
+        if layout["size"].as_u64() != Some(at as u64) {
+            return Err(error("the bundle's layout does not match its trees"));
+        }
+        let strategy = Mapped::open(&dir.join("strategy.u8"))?;
+        if strategy.bytes().len() != at {
+            return Err(error("strategy.u8 does not hold the layout"));
+        }
+        let tables = BundleTables::open(&dir, &manifest)?;
+        if tables.classes.contains(&0) || buckets[0] != 169 {
+            return Err(error("the bundle's card tables are empty"));
+        }
+        Ok(ServingBundle { path: dir, manifest, format, trees, buckets, base, size: at, strategy, tables })
+    }
+
+    /// The table set the bundle's buckets come from.
+    pub fn table_set(&self) -> Option<&str> {
+        self.manifest["cards"]["table_set"].as_str()
+    }
+
+    /// The depth class index of the tree for `depth` big blinds.
+    pub fn depth_index(&self, depth: i64) -> Option<usize> {
+        self.trees.iter().position(|t| t.depth == depth)
+    }
+
+    /// The first slot of an info set; its actions follow in order.
+    pub fn slot(&self, d: usize, node: usize, bucket: usize) -> Result<usize, BundleError> {
+        let tree = &self.trees[d];
+        let s = tree.street[node] as usize;
+        if bucket >= self.buckets[s] {
+            return Err(error(format!("bucket {bucket} is out of range for {}", STREET_NAMES[s])));
+        }
+        Ok(self.base[d][s] + bucket * tree.width[s] + tree.offset[node] as usize)
+    }
+
+    /// The served probabilities of an info set, in multiples of 1/255 (all
+    /// zero where training never reached it), one per action of the node.
+    pub fn probabilities(&self, d: usize, node: usize, bucket: usize) -> Result<&[u8], BundleError> {
+        let slot = self.slot(d, node, bucket)?;
+        Ok(&self.strategy.bytes()[slot..slot + self.trees[d].actions(node).len()])
+    }
+
+    /// The probabilities at a node for the hole cards on the board.
+    pub fn lookup(&self, d: usize, node: usize, hole: [Card; 2], board: &[Card]) -> Result<&[u8], BundleError> {
+        let street = self.trees[d].street[node] as usize;
+        if board.len() != BOARD_SIZES[street] {
+            return Err(error(format!(
+                "a {} node needs a board of {} cards",
+                STREET_NAMES[street], BOARD_SIZES[street]
+            )));
+        }
+        let bucket = self.tables.bucket(hole, board)? as usize;
+        self.probabilities(d, node, bucket)
+    }
+}
+
+/// `count` boards of `size` distinct cards, drawn as the evaluator samples are.
+fn draw(generator: &mut SplitMix32, size: usize) -> Vec<Card> {
+    let mut cards = Vec::with_capacity(size);
+    while cards.len() < size {
+        let c = (generator.next() % 52) as Card;
+        if !cards.contains(&c) {
+            cards.push(c);
+        }
+    }
+    cards
+}
+
+/// `differential.bucket_report`: for each street, a SHA-256 over the buckets
+/// (`uint16`, little-endian) of all 1,326 pairs on each sampled board, a pair
+/// that collides with the board counting as `0xFFFF`.
+pub fn bucket_report(tables: &BundleTables, count: usize, seed: u32) -> Value {
+    let pairs = pair_cards();
+    let mut report = serde_json::Map::new();
+    report.insert("preflop".into(), json!({"boards": 1, "sha256": hex(&Sha256::digest(tables.preflop.bytes()))}));
+    for (i, street) in STREETS.iter().enumerate() {
+        let size = BOARD_SIZES[i + 1];
+        let mut generator = SplitMix32::new(seed.wrapping_add(size as u32));
+        let mut digest = Sha256::new();
+        let mut values = vec![0u8; 2 * PAIRS];
+        for _ in 0..count {
+            let board = draw(&mut generator, size);
+            let rank = set_rank(&board);
+            let cls = tables.board_class[i].i32(rank) as usize;
+            let g = tables.board_perm[i].u8(rank) as usize;
+            let mut mask = 0u64;
+            for &c in &board {
+                mask |= 1 << c;
+            }
+            for (p, &[a, b]) in pairs.iter().enumerate() {
+                let value = if mask & (1 << a | 1 << b) != 0 {
+                    INVALID
+                } else {
+                    tables.buckets[i].u16(cls * PAIRS + pair_index(permute_card(a, g), permute_card(b, g)))
+                };
+                values[2 * p..2 * p + 2].copy_from_slice(&value.to_le_bytes());
+            }
+            digest.update(&values);
+        }
+        report.insert((*street).into(), json!({"boards": count, "sha256": hex(&digest.finalize())}));
+    }
+    debug_assert_eq!(PERMS.len(), 24);
+    Value::Object(report)
+}
+
+/// `differential.lookup_report`: for each tree, a SHA-256 over `count`
+/// seeded lookups of a node, the bucket of a hand on that node's street, the
+/// node's tokens and its served probability bytes.
+pub fn lookup_report(bundle: &ServingBundle, count: usize, seed: u32) -> Result<Value, BundleError> {
+    let mut trees = Vec::new();
+    for (d, tree) in bundle.trees.iter().enumerate() {
+        let mut generator = SplitMix32::new(seed.wrapping_add(d as u32));
+        let mut digest = Sha256::new();
+        for _ in 0..count {
+            let v = generator.next() as usize % tree.len();
+            let cards = draw(&mut generator, 2 + BOARD_SIZES[tree.street[v] as usize]);
+            let bucket = bundle.tables.bucket([cards[0], cards[1]], &cards[2..])? as usize;
+            digest.update(format!("{v}:{bucket}:{}:", tree.actions(v).join(",")).as_bytes());
+            digest.update(bundle.probabilities(d, v, bucket)?);
+            digest.update(b"\n");
+        }
+        trees.push(
+            json!({"depth": tree.depth, "nodes": tree.len(), "lookups": count, "sha256": hex(&digest.finalize())}),
+        );
+    }
+    Ok(json!({"size": bundle.size, "trees": trees}))
+}

@@ -32,7 +32,7 @@ from rivermind.bots.cards import CardTables
 from rivermind.bots.cards.build import FORMAT as TABLE_FORMAT
 from rivermind.bots.cards.build import KIND as TABLE_KIND
 from rivermind.bots.cards.build import file_hashes
-from rivermind.bots.differential import bucket_report, write_blueprint, write_policies
+from rivermind.bots.differential import bucket_report, lookup_report, write_blueprint, write_policies
 from rivermind.engine import Action, HandConfig, apply, start_hand
 from rivermind.engine.history import hand_record, loads, replay_record
 from rivermind.engine.view import seat_view
@@ -136,6 +136,27 @@ def test_the_export_carries_the_checkpoint_and_its_tables(exported: tuple[Path, 
         hole, board = dealt[:2], dealt[2 : 2 + rng.choice((0, 3, 4, 5))]
         assert bundle.tables.bucket(hole, board) == tables.bucket(hole, board)
     assert bucket_report(bundle.tables, 20, 0) == bucket_report(tables, 20, 0)
+
+
+def test_the_lookup_digest_follows_the_layout(exported: tuple[Path, Path, Path]) -> None:
+    """``lookups`` (P9.3, for the Rust reader): a digest per tree, changed by any served byte."""
+    _, _, path = exported
+    bundle = ServingBundle(path)
+    report = lookup_report(bundle, 50, 3)
+    assert report["size"] == bundle.game.size
+    assert [t["depth"] for t in report["trees"]] == [t.depth for t in bundle.game.trees]
+    assert [t["nodes"] for t in report["trees"]] == [len(t) for t in bundle.game.trees]
+    assert lookup_report(bundle, 50, 3) == report
+    assert lookup_report(bundle, 50, 4) != report
+
+    class Flipped:
+        """The same bundle with every served byte changed."""
+
+        game, tables = bundle.game, bundle.tables
+        strategy = np.asarray(bundle.strategy) ^ np.uint8(1)
+
+    flipped = lookup_report(Flipped, 50, 3)
+    assert all(a["sha256"] != b["sha256"] for a, b in zip(flipped["trees"], report["trees"]))
 
 
 def test_a_damaged_or_mismatched_bundle_is_refused(exported: tuple[Path, Path, Path], tmp_path: Path) -> None:

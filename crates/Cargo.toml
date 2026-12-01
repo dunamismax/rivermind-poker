@@ -1,0 +1,19 @@
+# The Rust core of Phase 9 (P9.3): the no-limit engine, card-table lookups and
+# the serving-bundle reader, held to the Python reference in rivermind/ byte for
+# byte. Later crates (the MCCFR trainer of P9.3b, search for P5.8) join here.
+[workspace]
+resolver = "3"
+members = ["rivermind-core"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.99"
+publish = false
+
+[profile.release]
+debug = 1
+
+# Tests replay thousands of hands; keep them quick in a debug build.
+[profile.dev]
+opt-level = 1

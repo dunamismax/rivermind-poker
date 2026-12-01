@@ -24,7 +24,7 @@ import re
 import subprocess
 import sys
 
-JOBS = ("test", "web", "e2e", "voice_check", "voice_mls", "ios_package", "ios_ui", "ios_mls")
+JOBS = ("test", "web", "e2e", "voice_check", "voice_mls", "ios_package", "ios_ui", "ios_mls", "rust")
 
 # Prose no check reads. docs/models.md is generated and checked by pytest, and
 # docs/evaluations/ holds the reports the registry pins by hash, so neither is here.
@@ -50,14 +50,14 @@ RULES: dict[str, tuple[str, str]] = {
     # rules.json). Nothing else in ios/ or web/.
     "test": (
         r".",
-        r"^ios/|^licenses/|^web/(?!src/lib/champions\.json$|src/lib/server/engine/rules\.json$)",
+        r"^crates/|^ios/|^licenses/|^web/(?!src/lib/champions\.json$|src/lib/server/engine/rules\.json$)",
     ),
     # check, lint, Vitest, the parity checks (which run the Python references)
     # and the build: everything but the app, except the files Vitest reads from
     # it (the fixtures, the generated look and protocol, the asset catalogue).
     "web": (
         r".",
-        r"^ios/(?!RiverMindKit/Fixtures/|RiverMindKit/Sources/RiverMindKit/(Look|Protocol)/"
+        r"^crates/|^ios/(?!RiverMindKit/Fixtures/|RiverMindKit/Sources/RiverMindKit/(Look|Protocol)/"
         r"|RiverMind/Assets\.xcassets/)",
     ),
     # Playwright against the built site: the site, but not unit tests, the voice
@@ -101,6 +101,14 @@ RULES: dict[str, tuple[str, str]] = {
     # The app's MLS member built for Apple's platforms, and its Swift wrapper's
     # tests: only when ios/mls/ changes (D-27).
     "ios_mls": (r"^ios/mls/", r"\.md$"),
+    # The Rust core (P9.3): its tests, and its engine and bundle reader against
+    # the Python references, which it runs (the engine, the bots' differential
+    # commands, the card tables and bundles, the rule hands and uv's lock).
+    "rust": (
+        r"^crates/|^rivermind/(engine/|bots/(differential\.py$|cards/|blueprint/))"
+        r"|^web/src/lib/server/engine/rules\.json$|^(pyproject\.toml|uv\.lock|\.python-version)$",
+        r"\.md$",
+    ),
 }
 
 

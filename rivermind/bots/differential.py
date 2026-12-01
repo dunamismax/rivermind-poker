@@ -38,11 +38,18 @@ ports in ``web/src/lib/server/bots`` must reproduce:
     Card-bucket digests: every hole-card pair on a seeded sample of boards
     for each street, from the original card tables when ``--tables`` is
     given and otherwise from the bundle.
+``lookups``
+    Blueprint lookups for the Rust bundle reader (P9.3): for each tree of a
+    bundle, a SHA-256 over seeded decisions, each a node, the bucket of
+    hole cards on a board of that node's street, the node's action tokens
+    and the served probability bytes of that info set.
 ``synthetic``
     Write a synthetic bundle (the real trees, random strategies and card
     tables) for checks that have no trained bundle, such as CI.
 
-``pnpm bots:parity`` in ``web/`` runs them and checks the TypeScript side.
+``pnpm bots:parity`` in ``web/`` runs them and checks the TypeScript side;
+``cargo run --release --bin bundle-parity`` in ``crates/`` runs ``buckets``
+and ``lookups`` and checks the Rust side.
 """
 
 from __future__ import annotations
@@ -357,6 +364,38 @@ def bucket_report(tables: Any, count: int, seed: int) -> dict[str, Any]:
     return report
 
 
+def lookup_report(bundle: Any, count: int, seed: int) -> dict[str, Any]:
+    """For each tree, a SHA-256 over ``count`` seeded blueprint lookups.
+
+    Each lookup draws, with ``SplitMix32(seed + tree index)``, a node
+    (``next() % nodes``), then two hole cards and a board of the node's street
+    as ``boards`` draws cards. It adds ``"<node>:<bucket>:<tokens>:"``, the
+    info set's probability bytes from ``strategy.u8`` and a newline.
+    """
+    game = bundle.game
+    strategy = bundle.strategy
+    trees = []
+    for d, tree in enumerate(game.trees):
+        gen = SplitMix32(seed + d)
+        digest = hashlib.sha256()
+        nodes = len(tree)
+        for _ in range(count):
+            v = gen.next() % nodes
+            cards: list[int] = []
+            while len(cards) < 2 + (0, 3, 4, 5)[tree.street[v]]:
+                c = gen.next() % 52
+                if c not in cards:
+                    cards.append(c)
+            bucket = bundle.tables.bucket(cards[:2], cards[2:])
+            tokens = tree.tokens[v]
+            slot = game.slot(d, v, bucket)
+            digest.update(f"{v}:{bucket}:{','.join(tokens)}:".encode())
+            digest.update(np.asarray(strategy[slot : slot + len(tokens)], dtype=np.uint8).tobytes())
+            digest.update(b"\n")
+        trees.append({"depth": tree.depth, "nodes": nodes, "lookups": count, "sha256": digest.hexdigest()})
+    return {"size": game.size, "trees": trees}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -390,6 +429,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     bk.add_argument("--tables", default=None, help="the original card tables, to check the bundle's against")
     bk.add_argument("--boards", type=int, default=200, help="sampled boards per street")
     bk.add_argument("--seed", type=int, default=0)
+    lk = commands.add_parser("lookups", help="print blueprint lookup digests as JSON (P9.3)")
+    lk.add_argument("bundle")
+    lk.add_argument("--lookups", type=int, default=20_000, help="sampled lookups per tree")
+    lk.add_argument("--seed", type=int, default=0)
     syn = commands.add_parser("synthetic", help="write a synthetic serving bundle")
     syn.add_argument("out")
     syn.add_argument("--seed", type=int, default=0)
@@ -420,6 +463,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             tables = ServingBundle(args.bundle).tables
         json.dump(bucket_report(tables, args.boards, args.seed), sys.stdout, sort_keys=True, separators=(",", ":"))
+        sys.stdout.write("\n")
+    elif args.command == "lookups":
+        from .blueprint.bundle import ServingBundle
+
+        report = lookup_report(ServingBundle(args.bundle), args.lookups, args.seed)
+        json.dump(report, sys.stdout, sort_keys=True, separators=(",", ":"))
         sys.stdout.write("\n")
     else:
         from .blueprint.bundle import synthetic_bundle

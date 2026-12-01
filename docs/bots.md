@@ -705,6 +705,15 @@ AIVAT also corrects a known player's decisions, the value after the action taken
 
 **On the champion's matches (2026-12-01,** [report](evaluations/hu-m1-s0-1024m-served-aivat.md), 20,000 deals each): AIVAT kept 64% of the variance against RiverMind Easy, 80% against the calling station and 68% against `hu-m1-s0-128m`, which narrows each interval by 10 to 20%, worth 1.25 to 1.6 times as many hands. That is far from the threefold narrowing the GTO Wizard Benchmark reports for its AIVAT, which corrects decisions with a learned value function; the duplicate format already removes the luck of the deal, the largest part of what AIVAT can take out.
 
+## The Rust core (P9.3)
+
+`crates/rivermind-core` holds what P5.8's search and P9.3b's trainer build on, each part held to the Python reference byte for byte ([CONTRIBUTING.md](../CONTRIBUTING.md#the-rust-core-p93) has the commands):
+
+- **The engine.** A port of `rivermind/engine` with the same states, legal actions, pots, documents and text. `engine-parity` replays `rivermind.engine.differential`'s fuzzed hands and compares each hand's record, final state and the digest of every state, legal-action set and text history. On 2026-12-01 it agreed on 800,000 hands (100,000 at each of 2 to 9 seats), on 10 million sampled hands of five, six and seven cards and on all 2,598,960 five-card hands.
+- **Card tables and bundles.** `ServingBundle::open` reads a bundle's manifest and `trees.json`, checks every file's SHA-256 against the manifest, and maps the card-table arrays and `strategy.u8` read-only, so a second process opening the same bundle shares its pages and reads nothing more (P9.3a). `bucket` is `CardTables.bucket`; `probabilities` is an info set's bytes at `Game.slot`, for heads-up trees and six-seat graphs alike. The trees are not recompiled: `trees.json` is checked by its hash, and each tree's SHA-256 against the manifest's game. `bundle-parity` agreed with Python on every pair's bucket on 200 boards a street and on 20,000 seeded lookups a tree, for `hu-m1-s0-1024m` (opened and verified in 1.6 s) and `6max-s1-s0-3600m` (654,597 nodes in its 100 big blind graph, 3.8 s).
+
+What is left of P9.3 for P5.8 is reaching these from Node (a native addon or a local bot service) and the policy's action mapping, which today exists in Python and TypeScript only.
+
 ## References
 
 - Ganzfried, S. and Sandholm, T. (2013). *Action translation in extensive-form games with large action spaces: axioms, paradoxes, and the pseudo-harmonic mapping.* IJCAI.

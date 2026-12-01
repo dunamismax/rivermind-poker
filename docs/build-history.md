@@ -15,6 +15,20 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3 closed (moved from BUILD.md's Phase 9).**
+
+- [x] **P9.3 · Rust core: engine, card tables and bundle reader** · Depends on: none · Split with P9.3b (D-27)
+  - [x] A Rust crate (`crates/`) holds the no-limit engine, card-table lookups and serving bundle reader that read the same trees, card tables and bundles as Python. The engine is held to `rivermind/engine` byte for byte by the differential fuzz (100,000 hands at 2 to 9 seats), as the TypeScript engine is.
+  - Evidence (2026-12-01): This commit: `crates/rivermind-core` (cards, evaluator, pots, seating, state, history) and `engine-parity`, which replays `rivermind.engine.differential`'s hands as `pnpm engine:parity` does: 800,000 hands (100,000 at each of 2 to 9 seats) agreed in 574 s, with 10 million sampled hands each of five, six and seven cards and all 2,598,960 five-card hands (the 40 straight flushes and 1,302,540 high cards among them). `cargo test`: the 33 rule hands of `rules.json` byte for byte (record, state, text) and a 3,200-hand invariant fuzz; CI's new `rust` job runs fmt, clippy, the tests and both parity checks.
+  - [x] Card-table lookups and blueprint action lookups match Python byte for byte on a real serving bundle, with read-only memory mapping ready for `P9.3a` and `P5.8`.
+  - Evidence (2026-12-01): `ServingBundle::open` maps every array and `strategy.u8` read-only after checking each file's SHA-256; `bundle-parity` against the new `differential lookups` and the existing `buckets`: every pair on 200 boards a street and 20,000 seeded node/bucket/token/probability lookups a tree agreed for `hu-m1-s0-1024m` (opened and verified in 1.6 s) and `6max-s1-s0-3600m` (format 2, 654,597 nodes, 3.8 s). The policy's action mapping is not ported: it is P5.8's first piece.
+
+**2026-12-01 · P6A.12: the nine-seat model retrained against Easy, inconclusive against the champion (Q-20); P7.7: the bundled packages' notices and CHANGELOG.md.**
+- **P6A.12 found:** `9max-o1-s0` loses to the fixed Easy (−4.72) only in its three early seats, mostly by early all-ins the six-seat field folds to and Easy now calls. **Built** `nine-train --easy SHARE` (`7b1cc30`; a run without it is byte-identical) and trained `9max-o1-e50-s0` at `--easy 0.5` (7,946 s): as served +9.13 (+4.61 to +13.64) against Easy, +0.22 (−7.38 to +7.81) against the champion, so `blueprint promote` recorded it inconclusive. Whether to replace the champion anyway is **Q-20** (owner); the checkpoint and bundle are in `artifacts/nine/` and `artifacts/bundles/`.
+- **P7.7 (`a68e30e`):** 18 npm packages the pages and the app's voice page bundle had no notice. `web/scripts/third-party.js` writes `licenses/browser-packages.txt` (`pnpm notices`), emits it as `/third-party-notices.txt` (linked from the terms) and into `Voice.bundle`, and fails a client build that bundles an unlisted package or version; CI's web job reads the file. CHANGELOG.md has the unreleased 1.0.0 entry; the version bump is left for the release commit.
+- **Gate:** pytest 375, check, lint, Vitest 1,396 with the database, Chromium desktop and phone 110 passed / 10 skipped with the journey, `test_ci_changes.py` 49. `pnpm visual` not run: the only markup change is one list item of text on `/terms`.
+- **Changes what is deployed:** yes, `a68e30e` (the terms line and the new static file); P6A.12 changes no champion. **Deployed** by the coordinator as `20261201T035150Z-20efc8bfba61` (suites ran; `/healthz` reports `20efc8b`; `pnpm e2e:live` 25 passed / 3 skipped). **Next:** two more clean `ios-ui` runs (`P6A.13`); the rest of Track A waits on the owner.
+
 **2026-12-01 · P9.1 closed (moved from BUILD.md's Phase 9).**
 
 - [x] **P9.1 · Measure exploitability: local best response and AIVAT** · Depends on: none (lifted from P7.7 by D-27)

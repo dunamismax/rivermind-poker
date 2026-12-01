@@ -1,0 +1,14 @@
+[package]
+name = "rivermind-core"
+version = "0.1.0"
+description = "RiverMind Poker's Rust core: the no-limit engine, card tables and serving bundles"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.149"
+memmap2 = "=0.9.12"
+sha2 = "=0.10.9"
