@@ -15,6 +15,22 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-12-01 · P7.3 · Load test
+
+- [x] **P7.3 · Load test** · Depends on: P4.4, P5.7, P4C.7 · Trimmed by D-24 and D-28
+  - [x] A scripted load test (at least 100 simulated players across 20 tables with bots) on a staging instance on ubuntu-vm keeps 95th-percentile action round-trips under 250 ms and memory within limits. Simultaneous synthetic 72-person voice load is dropped (D-28: voice runs in its own systemd unit and already passed `P4C.7` load testing). Record the results and any limit hit.
+  - [x] Include P6A.5's burst through Caddy (or staging proxy): 300 guests start practice, play two hands and leave while shared tables are created and joined without refusal (spread over addresses or lift the per-address guest limit for the test, and note which).
+  - Evidence (2026-12-01, [docs/load-test.md](docs/load-test.md)): `deploy/load-test.sh` ran release `6042193` as a staging unit on ubuntu-vm (port 4490, live memory limits, three champions, fresh database) and `web/scripts/load-test.ts` put 100 guests at 20 six- and nine-seat bot tables for 423 s, with the 300-guest burst (40 at a time, 30 shared tables made and joined) from 60 s to 196 s: 6,017 actions, round trip p95 8.9 ms (max 63.9), no refusal or error, memory peak 1.65 GB of 3 GB.
+  - Burst path: each guest had its own address in `X-Forwarded-For`, trusted from loopback as from Caddy, so no limit was lifted; Caddy itself was left out, since its limits are per address and one load generator is one address to it (the criterion's “or staging proxy”).
+
+### 2026-11-30 · Handoff: README rewritten
+
+**2026-11-30 · README rewritten with screenshots, after c-from-the-ground-up's (owner's request).**
+- **README.md:** a centred header (the icon, one line of what it is, the link to play, a table mid-hand), the site's features beside four screenshots, the iPhone app, the bots with the champions' gate results and reports, then the reference sections as before. The status, the roadmap table and “How it works” now match **Now** (Phase 6 closed; 5D, 6A and 7 open; Phase 9 a parallel track). The origins and license section is word for word.
+- **`docs/screenshots/`:** five captures of the built site from the seeded visual server (`web/e2e/visual/server.ts`) in Chromium at 1.5 device pixels (the table at 1440 × 900, the rest at 1280 × 1050), and half-size copies of `ios/AppStore/screenshots/en-US`. AGENTS.md's layout names the folder and how to remake it. The champions' numbers in the README are dated 2026-11-30: update them when `blueprint promote` changes `docs/models.md`.
+- **Seen while capturing, not fixed:** at 1280 × 800 the hand review open at the table makes the page 15px wider than the window (the review's empty board slots reach past its panel).
+- **Changes what is deployed:** no. Links and images checked against the tree, and the page rendered through GitHub's Markdown API. No suite run: prose and images only (the PNGs under `docs/` call for CI's `test` and `web` jobs once).
+
 ### 2026-11-30 · Handoff: P7.5 voice review, P7.2 backups and restart
 
 **2026-11-30 · P7.5: table voice reviewed (no code finding); P7.2 done: backups verified by a restore drill, live mid-hand restart back in 7 s.**
