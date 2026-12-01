@@ -393,25 +393,26 @@ pub enum Served {
 }
 
 /// The served probabilities at node `node` of depth class `d` for `bucket`,
-/// normalized, as the policy plays them.
+/// normalized, as the policy plays them; for a checkpoint, its average
+/// strategy as `BlueprintPolicy._strategy_at` normalizes the float64 sums.
 pub fn served(bundle: &ServingBundle, d: usize, node: usize, bucket: usize) -> Served {
     let tree = &bundle.trees[d];
     let n = tree.actions(node).len();
     let s = tree.street[node] as usize;
     let width = tree.width[s];
     let first = bundle.base[d][s] + tree.offset[node] as usize;
-    let bytes = bundle.strategy.bytes();
-    let row = |b: usize| &bytes[first + b * width..first + b * width + n];
-    let total = |b: usize| row(b).iter().map(|&p| p as u64).sum::<u64>();
-    let normalized = |b: usize, sum: u64| -> Vec<f64> { row(b).iter().map(|&p| p as f64 / sum as f64).collect() };
+    let strategy = &bundle.strategy;
+    let total = |b: usize| strategy.total(first + b * width, n);
+    let normalized =
+        |b: usize, sum: f64| -> Vec<f64> { (0..n).map(|i| strategy.value(first + b * width + i) / sum).collect() };
     let own = total(bucket);
-    if own > 0 {
+    if own > 0.0 {
         return Served::Trained(normalized(bucket, own));
     }
-    let mut nearest: Option<(usize, u64)> = None;
+    let mut nearest: Option<(usize, f64)> = None;
     for b in 0..bundle.buckets[s] {
         let sum = total(b);
-        if sum > 0 && nearest.is_none_or(|(best, _)| b.abs_diff(bucket) < best.abs_diff(bucket)) {
+        if sum > 0.0 && nearest.is_none_or(|(best, _)| b.abs_diff(bucket) < best.abs_diff(bucket)) {
             nearest = Some((b, sum));
         }
     }

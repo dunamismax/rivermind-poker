@@ -7,10 +7,11 @@ import random
 import pytest
 
 from rivermind.bots.levels import MEDIUM_SHARE, MixedPolicy, medium
-from rivermind.bots.match import deck_for
 from rivermind.bots.policies import CallingStationPolicy, HeuristicPolicy, Policy, RandomPolicy
 from rivermind.engine import Action, HandConfig, HandState, apply, start_hand
 from rivermind.engine.view import SeatView, seat_view
+
+from .blueprint_helpers import deck_for
 
 
 class Recorder:

@@ -17,10 +17,10 @@ from rivermind.bots.blueprint.bundle import BundleError, ServingBundle, syntheti
 from rivermind.bots.blueprint.mccfr import Chunk, run_chunk
 from rivermind.bots.blueprint.policy import BlueprintPolicy, MultiwayBlueprintPolicy, policy_for
 from rivermind.bots.blueprint.tree import FOLD, SHOWDOWN, Tree, tree_cache
-from rivermind.bots.match import Matchup, deck_for, position_names, run_matchup
 from rivermind.engine import Action, HandConfig, apply, legal_actions, start_hand
 from rivermind.engine.view import seat_view
 
+from .blueprint_helpers import deck_for
 from .multiway_helpers import HU_TWIN, SIX, STRENGTHS, TINY, TINY_UNMERGED, StrengthDealer, tiny_game, tiny_tree
 
 SIX_MAX = {
@@ -421,50 +421,3 @@ def test_a_six_seat_bundle_is_format_two_and_plays(six: Tree, tmp_path: Path) ->
     (tmp_path / "bundle" / "manifest.json").write_text(json.dumps(damaged))
     with pytest.raises(BundleError, match="format does not suit"):
         ServingBundle(tmp_path / "bundle")
-
-
-# The harness
-
-
-def test_position_names() -> None:
-    assert position_names(2) == ["button", "big_blind"]
-    assert position_names(6) == ["button", "small_blind", "big_blind", "utg", "hijack", "cutoff"]
-    assert position_names(9)[3:] == ["utg", "utg+1", "utg+2", "lojack", "hijack", "cutoff"]
-
-
-def test_a_full_table_of_one_bot_scores_zero() -> None:
-    result = run_matchup(Matchup("calling_station", "calling_station", deals=30, seats=6))
-    summary = result.summary()
-    assert summary["bb_per_100"] == 0 and summary["ci95_bb_per_100"] == [0, 0]
-    assert summary["hands"] == 180 and summary["showdown_share"] == 1
-    assert set(summary["position_bb_per_100"]) == set(position_names(6))
-
-
-def test_a_full_table_match_is_reproducible_and_rotates_every_seat() -> None:
-    matchup = Matchup("heuristic", "random", deals=120, seed=2, seats=6)
-    one = run_matchup(matchup, workers=1)
-    two = run_matchup(matchup, workers=3)
-    assert one.summary() == two.summary()
-    summary = one.summary()
-    by_seat = summary["position_bb_per_100"]
-    assert summary["bb_per_100"] == pytest.approx(sum(by_seat.values()) / 6, abs=0.02)
-    assert summary["button_bb_per_100"] == by_seat["button"] and summary["big_blind_bb_per_100"] == by_seat["big_blind"]
-    assert run_matchup(Matchup("heuristic", "random", deals=120, seed=3, seats=6)).summary() != summary
-
-
-def test_a_six_seat_bundle_is_evaluated_at_a_smaller_table(six: Tree, tmp_path: Path) -> None:
-    from rivermind.bots.match import evaluate
-
-    synthetic_bundle(tmp_path / "bundle", seed=5, abstraction=SIX.name, depths=(50,))
-    spec = f"bundle:{tmp_path / 'bundle'}"
-    report = evaluate(spec, [("heuristic", 50)], deals=6, seed=1, seats=4)
-    assert report["game"]["seats"] == 4 and "4 seats" in report["game"]["rules"]
-    (result,) = report["results"]
-    assert result["hands"] == 24 and set(result["position_bb_per_100"]) == set(position_names(4))
-    # Medium plays a smaller table the same way.
-    assert evaluate(f"medium:{spec}", [("heuristic", 50)], deals=3, seed=1, seats=3)["game"]["seats"] == 3
-    for seats in (2, 7):
-        with pytest.raises(ValueError, match=f"plays tables of 6, or of 3 to 6, not {seats}"):
-            evaluate(spec, [("heuristic", 50)], deals=1, seed=1, seats=seats)
-    with pytest.raises(ValueError, match="plays tables of 2, not 4"):
-        evaluate("heuristic", [("random", 50)], deals=1, seed=1, seats=4)

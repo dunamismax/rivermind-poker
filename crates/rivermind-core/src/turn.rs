@@ -78,17 +78,16 @@ fn node_rows(bundle: &ServingBundle, d: usize, v: usize) -> NodeRows {
     let s = tree.street[v] as usize;
     let width = tree.width[s];
     let first = bundle.base[d][s] + tree.offset[v] as usize;
-    let bytes = bundle.strategy.bytes();
+    let strategy = &bundle.strategy;
     let count = bundle.buckets[s];
-    let row = |b: usize| &bytes[first + b * width..first + b * width + n];
-    let totals: Vec<u64> = (0..count).map(|b| row(b).iter().map(|&p| p as u64).sum()).collect();
-    let trained: Vec<usize> = (0..count).filter(|&b| totals[b] > 0).collect();
+    let totals: Vec<f64> = (0..count).map(|b| strategy.total(first + b * width, n)).collect();
+    let trained: Vec<usize> = (0..count).filter(|&b| totals[b] > 0.0).collect();
     let mut rows = vec![0.0; count * n];
     if trained.is_empty() {
         return NodeRows { width: n, rows, known: false };
     }
     for b in 0..count {
-        let source = if totals[b] > 0 {
+        let source = if totals[b] > 0.0 {
             b
         } else {
             let at = trained.partition_point(|&t| t < b);
@@ -105,9 +104,9 @@ fn node_rows(bundle: &ServingBundle, d: usize, v: usize) -> NodeRows {
                 (None, None) => unreachable!("some bucket is trained"),
             }
         };
-        let sum = totals[source] as f64;
-        for (a, &p) in row(source).iter().enumerate() {
-            rows[b * n + a] = (p as f64 / sum) as F;
+        let sum = totals[source];
+        for a in 0..n {
+            rows[b * n + a] = (strategy.value(first + source * width + a) / sum) as F;
         }
     }
     NodeRows { width: n, rows, known: true }

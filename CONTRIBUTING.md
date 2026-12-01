@@ -62,7 +62,7 @@ target/release/chunk-parity ../artifacts/tables/hu-m1 --regrets ../artifacts/mod
 target/release/train-parity ../artifacts/tables/hu-m1 --workers 8                       # a short run, checkpoint for checkpoint, straight and resumed
 ```
 
-**The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up or six-seat blueprint (`--abstraction hu-m1` or `6max-s1`) as `blueprint train` does and computes the same run, byte for byte, much faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). It compiles the trees itself, in Rust (P9.3c), with the same hashes; its checkpoints are Python's format, so `evaluate` and `blueprint train --resume` read them, and it resumes Python's. `crates/target/release/blueprint export CHECKPOINT --out DIR` exports either trainer's checkpoint as a serving bundle with the same files as Python's `blueprint export` (P9.3c). Run it at `nice -n 19` like any training:
+**The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up or six-seat blueprint (`--abstraction hu-m1` or `6max-s1`) as `blueprint train` does and computes the same run, byte for byte, much faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). It compiles the trees itself, in Rust (P9.3c), with the same hashes; its checkpoints are Python's format, so `blueprint evaluate` and `blueprint train --resume` read them, and it resumes Python's. `crates/target/release/blueprint export CHECKPOINT --out DIR` exports either trainer's checkpoint as a serving bundle with the same files Python's retired export wrote (P9.3c). Run it at `nice -n 19` like any training:
 
 ```sh
 cd crates && nice -n 19 target/release/mccfr-train ../artifacts/blueprints/<run> --tables ../artifacts/tables/hu-m1 --until 1024000000
@@ -71,7 +71,7 @@ cd crates && nice -n 19 target/release/mccfr-train ../artifacts/blueprints/<run>
 
 ### The TypeScript bots
 
-`web/src/lib/server/bots` ports `rivermind/bots` (P4B.6): the simple bots, the hu-m1 abstraction and `BlueprintPolicy`, reading a serving bundle exported by `rivermind-poker blueprint export`. Bots draw from `PythonRandom`, CPython's Mersenne Twister in TypeScript. As with the engine, Python is the reference and a change to a bot lands in both languages in the same commit. `pnpm bots:parity` (also in CI) plays the same deals with the same seeds in both and compares hand records, the blueprint's probabilities and statistics, and card buckets; [docs/bots.md](docs/bots.md#serving-p4b6) has the long run against a real bundle and `pnpm bots:bench`. Since P5.7 the same check plays a six-seat bundle too: `multiway.ts` ports `MultiwayBlueprintPolicy`, `loadBundle` reads the format 2 bundle a multiway graph is stored in, and `compileGraph` builds the `6max-s1` graphs from the TypeScript engine to Python's SHA-256s ([docs/bots.md](docs/bots.md#serving-bundles-for-a-graph)).
+`web/src/lib/server/bots` ports `rivermind/bots` (P4B.6): the simple bots, the hu-m1 abstraction and `BlueprintPolicy`, reading a serving bundle exported by `crates/target/release/blueprint export`. Bots draw from `PythonRandom`, CPython's Mersenne Twister in TypeScript. As with the engine, Python is the reference and a change to a bot lands in both languages in the same commit. `pnpm bots:parity` (also in CI) plays the same deals with the same seeds in both and compares hand records, the blueprint's probabilities and statistics, and card buckets; [docs/bots.md](docs/bots.md#serving-p4b6) has the long run against a real bundle and `pnpm bots:bench`. Since P5.7 the same check plays a six-seat bundle too: `multiway.ts` ports `MultiwayBlueprintPolicy`, `loadBundle` reads the format 2 bundle a multiway graph is stored in, and `compileGraph` builds the `6max-s1` graphs from the TypeScript engine to Python's SHA-256s ([docs/bots.md](docs/bots.md#serving-bundles-for-a-graph)).
 
 ## PostgreSQL
 
@@ -231,9 +231,9 @@ A table of seven to nine plays on the six-seat champion. The first `k - 6` playe
 
 ```sh
 crates/target/release/blueprint nine-train artifacts/nine/<run> --bundle artifacts/models/<six-seat champion>/bundle --batches 1500   # Rust (P9.3c)
-crates/target/release/blueprint export artifacts/nine/<run> --out artifacts/bundles/<run>   # Rust (P9.3c); Python's blueprint nine-export writes the same early.u8
-uv run --locked rivermind-poker blueprint evaluate artifacts/nine/<run> --name <run>
-uv run --locked rivermind-poker blueprint evaluate artifacts/bundles/<run> --name <run>-served
+crates/target/release/blueprint export artifacts/nine/<run> --out artifacts/bundles/<run>   # Rust (P9.3c), the early.u8 Python's nine-export wrote
+crates/target/release/blueprint evaluate artifacts/nine/<run> --name <run>   # Rust (P9.3c)
+crates/target/release/blueprint evaluate artifacts/bundles/<run> --name <run>-served
 crates/target/release/blueprint promote docs/evaluations/<run>.json --served docs/evaluations/<run>-served.json   # Rust (P9.3c)
 ```
 
@@ -244,7 +244,7 @@ Training gives the same files whatever `--threads` is, and the same bytes as Pyt
 **RiverMind Medium** is the champion mixed with RiverMind Easy a hand at a time: at its first decision in a hand it draws one number from the bot generator and plays the whole hand as the champion when it is below one half, and as RiverMind Easy otherwise ([`levels.ts`](web/src/lib/server/bots/levels.ts), a port of [`rivermind/bots/levels.py`](rivermind/bots/levels.py); `pnpm bots:parity` checks the two draw for draw). The server offers it, at two seats and in practice, only for a champion whose Medium has an evaluation in `champions.json`, made with the site's share; a new champion has no Medium until its own is evaluated and recorded.
 
 ```sh
-uv run --locked rivermind-poker blueprint evaluate artifacts/models/<champion>/bundle --level medium --name <champion>-medium \
+crates/target/release/blueprint evaluate artifacts/models/<champion>/bundle --level medium --name <champion>-medium \
   --against heuristic@100 --against calling_station@100 --against random@100 --against bundle:artifacts/models/<champion>/bundle@100
 crates/target/release/blueprint level docs/evaluations/<champion>-medium.json   # Rust (P9.3c)
 ```

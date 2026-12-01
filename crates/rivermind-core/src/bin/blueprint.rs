@@ -20,14 +20,18 @@
 //!     a checkpoint (P5.6, option 1): Python's `nine-train` run, byte for byte.
 //!   blueprint evaluate <model> --name NAME [--out docs/evaluations] [--deals 20000]
 //!     [--seed 0] [--against OPPONENT@STACK_BB]... [--level medium] [--seats N]
-//!     [--aivat] [--threads N]
-//!     Duplicate matches of a serving bundle or a nine-seat model against each
-//!     opponent of a plan (the P5.4 plan by default), written to OUT/NAME.json
-//!     and OUT/NAME.md: Python's `blueprint evaluate`, deal for deal.
+//!     [--aivat] [--tables DIR] [--threads N]
+//!     Duplicate matches of a checkpoint (or a run's latest), a serving bundle
+//!     or a nine-seat model against each opponent of a plan (the P5.4 plan by
+//!     default), written to OUT/NAME.json and OUT/NAME.md: Python's `blueprint
+//!     evaluate`, deal for deal. A checkpoint plays its average strategy,
+//!     unrounded, on the card tables it records, or `--tables` when they have
+//!     moved; opponents are simple bots, `blueprint:<checkpoint>`,
+//!     `bundle:<directory>`, `nine:<directory>` or `medium:` before any of them.
 //!   blueprint lbr <model> --name NAME [--out docs/evaluations] [--deals 10000]
 //!     [--seed 0] [--stack 100] [--size 1/2]... [--samples 1000] [--seats N]
 //!     [--threads N]
-//!     Local best response against a serving bundle or a nine-seat model
+//!     Local best response against a checkpoint, a serving bundle or a nine-seat model
 //!     (P9.1): a lower bound on its exploitability, written to OUT/NAME.json
 //!     and OUT/NAME.md. Heads-up LBR plays every decision; at a table it sits
 //!     in one seat beside copies of the model and plays its local best
@@ -65,7 +69,7 @@ use std::process::ExitCode;
 
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
 use rivermind_core::dict;
-use rivermind_core::duplicate::{self, DEFAULT_PLAN, Spec, candidate_for, evaluate, render_markdown, shell_join};
+use rivermind_core::duplicate::{self, DEFAULT_PLAN, Spec, candidate_for, evaluate_on, render_markdown, shell_join};
 use rivermind_core::export::export_any;
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::lbr;
@@ -242,6 +246,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
     let mut level: Option<String> = None;
     let mut seats: Option<usize> = None;
     let mut aivat = false;
+    let mut tables: Option<PathBuf> = None;
     let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -250,6 +255,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--name" => name = Some(value()?),
             "--out" => out = PathBuf::from(value()?),
+            "--tables" => tables = Some(PathBuf::from(value()?)),
             "--deals" => deals = number(value()?)?,
             "--seed" => seed = number(value()?)?,
             "--against" => against.push(value()?),
@@ -266,6 +272,13 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
     if deals == 0 {
         return Err("--deals must be positive".into());
     }
+    // A training run stands for its latest checkpoint.
+    let model = if model.join("manifest.json").exists() {
+        model
+    } else {
+        rivermind_core::train::latest_checkpoint(&model)
+            .ok_or(format!("{} is neither a model nor a run with a checkpoint", model.display()))?
+    };
     let candidate = candidate_for(&model, level.as_deref())?;
     let mut plan = Vec::new();
     for item in &against {
@@ -278,7 +291,8 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
         plan = DEFAULT_PLAN.iter().map(|&(o, s)| (Spec::parse(o).expect("a simple bot"), s)).collect();
     }
     let started = std::time::Instant::now();
-    let mut report = evaluate(&candidate, &plan, duplicate::Settings { deals, seed, seats, aivat, threads }, |r| {
+    let settings = duplicate::Settings { deals, seed, seats, aivat, threads };
+    let mut report = evaluate_on(&candidate, &plan, settings, tables.as_deref(), |r| {
         let (lo, hi) =
             (r["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0), r["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0));
         eprintln!(
@@ -297,6 +311,9 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
         out.display().to_string(),
     ]);
     argv.extend(["--deals".into(), deals.to_string(), "--seed".into(), seed.to_string()]);
+    if let Some(tables) = &tables {
+        argv.extend(["--tables".into(), tables.display().to_string()]);
+    }
     for item in &against {
         argv.extend(["--against".into(), item.clone()]);
     }

@@ -31,7 +31,7 @@ use crate::abstraction::abstraction_named;
 use crate::aivat;
 use crate::bundle::ServingBundle;
 use crate::cards::Card;
-use crate::export::{KIND as BUNDLE_KIND, NINE_BUNDLE_KIND, NINE_CHECKPOINT_KIND};
+use crate::export::{KIND as BUNDLE_KIND, NINE_BUNDLE_KIND, NINE_CHECKPOINT_KIND, open_checkpoint};
 use crate::levels::{MEDIUM_SHARE, medium};
 use crate::multiway::{EarlyTable, MultiwayPolicy, SEATS as NINE_SEATS, load_table};
 use crate::nprandom::Pcg64;
@@ -40,6 +40,7 @@ use crate::policy::BlueprintPolicy;
 use crate::pyrandom::PythonRandom;
 use crate::simple::{Bot, SIMPLE, simple_bot};
 use crate::state::{HandConfig, apply, start_hand};
+use crate::train::{KIND as CHECKPOINT_KIND, read_manifest};
 use crate::view::seat_view;
 
 /// Deals per block: one block's bots are fresh, and blocks are summed in order.
@@ -84,12 +85,14 @@ pub fn deck_for(seed: u64, deal: u64) -> Vec<Card> {
     deck
 }
 
-/// A bot as a report names it: a simple bot, `bundle:<directory>`,
-/// `nine:<directory>` (a nine-seat model, checkpoint or bundle, on the
-/// six-seat bundle it builds on) or `medium:` before either of the last two.
+/// A bot as a report names it: a simple bot, `blueprint:<checkpoint>` (its
+/// average strategy, unrounded, on the card tables it was trained with),
+/// `bundle:<directory>`, `nine:<directory>` (a nine-seat model, checkpoint or
+/// bundle, on the six-seat bundle it builds on) or `medium:` before any of them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Spec {
     Simple(String),
+    Blueprint(PathBuf),
     Bundle(PathBuf),
     Nine(PathBuf),
     Medium(Box<Spec>),
@@ -102,14 +105,12 @@ impl Spec {
         }
         let (kind, rest) = text.split_once(':').unwrap_or((text, ""));
         match kind {
+            "blueprint" if !rest.is_empty() => Ok(Spec::Blueprint(PathBuf::from(rest))),
             "bundle" if !rest.is_empty() => Ok(Spec::Bundle(PathBuf::from(rest))),
             "nine" if !rest.is_empty() => Ok(Spec::Nine(PathBuf::from(rest))),
             "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
-            "blueprint" => Err(format!(
-                "{text}: a checkpoint's float strategy is not played in Rust yet; export it (blueprint export) and evaluate the bundle"
-            )),
             _ => Err(format!(
-                "unknown bot {text:?}; use one of {}, bundle:<directory>, nine:<directory> or medium:<either>",
+                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory> or medium:<any of them>",
                 SIMPLE.join(", ")
             )),
         }
@@ -118,19 +119,20 @@ impl Spec {
     pub fn text(&self) -> String {
         match self {
             Spec::Simple(name) => name.clone(),
+            Spec::Blueprint(p) => format!("blueprint:{}", p.display()),
             Spec::Bundle(p) => format!("bundle:{}", p.display()),
             Spec::Nine(p) => format!("nine:{}", p.display()),
             Spec::Medium(inner) => format!("medium:{}", inner.text()),
         }
     }
 
-    /// The table size it plays: a bundle's abstraction says; a nine-seat model plays nine; the simple bots any, so 2.
+    /// The table size it plays: a checkpoint's or a bundle's abstraction says; a nine-seat model plays nine; the simple bots any, so 2.
     pub fn seats(&self) -> Result<usize, String> {
         match self {
             Spec::Simple(_) => Ok(2),
             Spec::Nine(_) => Ok(NINE_SEATS),
             Spec::Medium(inner) => inner.seats(),
-            Spec::Bundle(p) => {
+            Spec::Blueprint(p) | Spec::Bundle(p) => {
                 let manifest = read_json(&p.join("manifest.json"))?;
                 let name = manifest["abstraction"].as_str().unwrap_or("hu-m1");
                 Ok(abstraction_named(name).ok_or(format!("unknown abstraction {name:?}"))?.seats)
@@ -139,14 +141,17 @@ impl Spec {
     }
 
     fn served(&self) -> bool {
-        matches!(self, Spec::Bundle(_) | Spec::Nine(_))
+        matches!(self, Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_))
     }
 }
 
-/// The bundles and early tables a match's bots play from, each opened once.
+/// The bundles, checkpoints and early tables a match's bots play from, each opened once.
 #[derive(Default)]
 pub struct Models {
+    /// Bundles, and checkpoints opened as models (`export::open_checkpoint`), by their directory.
     bundles: HashMap<PathBuf, ServingBundle>,
+    /// The card table set a checkpoint plays on, if not the one it records (`--tables`).
+    pub tables: Option<PathBuf>,
     /// A nine-seat model's six-seat bundle and early table.
     nine: HashMap<PathBuf, (PathBuf, EarlyTable)>,
 }
@@ -158,6 +163,13 @@ impl Models {
             Spec::Simple(_) => Ok(()),
             Spec::Medium(inner) => self.load(inner),
             Spec::Bundle(p) => self.bundle(p),
+            Spec::Blueprint(p) => {
+                if !self.bundles.contains_key(p) {
+                    let model = open_checkpoint(p, self.tables.as_deref())?;
+                    self.bundles.insert(p.clone(), model);
+                }
+                Ok(())
+            }
             Spec::Nine(p) => {
                 if !self.nine.contains_key(p) {
                     let six = six_seat_bundle(p)?;
@@ -181,7 +193,7 @@ impl Models {
     pub fn opened(&self, spec: &Spec) -> Result<(&ServingBundle, Option<EarlyTable>), String> {
         let bundle = |p: &Path| self.bundles.get(p).ok_or(format!("{} is not loaded", p.display()));
         match spec {
-            Spec::Bundle(p) => Ok((bundle(p)?, None)),
+            Spec::Blueprint(p) | Spec::Bundle(p) => Ok((bundle(p)?, None)),
             Spec::Nine(p) => {
                 let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
                 Ok((bundle(six)?, Some(early.clone())))
@@ -196,7 +208,7 @@ impl Models {
         Ok(match spec {
             Spec::Simple(name) => simple_bot(name).ok_or(format!("unknown bot {name:?}"))?,
             Spec::Medium(inner) => Box::new(medium(self.bot(inner)?)),
-            Spec::Bundle(p) => {
+            Spec::Blueprint(p) | Spec::Bundle(p) => {
                 let bundle = opened(p)?;
                 if abstraction_named(bundle.manifest["abstraction"].as_str().unwrap_or("hu-m1")).map(|a| a.seats)
                     == Some(2)
@@ -293,6 +305,24 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
                 "iteration": iteration,
                 "files": file_hashes(&m)?,
                 "builds_on": describe(&Spec::Bundle(PathBuf::from(six)))?,
+            })
+        }
+        Spec::Blueprint(p) => {
+            let m = read_manifest(p, false)?;
+            let trees: Vec<Value> = m["game"]["trees"]
+                .as_array()
+                .ok_or("a checkpoint without trees")?
+                .iter()
+                .map(|t| t["sha256"].clone())
+                .collect();
+            json!({
+                "spec": "blueprint",
+                "checkpoint": p.display().to_string(),
+                "iteration": m["iteration"],
+                "files": file_hashes(&m)?,
+                "trees": trees,
+                "cards": m["cards"]["sha256"],
+                "trained_by": m["software"]["commit"],
             })
         }
         Spec::Bundle(p) => {
@@ -585,6 +615,19 @@ pub fn evaluate(
     candidate: &Spec,
     plan: &[(Spec, i64)],
     settings: Settings,
+    progress: impl FnMut(&Map<String, Value>),
+) -> Result<Value, String> {
+    evaluate_on(candidate, plan, settings, None, progress)
+}
+
+/// `evaluate`, with every checkpoint (`blueprint:`) on the card table set
+/// `tables` instead of the one it records (`--tables`); the set must have the
+/// checkpoint's hashes, and the report does not record where it was.
+pub fn evaluate_on(
+    candidate: &Spec,
+    plan: &[(Spec, i64)],
+    settings: Settings,
+    tables: Option<&Path>,
     mut progress: impl FnMut(&Map<String, Value>),
 ) -> Result<Value, String> {
     let Settings { deals, seed, seats, aivat, threads } = settings;
@@ -602,7 +645,7 @@ pub fn evaluate(
             return Err(format!("{} does not play at a table of {own}", opponent.text()));
         }
     }
-    let mut models = Models::default();
+    let mut models = Models { tables: tables.map(Path::to_path_buf), ..Models::default() };
     models.load(candidate)?;
     for (opponent, _) in plan {
         models.load(opponent)?;
@@ -747,6 +790,8 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
         let bundle = strong["spec"] == "bundle";
         let model = if bundle {
             format!("the serving bundle `{}`", s(&strong["bundle"]))
+        } else if strong["spec"] == "blueprint" {
+            format!("`{}`", s(&strong["checkpoint"]))
         } else {
             format!("`{}`", s(&strong["spec"]))
         };
@@ -771,6 +816,15 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             c["levels"],
             strategy(c),
             s(&c["table_set"]).chars().take(8).collect::<String>(),
+        )
+    } else if spec == "blueprint" {
+        let trained = s(&c["trained_by"]);
+        let trained = if trained.is_empty() { "unknown" } else { trained };
+        format!(
+            "Candidate: `{}`, {} iterations, trained at `{}`.",
+            s(&c["checkpoint"]),
+            iterations(&c["iteration"]),
+            &trained[..trained.len().min(7)]
         )
     } else {
         format!("Candidate: `{spec}`.")
@@ -904,18 +958,16 @@ pub fn gate(report: &Value, incumbent: Option<&str>, stack_bb: i64) -> Value {
     json!({"passed": checks.iter().all(|c| c["passed"] == true), "outcome": outcome, "checks": checks})
 }
 
-/// A model directory as the candidate it is: a nine-seat model or a serving bundle; `level` names a difficulty level of it.
+/// A model directory as the candidate it is: a checkpoint, a serving bundle or a nine-seat model; `level` names a difficulty level of it.
 pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, String> {
     let manifest = read_json(&directory.join("manifest.json"))
         .map_err(|_| format!("{} has no readable manifest.json", directory.display()))?;
     let spec = match manifest["kind"].as_str() {
         Some(NINE_BUNDLE_KIND | NINE_CHECKPOINT_KIND) => Spec::Nine(directory.to_path_buf()),
         Some(BUNDLE_KIND) => Spec::Bundle(directory.to_path_buf()),
+        Some(CHECKPOINT_KIND) => Spec::Blueprint(directory.to_path_buf()),
         _ => {
-            return Err(format!(
-                "{} is not a serving bundle or a nine-seat model; export a checkpoint first (blueprint export)",
-                directory.display()
-            ));
+            return Err(format!("{} is not a checkpoint, a serving bundle or a nine-seat model", directory.display()));
         }
     };
     match level {
@@ -1060,6 +1112,86 @@ mod tests {
         }
         let bigger = Settings { seats: Some(3), ..settings };
         assert!(evaluate(&Spec::parse("heuristic").unwrap(), &plan, bigger, |_| {}).is_err());
+    }
+
+    /// Every rotation of a table of one bot is the same hand, so a deal is worth exactly zero.
+    #[test]
+    fn a_full_table_of_one_bot_scores_zero() {
+        let matchup = Matchup { seats: 6, deals: 30, ..heads_up("calling_station", "calling_station", 30, 0, false) };
+        let tally = run_matchup(&matchup, &Models::default(), 2).unwrap();
+        assert_eq!((tally.deals, tally.total, tally.total_squares), (30, 0.0, 0.0));
+        let summary = tally.summary(6, false);
+        assert_eq!(summary["hands"], 180);
+        let by_seat = summary["position_bb_per_100"].as_object().unwrap();
+        assert_eq!(by_seat.keys().cloned().collect::<BTreeSet<_>>(), position_names(6).into_iter().collect());
+    }
+
+    /// A checkpoint (`blueprint:`) plays its average strategy: the same trees,
+    /// layout and card tables as the bundle exported from it, each info set's
+    /// sums normalized where the bundle has them rounded (so trained, borrowed
+    /// and untrained alike, and within the rounding), and it plays a match
+    /// whatever the threads. The checkpoints come from `RIVERMIND_TEST_CHECKPOINT`
+    /// (heads-up) and `RIVERMIND_TEST_SIX_CHECKPOINT` (six seats), each on the
+    /// card tables it records, as CI's short runs are; unset, nothing is checked.
+    #[test]
+    fn a_checkpoint_plays_its_average_strategy() {
+        for var in ["RIVERMIND_TEST_CHECKPOINT", "RIVERMIND_TEST_SIX_CHECKPOINT"] {
+            let Some(checkpoint) = std::env::var(var).ok().filter(|c| !c.is_empty()).map(PathBuf::from) else {
+                continue;
+            };
+            let out = std::env::temp_dir().join(format!("rivermind-checkpoint-test-{}-{var}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&out);
+            crate::export::export_bundle(&checkpoint, &out, None).unwrap();
+            let bundle = ServingBundle::open(&out, true).unwrap();
+            let model = open_checkpoint(&checkpoint, None).unwrap();
+            assert_eq!(
+                (model.format, model.buckets, &model.base, model.size),
+                (bundle.format, bundle.buckets, &bundle.base, bundle.size)
+            );
+            assert_eq!(model.manifest["abstraction"], bundle.manifest["abstraction"]);
+            let mut counts = [0usize; 3];
+            for (d, (mine, theirs)) in model.trees.iter().zip(&bundle.trees).enumerate() {
+                assert_eq!((mine.sha256.as_str(), mine.width), (theirs.sha256.as_str(), theirs.width));
+                assert_eq!(
+                    (&mine.offset, &mine.street, &mine.children),
+                    (&theirs.offset, &theirs.street, &theirs.children)
+                );
+                for v in (0..mine.len()).step_by(7) {
+                    let s = mine.street[v] as usize;
+                    for b in (0..model.buckets[s]).step_by(5) {
+                        use crate::policy::{Served, served};
+                        match (served(&model, d, v, b), served(&bundle, d, v, b)) {
+                            (Served::Trained(p), Served::Trained(q)) | (Served::Borrowed(p), Served::Borrowed(q)) => {
+                                counts[0] += 1;
+                                assert!(p.iter().zip(&q).all(|(x, y)| (x - y).abs() <= 3.0 / 255.0), "{p:?} {q:?}");
+                                assert!((p.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+                            }
+                            (Served::Untrained, Served::Untrained) => counts[2] += 1,
+                            (p, q) => panic!("node {v} bucket {b}: {p:?} against {q:?}"),
+                        }
+                    }
+                }
+            }
+            assert!(counts[0] > 0, "{var}: no trained info set");
+            let spec = Spec::Blueprint(checkpoint.clone());
+            assert_eq!(spec.seats().unwrap(), bundle_seats(&bundle));
+            let mut models = Models::default();
+            models.load(&spec).unwrap();
+            let matchup = Matchup { seats: spec.seats().unwrap(), ..heads_up("heuristic", "random", 24, 5, false) };
+            let matchup = Matchup { candidate: spec.clone(), ..matchup };
+            let one = run_matchup(&matchup, &models, 1).unwrap();
+            let three = run_matchup(&matchup, &models, 3).unwrap();
+            assert_eq!(one.summary(matchup.seats, false), three.summary(matchup.seats, false));
+            assert!(one.stats.get("decisions").is_some_and(|&d| d > 0));
+            let described = describe(&spec).unwrap();
+            assert_eq!(described["spec"], "blueprint");
+            assert_eq!(described["files"]["strategy.npy"], bundle.manifest["checkpoint"]["strategy_sha256"]);
+            std::fs::remove_dir_all(&out).unwrap();
+        }
+    }
+
+    fn bundle_seats(bundle: &ServingBundle) -> usize {
+        abstraction_named(bundle.manifest["abstraction"].as_str().unwrap()).unwrap().seats
     }
 
     #[test]

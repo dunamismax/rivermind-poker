@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::abstraction::abstraction_named;
-use crate::bundle::{Mapped, STREETS};
+use crate::bundle::{BundleTables, Mapped, STREETS, ServingBundle, Strategy, layout_of, trees_from_json};
 use crate::game::{Game, table_set};
 use crate::parity::hex;
 use crate::train::{created, file_hashes, read_manifest, software};
@@ -280,15 +280,10 @@ fn locate(path: &str) -> PathBuf {
     if from_root.exists() { from_root } else { given }
 }
 
-/// Export `checkpoint` and the card tables it was trained with as a serving
-/// bundle in `out` (`export_bundle`), written through `out.partial`. The
-/// tables are the checkpoint's own unless `tables` names a copy; either way
-/// every table file is checked against the checkpoint's SHA-256s.
-pub fn export_bundle(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Result<Value, String> {
-    if out.exists() {
-        return Err(format!("{} already exists", out.display()));
-    }
-    let manifest = read_manifest(checkpoint, true)?;
+/// The game a checkpoint was trained on, compiled from its own record of its
+/// abstraction and depths with `buckets`, and checked against its trees'
+/// hashes, bucket counts and size.
+fn checkpoint_game(manifest: &Value, buckets: [usize; 4]) -> Result<Game, String> {
     let settings = &manifest["settings"];
     let name = settings["abstraction"].as_str().unwrap_or("hu-m1");
     let abstraction =
@@ -297,21 +292,6 @@ pub fn export_bundle(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Re
         .as_array()
         .map(|d| d.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_else(|| abstraction.depths.to_vec());
-    let cards = &manifest["cards"];
-    let recorded = cards["sha256"].as_object().ok_or("the checkpoint records no card tables")?.clone();
-    let tables = match tables {
-        Some(t) => t.to_path_buf(),
-        None => locate(cards["path"].as_str().ok_or("the checkpoint records no card table path")?),
-    };
-    let (buckets, found) = table_set(&tables)?;
-    if found["sha256"].as_object() != Some(&recorded) {
-        return Err("these card tables are not the ones the checkpoint was trained with".into());
-    }
-    for (file, sha) in &recorded {
-        if Some(file_sha256(&tables.join(file))?.as_str()) != sha.as_str() {
-            return Err(format!("{} differs from its SHA-256", tables.join(file).display()));
-        }
-    }
     let game = Game::compile(abstraction, &depths, buckets);
     let ours: Vec<Value> = game.trees.iter().map(|t| json!(t.sha256())).collect();
     let theirs: Vec<Value> = manifest["game"]["trees"]
@@ -324,6 +304,70 @@ pub fn export_bundle(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Re
     if manifest["game"]["buckets"] != json!(buckets) || manifest["game"]["size"] != json!(game.size()) {
         return Err("the card tables' bucket counts differ from the checkpoint's".into());
     }
+    Ok(game)
+}
+
+/// The card table set a checkpoint was trained with: `tables` if given, else
+/// the one it records, and its bucket counts. Its manifest's SHA-256s must be
+/// the checkpoint's (`CardTables.sha256`); with `rehash`, every file's too.
+fn checkpoint_tables(manifest: &Value, tables: Option<&Path>, rehash: bool) -> Result<(PathBuf, [usize; 4]), String> {
+    let cards = &manifest["cards"];
+    let recorded = cards["sha256"].as_object().ok_or("the checkpoint records no card tables")?;
+    let tables = match tables {
+        Some(t) => t.to_path_buf(),
+        None => locate(cards["path"].as_str().ok_or("the checkpoint records no card table path")?),
+    };
+    let (buckets, found) = table_set(&tables)?;
+    if found["sha256"].as_object() != Some(recorded) {
+        return Err("these card tables are not the ones the checkpoint was trained with".into());
+    }
+    if rehash {
+        for (file, sha) in recorded {
+            if Some(file_sha256(&tables.join(file))?.as_str()) != sha.as_str() {
+                return Err(format!("{} differs from its SHA-256", tables.join(file).display()));
+            }
+        }
+    }
+    Ok((tables, buckets))
+}
+
+/// A checkpoint opened as a model the policies play (`blueprint:` in
+/// `blueprint evaluate`, P9.3c): its average-strategy sums in place of
+/// `strategy.u8`, normalized at each decision as Python's `BlueprintPolicy`
+/// did, and the card tables it was trained with (`tables`, or the ones it
+/// records, checked by their manifest's hashes, as `CardTables` checked them).
+/// The trees are compiled here and read back through `trees.json`'s document,
+/// the same trees a bundle exported from the checkpoint carries.
+pub fn open_checkpoint(checkpoint: &Path, tables: Option<&Path>) -> Result<ServingBundle, String> {
+    let manifest = read_manifest(checkpoint, false)?;
+    let (tables, buckets) = checkpoint_tables(&manifest, tables, false)?;
+    let game = checkpoint_game(&manifest, buckets)?;
+    let strategy = Strategy::average(&checkpoint.join("strategy.npy"), game.size()).map_err(|e| e.0)?;
+    let trees = trees_from_json(trees_json(&game).as_bytes()).map_err(|e| e.0)?;
+    let (base, size) = layout_of(&trees, buckets);
+    if size != game.size() {
+        return Err("the compiled trees do not hold the checkpoint's layout".into());
+    }
+    let format = if game.trees[0].multiway { GRAPH_FORMAT } else { FORMAT };
+    let tables = BundleTables::open_table_set(&tables).map_err(|e| e.0)?;
+    let mut manifest = manifest;
+    manifest["abstraction"] = json!(game.abstraction);
+    Ok(ServingBundle { path: checkpoint.to_path_buf(), manifest, format, trees, buckets, base, size, strategy, tables })
+}
+
+/// Export `checkpoint` and the card tables it was trained with as a serving
+/// bundle in `out` (`export_bundle`), written through `out.partial`. The
+/// tables are the checkpoint's own unless `tables` names a copy; either way
+/// every table file is checked against the checkpoint's SHA-256s.
+pub fn export_bundle(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Result<Value, String> {
+    if out.exists() {
+        return Err(format!("{} already exists", out.display()));
+    }
+    let manifest = read_manifest(checkpoint, true)?;
+    let cards = &manifest["cards"];
+    let recorded = cards["sha256"].as_object().ok_or("the checkpoint records no card tables")?.clone();
+    let (tables, buckets) = checkpoint_tables(&manifest, tables, true)?;
+    let game = checkpoint_game(&manifest, buckets)?;
     let (mapped, descr, shape) = Mapped::open_npy(&checkpoint.join("strategy.npy")).map_err(|e| e.0)?;
     let bytes = mapped.bytes();
     if descr != "<f8" || shape != [game.size()] || bytes.len() < 8 * game.size() || bytes.as_ptr().align_offset(8) != 0
@@ -420,29 +464,13 @@ pub fn export_bundle(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Re
 /// against it (`registry::describe_bundle`).
 pub fn served_strategy(checkpoint: &Path) -> Result<Vec<u8>, String> {
     let manifest = read_manifest(checkpoint, false)?;
-    let settings = &manifest["settings"];
-    let name = settings["abstraction"].as_str().unwrap_or("hu-m1");
-    let abstraction =
-        abstraction_named(name).ok_or(format!("the checkpoint's abstraction {name:?} is not compiled here"))?;
-    let depths: Vec<i64> = settings["depths"]
-        .as_array()
-        .map(|d| d.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_else(|| abstraction.depths.to_vec());
     let recorded: Vec<usize> = manifest["game"]["buckets"]
         .as_array()
         .map(|b| b.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect())
         .unwrap_or_default();
     let buckets: [usize; 4] =
         recorded.try_into().map_err(|_| "the checkpoint records no bucket counts for its four streets")?;
-    let game = Game::compile(abstraction, &depths, buckets);
-    let ours: Vec<Value> = game.trees.iter().map(|t| json!(t.sha256())).collect();
-    let theirs: Vec<Value> = manifest["game"]["trees"]
-        .as_array()
-        .map(|t| t.iter().map(|t| t["sha256"].clone()).collect())
-        .unwrap_or_default();
-    if ours != theirs || manifest["game"]["size"] != json!(game.size()) {
-        return Err("the checkpoint was trained on different betting trees".into());
-    }
+    let game = checkpoint_game(&manifest, buckets)?;
     let (mapped, descr, shape) = Mapped::open_npy(&checkpoint.join("strategy.npy")).map_err(|e| e.0)?;
     if descr != "<f8" || shape != [game.size()] || mapped.bytes().len() < 8 * game.size() {
         return Err("strategy.npy is not the game's float64 sums".into());

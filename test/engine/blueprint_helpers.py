@@ -8,7 +8,9 @@ game is worth -1/18 to seat 0.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import random
 from typing import Any
 
 import numpy as np
@@ -103,3 +105,14 @@ def exploitability(game: Game, sums: np.ndarray) -> float:
         return max(found) if seat == 0 else min(found)
 
     return best(0) - best(1)
+
+
+def deck_for(seed: int, deal: int) -> list[int]:
+    """Deal ``deal``'s deck for ``seed``, as the duplicate match dealt it (moved from the deleted ``match.py``, P9.3c)."""
+    deck = list(range(52))
+    random.Random(_seed_int("deck", seed, deal)).shuffle(deck)
+    return deck
+
+
+def _seed_int(*parts: object) -> int:
+    return int.from_bytes(hashlib.sha256(repr(parts).encode()).digest()[:8], "big")

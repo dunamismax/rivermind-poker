@@ -333,11 +333,10 @@ impl<'a> Model<'a> {
         let s = tree.street[node] as usize;
         let width = tree.width[s];
         let first = bundle.base[d][s] + tree.offset[node] as usize;
-        let bytes = bundle.strategy.bytes();
+        let strategy = &bundle.strategy;
         let count = bundle.buckets[s];
-        let row = |b: usize| &bytes[first + b * width..first + b * width + n];
-        let totals: Vec<u64> = (0..count).map(|b| row(b).iter().map(|&p| p as u64).sum()).collect();
-        let have: Vec<usize> = (0..count).filter(|&b| totals[b] > 0).collect();
+        let totals: Vec<f64> = (0..count).map(|b| strategy.total(first + b * width, n)).collect();
+        let have: Vec<usize> = (0..count).filter(|&b| totals[b] > 0.0).collect();
         let out = if have.is_empty() {
             None
         } else {
@@ -347,7 +346,7 @@ impl<'a> Model<'a> {
                 while k < have.len() && have[k] < b {
                     k += 1;
                 }
-                let src = if totals[b] > 0 {
+                let src = if totals[b] > 0.0 {
                     b
                 } else {
                     let upper = have[k.min(have.len() - 1)];
@@ -355,9 +354,9 @@ impl<'a> Model<'a> {
                     // The nearest, ties to the lower.
                     if lower.abs_diff(b) <= upper.abs_diff(b) { lower } else { upper }
                 };
-                let sum = totals[src] as f64;
-                for (i, &p) in row(src).iter().enumerate() {
-                    rows[b * n + i] = p as f64 / sum;
+                let sum = totals[src];
+                for i in 0..n {
+                    rows[b * n + i] = strategy.value(first + src * width + i) / sum;
                 }
             }
             Some(Rc::new(Matrix { n, rows }))
@@ -900,8 +899,8 @@ impl<'a> LocalBestResponse<'a> {
 /// A fresh policy for `spec`, which `models` has opened.
 fn policy_for<'m>(models: &'m Models, spec: &Spec) -> Result<Policy<'m>, String> {
     match spec {
-        Spec::Bundle(_) | Spec::Nine(_) => {}
-        _ => return Err(format!("LBR plays a serving bundle or a nine-seat model, not {}", spec.text())),
+        Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) => {}
+        _ => return Err(format!("LBR plays a checkpoint, a serving bundle or a nine-seat model, not {}", spec.text())),
     }
     let (bundle, early) = models.opened(spec)?;
     Ok(if early.is_none() && spec.seats()? == 2 {

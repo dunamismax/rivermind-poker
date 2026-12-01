@@ -406,7 +406,7 @@ pub fn describe_bundle(bundle: &Path, checkpoint: &Path) -> Result<Py> {
             checkpoint.display()
         ));
     }
-    if opened.strategy.bytes() != served_strategy(checkpoint)?.as_slice() {
+    if opened.strategy.served() != Some(served_strategy(checkpoint)?.as_slice()) {
         return Err(format!("{}'s strategy is not the rounding of {}'s", bundle.display(), checkpoint.display()));
     }
     Ok(dict![

@@ -544,8 +544,93 @@ pub struct ServingBundle {
     /// The first slot of each depth class's street block.
     pub base: Vec<[usize; 4]>,
     pub size: usize,
-    pub strategy: Mapped,
+    pub strategy: Strategy,
     pub tables: BundleTables,
+}
+
+/// What a model plays at each slot: a bundle's served bytes, or the average-
+/// strategy sums of the checkpoint it was exported from, which `blueprint
+/// evaluate` plays for a checkpoint (`export::open_checkpoint`, P9.3c).
+pub enum Strategy {
+    /// `strategy.u8`: multiples of 1/255.
+    Served(Mapped),
+    /// A checkpoint's `strategy.npy`: `size` little-endian float64 sums, aligned to 8.
+    Average(Mapped),
+}
+
+impl Strategy {
+    /// The value at `slot`: a served byte, or an average-strategy sum.
+    #[inline]
+    pub fn value(&self, slot: usize) -> f64 {
+        match self {
+            Strategy::Served(m) => m.bytes()[slot] as f64,
+            Strategy::Average(_) => self.sums()[slot],
+        }
+    }
+
+    /// The `n` values from `at` added up: exactly for served bytes, and as
+    /// NumPy's `.sum()` adds a row of float64 sums (pairwise, in order below
+    /// eight), which the Python policy divides by.
+    #[inline]
+    pub fn total(&self, at: usize, n: usize) -> f64 {
+        match self {
+            Strategy::Served(m) => m.bytes()[at..at + n].iter().map(|&p| p as u64).sum::<u64>() as f64,
+            Strategy::Average(_) => crate::export::numpy_pairwise_sum(&self.sums()[at..at + n]),
+        }
+    }
+
+    /// The served bytes, for a bundle; `None` for a checkpoint's sums.
+    pub fn served(&self) -> Option<&[u8]> {
+        match self {
+            Strategy::Served(m) => Some(m.bytes()),
+            Strategy::Average(_) => None,
+        }
+    }
+
+    fn sums(&self) -> &[f64] {
+        match self {
+            Strategy::Average(m) => {
+                let bytes = m.bytes();
+                const { assert!(cfg!(target_endian = "little"), "the sums are little-endian") };
+                // Safety: `Strategy::average` checked that the mapped bytes
+                // are aligned to 8; they live as long as `m`, and any bit
+                // pattern is a float64.
+                unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<f64>(), bytes.len() / 8) }
+            }
+            Strategy::Served(_) => &[],
+        }
+    }
+
+    /// A checkpoint's `strategy.npy`, which must hold `size` float64 values.
+    pub fn average(path: &Path, size: usize) -> Result<Strategy, BundleError> {
+        let (mapped, descr, shape) = Mapped::open_npy(path)?;
+        let bytes = mapped.bytes();
+        if descr != "<f8" || shape != [size] || bytes.len() < 8 * size || bytes.as_ptr().align_offset(8) != 0 {
+            return Err(error(format!("{} is not the game's float64 sums", path.display())));
+        }
+        Ok(Strategy::Average(mapped))
+    }
+}
+
+/// Each depth class's first slot on each street, and the layout's size, as `Game.slot` lays them out.
+pub fn layout_of(trees: &[Tree], buckets: [usize; 4]) -> (Vec<[usize; 4]>, usize) {
+    let mut base = Vec::with_capacity(trees.len());
+    let mut at = 0usize;
+    for tree in trees {
+        let mut row = [0usize; 4];
+        for s in 0..4 {
+            row[s] = at;
+            at += tree.width[s] * buckets[s];
+        }
+        base.push(row);
+    }
+    (base, at)
+}
+
+/// Trees from a `trees.json` document (`export::trees_json` writes one).
+pub fn trees_from_json(text: &[u8]) -> Result<Vec<Tree>, BundleError> {
+    let docs: Vec<TreeDoc> = serde_json::from_slice(text).map_err(|e| error(format!("trees.json: {e}")))?;
+    docs.into_iter().map(Tree::from_doc).collect()
 }
 
 /// The SHA-256 of every file in a bundle's directory but `manifest.json`.
@@ -595,9 +680,8 @@ impl ServingBundle {
             }
         }
         let trees_text = std::fs::read(dir.join("trees.json")).map_err(|e| error(format!("trees.json: {e}")))?;
-        let docs: Vec<TreeDoc> = serde_json::from_slice(&trees_text).map_err(|e| error(format!("trees.json: {e}")))?;
+        let trees = trees_from_json(&trees_text)?;
         drop(trees_text);
-        let trees: Vec<Tree> = docs.into_iter().map(Tree::from_doc).collect::<Result<_, _>>()?;
         let layout = &manifest["game"];
         let listed: Vec<&str> =
             layout["trees"].as_array().map_or(Vec::new(), |t| t.iter().filter_map(|t| t["sha256"].as_str()).collect());
@@ -612,16 +696,7 @@ impl ServingBundle {
             .map_or(Vec::new(), |b| b.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect());
         let buckets: [usize; 4] =
             bucket_list.try_into().map_err(|_| error("the layout does not give four streets' buckets"))?;
-        let mut base = Vec::with_capacity(trees.len());
-        let mut at = 0usize;
-        for tree in &trees {
-            let mut row = [0usize; 4];
-            for s in 0..4 {
-                row[s] = at;
-                at += tree.width[s] * buckets[s];
-            }
-            base.push(row);
-        }
+        let (base, at) = layout_of(&trees, buckets);
         if layout["size"].as_u64() != Some(at as u64) {
             return Err(error("the bundle's layout does not match its trees"));
         }
@@ -629,6 +704,7 @@ impl ServingBundle {
         if strategy.bytes().len() != at {
             return Err(error("strategy.u8 does not hold the layout"));
         }
+        let strategy = Strategy::Served(strategy);
         let tables = BundleTables::open(&dir, &manifest)?;
         if tables.classes.contains(&0) || buckets[0] != 169 {
             return Err(error("the bundle's card tables are empty"));
@@ -660,7 +736,8 @@ impl ServingBundle {
     /// zero where training never reached it), one per action of the node.
     pub fn probabilities(&self, d: usize, node: usize, bucket: usize) -> Result<&[u8], BundleError> {
         let slot = self.slot(d, node, bucket)?;
-        Ok(&self.strategy.bytes()[slot..slot + self.trees[d].actions(node).len()])
+        let bytes = self.strategy.served().ok_or_else(|| error("a checkpoint's sums are not served bytes"))?;
+        Ok(&bytes[slot..slot + self.trees[d].actions(node).len()])
     }
 
     /// The probabilities at a node for the hole cards on the board.

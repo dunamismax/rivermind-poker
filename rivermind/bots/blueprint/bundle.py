@@ -1,7 +1,8 @@
 """Serving bundles: what the Node server reads to play a blueprint (P4B.6, ``docs/bots.md``).
 
-``export_bundle`` turns a checkpoint and its card tables into a directory of
-flat little-endian files that need no NumPy to read:
+A bundle is a directory of flat little-endian files that need no NumPy to
+read. Rust writes them (``crates/target/release/blueprint export``, P9.3c,
+which replaced ``export_bundle`` here):
 
 ``strategy.u8``
     The average strategy as ``uint8``, one byte a slot in the checkpoint's
@@ -46,14 +47,12 @@ from typing import Any
 
 import numpy as np
 
-from rivermind.bots.cards import CardTables
 from rivermind.bots.cards.build import STREETS
 from rivermind.bots.cards.equity import INVALID
 from rivermind.bots.cards.iso import PERMS, pair_index, set_rank
 from rivermind.bots.cards.tables import STREET_OF_BOARD, TableError
 
 from .abstraction import abstraction_named
-from .blueprint import Blueprint
 from .game import Game
 from .tree import Tree, compile_tree
 
@@ -148,27 +147,6 @@ def tree_document(tree: Tree) -> dict[str, Any]:
     }
 
 
-def quantize(game: Game, sums: np.ndarray) -> np.ndarray:
-    """Average-strategy sums as ``uint8`` probabilities, one info set at a time."""
-    out = np.zeros(game.size, dtype=np.uint8)
-    for d, s, start, stop in game.slices():
-        tree = game.trees[d]
-        width = tree.width[s]
-        if width == 0:
-            continue
-        nodes = [v for v in range(len(tree)) if tree.street[v] == s]
-        offsets = np.array([tree.offset[v] for v in nodes], dtype=np.int64)
-        counts = np.array([len(tree.children[v]) for v in nodes], dtype=np.int64)
-        order = np.argsort(offsets, kind="stable")
-        offsets, counts = offsets[order], counts[order]
-        block = np.asarray(sums[start:stop], dtype=np.float64).reshape(game.buckets[s], width)
-        totals = np.repeat(np.add.reduceat(block, offsets, axis=1), counts, axis=1)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            q = np.where(totals > 0, np.rint(LEVELS * block / totals), 0)
-        out[start:stop] = q.astype(np.uint8).reshape(-1)
-    return out
-
-
 def _file_entry(path: Path) -> dict[str, Any]:
     digest = hashlib.sha256()
     with path.open("rb") as f:
@@ -219,50 +197,6 @@ def _write(out: Path, game: Game, strategy: np.ndarray, arrays: Mapping[str, np.
         shutil.rmtree(partial, ignore_errors=True)
         raise
     return manifest
-
-
-def _table_arrays(tables: CardTables) -> dict[str, np.ndarray]:
-    arrays: dict[str, np.ndarray] = {"preflop.u16": np.asarray(tables.preflop)}
-    for s in STREETS:
-        arrays[f"{s}_board_class.i32"] = np.asarray(tables.board_class[s])
-        arrays[f"{s}_board_perm.u8"] = np.asarray(tables.board_perm[s])
-        arrays[f"{s}.u16"] = np.asarray(tables.buckets[s])
-    return arrays
-
-
-def export_bundle(checkpoint: str | Path, out: str | Path, *, tables: str | Path | None = None) -> dict[str, Any]:
-    """Export a checkpoint and the card tables it was trained with as a serving bundle."""
-    checkpoint = Path(checkpoint)
-    bp = Blueprint(checkpoint, verify=True)
-    cards = bp.manifest["cards"]
-    table_set = CardTables(tables or cards["path"], verify=True)
-    if table_set.sha256 != cards["sha256"]:
-        raise BundleError("these card tables are not the ones the checkpoint was trained with")
-    for s in range(4):
-        expected = table_set.bucket_count(("preflop", *STREETS)[s])
-        if expected != bp.game.buckets[s]:
-            raise BundleError("the card tables' bucket counts differ from the checkpoint's")
-    strategy = quantize(bp.game, bp.strategy)
-    meta = {
-        "checkpoint": {
-            "path": str(checkpoint),
-            "iteration": bp.iteration,
-            "batch": bp.manifest["batch"],
-            "manifest_sha256": _file_entry(checkpoint / "manifest.json")["sha256"],
-            "strategy_sha256": bp.manifest["files"]["strategy.npy"]["sha256"],
-            "settings": bp.manifest["settings"],
-            "engine": bp.manifest["engine"],
-        },
-        "cards": {
-            "path": str(table_set.path),
-            "seed": cards.get("seed"),
-            "table_set": table_set_digest(cards["sha256"]),
-            "sha256": cards["sha256"],
-            "settings": table_set.manifest["settings"],
-            "classes": table_set.manifest["classes"],
-        },
-    }
-    return _write(Path(out), bp.game, strategy, _table_arrays(table_set), meta)
 
 
 def synthetic_bundle(
@@ -403,9 +337,7 @@ __all__ = [
     "BundleError",
     "BundleTables",
     "ServingBundle",
-    "export_bundle",
     "graph_document",
-    "quantize",
     "synthetic_bundle",
     "table_set_digest",
     "tree_document",

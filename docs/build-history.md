@@ -15,6 +15,13 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3c: the duplicate match and AIVAT in Rust.**
+- **Built:** `duplicate.rs` and `blueprint evaluate` (bundles and nine-seat models, opponents by spec, `--level medium`, `--seats`, `--aivat`, threads; Python's decks, seeds, blocks and `round`), `aivat.rs` (chance corrections, check-down equity) and NumPy's `Generator.choice` in `nprandom.rs`; `search-match` shares the deck code. Deleted Python's `aivat.py`, `test_aivat.py` and `--aivat`.
+- **Measured:** all seven recorded evaluations made since Easy last changed (`5ab263e`) reproduce result for result, and `hu-m1-s0-1024m-served-aivat` to the last digit with AIVAT; the heads-up Medium report in 46.6 CPU-seconds against Python's 261. Older reports differ only where Easy's P6A.2 call plays (heuristic at 40 bb).
+- **Found:** chance-only AIVAT does not narrow the heads-up champion's mirror match (1.04 of the plain width), though it does a synthetic bundle's (0.53); docs/bots.md corrected.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (74 passed; AIVAT's with `RIVERMIND_TEST_BUNDLE` on the synthetic and champion bundles), CI's new comparison step locally, pytest 408, `test_ci_changes.py` 56, actionlint. **Changes what is deployed:** no.
+- **Next:** P9.3c's LBR in Rust (`lbr.py`), then the gate's command and the registry, so P5.8's search is measured without Python.
+
 **2026-12-01 · P9.3c: the bots and the nine-seat trainer in Rust; training and export criterion done.**
 - **Built:** `simple.rs` (random, calling station, min-bet and shove probes, RiverMind Easy; a `Bot` trait every bot implements), `multiway.rs` (`MultiwayPolicy`: the six-seat policy and the nine-seat model), `levels.rs` (Medium), `nine.rs` and `blueprint nine-train`, `bots-parity` (replays `differential policies`, `blueprint`, `multiway`, `nine`, `medium`); `PythonRandom` gained `getrandbits` to 64 bits, `randint`, `randrange`, `choice`, `shuffle`; `SeatView` gained the blind seats. Python's `blueprint nine-train` deleted.
 - **Measured:** bots identical hand for hand (2,400 simple-bot hands; 20,006 six-seat and 20,003 nine-seat decisions; Medium at all three formats); nine-train the same bytes as Python's on short runs and on the whole `9max-o1-e50-s0` run (30 million deals, its three files' recorded hashes); ~22,500 deals a second against Python's ~3,000 at load 30 (~7×).

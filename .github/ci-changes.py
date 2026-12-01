@@ -105,12 +105,12 @@ RULES: dict[str, tuple[str, str]] = {
     # The Rust core (P9.3, P5.8): its tests, and its engine, bundle reader and
     # heads-up policy against the Python references, which it runs (the engine,
     # the bots' differential commands and the bots they play, Medium among
-    # them, the card tables, bundles and policy, the blueprint command and the
-    # duplicate match it runs, the rule hands and uv's lock), and the model
+    # them, the card tables, bundles and policy, the blueprint command, the
+    # rule hands and uv's lock), and the model
     # registry, its page, its reports and the site's extract, which the
     # registry's tests re-render and replay (P9.3c).
     "rust": (
-        r"^crates/|^rivermind/(engine/|bots/(differential\.py$|policies\.py$|levels\.py$|match\.py$|cli\.py$|cards/|blueprint/))"
+        r"^crates/|^rivermind/(engine/|bots/(differential\.py$|policies\.py$|levels\.py$|cli\.py$|cards/|blueprint/))"
         r"|^web/src/lib/server/engine/rules\.json$|^(pyproject\.toml|uv\.lock|\.python-version)$"
         r"|^docs/(models\.(json|md)$|evaluations/)|^web/src/lib/champions\.json$",
         r"^(?!docs/(models\.md$|evaluations/)).*\.md$",
