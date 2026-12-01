@@ -12,13 +12,14 @@
 //!   blueprint export <checkpoint> --out <dir> [--tables <dir>]
 //!     Export a checkpoint and the card tables it was trained with as a
 //!     serving bundle, with the file hashes Python's export writes; `--tables`
-//!     names a copy of the tables when they have moved.
+//!     names a copy of the tables when they have moved. A nine-seat
+//!     checkpoint (`nine-train`) exports as its early table, `early.u8`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
-use rivermind_core::export::export_bundle;
+use rivermind_core::export::export_any;
 use rivermind_core::game::{Game, table_set};
 use serde_json::{Value, json};
 
@@ -117,13 +118,13 @@ fn export(args: &[String]) -> Result<(), String> {
     }
     let usage = "usage: blueprint export <checkpoint> --out <dir> [--tables <dir>]";
     let (checkpoint, out) = (checkpoint.ok_or(usage)?, out.ok_or(usage)?);
-    let manifest = export_bundle(&checkpoint, &out, tables.as_deref())?;
+    let manifest = export_any(&checkpoint, &out, tables.as_deref())?;
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "out": out.display().to_string(),
             "format": manifest["format"],
-            "table_set": manifest["cards"]["table_set"],
+            "kind": manifest["kind"],
             "files": manifest["files"],
         }))
         .unwrap()

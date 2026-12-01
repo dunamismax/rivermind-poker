@@ -226,7 +226,7 @@ A table of seven to nine plays on the six-seat champion. The first `k - 6` playe
 
 ```sh
 uv run --locked rivermind-poker blueprint nine-train artifacts/nine/<run> --bundle artifacts/models/<six-seat champion>/bundle --batches 1500
-uv run --locked rivermind-poker blueprint nine-export artifacts/nine/<run> --out artifacts/bundles/<run>
+crates/target/release/blueprint export artifacts/nine/<run> --out artifacts/bundles/<run>   # Rust (P9.3c); Python's blueprint nine-export writes the same early.u8
 uv run --locked rivermind-poker blueprint evaluate artifacts/nine/<run> --name <run>
 uv run --locked rivermind-poker blueprint evaluate artifacts/bundles/<run> --name <run>-served
 uv run --locked rivermind-poker blueprint promote docs/evaluations/<run>.json --served docs/evaluations/<run>-served.json

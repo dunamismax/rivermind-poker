@@ -413,6 +413,90 @@ pub fn export_bundle(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Re
     }
 }
 
+/// A nine-seat checkpoint's kind (`nine.CHECKPOINT_KIND`) and its bundle's.
+pub const NINE_CHECKPOINT_KIND: &str = "rivermind-nine-checkpoint";
+pub const NINE_BUNDLE_KIND: &str = "rivermind-nine-bundle";
+/// The early table's shape: rows (depth class, players, early position and the earlier early seats' actions), hand classes and actions.
+pub const NINE_SHAPE: [usize; 3] = [54, 169, 4];
+
+/// A nine-seat early table's sums as served bytes (`nine.quantize`): each
+/// row and class over its four actions. The total is a running sum; NumPy's
+/// `sum(axis=2)` may add the four in another order, which moves about 1,700
+/// totals of each promoted nine-seat table in the last bit but no byte.
+pub fn nine_quantize(sums: &[f64]) -> Vec<u8> {
+    sums.as_chunks::<{ NINE_SHAPE[2] }>()
+        .0
+        .iter()
+        .flat_map(|w| {
+            let total = w.iter().fold(0.0, |a, &x| a + x);
+            w.iter().map(
+                move |&x| {
+                    if total > 0.0 { (f64::from(LEVELS) * x / total).round_ties_even() as u8 } else { 0 }
+                },
+            )
+        })
+        .collect()
+}
+
+/// Export a nine-seat checkpoint's early table as its serving bundle (`nine.export`): `early.u8` and a manifest.
+pub fn export_nine(checkpoint: &Path, out: &Path) -> Result<Value, String> {
+    if out.exists() {
+        return Err(format!("{} already exists", out.display()));
+    }
+    let text = fs::read_to_string(checkpoint.join("manifest.json")).map_err(|e| io(checkpoint, e))?;
+    let manifest: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if manifest["kind"] != NINE_CHECKPOINT_KIND {
+        return Err(format!("{} is not a nine-seat checkpoint", checkpoint.display()));
+    }
+    for (file, entry) in manifest["files"].as_object().ok_or("the manifest lists no files")? {
+        if Some(file_sha256(&checkpoint.join(file))?.as_str()) != entry["sha256"].as_str() {
+            return Err(format!("{} does not match its manifest", checkpoint.join(file).display()));
+        }
+    }
+    let (mapped, descr, shape) = Mapped::open_npy(&checkpoint.join("strategy.npy")).map_err(|e| e.0)?;
+    let len: usize = NINE_SHAPE.iter().product();
+    if descr != "<f8" || shape != NINE_SHAPE || mapped.bytes().len() < 8 * len {
+        return Err(format!("strategy.npy is not a {NINE_SHAPE:?} float64 table"));
+    }
+    let sums: Vec<f64> = mapped.bytes()[..8 * len].as_chunks::<8>().0.iter().map(|&b| f64::from_le_bytes(b)).collect();
+    fs::create_dir_all(out).map_err(|e| io(out, e))?;
+    let early = out.join("early.u8");
+    fs::write(&early, nine_quantize(&sums)).map_err(|e| io(&early, e))?;
+    let bundle = json!({
+        "format": 1,
+        "kind": NINE_BUNDLE_KIND,
+        "abstraction": manifest["abstraction"],
+        "seats": manifest["seats"],
+        "builds_on": manifest["builds_on"],
+        "rows": manifest["rows"],
+        "actions": manifest["actions"],
+        "strategy": {"levels": LEVELS, "shape": NINE_SHAPE},
+        "checkpoint": {
+            "iteration": manifest["iteration"],
+            "manifest_sha256": file_sha256(&checkpoint.join("manifest.json"))?,
+            "strategy_sha256": manifest["files"]["strategy.npy"]["sha256"],
+        },
+        "files": file_hashes(out)?,
+        "software": {"git_commit": software()["commit"], "implementation": "rust"},
+    });
+    let text = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())? + "\n";
+    fs::write(out.join("manifest.json"), text).map_err(|e| io(out, e))?;
+    Ok(bundle)
+}
+
+/// Export a checkpoint of either kind: a blueprint's (`export_bundle`) or a nine-seat early table's (`export_nine`).
+pub fn export_any(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Result<Value, String> {
+    let text = fs::read_to_string(checkpoint.join("manifest.json")).map_err(|e| io(checkpoint, e))?;
+    let manifest: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if manifest["kind"] == NINE_CHECKPOINT_KIND {
+        if tables.is_some() {
+            return Err("a nine-seat checkpoint has no card tables of its own".into());
+        }
+        return export_nine(checkpoint, out);
+    }
+    export_bundle(checkpoint, out, tables)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +531,12 @@ mod tests {
         assert_eq!(numpy_pairwise_sum(&a[..18]), eighteen);
         assert_eq!(numpy_pairwise_sum(&a), numpy_pairwise_sum(&a[..144]) + numpy_pairwise_sum(&a[144..]));
         assert_eq!(numpy_reduce_sum(&a[..3]), a[0] + (0.0 + a[1] + a[2]));
+    }
+
+    #[test]
+    fn an_early_table_rounds_each_row_and_class() {
+        let q = nine_quantize(&[1.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
+        assert_eq!(q, [64, 128, 0, 64, 0, 0, 0, 0, 64, 64, 64, 64]); // 63.75 and 127.5 round to even
     }
 
     #[test]
