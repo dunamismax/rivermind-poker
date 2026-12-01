@@ -101,11 +101,12 @@ RULES: dict[str, tuple[str, str]] = {
     # The app's MLS member built for Apple's platforms, and its Swift wrapper's
     # tests: only when ios/mls/ changes (D-27).
     "ios_mls": (r"^ios/mls/", r"\.md$"),
-    # The Rust core (P9.3): its tests, and its engine and bundle reader against
-    # the Python references, which it runs (the engine, the bots' differential
-    # commands, the card tables and bundles, the rule hands and uv's lock).
+    # The Rust core (P9.3, P5.8): its tests, and its engine, bundle reader and
+    # heads-up policy against the Python references, which it runs (the engine,
+    # the bots' differential commands and the simple bots they play, the card
+    # tables, bundles and policy, the rule hands and uv's lock).
     "rust": (
-        r"^crates/|^rivermind/(engine/|bots/(differential\.py$|cards/|blueprint/))"
+        r"^crates/|^rivermind/(engine/|bots/(differential\.py$|policies\.py$|cards/|blueprint/))"
         r"|^web/src/lib/server/engine/rules\.json$|^(pyproject\.toml|uv\.lock|\.python-version)$",
         r"\.md$",
     ),

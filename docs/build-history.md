@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**Handoff moved from BUILD.md (2026-12-01):**
+
+**2026-12-01 · P9.1: local best response and AIVAT built; the heads-up champion is at least +126.52 bb/100 exploitable.**
+- **Built:** `blueprint lbr` (`c9f6635`, `8571c36`): LBR against a heads-up checkpoint or bundle, range tracked from the served probabilities, raises valued against the part of the range that stays; `cards/ranks.py` ranks a range against every runout exactly, about 15 ms a hand. On Leduc, LBR never beats the exact best response (24 policy-seats). `blueprint evaluate --aivat` (`1ffd5ad`, `63cd75c`): board-card corrections with a check-down value, unbiased (enumeration, mirror match), no hand changed.
+- **Measured:** LBR wins +126.52 bb/100 (+120.41 to +132.63, 400,000 hands) from `hu-m1-s0-1024m` and +111.89 from `hu-m1-s0-128m`, more than folding every hand loses; LBR raises before the flop in nearly every hand, partly through the off-tree 2 bb open. AIVAT kept 64–80% of the variance in the champion's matches; decision corrections, off, kept 95% between two blueprints with this value function.
+- **Left in P9.1:** the registry records LBR, the gate adds it, and a measure for six and nine seats (BUILD.md has a suggested shape). Then `P9.3`.
+- **Gate:** pytest 391 passed (16 new); no bot, engine or web code changed, so no parity or web suite. **Changes what is deployed:** no (offline Python, docs and reports only).
+
 **2026-12-01 · P9.3 closed (moved from BUILD.md's Phase 9).**
 
 - [x] **P9.3 · Rust core: engine, card tables and bundle reader** · Depends on: none · Split with P9.3b (D-27)

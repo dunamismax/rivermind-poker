@@ -362,3 +362,4 @@ jobs:
           uv run --locked python -m rivermind.bots.differential synthetic "$RUNNER_TEMP/six" --seed 0 --abstraction 6max-s1 --depths 50
           target/release/bundle-parity "$RUNNER_TEMP/hu"
           target/release/bundle-parity "$RUNNER_TEMP/six"
+          target/release/policy-parity "$RUNNER_TEMP/hu"

@@ -203,6 +203,20 @@ enum TokensDoc {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum ChildrenDoc {
+    Lists(Vec<Vec<i32>>),
+    Flat(Vec<i32>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MeasureDoc {
+    Lists(Vec<Vec<Option<f64>>>),
+    Indexes(Vec<u32>),
+}
+
+#[derive(Deserialize)]
 struct TreeDoc {
     depth: i64,
     sha256: String,
@@ -215,6 +229,15 @@ struct TreeDoc {
     token_sets: Option<Vec<Vec<String>>>,
     #[serde(default)]
     history: Option<Vec<String>>,
+    children: ChildrenDoc,
+    measure: MeasureDoc,
+    #[serde(default)]
+    measure_sets: Option<Vec<Vec<Option<f64>>>>,
+    spr: Vec<f64>,
+    #[serde(default)]
+    starts: Option<Vec<Vec<usize>>>,
+    #[serde(default)]
+    live: Option<Vec<u32>>,
 }
 
 /// A compiled tree or graph as `trees.json` stores it: what a lookup needs.
@@ -233,6 +256,20 @@ pub struct Tree {
     /// Each node's betting history (heads-up trees only).
     pub history: Option<Vec<String>>,
     history_index: HashMap<String, usize>,
+    /// Node `v`'s children are `children[child_start[v]..child_start[v + 1]]`,
+    /// one per action; a negative child `~t` is terminal `t`.
+    pub children: Vec<i32>,
+    pub child_start: Vec<u32>,
+    /// Each node's sizes, as an index into `measure_sets`: per action, the
+    /// raise as a fraction of the called pot, `None` for fold, check and call.
+    pub measure: Vec<u32>,
+    pub measure_sets: Vec<Vec<Option<f64>>>,
+    /// Each node's effective stack behind over the pot.
+    pub spr: Vec<f64>,
+    /// The nodes with no action yet on each street, after the pre-flop root.
+    pub starts: [Vec<usize>; 4],
+    /// The seats still in at each node, as a bit mask (graphs only).
+    pub live: Option<Vec<u32>>,
 }
 
 impl Tree {
@@ -268,6 +305,85 @@ impl Tree {
                 return Err(error("a node's actions run past its street's width"));
             }
         }
+        let (children, child_start) = match doc.children {
+            ChildrenDoc::Lists(lists) => {
+                let mut start = Vec::with_capacity(n + 1);
+                let mut flat = Vec::new();
+                for kids in lists {
+                    start.push(flat.len() as u32);
+                    flat.extend(kids);
+                }
+                start.push(flat.len() as u32);
+                (flat, start)
+            }
+            ChildrenDoc::Flat(flat) => {
+                let mut start = Vec::with_capacity(n + 1);
+                let mut at = 0u32;
+                for &t in &tokens {
+                    start.push(at);
+                    at += token_sets[t as usize].len() as u32;
+                }
+                start.push(at);
+                (flat, start)
+            }
+        };
+        if child_start.len() != n + 1 || child_start[n] as usize != children.len() {
+            return Err(error("a tree's children do not match its actions"));
+        }
+        if (0..n).any(|v| (child_start[v + 1] - child_start[v]) as usize != token_sets[tokens[v] as usize].len())
+            || children.iter().any(|&c| c >= n as i32)
+        {
+            return Err(error("a tree's children do not match its actions"));
+        }
+        let (measure, measure_sets) = match (doc.measure, doc.measure_sets) {
+            (MeasureDoc::Indexes(measure), Some(sets)) => (measure, sets),
+            (MeasureDoc::Lists(lists), None) => {
+                let mut sets: Vec<Vec<Option<f64>>> = Vec::new();
+                let mut index: HashMap<Vec<Option<u64>>, u32> = HashMap::new();
+                let measure = lists
+                    .into_iter()
+                    .map(|m| {
+                        let key = m.iter().map(|x| x.map(f64::to_bits)).collect();
+                        *index.entry(key).or_insert_with(|| {
+                            sets.push(m);
+                            (sets.len() - 1) as u32
+                        })
+                    })
+                    .collect();
+                (measure, sets)
+            }
+            _ => return Err(error("a tree's measures are neither lists nor indexes into measure_sets")),
+        };
+        if measure.len() != n
+            || doc.spr.len() != n
+            || (0..n).any(|v| {
+                measure_sets.get(measure[v] as usize).map(Vec::len) != Some(token_sets[tokens[v] as usize].len())
+            })
+        {
+            return Err(error("a tree's measures do not match its actions"));
+        }
+        let starts: [Vec<usize>; 4] = match (&doc.starts, &doc.history) {
+            (Some(lists), _) => {
+                if lists.len() != 4 || lists.iter().flatten().any(|&v| v >= n) {
+                    return Err(error("a graph's street starts point outside it"));
+                }
+                [lists[0].clone(), lists[1].clone(), lists[2].clone(), lists[3].clone()]
+            }
+            (None, Some(history)) => {
+                if history.len() != n {
+                    return Err(error("a tree's columns differ in length"));
+                }
+                // `Tree.street_starts`: nodes with no action yet on their street.
+                let mut found: [Vec<usize>; 4] = Default::default();
+                for v in 0..n {
+                    if history[v].is_empty() || history[v].ends_with('/') {
+                        found[doc.street[v] as usize].push(v);
+                    }
+                }
+                found
+            }
+            (None, None) => return Err(error("a graph lists no street starts")),
+        };
         let history_index = doc
             .history
             .as_ref()
@@ -284,6 +400,13 @@ impl Tree {
             token_sets,
             history: doc.history,
             history_index,
+            children,
+            child_start,
+            measure,
+            measure_sets,
+            spr: doc.spr,
+            starts,
+            live: doc.live,
         })
     }
 
@@ -298,6 +421,24 @@ impl Tree {
     /// A node's action tokens, such as `["f", "c", "r0", "a"]`.
     pub fn actions(&self, node: usize) -> &[String] {
         &self.token_sets[self.tokens[node] as usize]
+    }
+
+    /// A node's children, one per action; a negative child is a terminal.
+    pub fn children(&self, node: usize) -> &[i32] {
+        &self.children[self.child_start[node] as usize..self.child_start[node + 1] as usize]
+    }
+
+    /// A node's sizes, per action: `None` for fold, check and call.
+    pub fn measures(&self, node: usize) -> &[Option<f64>] {
+        &self.measure_sets[self.measure[node] as usize]
+    }
+
+    /// The child reached by the action `token`, if the node has it:
+    /// `Some(None)` when that action ends the hand.
+    pub fn child(&self, node: usize, token: &str) -> Option<Option<usize>> {
+        let i = self.actions(node).iter().position(|t| t == token)?;
+        let c = self.children(node)[i];
+        Some(if c >= 0 { Some(c as usize) } else { None })
     }
 
     /// The node reached by a betting history, in a heads-up tree.
@@ -520,4 +661,50 @@ pub fn lookup_report(bundle: &ServingBundle, count: usize, seed: u32) -> Result<
         );
     }
     Ok(json!({"size": bundle.size, "trees": trees}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tree, TreeDoc};
+
+    fn tree(text: &str) -> Tree {
+        Tree::from_doc(serde_json::from_str::<TreeDoc>(text).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn reads_a_heads_up_tree_in_lists() {
+        // Root: fold or call; the call's child is the flop's first node.
+        let t = tree(
+            r#"{"depth":50,"sha256":"x","width":[2,2,0,0],"history":["","c/"],"player":[1,0],"street":[0,1],
+                "offset":[0,0],"tokens":[["f","c"],["k","b0"]],"children":[[-1,1],[-2,-3]],
+                "measure":[[null,null],[null,0.3333333333333333]],"spr":[49.0,24.5]}"#,
+        );
+        assert_eq!(t.children(0), &[-1, 1]);
+        assert_eq!(t.child(0, "c"), Some(Some(1)));
+        assert_eq!(t.child(0, "f"), Some(None));
+        assert_eq!(t.child(0, "k"), None);
+        assert_eq!(t.measures(1), &[None, Some(1.0 / 3.0)]);
+        assert_eq!(t.starts, [vec![0], vec![1], vec![], vec![]]);
+        assert_eq!(t.spr, vec![49.0, 24.5]);
+    }
+
+    #[test]
+    fn reads_a_graph_in_columns() {
+        let t = tree(
+            r#"{"depth":50,"sha256":"x","width":[3,0,0,0],"player":[0,1],"street":[0,0],"offset":[0,0],
+                "token_sets":[["f","c","a"],["f","c"]],"tokens":[0,1],"children":[-1,1,-2,-3,-4],
+                "measure_sets":[[null,null,9.5],[null,null]],"measure":[0,1],"spr":[33.0,10.0],
+                "starts":[[],[],[],[]],"live":[7,6]}"#,
+        );
+        assert_eq!(t.children(1), &[-3, -4]);
+        assert_eq!(t.measures(0), &[None, None, Some(9.5)]);
+        assert_eq!(t.live, Some(vec![7, 6]));
+    }
+
+    #[test]
+    fn refuses_children_that_do_not_match_the_actions() {
+        let doc = r#"{"depth":50,"sha256":"x","width":[2,0,0,0],"history":[""],"player":[0],"street":[0],
+            "offset":[0],"tokens":[["f","c"]],"children":[[-1]],"measure":[[null,null]],"spr":[1.0]}"#;
+        assert!(Tree::from_doc(serde_json::from_str::<TreeDoc>(doc).unwrap()).is_err());
+    }
 }

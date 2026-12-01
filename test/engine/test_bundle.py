@@ -32,8 +32,8 @@ from rivermind.bots.cards import CardTables
 from rivermind.bots.cards.build import FORMAT as TABLE_FORMAT
 from rivermind.bots.cards.build import KIND as TABLE_KIND
 from rivermind.bots.cards.build import file_hashes
-from rivermind.bots.differential import bucket_report, lookup_report, write_blueprint, write_policies
-from rivermind.engine import Action, HandConfig, apply, start_hand
+from rivermind.bots.differential import bucket_report, lookup_report, write_blueprint, write_decisions, write_policies
+from rivermind.engine import Action, ActionKind, HandConfig, apply, start_hand
 from rivermind.engine.history import hand_record, loads, replay_record
 from rivermind.engine.view import seat_view
 
@@ -231,3 +231,36 @@ def test_the_differential_reference_repeats_and_replays(tmp_path: Path) -> None:
     assert write_blueprint(hands, tmp_path / "syn", 50, 0) > 0
     decisions = sum(len(json.loads(line.split("\t")[0])["probabilities"]) for line in hands.getvalue().splitlines())
     assert decisions >= 50
+
+
+def test_the_decisions_reference_gives_the_blueprint_a_generator_of_its_own(tmp_path: Path) -> None:
+    """``decisions`` (P5.8, for the Rust policy): the blueprint's draws depend only on its line's seed."""
+    synthetic_bundle(tmp_path / "syn", seed=2)
+    out, again = io.StringIO(), io.StringIO()
+    assert write_decisions(out, tmp_path / "syn", 60, 4) > 0
+    write_decisions(again, tmp_path / "syn", 60, 4)
+    assert out.getvalue() == again.getvalue()
+    policy = ServingBundle(tmp_path / "syn").policy()
+    made = 0
+    for line in out.getvalue().splitlines():
+        meta_text, record_text = line.split("\t")
+        meta = json.loads(meta_text)
+        state = replay_record(loads(record_text))
+        own = random.Random(int(meta["seed"]))
+        policy.new_hand()
+        # Replaying the opponents' recorded actions, the blueprint alone reproduces its own.
+        step = start_hand(state.config, list(state.starting_stacks), state.button, deck=state.deck)
+        probabilities = iter(meta["probabilities"])
+        for record in state.actions:
+            seat = step.to_act
+            assert seat is not None
+            action = Action(record.kind, record.to if record.kind in (ActionKind.BET, ActionKind.RAISE) else None)
+            if meta["bots"][seat] == "blueprint":
+                assert policy.act(seat_view(step, seat), own) == action
+                assert policy.last_probabilities == next(probabilities)
+                made += 1
+            step = apply(step, action)
+        assert next(probabilities, "done") == "done"
+        assert dict(sorted(policy.stats.items())) == meta["stats"]
+    assert made >= 60
+

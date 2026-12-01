@@ -16,6 +16,13 @@ ports in ``web/src/lib/server/bots`` must reproduce:
     ``--decisions`` decisions. Each line also lists the probabilities of
     every blueprint decision (``null`` where it had no data) and its
     statistics so far.
+``decisions``
+    Heads-up hands of a serving bundle's blueprint, dealt as ``blueprint``
+    deals them, for the Rust policy (P5.8). The blueprint draws from a
+    generator of its own, seeded with the line's ``seed`` and kept for the
+    hand, and the other bots from another, so a checker can replay the
+    opponents' recorded actions without playing them. Each line lists the
+    blueprint's probabilities and statistics as ``blueprint`` does.
 ``medium``
     Heads-up hands of RiverMind Medium made from a serving bundle (P5.7)
     against each of the simple bots, the blueprint and itself, in the same
@@ -49,7 +56,8 @@ ports in ``web/src/lib/server/bots`` must reproduce:
 
 ``pnpm bots:parity`` in ``web/`` runs them and checks the TypeScript side;
 ``cargo run --release --bin bundle-parity`` in ``crates/`` runs ``buckets``
-and ``lookups`` and checks the Rust side.
+and ``lookups`` and checks the Rust side, and ``policy-parity`` runs
+``decisions``.
 """
 
 from __future__ import annotations
@@ -165,6 +173,51 @@ def write_blueprint(out: TextIO, bundle_path: Path, decisions: int, seed: int) -
         hands += 1
         meta = {"bots": seats, "seed": str(bot_seed), "probabilities": probabilities, "stats": dict(sorted(blueprint.stats.items()))}
         out.write(f"{json.dumps(meta, separators=(',', ':'), sort_keys=True)}\t{dumps(hand_record(final))}\n")
+    return hands
+
+
+def write_decisions(out: TextIO, bundle_path: Path, decisions: int, seed: int) -> int:
+    """Heads-up hands of a bundle's blueprint, which draws from a generator of its own (P5.8)."""
+    from .blueprint.bundle import ServingBundle
+
+    blueprint = ServingBundle(bundle_path).policy()
+    bots = simple_bots()
+    deals = random.Random(seed)
+    made = 0
+    hands = 0
+    while made < decisions:
+        opponent = deals.choice((*SIMPLE, "blueprint"))
+        seats = ["blueprint", opponent] if deals.random() < 0.5 else [opponent, "blueprint"]
+        config = HandConfig(50, 100) if deals.random() < 0.8 else HandConfig(*sorted((deals.randint(1, 200), deals.randint(1, 200))))
+        big = config.big_blind
+        stacks = [deals.randint(10 * big, 250 * big) for _ in range(2)]
+        button = deals.randrange(2)
+        deck = list(range(52))
+        deals.shuffle(deck)
+        own_seed = deals.getrandbits(64)
+        own = random.Random(own_seed)
+        other = random.Random(deals.getrandbits(64))
+        probabilities: list[list[float] | None] = []
+        blueprint.new_hand()
+        state = start_hand(config, stacks, button, deck=deck)
+        steps = 0
+        while not state.is_over:
+            seat = state.to_act
+            assert seat is not None
+            view = seat_view(state, seat)
+            if seats[seat] == "blueprint":
+                action = blueprint.act(view, own)
+                probabilities.append(blueprint.last_probabilities)
+            else:
+                action = bots[seats[seat]].act(view, other)
+            state = apply(state, action)
+            steps += 1
+            if steps > MAX_ACTIONS:
+                raise RuntimeError("the hand did not end")
+        made += len(probabilities)
+        hands += 1
+        meta = {"bots": seats, "seed": str(own_seed), "probabilities": probabilities, "stats": dict(sorted(blueprint.stats.items()))}
+        out.write(f"{json.dumps(meta, separators=(',', ':'), sort_keys=True)}\t{dumps(hand_record(state))}\n")
     return hands
 
 
@@ -407,6 +460,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     bp.add_argument("bundle")
     bp.add_argument("--decisions", type=int, default=2_000)
     bp.add_argument("--seed", type=int, default=0)
+    dc = commands.add_parser("decisions", help="write heads-up hands of a bundle's blueprint on a generator of its own (P5.8)")
+    dc.add_argument("bundle")
+    dc.add_argument("--decisions", type=int, default=2_000)
+    dc.add_argument("--seed", type=int, default=0)
     md = commands.add_parser("medium", help="write hands of RiverMind Medium made from a bundle, heads-up or at a multiway bundle's table")
     md.add_argument("bundle")
     md.add_argument("--decisions", type=int, default=2_000)
@@ -443,6 +500,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         write_policies(sys.stdout, args.hands, parse_seats(args.seats), args.seed)
     elif args.command == "blueprint":
         write_blueprint(sys.stdout, Path(args.bundle), args.decisions, args.seed)
+    elif args.command == "decisions":
+        write_decisions(sys.stdout, Path(args.bundle), args.decisions, args.seed)
     elif args.command == "medium":
         write_medium(sys.stdout, Path(args.bundle), args.decisions, args.seed)
     elif args.command == "multiway":

@@ -6,15 +6,23 @@
 //! The serving-bundle reader (`bundle`) maps a bundle's files read-only and
 //! looks up card buckets and served probabilities exactly as Python does
 //! (`cargo run --release --bin bundle-parity -- <bundle>`).
+//! The heads-up blueprint policy (`policy`) plays a bundle as Python's
+//! `BlueprintPolicy` does, decision for decision, drawing from a port of
+//! CPython's generator (`pyrandom`); `cargo run --release --bin policy-parity
+//! -- <bundle>` checks it. It is where real-time search (P5.8) starts.
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
 
+pub mod abstraction;
 pub mod bundle;
 pub mod cards;
 pub mod evaluator;
 pub mod history;
 pub mod iso;
 pub mod parity;
+pub mod policy;
 pub mod pots;
+pub mod pyrandom;
 pub mod seating;
 pub mod state;
+pub mod view;

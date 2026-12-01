@@ -38,9 +38,9 @@ cd web && pnpm engine:bench                                                     
 
 ### The Rust core (P9.3)
 
-`crates/rivermind-core` is the Phase 9 core in Rust: a third port of `rivermind/engine` (cards, the evaluator, pots, seating, the state machine and the `history` documents and text), and a reader for serving bundles that maps their files read-only and looks up card buckets and served probabilities. Nothing on the site uses it yet; P5.8's search and P9.3b's trainer build on it. As for TypeScript, Python is the reference and a rule change lands in all three engines in the same commit.
+`crates/rivermind-core` is the Phase 9 core in Rust: a third port of `rivermind/engine` (cards, the evaluator, pots, seating, the state machine and the `history` documents and text), a reader for serving bundles that maps their files read-only and looks up card buckets and served probabilities, and the heads-up `BlueprintPolicy` with the `hu-m1` and `6max-s1` abstractions and CPython's generator (P5.8). Nothing on the site uses it yet; P5.8's search and P9.3b's trainer build on it. As for TypeScript, Python is the reference and a rule change lands in all three engines in the same commit.
 
-`engine-parity` replays `rivermind.engine.differential`'s fuzzed hands and compares the record, the final state and the digest byte for byte, as `pnpm engine:parity` does; `bundle-parity` compares every pair's bucket on seeded boards and seeded strategy lookups in each tree with `rivermind.bots.differential buckets` and `lookups`. `cargo test` runs the rule hands of `rules.json` and an invariant fuzz. CI's `rust` job runs all of them on synthetic bundles. From `crates/`:
+`engine-parity` replays `rivermind.engine.differential`'s fuzzed hands and compares the record, the final state and the digest byte for byte, as `pnpm engine:parity` does; `bundle-parity` compares every pair's bucket on seeded boards and seeded strategy lookups in each tree with `rivermind.bots.differential buckets` and `lookups`; `policy-parity` replays `decisions`' heads-up hands and compares every blueprint action, its probabilities and the policy's statistics. `cargo test` runs the rule hands of `rules.json` and an invariant fuzz. CI's `rust` job runs all of them on synthetic bundles. From `crates/`:
 
 ```sh
 cargo test
@@ -48,6 +48,7 @@ cargo build --release
 target/release/engine-parity                                                            # 625 hands at each of 2 to 9 seats
 target/release/engine-parity --hands 100000 --evaluator-hands 10000000 --all-five       # the long run
 target/release/bundle-parity ../artifacts/models/hu-m1-s0-1024m/bundle                 # a real bundle, heads-up or six-seat
+target/release/policy-parity ../artifacts/models/hu-m1-s0-1024m/bundle --decisions 100000   # a heads-up bundle
 ```
 
 ### The TypeScript bots
@@ -578,7 +579,7 @@ The app names itself to the server in a `RiverMind-Client: ios/<build>` header o
 | `voice-check` | `pnpm voice:check` in all three browsers | voice's code, the voice service, the CSP, the lockfile |
 | `voice-mls` | `pnpm voice:mls` | the MLS group, `ios/mls`, the ts-mls patch, the lockfile |
 | `ios` | `ios/test.sh` with the MLS package, on macOS | the app, and the server and ported files it is tested against |
-| `rust` | rustfmt, clippy, `cargo test`, and the Rust engine and bundle reader against the Python references (P9.3) | `crates/`, the Python engine, the bots' differential commands, card tables and bundles, `rules.json`, uv's lock |
+| `rust` | rustfmt, clippy, `cargo test`, and the Rust engine, bundle reader and heads-up policy against the Python references (P9.3, P5.8) | `crates/`, the Python engine, the bots' differential commands, card tables and bundles, `rules.json`, uv's lock |
 
 A push that changes only prose (`BUILD.md`, `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `docs/*.md` but `docs/models.md`, `licenses/`) runs `changes` alone. Every job runs for a new branch, a diff that cannot be read, or a change to the workflow or the script. A job left out has the previous push's result: its files are the same, and `deploy/ci-status.py` takes its result from there. So a file that a check reads from outside its own tree must be in the script's rules, or a change to it alone would leave the check out: Vitest reads the app's fixtures, its generated look and protocol and the Caddy site, and pytest reads `web/src/lib/champions.json` and `rules.json`. [`test_ci_changes.py`](test/engine/test_ci_changes.py) holds a case for each; add one with the rule.
 
