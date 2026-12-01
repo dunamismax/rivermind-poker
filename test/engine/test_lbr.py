@@ -25,7 +25,7 @@ from rivermind.bots.blueprint.lbr import (
     run_lbr,
 )
 from rivermind.bots.cards.iso import pair_cards
-from rivermind.bots.cards.ranks import rank7
+from rivermind.bots.cards.ranks import rank7, rank_grid
 from rivermind.cli import cli
 from rivermind.engine import HandConfig, apply, start_hand
 from rivermind.engine.evaluator import evaluate
@@ -230,6 +230,14 @@ def test_rank7_matches_the_engine() -> None:
         hands.append(suited + rest)
     got = rank7(np.array(hands))
     assert got.tolist() == [evaluate(h) for h in hands]
+    # The grid of pairs against boards, suited boards among them.
+    pairs = pair_cards()[rng.sample(range(1326), 300)]
+    boards = np.array([rng.sample(range(52), 5) for _ in range(40)] + [rng.sample(range(0, 52, 4), 3) + rng.sample(range(1, 52, 4), 2) for _ in range(40)])
+    grid = rank_grid(pairs, boards)
+    for i, board in enumerate(boards.tolist()):
+        for j, (a, b) in enumerate(pairs.tolist()):
+            if a not in board and b not in board:
+                assert grid[i, j] == evaluate((a, b, *board))
 
 
 def test_equity_matches_brute_force_on_the_river_and_turn() -> None:

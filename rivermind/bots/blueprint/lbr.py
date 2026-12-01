@@ -54,7 +54,7 @@ import numpy as np
 
 from rivermind.bots.cards.equity import INVALID
 from rivermind.bots.cards.iso import pair_cards, pair_masks, permuted_pairs, set_rank
-from rivermind.bots.cards.ranks import rank7
+from rivermind.bots.cards.ranks import rank7, rank_grid
 from rivermind.bots.cards.tables import STREET_OF_BOARD
 from rivermind.engine import Action, HandConfig, HandState, apply, start_hand
 from rivermind.engine.view import SeatView, seat_view
@@ -127,14 +127,10 @@ class Showdowns:
         mine = rank7(np.concatenate([np.broadcast_to(np.array(hole, dtype=np.int64), (len(boards), 2)), boards], axis=1))
         wins = np.zeros(len(pairs))
         counted = np.zeros(len(pairs))
-        step = max(1, 400_000 // len(pairs))
+        step = max(1, 1_000_000 // len(pairs))
         for lo in range(0, len(boards), step):
             hi = min(len(boards), lo + step)
-            k = hi - lo
-            hands = np.concatenate(
-                [np.broadcast_to(cards[None, :, :], (k, len(pairs), 2)), np.broadcast_to(boards[lo:hi, None, :], (k, len(pairs), 5))], axis=2
-            )
-            theirs = rank7(hands)
+            theirs = rank_grid(cards, boards[lo:hi])
             ok = (masks[None, :] & run_masks[lo:hi, None]) == 0
             ours = mine[lo:hi, None]
             wins += (((ours < theirs) + 0.5 * (ours == theirs)) * ok).sum(axis=0)
