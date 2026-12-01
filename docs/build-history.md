@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3b first part: the heads-up MCCFR trainer in Rust, byte for byte with Python, ~15× faster.**
+- **Built:** `nprandom.rs` (NumPy's SeedSequence and PCG64), `mccfr.rs` (the heads-up walk and `CardDealer` on `.npy` table sets), `train.rs` (batches on threads, merge, discounts, Python-format checkpoints both trainers resume), `mccfr-train`, `chunk-parity`, `train-parity`; Python's `Game.training_document`, `blueprint game`, `differential chunks`, `train` and `synthetic-tables`.
+- **Measured:** identical on 87 `hu-m1` chunks, at every checkpoint of a short run (straight and resumed), and over 640,000 iterations from the champion's checkpoint; ~395,000 iterations a second on ten threads against Python's ~26,100 on ten workers.
+- **Gate:** `cargo fmt`, clippy, `cargo test`, engine, bundle (real and synthetic), policy, chunk and train parity, pytest 415, `test_ci_changes.py` 56, actionlint. **Changes what is deployed:** no.
+- **Next:** the multiway walk in Rust (`_run_chunk_multiway`) and its speed on `6max-s1`, then Kuhn; or P5.8's turn search.
+
 **2026-12-01 · P6A.12: `9max-o1-e50-s0` promoted by the owner's decision, LBR rule waived; D-31's App Store advertising taken down.**
 - **Built:** `8da287e`, then the promotion: `blueprint override NAME --by D-n --note … [--waive-lbr]` records an owner's promotion of a run inconclusive against the champion alone, shown on `docs/models.md`, in `champions.json` and on the bots page. `0c2bfaa` (D-31): no Smart App Banner, README says TestFlight, the update screen opens TestFlight (`UpdateLink`, next build).
 - **Measured:** LBR against `9max-o1-e50-s0` +56.53 (+54.31 to +58.76) against the old champion's +50.68 (+48.46 to +52.90): it fails the LBR rule; told both figures, the owner chose to promote anyway (D-30 extended). Its Medium: Easy +4.38, its own Hard +0.06. Model copied to ubuntu-vm, hashes match.

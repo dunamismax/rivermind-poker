@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::bundle::Mapped;
-use crate::mccfr::{CardDealer, Chunk, ChunkResult, TrainingGame, run_chunk};
+use crate::mccfr::{Chunk, ChunkResult, Dealer, TrainingGame, run_chunk};
 use crate::parity::hex;
 
 pub const FORMAT: i64 = 1;
@@ -163,7 +163,7 @@ pub struct Trainer<'a> {
     pub run: PathBuf,
     pub settings: Settings,
     pub game: &'a TrainingGame,
-    pub dealer: &'a CardDealer,
+    pub dealer: &'a dyn Dealer,
     pub workers: usize,
     pub iteration: u64,
     pub batch: u64,
@@ -184,7 +184,7 @@ impl<'a> Trainer<'a> {
         run: &Path,
         settings: Settings,
         game: &'a TrainingGame,
-        dealer: &'a CardDealer,
+        dealer: &'a dyn Dealer,
         workers: usize,
     ) -> Result<Trainer<'a>, String> {
         settings.check()?;
@@ -213,7 +213,7 @@ impl<'a> Trainer<'a> {
     pub fn resume(
         run: &Path,
         game: &'a TrainingGame,
-        dealer: &'a CardDealer,
+        dealer: &'a dyn Dealer,
         workers: usize,
     ) -> Result<Trainer<'a>, String> {
         let path = latest_checkpoint(run).ok_or(format!("{} has no checkpoint to resume from", run.display()))?;
@@ -572,7 +572,7 @@ fn root() -> PathBuf {
 }
 
 /// The code this process runs: the commit and whether the trainer's sources had local changes.
-fn software() -> Value {
+pub(crate) fn software() -> Value {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
@@ -594,7 +594,7 @@ fn software() -> Value {
     })
 }
 
-fn created() -> String {
+pub(crate) fn created() -> String {
     std::process::Command::new("date")
         .arg("+%Y-%m-%dT%H:%M:%S%z")
         .output()

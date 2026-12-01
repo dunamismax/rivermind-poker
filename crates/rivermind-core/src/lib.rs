@@ -18,7 +18,10 @@
 //! `nprandom`) computes the Python trainer's run byte for byte, much faster
 //! (`chunk-parity`, `train-parity`, `mccfr-train`; P9.3b).
 //! The betting trees and merged graphs compile here too (`tree`, `game`;
-//! P9.3c), with the hashes Python pinned (`blueprint tree`).
+//! P9.3c), with the hashes Python pinned (`blueprint tree`), and a checkpoint
+//! exports as a serving bundle with Python's file hashes (`export`,
+//! `blueprint export`). Kuhn poker (`kuhn`) checks the trainer by exact
+//! exploitability.
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
 
@@ -26,9 +29,11 @@ pub mod abstraction;
 pub mod bundle;
 pub mod cards;
 pub mod evaluator;
+pub mod export;
 pub mod game;
 pub mod history;
 pub mod iso;
+pub mod kuhn;
 pub mod mccfr;
 pub mod nprandom;
 pub mod parity;

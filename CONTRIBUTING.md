@@ -57,7 +57,7 @@ target/release/chunk-parity ../artifacts/tables/hu-m1 --regrets ../artifacts/mod
 target/release/train-parity ../artifacts/tables/hu-m1 --workers 8                       # a short run, checkpoint for checkpoint, straight and resumed
 ```
 
-**The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up or six-seat blueprint (`--abstraction hu-m1` or `6max-s1`) as `blueprint train` does and computes the same run, byte for byte, much faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). It compiles the trees itself, in Rust (P9.3c), with the same hashes; its checkpoints are Python's format, so `blueprint export`, `evaluate` and `blueprint train --resume` read them, and it resumes Python's. Run it at `nice -n 19` like any training:
+**The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up or six-seat blueprint (`--abstraction hu-m1` or `6max-s1`) as `blueprint train` does and computes the same run, byte for byte, much faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). It compiles the trees itself, in Rust (P9.3c), with the same hashes; its checkpoints are Python's format, so `evaluate` and `blueprint train --resume` read them, and it resumes Python's. `crates/target/release/blueprint export CHECKPOINT --out DIR` exports either trainer's checkpoint as a serving bundle with the same files as Python's `blueprint export` (P9.3c). Run it at `nice -n 19` like any training:
 
 ```sh
 cd crates && nice -n 19 target/release/mccfr-train ../artifacts/blueprints/<run> --tables ../artifacts/tables/hu-m1 --until 1024000000

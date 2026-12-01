@@ -259,6 +259,26 @@ impl Regrets {
     }
 }
 
+/// Where a chunk's cards come from: a card table set (`CardDealer`) or a
+/// small game whose answer is known (`kuhn::KuhnDealer`).
+pub trait Dealer: Sync {
+    /// `n` heads-up deals: each seat's bucket on each street and the showdown's outcome for seat 0.
+    fn deal(&self, rng: &mut Pcg64, n: usize) -> Result<Vec<Deal>, BundleError>;
+    /// `n` deals of `seats` hands: buckets by seat and street (`seats × 4` a
+    /// deal) and hand ranks at the showdown (`seats` a deal), lower being
+    /// better. With two seats it draws what `deal` draws.
+    fn deal_seats(&self, rng: &mut Pcg64, n: usize, seats: usize) -> Result<(Vec<usize>, Vec<u16>), BundleError>;
+}
+
+impl Dealer for CardDealer {
+    fn deal(&self, rng: &mut Pcg64, n: usize) -> Result<Vec<Deal>, BundleError> {
+        CardDealer::deal(self, rng, n)
+    }
+    fn deal_seats(&self, rng: &mut Pcg64, n: usize, seats: usize) -> Result<(Vec<usize>, Vec<u16>), BundleError> {
+        CardDealer::deal_seats(self, rng, n, seats)
+    }
+}
+
 /// Deals two hands and a board per iteration and buckets them, as `CardDealer.deal` does.
 pub struct CardDealer {
     pub tables: BundleTables,
@@ -543,7 +563,7 @@ impl Walk<'_> {
 pub fn run_chunk(
     game: &TrainingGame,
     regrets: &[i32],
-    dealer: &CardDealer,
+    dealer: &dyn Dealer,
     chunk: &Chunk,
 ) -> Result<ChunkResult, String> {
     if regrets.len() != game.size {
@@ -747,7 +767,7 @@ impl MultiWalk<'_> {
 fn run_chunk_multiway(
     game: &TrainingGame,
     regrets: &[i32],
-    dealer: &CardDealer,
+    dealer: &dyn Dealer,
     chunk: &Chunk,
 ) -> Result<ChunkResult, String> {
     let seats = game.seats;

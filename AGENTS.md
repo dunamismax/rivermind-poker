@@ -85,7 +85,7 @@ Approval for one of these does not carry over to the next.
   - **While working on a step:** run only the tests the edit touches (affected pytest files, `cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
   - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.py`, D-28):
     - **Python** (`rivermind/`, `test/`, `docs/models*`, `champions.json`, `rules.json`): `uv run --locked pytest` (plus `pnpm engine:parity` or `pnpm bots:parity` when engine or bot code changed).
-    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-parity` when engine code changed, `chunk-parity` and `train-parity` on a table set when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, or Python's `mccfr.py`, `train.py`, `game.py`, `deals.py`) changed (P9.3b), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or `target/release/policy-parity <bundle>` when the policy or abstraction changed (P5.8), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
+    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-parity` when engine code changed, `chunk-parity` and `train-parity` on a table set when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, or Python's `mccfr.py`, `train.py`, `game.py`, `deals.py`) changed (P9.3b), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes) or `target/release/policy-parity <bundle>` when the policy or abstraction changed (P5.8), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
     - **Web** (`web/`): `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL`, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set (plus `pnpm voice:check` when voice changed, `pnpm visual` when styles/markup changed, `pnpm voice:mls` when the MLS group or `ios/mls/` changed).
     - **iOS** (`ios/`, API, protocol v2, voice signalling or ported files): Simulator build + `ios/test.sh package` with the database.
     - **Deploy / ops only** (`deploy/`): run affected deploy/CI checks (e.g. `test_ci_changes.py`, `actionlint`, host smoke checks); no web Playwright run needed unless `web/` changed.
@@ -273,6 +273,7 @@ target/release/train-parity <tables>         # a short run in both trainers, che
 target/release/mccfr-train <run> --tables <dir> --until N   # the Rust trainer; compiles the trees itself (--abstraction, or --game <file>)
 target/release/blueprint tree [--abstraction 6max-s1] [--against <bundle>]   # compile the trees in Rust; check them against a bundle's trees.json
 target/release/blueprint game <out> --tables <dir>   # the training document, for mccfr-train --game
+target/release/blueprint export <checkpoint> --out <dir> [--tables <dir>]   # a serving bundle, Python's file hashes (P9.3c)
 target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19;
                                              # --turn searches the turn too, to a depth limit
 RIVERMIND_TEST_BUNDLE=<bundle> cargo test --release --lib turn   # the turn search's tests, which need a heads-up bundle
@@ -294,7 +295,7 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 | Read a checkpoint | `blueprint info <checkpoint or run>`, `blueprint strategy <checkpoint> <hole> [<board>]` | |
 | Evaluate a checkpoint (P5.4) | `blueprint evaluate <checkpoint> --name <name> --out docs/evaluations` | See [an example report](docs/evaluations/hu-m1-s0-128m.md) for the full command |
 | Check a report against the promotion gate (P5.5) | `blueprint gate <report.json>` | Exits 1 on failure; `--incumbent` for a replacement |
-| Export a serving bundle (P4B.6) | `uv run --locked rivermind-poker blueprint export <checkpoint> --out <dir>` | Bundles go under `artifacts/bundles/` |
+| Export a serving bundle (P4B.6) | `crates/target/release/blueprint export <checkpoint> --out <dir>` (Rust, P9.3c) | Bundles go under `artifacts/bundles/`; the same files as Python's `blueprint export` |
 | Evaluate what the site serves (P5.5) | `blueprint evaluate <bundle> --name <name>-served` | A bundle plays its rounded strategy on its own card tables |
 | Local best response against a heads-up model (P9.1) | `blueprint lbr <checkpoint or bundle> --name <name>` | A lower bound on how exploitable it is; `docs/bots.md` has the method |
 | AIVAT beside a heads-up match's result (P9.1) | add `--aivat` to `blueprint evaluate` | Same hands, narrower interval; heads-up only |

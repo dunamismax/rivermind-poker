@@ -344,7 +344,8 @@ jobs:
   # which must run without a fallback; the turn search's tests read the
   # synthetic bundle. Last, the MCCFR trainer (P9.3b) on a synthetic card
   # table set: chunks from zero regrets byte for byte with Python's, and a
-  # short run checkpoint for checkpoint, straight and resumed.
+  # short run checkpoint for checkpoint, straight and resumed; then the Rust
+  # bundle export against Python's (P9.3c), file for file.
   # cargo comes with the runner; crates/rust-toolchain.toml pins Rust.
   rust:
     needs: changes
@@ -387,3 +388,10 @@ jobs:
           uv run --locked rivermind-poker blueprint train "$RUNNER_TEMP/six-py" "${six[@]}" --iterations 32000 --workers 2 --chunk_size 250 --chunks_per_batch 16 --discount_every 8000 --discount_until 24000 --prune_after 16000 --prune_threshold -500 --regret_floor -100000
           cmp "$RUNNER_TEMP/six-rs/checkpoints/000000032000/regrets.npy" "$RUNNER_TEMP/six-py/checkpoints/000000032000/regrets.npy"
           cmp "$RUNNER_TEMP/six-rs/checkpoints/000000032000/strategy.npy" "$RUNNER_TEMP/six-py/checkpoints/000000032000/strategy.npy"
+          # The bundle export against Python's, through the existing CLI (P9.3c): the same files.
+          for run in run six-rs; do
+            checkpoint="$RUNNER_TEMP/$run/checkpoints/$(cat "$RUNNER_TEMP/$run/latest")"
+            target/release/blueprint export "$checkpoint" --out "$RUNNER_TEMP/$run-bundle-rs"
+            uv run --locked rivermind-poker blueprint export "$checkpoint" --out "$RUNNER_TEMP/$run-bundle-py"
+            python3 -c 'import json, sys; a, b = (json.load(open(p + "/manifest.json"))["files"] for p in sys.argv[1:]); assert a == b, (a, b)' "$RUNNER_TEMP/$run-bundle-rs" "$RUNNER_TEMP/$run-bundle-py"
+          done
