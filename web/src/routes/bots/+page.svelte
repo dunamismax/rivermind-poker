@@ -45,7 +45,10 @@
 		...c,
 		medium: ((c as { levels?: { medium?: Level } }).levels?.medium ?? null) as Level | null,
 		// A nine-seat model (P5.6, option 1) plays on the six-seat champion it names.
-		buildsOn: ((c as { builds_on?: string }).builds_on ?? null) as string | null
+		buildsOn: ((c as { builds_on?: string }).builds_on ?? null) as string | null,
+		// The owner's promotion of a model the gate found even with the one before it (D-30).
+		override: ((c as { override?: { by: string; note: string; lbr_waived: boolean } }).override ??
+			null) as { by: string; note: string; lbr_waived: boolean } | null
 	}));
 	/**
 	 * The table sizes whose champion the table server plays (`loadTrained` and
@@ -154,6 +157,17 @@
 						measured at full tables of {wordFor(champion.seats)}.
 					</p>
 				{/if}
+				{#if champion.override}
+					<p class="override mt-5 text-paper">
+						Served by the owner’s decision ({champion.override.by}). Against the model before it,
+						<code class="text-green-light">{champion.replaced}</code>, the promotion gate found it
+						even, neither better nor worse, and it passed every other matchup.{champion.override
+							.lbr_waived
+							? ' The owner also passed over the gate’s rule that it may be no easier to exploit than the model before it.'
+							: ''}
+						{champion.override.note}
+					</p>
+				{/if}
 				{#if !SERVED_SEATS.includes(champion.seats)}
 					<p class="not-served mt-5 text-paper">
 						Not offered at the tables yet: this model has passed the promotion gate, and serving it
@@ -201,8 +215,10 @@
 					</div>
 					<p class="mt-3 text-s text-haze">
 						<span class="text-gold-light">*</span> The promotion gate: a model is served only if
-						each of these intervals is above zero. {evaluation.deals.toLocaleString('en-US')} deals a
-						matchup, each played from {champion.seats === 2
+						each of these intervals is above zero{champion.override
+							? `, or by the owner’s decision (${champion.override.by}, above)`
+							: ''}. {evaluation.deals.toLocaleString('en-US')} deals a matchup, each played from {champion.seats ===
+						2
 							? 'both seats'
 							: `all ${champion.seats} seats`}
 						({(champion.seats * evaluation.deals).toLocaleString('en-US')} hands), seed {evaluation.seed}.

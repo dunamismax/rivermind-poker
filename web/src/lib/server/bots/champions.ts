@@ -79,6 +79,11 @@ export interface Champion {
 	evaluations: ChampionEvaluation[];
 	/** For a nine-seat model, the six-seat champion whose bundle it plays on. */
 	builds_on?: string;
+	/**
+	 * Set when the owner promoted it although the gate found it even with the
+	 * champion it replaced (`blueprint override`, D-30): the settled decision and its reason.
+	 */
+	override?: { by: string; note: string; lbr_waived: boolean };
 	/** The champion's difficulty levels with a recorded evaluation (`blueprint level`, P5.7). */
 	levels?: { medium?: ChampionLevel };
 }

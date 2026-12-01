@@ -786,6 +786,7 @@ def record_lbr_command(report: str, registry_path: str, page: str, date: str | N
 @click.option("--checkpoint", required=True, help="The run's checkpoint, kept under --store.")
 @click.option("--bundle", required=True, help="The run's serving bundle, kept under --store.")
 @click.option("--lbr", "lbr_report", default=None, help="An LBR report (blueprint lbr) of the served bundle; needed when the champion has one (P9.1).")
+@click.option("--waive-lbr", is_flag=True, help="The owner's decision waives the LBR rule too; the --lbr result is recorded whatever it shows.")
 @click.option("--registry", "registry_path", default="docs/models.json", show_default=True)
 @click.option("--page", default="docs/models.md", show_default=True)
 @click.option("--site", default="web/src/lib/champions.json", show_default=True, help="The extract the site reads; empty to skip it.")
@@ -798,6 +799,7 @@ def override_command(
     checkpoint: str,
     bundle: str,
     lbr_report: str | None,
+    waive_lbr: bool,
     registry_path: str,
     page: str,
     site: str,
@@ -808,7 +810,8 @@ def override_command(
 
     Every other check of the run, as trained and as served, must have passed,
     the champion must be the one it was put to the gate against, and where the
-    champion has a recorded LBR the served bundle's (--lbr) must pass it. The
+    champion has a recorded LBR the served bundle's (--lbr) must pass it,
+    unless the owner's decision waives that rule too (--waive-lbr). The
     decision cites --by and --note beside the gate's result, and the run's
     checkpoint and bundle are kept under --store as for any champion.
     """
@@ -828,6 +831,7 @@ def override_command(
             lbr=reg.read_lbr(lbr_path) if lbr_path else None,
             lbr_path=reg._published(lbr_path, Path(registry_path)) if lbr_path else None,
             lbr_sha256=reg._sha256(lbr_path) if lbr_path else None,
+            waive_lbr=waive_lbr,
             docs=Path(registry_path).parent,
         )
         kept = reg.keep(decision, Path(checkpoint), Path(bundle), store)

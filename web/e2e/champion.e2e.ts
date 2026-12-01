@@ -257,6 +257,8 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 	).toBeVisible();
 	await expect(nine.getByText('The strategy this site serves')).toBeVisible();
 	await expect(nine.getByText(/Its early table’s SHA-256/)).toBeVisible();
+	// Promoted by the owner although even with the model before it (D-30), and the page says so.
+	await expect(nine.getByText(/Served by the owner’s decision \(D-30\)/)).toBeVisible();
 	await noOverflow(page);
 	await page.getByRole('link', { name: 'Play', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();

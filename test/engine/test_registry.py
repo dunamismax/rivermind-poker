@@ -495,9 +495,38 @@ def test_the_owner_may_promote_a_run_that_was_even_with_the_champion(site: Site,
     assert "Promoted on 2026-12-01, replacing `first`, by the owner's decision (D-30): the gate found it inconclusive against `first`" in page
     assert "| Promoted, replacing `first`, by the owner's decision (D-30) |" in page
     (model,) = json.loads(site.site.read_text())["champions"]
-    assert model["name"] == "second" and model["override"] == {"by": "D-30", "note": "It beats RiverMind Easy and the champion no longer does."}
+    assert model["name"] == "second" and model["override"] == {"by": "D-30", "note": "It beats RiverMind Easy and the champion no longer does.", "lbr_waived": False}
     again = override()
     assert again.exit_code == 1 and "was promoted" in again.output
+
+
+def test_the_owner_may_waive_the_lbr_rule_too(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
+    first, second = candidates
+    assert site.promote_both(first, GOOD).exit_code == 0
+    old_checkpoint, old_bundle = f"blueprint:{first.checkpoint}", f"bundle:{first.bundle}"
+    assert site.promote_both(second, {**GOOD, old_checkpoint: (-2.0, 12.0)}, {**GOOD, old_bundle: (-3.0, 11.0)}).exit_code == 1
+
+    def override(*args: str) -> Any:
+        base = ["blueprint", "override", "second", "--by", "D-30", "--note", "The owner chose it.", "--checkpoint", str(second.checkpoint)]
+        base += ["--bundle", str(second.bundle), "--registry", str(site.registry), "--page", str(site.page), "--site", str(site.site)]
+        return CliRunner().invoke(cli, [*base, "--store", str(site.store), "--date", "2026-12-01", *args])
+
+    # Nothing to waive while the champion has no recorded LBR.
+    nothing = override("--waive-lbr")
+    assert nothing.exit_code == 1 and "no LBR rule to waive" in nothing.output
+    assert site.record_lbr(site.lbr(f"bundle:{first.bundle}", 120.0)).exit_code == 0
+    worse = site.lbr(f"bundle:{second.bundle}", 140.0)
+    assert override("--lbr", str(worse)).exit_code == 1
+    done = override("--lbr", str(worse), "--waive-lbr")
+    assert done.exit_code == 0, done.output
+    decision = site.decisions()[-1]
+    assert decision["override"]["lbr_waived"] is True and decision["lbr"]["outcome"] == "failed"
+    assert site.champion() == "second"
+    page = site.page.read_text()
+    assert "and the owner waived the LBR rule, which it failed" in page
+    assert "by the owner's decision (D-30, LBR rule waived)" in page
+    (model,) = json.loads(site.site.read_text())["champions"]
+    assert model["override"]["lbr_waived"] is True
 
 
 def test_the_gate_command_reads_lbr(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
@@ -560,7 +589,7 @@ def test_the_published_decisions_follow_from_their_reports() -> None:
             assert [e["candidate"] for e in decision["evaluations"]] == ["checkpoint", "bundle"]
             for e in decision["evaluations"]:
                 assert all(c["outcome"] == ("inconclusive" if c["opponent"] == "incumbent" else "passed") for c in e["checks"])
-            assert not decision.get("lbr") or decision["lbr"]["outcome"] == "passed"
+            assert not decision.get("lbr") or decision["lbr"]["outcome"] == "passed" or decision["override"].get("lbr_waived")
         elif decision["outcome"] == "promoted":
             assert outcomes == {"passed"} and [e["candidate"] for e in decision["evaluations"]] == ["checkpoint", "bundle"]
         else:

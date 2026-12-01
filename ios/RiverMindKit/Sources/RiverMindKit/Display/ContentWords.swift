@@ -70,7 +70,7 @@ public enum ContentWords {
         "They measure play against these bots, not against people. No claim is made about how it does against you: play it and see.",
         "It plays a simplified game: a few bet sizes on each street, and hands grouped into buckets of similar strength. Bets it has not seen are mapped to the nearest sizes it has.",
         "Like every bot here, it sees only its own cards and the table, never yours or the deck.",
-        "Its results against RiverMind Easy were measured before 30 November 2026, when Easy began calling an all-in with the hands it raises. Measured again since, the heads-up and six-seat models do as well against it as before, and the nine-seat model, at seven to nine seats, no longer beats it.",
+        "The heads-up and six-seat models’ results against RiverMind Easy were measured before 30 November 2026, when Easy began calling an all-in with the hands it raises. Measured again since, they do as well against it as before. The nine-seat model was trained and measured against Easy as it plays now.",
     ]
 
     /// How a trained bot was measured, for a model of `seats` seats.

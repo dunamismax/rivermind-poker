@@ -495,6 +495,7 @@ def override(
     lbr: dict[str, Any] | None = None,
     lbr_path: str | None = None,
     lbr_sha256: str | None = None,
+    waive_lbr: bool = False,
     docs: str | Path = "docs",
 ) -> dict[str, Any]:
     """The owner's promotion of a run the gate found inconclusive against the champion alone, appended to ``registry``.
@@ -506,8 +507,11 @@ def override(
     inconclusive: every other check of the checkpoint and of the served
     bundle must have passed, the champion must not have changed since, and
     where the champion has a recorded LBR the run's served bundle must pass
-    that check now (``lbr``). The decision keeps the earlier one's
-    evaluations, so the published reports are the ones the gate read.
+    that check now (``lbr``), unless the owner's decision waives that rule
+    too (``waive_lbr``, D-30): the run's LBR is then still measured and
+    recorded, whatever it shows, and the decision says the rule was waived.
+    The decision keeps the earlier one's evaluations, so the published
+    reports are the ones the gate read.
     """
     if not SETTLED.fullmatch(by):
         raise RegistryError(f"an override cites the owner's settled decision, D-n in BUILD.md, not {by!r}")
@@ -540,7 +544,9 @@ def override(
     if recorded is not None and (recorded["model"], recorded["candidate"]) != (name, "bundle"):
         raise RegistryError("this LBR report has already been recorded for another model")
     lbr_check = lbr_gate(registry, incumbent, lbr, docs)
-    if lbr_check is not None and lbr_check["outcome"] != "passed":
+    if waive_lbr and lbr_check is None:
+        raise RegistryError("there is no LBR rule to waive: the champion has no recorded LBR")
+    if lbr_check is not None and lbr_check["outcome"] != "passed" and not waive_lbr:
         raise RegistryError(f"the LBR check of {name}'s served bundle against the champion's was {lbr_check['outcome']}; an override does not pass over that")
     decision = {
         "date": date,
@@ -552,7 +558,7 @@ def override(
         "bundle": earlier["bundle"],
         "evaluations": earlier["evaluations"],
         "note": note,
-        "override": {"by": by, "gate": "inconclusive", "decided": earlier["date"]},
+        "override": {"by": by, "gate": "inconclusive", "decided": earlier["date"], **({"lbr_waived": True} if waive_lbr else {})},
     }
     if earlier.get("builds_on"):
         decision["builds_on"] = earlier["builds_on"]
@@ -739,6 +745,7 @@ def render(registry: dict[str, Any]) -> str:
                 replaced += (
                     f", by the owner's decision ({d['override']['by']}): the gate found it {d['override']['gate']}"
                     f" against `{d['incumbent']}` on {d['override']['decided']} and passed it against everything else"
+                    + (f", and the owner waived the LBR rule, which it {d['lbr']['outcome']}" if d["override"].get("lbr_waived") else "")
                 )
             lines += [f"### {fmt.capitalize()}: `{d['name']}`", "", f"Promoted on {d['date']}, {replaced}." + (f" {d['note']}" if d.get("note") else ""), ""]
             for e in d["evaluations"]:
@@ -815,7 +822,7 @@ def render(registry: dict[str, Any]) -> str:
             cells["bundle"] = f"{cells.get('bundle', '')}; {_lbr_cell(d['lbr'])}"
         outcome = d["outcome"].capitalize() + (f", replacing `{d['incumbent']}`" if d["outcome"] == "promoted" and d["incumbent"] else "")
         if d.get("override"):
-            outcome += f", by the owner's decision ({d['override']['by']})"
+            outcome += f", by the owner's decision ({d['override']['by']}{', LBR rule waived' if d['override'].get('lbr_waived') else ''})"
         candidate = f"`{d['name']}`, {d['checkpoint']['iteration']:,} iterations"
         lines.append(f"| {d['date']} | {d['format'].capitalize()} | {candidate} | {outcome} | {cells.get('checkpoint', '—')} | {cells.get('bundle', 'not evaluated')} |")
     lines.append("")
@@ -939,7 +946,7 @@ def site_data(registry: dict[str, Any], docs: str | Path) -> dict[str, Any]:
                 "bundle": {"levels": b["levels"], "table_set": b["table_set"], "files": b["files"]},
                 "evaluations": evaluations,
                 **({"builds_on": d["builds_on"]} if d.get("builds_on") else {}),
-                **({"override": {"by": d["override"]["by"], "note": d["note"]}} if d.get("override") else {}),
+                **({"override": {"by": d["override"]["by"], "note": d["note"], "lbr_waived": bool(d["override"].get("lbr_waived"))}} if d.get("override") else {}),
                 **({"levels": site_levels} if site_levels else {}),
             }
         )

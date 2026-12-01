@@ -140,7 +140,7 @@ deals each at 100 big blinds:
 | --- | --- | --- | --- | --- | --- |
 | Heads-up | `hu-m1-s0-1024m` | 1,024,000,000 | +58.79 (+50.09 to +67.48) | +224.92 (+208.64 to +241.20) | [checkpoint](docs/evaluations/hu-m1-s0-1024m.md), [served](docs/evaluations/hu-m1-s0-1024m-served.md) |
 | 6-max | `6max-s1-s0-3600m` | 3,600,000,000 | +20.30 (+15.02 to +25.59) | +596.27 (+540.14 to +652.41) | [checkpoint](docs/evaluations/6max-s1-s0-3600m.md), [served](docs/evaluations/6max-s1-s0-3600m-served.md) |
-| 9-max | `9max-o1-s0` | 30,000,000 | +6.48 (+2.16 to +10.81) | +1254.71 (+1207.46 to +1301.95) | [checkpoint](docs/evaluations/9max-o1-s0.md), [served](docs/evaluations/9max-o1-s0-served.md) |
+| 9-max | `9max-o1-e50-s0` | 30,000,000 | +9.13 (+4.61 to +13.64) | +1219.28 (+1174.99 to +1263.57) | [checkpoint](docs/evaluations/9max-o1-e50-s0.md), [served](docs/evaluations/9max-o1-e50-s0-served.md) |
 
 [docs/models.md](docs/models.md) is the registry: every champion and every run
 put to the gate, with the hashes of its files, so each report can be

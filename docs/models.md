@@ -16,7 +16,7 @@ The registry of RiverMind’s trained bots: which evaluated blueprint is the **c
 | --- | --- | --- | --- | --- | --- |
 | Heads-up | `hu-m1-s0-1024m` | `hu-m1` | 1,024,000,000 | 2026-11-21 | [checkpoint](evaluations/hu-m1-s0-1024m.md), [served bundle](evaluations/hu-m1-s0-1024m-served.md) |
 | 6-max | `6max-s1-s0-3600m` | `6max-s1` | 3,600,000,000 | 2026-11-23 | [checkpoint](evaluations/6max-s1-s0-3600m.md), [served bundle](evaluations/6max-s1-s0-3600m-served.md) |
-| 9-max | `9max-o1-s0` | `9max-o1` | 30,000,000 | 2026-11-24 | [checkpoint](evaluations/9max-o1-s0.md), [served bundle](evaluations/9max-o1-s0-served.md) |
+| 9-max | `9max-o1-e50-s0` | `9max-o1` | 30,000,000 | 2026-12-01 | [checkpoint](evaluations/9max-o1-e50-s0.md), [served bundle](evaluations/9max-o1-e50-s0-served.md) |
 
 ### Heads-up: `hu-m1-s0-1024m`
 
@@ -48,19 +48,19 @@ Promoted on 2026-11-23, replacing `6max-s1-s0-1000m`.
 - **Exploitability (LBR from heads-up at 6 seats, served bundle):** at least +77.14 (+73.92 to +80.35) big blinds per 100 hands, over 100,000 deals, seed 0 ([report](evaluations/6max-s1-s0-3600m-lbr.md); recorded 2026-12-01).
 - **RiverMind Medium:** each hand played as this served bundle with probability 0.5 and as RiverMind Easy otherwise; +10.05 (+6.06 to +14.03) against RiverMind Easy; +773.54 (+725.49 to +821.58) against the calling station; -4.92 (-9.54 to -0.30) against RiverMind Hard, the champion itself at 100 big blinds, over 20,000 duplicate deals each, seed 0 ([report](evaluations/6max-s1-s0-3600m-medium-2.md); recorded 2026-11-30).
 
-### 9-max: `9max-o1-s0`
+### 9-max: `9max-o1-e50-s0`
 
-Promoted on 2026-11-24, as the first 9-max champion.
+Promoted on 2026-12-01, replacing `9max-o1-s0`, by the owner's decision (D-30): the gate found it inconclusive against `9max-o1-s0` on 2026-11-30 and passed it against everything else, and the owner waived the LBR rule, which it failed. It beats RiverMind Easy as Easy has played since 30 November 2026, +9.13 bb/100 (+4.61 to +13.64) as served, which the model before it no longer did (−4.72). The cost: local best response finds it more exploitable, +56.53 bb/100 (+54.31 to +58.76) against the model before it's +50.68 (+48.46 to +52.90), most of it in the early seats that the two differ in.
 
-- **Gate, the checkpoint:** +6.71 (+2.39 to +11.02) against RiverMind Easy; +1254.81 (+1207.56 to +1302.06) against the calling station, in big blinds per 100 hands with 95% intervals, over 20,000 duplicate deals each at 100 big blinds, seed 0 ([report](evaluations/9max-o1-s0.md)).
-- **Gate, the served bundle:** +6.48 (+2.16 to +10.81) against RiverMind Easy; +1254.71 (+1207.46 to +1301.95) against the calling station, in big blinds per 100 hands with 95% intervals, over 20,000 duplicate deals each at 100 big blinds, seed 0 ([report](evaluations/9max-o1-s0-served.md)).
-- **Checkpoint:** 30,000,000 iterations of `9max-o1`, written at commit `233b9c6`. `manifest.json` `1c4170ae9d7620ad57b2eba4a12c5d29e6d81bb2966e74dd5efbd131ba4c0688`, `regrets.npy` `a9af3142403bb905a735404c94bc24949f2bec05b112af62327e571922bb8211`, `strategy.npy` `e12605696bc00b2411229858e5600495c8df33e1a16b3b7c95c116d27222d106`, `visits.npy` `4e34d1a6d649a140a5939df3e6f8afb2fcb364c9d69f376e61b872c29f154ea2`.
+- **Gate, the checkpoint:** +8.99 (+4.47 to +13.50) against RiverMind Easy; +1218.73 (+1174.44 to +1263.01) against the calling station; +0.01 (-7.58 to +7.60) against `9max-o1-s0`, the champion at the time, in big blinds per 100 hands with 95% intervals, over 20,000 duplicate deals each at 100 big blinds, seed 0 ([report](evaluations/9max-o1-e50-s0.md)).
+- **Gate, the served bundle:** +9.13 (+4.61 to +13.64) against RiverMind Easy; +1219.28 (+1174.99 to +1263.57) against the calling station; +0.22 (-7.38 to +7.81) against `9max-o1-s0`, the champion at the time, in big blinds per 100 hands with 95% intervals, over 20,000 duplicate deals each at 100 big blinds, seed 0 ([report](evaluations/9max-o1-e50-s0-served.md)).
+- **Checkpoint:** 30,000,000 iterations of `9max-o1`, written at commit `7b1cc30`. `manifest.json` `97c4a39ca600e98ab98ebcd5f86b8997cb2f6fbf9762a38bda82e58c36f56e10`, `regrets.npy` `b42164c3194f6164f49c69bbbb0ff23c8972266a041002612f988dc0525dfc3c`, `strategy.npy` `0ba87dca0b762ef2a751887f3fd13a0d477cb983c8e10dd99636656c0616cf9d`, `visits.npy` `d27cf082c2420a5ab9644e503c6ce101f2ffe4869c239da24c7a73e60a0a0037`.
 - **Builds on:** the six-seat champion `6max-s1-s0-3600m`, whose served bundle plays every decision but the early seats' first (table set `085cfca5ce89a7363be57d1bcf04cd89d599cc55faba669a0bd2b2606279e3e9`).
-- **Training settings:** `batches` 15,000, `chunks` 16, `per_chunk` 125, `seed` 0.
-- **Serving bundle:** `early.u8` `4b12d5a5a612a0e1188ac0566f1ed6caa9fe42cbf9abce8b7eb254b419d8c094`, probabilities in multiples of 1/255. `models.json` has all 1 files.
-- **Kept in:** `artifacts/models/9max-o1-s0/` (`checkpoint/` and `bundle/`).
-- **Exploitability (LBR from heads-up at 9 seats, served bundle):** at least +50.68 (+48.46 to +52.90) big blinds per 100 hands, over 100,000 deals, seed 0 ([report](evaluations/9max-o1-s0-lbr.md); recorded 2026-12-01).
-- **RiverMind Medium:** each hand played as this model with probability 0.5 and as RiverMind Easy otherwise; -0.78 (-4.37 to +2.80) against RiverMind Easy; +1125.80 (+1082.70 to +1168.91) against the calling station; +7.36 (+0.40 to +14.33) against RiverMind Hard, the champion itself at 100 big blinds, over 20,000 duplicate deals each, seed 0 ([report](evaluations/9max-o1-s0-medium-2.md); recorded 2026-11-30).
+- **Training settings:** `batches` 15,000, `chunks` 16, `easy` 0.5, `per_chunk` 125, `seed` 0.
+- **Serving bundle:** `early.u8` `e78b1858eab56725412bb2d18c188afc84785b4a4e81aec6c2e3ef864ee84f6a`, probabilities in multiples of 1/255. `models.json` has all 1 files.
+- **Kept in:** `artifacts/models/9max-o1-e50-s0/` (`checkpoint/` and `bundle/`).
+- **Exploitability (LBR from heads-up at 9 seats, served bundle):** at least +56.53 (+54.31 to +58.76) big blinds per 100 hands, over 100,000 deals, seed 0 ([report](evaluations/9max-o1-e50-s0-lbr.md); recorded 2026-12-01).
+- **RiverMind Medium:** each hand played as this model with probability 0.5 and as RiverMind Easy otherwise; +4.38 (+0.96 to +7.80) against RiverMind Easy; +1099.29 (+1058.03 to +1140.54) against the calling station; +0.06 (-5.58 to +5.70) against RiverMind Hard, the champion itself at 100 big blinds, over 20,000 duplicate deals each, seed 0 ([report](evaluations/9max-o1-e50-s0-medium.md); recorded 2026-12-01).
 
 ## Decisions
 
@@ -68,6 +68,7 @@ Every run put to the gate, newest first. Results are big blinds per 100 hands wi
 
 | Date | Format | Candidate | Outcome | Checkpoint | Served bundle |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-01 | 9-max | `9max-o1-e50-s0`, 30,000,000 iterations | Promoted, replacing `9max-o1-s0`, by the owner's decision (D-30, LBR rule waived) | +8.99 (+4.47 to +13.50) against RiverMind Easy; +1218.73 (+1174.44 to +1263.01) against the calling station; +0.01 (-7.58 to +7.60) against `9max-o1-s0`, the champion at the time ([report](evaluations/9max-o1-e50-s0.md)) | +9.13 (+4.61 to +13.64) against RiverMind Easy; +1219.28 (+1174.99 to +1263.57) against the calling station; +0.22 (-7.38 to +7.81) against `9max-o1-s0`, the champion at the time ([report](evaluations/9max-o1-e50-s0-served.md)); LBR +56.53 (+54.31 to +58.76) against `9max-o1-s0`'s +50.68 (+48.46 to +52.90): failed ([report](evaluations/9max-o1-e50-s0-lbr.md)) |
 | 2026-11-30 | 9-max | `9max-o1-e50-s0`, 30,000,000 iterations | Inconclusive | +8.99 (+4.47 to +13.50) against RiverMind Easy; +1218.73 (+1174.44 to +1263.01) against the calling station; +0.01 (-7.58 to +7.60) against `9max-o1-s0`, the champion at the time ([report](evaluations/9max-o1-e50-s0.md)) | +9.13 (+4.61 to +13.64) against RiverMind Easy; +1219.28 (+1174.99 to +1263.57) against the calling station; +0.22 (-7.38 to +7.81) against `9max-o1-s0`, the champion at the time ([report](evaluations/9max-o1-e50-s0-served.md)) |
 | 2026-11-24 | 9-max | `9max-o1-s0`, 30,000,000 iterations | Promoted | +6.71 (+2.39 to +11.02) against RiverMind Easy; +1254.81 (+1207.56 to +1302.06) against the calling station ([report](evaluations/9max-o1-s0.md)) | +6.48 (+2.16 to +10.81) against RiverMind Easy; +1254.71 (+1207.46 to +1301.95) against the calling station ([report](evaluations/9max-o1-s0-served.md)) |
 | 2026-11-23 | 6-max | `6max-s1-s0-3600m`, 3,600,000,000 iterations | Promoted, replacing `6max-s1-s0-1000m` | +20.21 (+14.92 to +25.50) against RiverMind Easy; +594.45 (+538.32 to +650.57) against the calling station; +7.29 (+2.27 to +12.30) against `6max-s1-s0-1000m`, the champion at the time ([report](evaluations/6max-s1-s0-3600m.md)) | +20.30 (+15.02 to +25.59) against RiverMind Easy; +596.27 (+540.14 to +652.41) against the calling station; +7.35 (+2.34 to +12.37) against `6max-s1-s0-1000m`, the champion at the time ([report](evaluations/6max-s1-s0-3600m-served.md)) |
