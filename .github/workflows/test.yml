@@ -372,6 +372,17 @@ jobs:
           target/release/blueprint tree --against "$RUNNER_TEMP/hu"
           target/release/blueprint tree --abstraction 6max-s1 --depths 50 --against "$RUNNER_TEMP/six"
           target/release/policy-parity "$RUNNER_TEMP/hu"
+          # Every bot against Python's, hand for hand (P9.3c): the simple bots, each blueprint policy and Medium.
+          target/release/bots-parity policies --hands 100
+          target/release/bots-parity blueprint "$RUNNER_TEMP/hu" --decisions 2000
+          target/release/bots-parity multiway "$RUNNER_TEMP/six" --decisions 3000
+          uv run --locked python -m rivermind.bots.differential synthetic-nine "$RUNNER_TEMP/nine" "$RUNNER_TEMP/six" --seed 0
+          target/release/bots-parity nine "$RUNNER_TEMP/nine" --decisions 3000
+          for model in hu six nine; do target/release/bots-parity medium "$RUNNER_TEMP/$model" --decisions 2000; done
+          RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib nine
+          target/release/blueprint nine-train "$RUNNER_TEMP/nine-run" --bundle "$RUNNER_TEMP/six" --batches 2 --chunks 3 --per-chunk 8 --easy 0.5 --threads 2
+          target/release/blueprint export "$RUNNER_TEMP/nine-run" --out "$RUNNER_TEMP/nine-run-bundle"
+          target/release/bots-parity nine "$RUNNER_TEMP/nine-run-bundle" --decisions 1000
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"
           RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" cargo test --locked --release --lib turn

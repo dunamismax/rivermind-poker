@@ -100,6 +100,55 @@ impl PythonRandom {
         assert!((1..=32).contains(&k), "getrandbits32 takes 1 to 32 bits");
         self.next_u32() >> (32 - k)
     }
+
+    /// `random.getrandbits(k)` for 1 ≤ k ≤ 64: words fill from the least
+    /// significant end, and the last keeps its top bits.
+    pub fn getrandbits(&mut self, k: u32) -> u64 {
+        assert!((1..=64).contains(&k), "getrandbits takes 1 to 64 bits");
+        if k <= 32 {
+            return self.getrandbits32(k) as u64;
+        }
+        let low = self.next_u32() as u64;
+        let high = (self.next_u32() >> (64 - k)) as u64;
+        (high << 32) | low
+    }
+
+    /// `_randbelow(n)`: a uniform whole number below `n`, by rejection on
+    /// `n.bit_length()` bits.
+    pub fn below(&mut self, n: u64) -> u64 {
+        assert!(n > 0, "below takes a positive bound");
+        let k = 64 - n.leading_zeros();
+        loop {
+            let r = self.getrandbits(k);
+            if r < n {
+                return r;
+            }
+        }
+    }
+
+    /// `randint(a, b)`: a uniform whole number from `a` to `b` inclusive.
+    pub fn randint(&mut self, a: i64, b: i64) -> i64 {
+        assert!(b >= a, "empty range for randint");
+        a + self.below((b - a + 1) as u64) as i64
+    }
+
+    /// `randrange(n)`.
+    pub fn randrange(&mut self, n: usize) -> usize {
+        self.below(n as u64) as usize
+    }
+
+    /// `choice(items)`.
+    pub fn choice<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len() as u64) as usize]
+    }
+
+    /// `shuffle(items)`, in place.
+    pub fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            let j = self.below(i as u64 + 1) as usize;
+            items.swap(i, j);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -116,5 +165,19 @@ mod tests {
         let mut mid = PythonRandom::new(12_345_678_901);
         assert_eq!(mid.getrandbits32(32), 4_063_089_813);
         assert_eq!(mid.random(), 0.596_584_970_712_661_4);
+    }
+
+    // `r = random.Random(7); [r.randint(1, 100), r.randrange(9), r.choice("abcdefghij"),
+    // r.getrandbits(64)]` and `r.shuffle(x := list(range(10)))`, in CPython 3.12.
+    #[test]
+    fn draws_as_cpython() {
+        let mut r = PythonRandom::new(7);
+        assert_eq!(r.randint(1, 100), 42);
+        assert_eq!(r.randrange(9), 2);
+        assert_eq!(*r.choice(&['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']), 'g');
+        assert_eq!(r.getrandbits(64), 890_727_360_438_182_992);
+        let mut x: Vec<u32> = (0..10).collect();
+        r.shuffle(&mut x);
+        assert_eq!(x, vec![3, 6, 5, 7, 0, 4, 2, 9, 8, 1]);
     }
 }

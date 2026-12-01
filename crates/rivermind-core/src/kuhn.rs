@@ -572,7 +572,17 @@ mod tests {
             first.train(5_900, Some(2_400), 3, |_| {}).unwrap(); // stops at 6,000: whole batches of 400
             assert_eq!(first.iteration, 6_000);
             drop(first);
-            let mut resumed = Trainer::resume(&split, &game, &dealer, 4).unwrap();
+            // Another test's child process, forked before it execs `git`, can hold a copy of
+            // the lock's descriptor for a moment under heavy load: wait for it, bounded by time.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut resumed = loop {
+                match Trainer::resume(&split, &game, &dealer, 4) {
+                    Err(e) if e.starts_with("another trainer") && std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    other => break other.unwrap(),
+                }
+            };
             assert_eq!((resumed.iteration, &resumed.settings), (6_000, &settings));
             resumed.train(16_000, None, 1, |_| {}).unwrap();
             assert!(bytes(&straight) == bytes(&resumed), "{players} players, resumed");

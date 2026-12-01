@@ -53,25 +53,25 @@ pub fn pseudo_harmonic(a: f64, b: f64, x: f64) -> f64 {
     (b - x) * (1.0 + a) / ((b - a) * (1.0 + x))
 }
 
-type Stats = BTreeMap<String, u64>;
+pub(crate) type Stats = BTreeMap<String, u64>;
 
-fn bump(stats: &mut Stats, name: &str) {
+pub(crate) fn bump(stats: &mut Stats, name: &str) {
     *stats.entry(name.to_string()).or_insert(0) += 1;
 }
 
 /// What the policy has worked out about one hand so far.
 #[derive(Clone, Debug, Default)]
-struct Hand {
-    d: usize,
+pub(crate) struct Hand {
+    pub(crate) d: usize,
     /// Abstract token for each real action, by its index in the hand.
-    tokens: HashMap<usize, String>,
+    pub(crate) tokens: HashMap<usize, String>,
     /// The real actions when the policy last acted, to tell this hand from a
     /// later one with the same cards.
-    seen: Vec<ActionRecord>,
+    pub(crate) seen: Vec<ActionRecord>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct HandKey {
+pub(crate) struct HandKey {
     seat: usize,
     hole: Option<[Card; 2]>,
     posts: Vec<Post>,
@@ -81,17 +81,17 @@ struct HandKey {
 
 /// The real chips, replayed from the posts and actions, as mapping needs them.
 #[derive(Clone, Debug)]
-struct Real {
-    seats: Vec<usize>,
-    start: Vec<i64>,
-    contributions: Vec<i64>,
-    street_bets: Vec<i64>,
-    street: Street,
-    current_bet: i64,
+pub(crate) struct Real {
+    pub(crate) seats: Vec<usize>,
+    pub(crate) start: Vec<i64>,
+    pub(crate) contributions: Vec<i64>,
+    pub(crate) street_bets: Vec<i64>,
+    pub(crate) street: Street,
+    pub(crate) current_bet: i64,
 }
 
 impl Real {
-    fn new(view: &SeatView) -> Real {
+    pub(crate) fn new(view: &SeatView) -> Real {
         let n = view.num_seats();
         let start = (0..n).map(|s| view.stacks[s].unwrap_or(0) + view.contributions[s]).collect();
         let mut contributions = vec![0; n];
@@ -106,15 +106,15 @@ impl Real {
         Real { seats: view.seat_order.clone(), start, contributions, street_bets, street: Street::Preflop, current_bet }
     }
 
-    fn pot(&self) -> i64 {
+    pub(crate) fn pot(&self) -> i64 {
         self.contributions.iter().sum()
     }
 
-    fn behind(&self, seat: usize) -> i64 {
+    pub(crate) fn behind(&self, seat: usize) -> i64 {
         self.start[seat] - self.contributions[seat]
     }
 
-    fn enter_street(&mut self, street: Street) {
+    pub(crate) fn enter_street(&mut self, street: Street) {
         if street != self.street {
             self.street = street;
             self.street_bets.iter_mut().for_each(|b| *b = 0);
@@ -122,7 +122,7 @@ impl Real {
         }
     }
 
-    fn apply(&mut self, record: &ActionRecord) {
+    pub(crate) fn apply(&mut self, record: &ActionRecord) {
         self.contributions[record.seat] += record.added;
         self.street_bets[record.seat] += record.added;
         self.current_bet = self.current_bet.max(self.street_bets[record.seat]);
@@ -203,7 +203,7 @@ fn map_raise(
 /// The abstract token of a real action at `node`: remembered if it fits,
 /// otherwise mapped (and remembered).
 #[allow(clippy::too_many_arguments)]
-fn token(
+pub(crate) fn token(
     tree: &Tree,
     node: usize,
     hand: &mut Hand,
@@ -260,6 +260,125 @@ fn map_street(
         }
     }
     (true, at)
+}
+
+/// What tells one hand from another with the same seat: its cards, the
+/// blinds, the starting stacks and the button.
+pub(crate) fn hand_key(view: &SeatView) -> HandKey {
+    HandKey {
+        seat: view.seat,
+        hole: view.hole_cards,
+        posts: view.posts.clone(),
+        totals: (0..view.num_seats()).map(|s| view.stacks[s].unwrap_or(0) + view.contributions[s]).collect(),
+        button: view.button,
+    }
+}
+
+/// The slot in `hands` of the hand `view` is in, made (with depth class `d`)
+/// for a new hand or a later one with the same key, as `_hand` keeps its
+/// `OrderedDict`; the most recently used last.
+pub(crate) fn remember(hands: &mut Vec<(HandKey, Hand)>, view: &SeatView, d: usize) -> usize {
+    let key = hand_key(view);
+    match hands.iter().position(|(k, _)| *k == key) {
+        Some(i) => {
+            let seen = &hands[i].1.seen;
+            if view.actions.len() >= seen.len() && view.actions[..seen.len()] == seen[..] {
+                let entry = hands.remove(i);
+                hands.push(entry);
+                hands.len() - 1
+            } else {
+                // A later hand with the same key takes the old one's place, as
+                // assigning to an `OrderedDict` key keeps its position.
+                hands[i].1 = Hand { d, ..Hand::default() };
+                i
+            }
+        }
+        None => {
+            hands.push((key, Hand { d, ..Hand::default() }));
+            while hands.len() > MEMORY {
+                hands.remove(0);
+            }
+            hands.len() - 1
+        }
+    }
+}
+
+/// The depth class for an effective stack of `effective` big blinds among
+/// trees of `depths` big blinds.
+pub(crate) fn depth_class(depths: &[i64], effective: f64) -> usize {
+    if depths.len() == 1 {
+        return 0;
+    }
+    let want = if effective < SPLIT_DEPTH_BB { 50 } else { 100 };
+    depths.iter().position(|&d| d == want).unwrap_or_else(|| {
+        let distance = |d: i64| (d as f64 - effective).abs();
+        (0..depths.len())
+            .min_by(|&x, &y| distance(depths[x]).partial_cmp(&distance(depths[y])).unwrap_or(std::cmp::Ordering::Equal))
+            .unwrap_or(0)
+    })
+}
+
+/// The engine action for an abstract choice at node `node` of depth class
+/// `d`, sized from the real pot and stacks.
+pub(crate) fn real_action(
+    bundle: &ServingBundle,
+    abstraction: &'static Abstraction,
+    stats: &mut Stats,
+    view: &SeatView,
+    d: usize,
+    node: usize,
+    token: &str,
+) -> Action {
+    let legal = view.legal.expect("the seat to act has legal actions");
+    let options = abstract_actions(
+        &legal,
+        view.street,
+        street_level(&view.actions, view.street),
+        view.pot,
+        view.current_bet,
+        &view.street_bets,
+        abstraction,
+    );
+    if let Some(option) = options.iter().find(|o| o.token == token) {
+        return option.action;
+    }
+    let passive = if legal.can_check { Action::CHECK } else { Action::CALL };
+    if matches!(token, "f" | "k" | "c") {
+        return if legal.can_check {
+            Action::CHECK
+        } else if token == "f" {
+            Action::FOLD
+        } else {
+            Action::CALL
+        };
+    }
+    // The size does not exist at the real stacks: play the closest real size.
+    bump(stats, "resized");
+    let tree = &bundle.trees[d];
+    let want = tree.actions(node).iter().position(|t| t == token).and_then(|k| tree.measures(node)[k]);
+    let owed = view.current_bet - view.street_bets[view.seat];
+    let raises: Vec<Action> = options.iter().map(|o| o.action).filter(|a| a.amount.is_some()).collect();
+    let Some(want) = want else {
+        return passive;
+    };
+    let off = |a: &Action| ((a.amount.unwrap_or(0) - view.current_bet) as f64 / (view.pot + owed) as f64 - want).abs();
+    raises
+        .into_iter()
+        .min_by(|x, y| off(x).partial_cmp(&off(y)).unwrap_or(std::cmp::Ordering::Equal))
+        .unwrap_or(passive)
+}
+
+/// Choose by one uniform draw `x` among `probabilities`, the last where
+/// rounding leaves the sum short of `x`.
+pub(crate) fn draw_index(probabilities: &[f64], x: f64) -> usize {
+    let mut acc = 0.0;
+    for (k, p) in probabilities.iter().enumerate() {
+        acc += p;
+        if x < acc {
+            return k;
+        }
+    }
+    probabilities.len() - 1
 }
 
 /// What a bundle serves at an info set.
@@ -347,52 +466,13 @@ impl<'a> BlueprintPolicy<'a> {
     pub fn depth_index(&self, view: &SeatView) -> usize {
         let big = view.config.big_blind as f64;
         let least = view.seat_order.iter().map(|&s| view.stacks[s].unwrap_or(0) + view.contributions[s]).min();
-        let effective = least.unwrap_or(0) as f64 / big;
         let depths: Vec<i64> = self.bundle.trees.iter().map(|t| t.depth).collect();
-        if depths.len() == 1 {
-            return 0;
-        }
-        let want = if effective < SPLIT_DEPTH_BB { 50 } else { 100 };
-        depths.iter().position(|&d| d == want).unwrap_or_else(|| {
-            let distance = |d: i64| (d as f64 - effective).abs();
-            (0..depths.len())
-                .min_by(|&x, &y| {
-                    distance(depths[x]).partial_cmp(&distance(depths[y])).unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .unwrap_or(0)
-        })
+        depth_class(&depths, least.unwrap_or(0) as f64 / big)
     }
 
     fn hand_index(&mut self, view: &SeatView) -> usize {
-        let key = HandKey {
-            seat: view.seat,
-            hole: view.hole_cards,
-            posts: view.posts.clone(),
-            totals: (0..view.num_seats()).map(|s| view.stacks[s].unwrap_or(0) + view.contributions[s]).collect(),
-            button: view.button,
-        };
-        match self.hands.iter().position(|(k, _)| *k == key) {
-            Some(i) => {
-                let seen = &self.hands[i].1.seen;
-                if view.actions.len() >= seen.len() && view.actions[..seen.len()] == seen[..] {
-                    let entry = self.hands.remove(i);
-                    self.hands.push(entry);
-                    self.hands.len() - 1
-                } else {
-                    // A later hand with the same key takes the old one's place, as
-                    // assigning to an `OrderedDict` key keeps its position.
-                    self.hands[i].1 = Hand { d: self.depth_index(view), ..Hand::default() };
-                    i
-                }
-            }
-            None => {
-                self.hands.push((key, Hand { d: self.depth_index(view), ..Hand::default() }));
-                while self.hands.len() > MEMORY {
-                    self.hands.remove(0);
-                }
-                self.hands.len() - 1
-            }
-        }
+        let d = self.depth_index(view);
+        remember(&mut self.hands, view, d)
     }
 
     /// The abstract node of the decision now facing `view.seat`, replaying the
@@ -484,16 +564,7 @@ impl<'a> BlueprintPolicy<'a> {
             hand.seen = view.actions.clone();
             return Ok(passive);
         };
-        let x = rng.random();
-        let mut acc = 0.0;
-        let mut choice = probabilities.len() - 1;
-        for (k, p) in probabilities.iter().enumerate() {
-            acc += p;
-            if x < acc {
-                choice = k;
-                break;
-            }
-        }
+        let choice = draw_index(&probabilities, rng.random());
         self.last_probabilities = Some(probabilities);
         let tree = &self.bundle.trees[d];
         let token = tree.actions(node)[choice].clone();
@@ -505,44 +576,25 @@ impl<'a> BlueprintPolicy<'a> {
 
     /// The engine action for an abstract choice, sized from the real pot and stacks.
     fn real_action(&mut self, view: &SeatView, d: usize, node: usize, token: &str) -> Action {
-        let legal = view.legal.expect("the seat to act has legal actions");
-        let options = abstract_actions(
-            &legal,
-            view.street,
-            street_level(&view.actions, view.street),
-            view.pot,
-            view.current_bet,
-            &view.street_bets,
-            self.abstraction,
-        );
-        if let Some(option) = options.iter().find(|o| o.token == token) {
-            return option.action;
-        }
-        let passive = if legal.can_check { Action::CHECK } else { Action::CALL };
-        if matches!(token, "f" | "k" | "c") {
-            return if legal.can_check {
-                Action::CHECK
-            } else if token == "f" {
-                Action::FOLD
-            } else {
-                Action::CALL
-            };
-        }
-        // The size does not exist at the real stacks: play the closest real size.
-        bump(&mut self.stats, "resized");
-        let tree = &self.bundle.trees[d];
-        let want = tree.actions(node).iter().position(|t| t == token).and_then(|k| tree.measures(node)[k]);
-        let owed = view.current_bet - view.street_bets[view.seat];
-        let raises: Vec<Action> = options.iter().map(|o| o.action).filter(|a| a.amount.is_some()).collect();
-        let Some(want) = want else {
-            return passive;
-        };
-        let off =
-            |a: &Action| ((a.amount.unwrap_or(0) - view.current_bet) as f64 / (view.pot + owed) as f64 - want).abs();
-        raises
-            .into_iter()
-            .min_by(|x, y| off(x).partial_cmp(&off(y)).unwrap_or(std::cmp::Ordering::Equal))
-            .unwrap_or(passive)
+        real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, token)
+    }
+}
+
+impl crate::simple::Bot for BlueprintPolicy<'_> {
+    fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
+        BlueprintPolicy::act(self, view, rng)
+    }
+
+    fn new_hand(&mut self) {
+        BlueprintPolicy::new_hand(self);
+    }
+
+    fn stats(&self) -> Option<Stats> {
+        Some(self.stats.clone())
+    }
+
+    fn last_probabilities(&self) -> Option<Vec<f64>> {
+        self.last_probabilities.clone()
     }
 }
 

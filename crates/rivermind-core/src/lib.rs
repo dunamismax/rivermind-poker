@@ -21,7 +21,10 @@
 //! P9.3c), with the hashes Python pinned (`blueprint tree`), and a checkpoint
 //! exports as a serving bundle with Python's file hashes (`export`,
 //! `blueprint export`). Kuhn poker (`kuhn`) checks the trainer by exact
-//! exploitability.
+//! exploitability. The simple bots (`simple`, RiverMind Easy among them), the
+//! six-seat policy and the nine-seat model (`multiway`) and Medium (`levels`) play as Python's do,
+//! hand for hand (`bots-parity`), and the nine-seat early table trains here
+//! (`nine`, `blueprint nine-train`), Python's run byte for byte.
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
 
@@ -34,7 +37,10 @@ pub mod game;
 pub mod history;
 pub mod iso;
 pub mod kuhn;
+pub mod levels;
 pub mod mccfr;
+pub mod multiway;
+pub mod nine;
 pub mod nprandom;
 pub mod parity;
 pub mod policy;
@@ -42,6 +48,7 @@ pub mod pots;
 pub mod pyrandom;
 pub mod search;
 pub mod seating;
+pub mod simple;
 pub mod state;
 pub mod train;
 pub mod tree;

@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · D-32 recorded: Rust only, Python frozen, ported and deleted (coordinator).**
+- **Decided (owner):** asked why agents wrote everything twice, the owner approved Rust only: no new Python, not even parity helpers; new work held by Rust tests and measurements; Python ported to Rust tool by tool and deleted; the site's bots end on Rust.
+- **Recorded:** D-32; new step `P9.3c` (trees, training and export, evaluation, card tables, the engine's reference, Python deleted); `P9.3b` and `P5.8` reworded (no Python bridge); **Now**; `AGENTS.md`, `rivermind/AGENTS.md`, `docs/roadmap.md`, `CONTRIBUTING.md`.
+- **Dropped:** a build run's unpushed multiway work held byte for byte to new Python, reverted at the owner's request before it landed. **Changes what is deployed:** no.
+- **Next:** `P9.3c`'s trees in Rust and `P9.3b`'s multiway walk, Rust only.
+
 **2026-12-01 · P9.3b first part: the heads-up MCCFR trainer in Rust, byte for byte with Python, ~15× faster.**
 - **Built:** `nprandom.rs` (NumPy's SeedSequence and PCG64), `mccfr.rs` (the heads-up walk and `CardDealer` on `.npy` table sets), `train.rs` (batches on threads, merge, discounts, Python-format checkpoints both trainers resume), `mccfr-train`, `chunk-parity`, `train-parity`; Python's `Game.training_document`, `blueprint game`, `differential chunks`, `train` and `synthetic-tables`.
 - **Measured:** identical on 87 `hu-m1` chunks, at every checkpoint of a short run (straight and resumed), and over 640,000 iterations from the champion's checkpoint; ~395,000 iterations a second on ten threads against Python's ~26,100 on ten workers.

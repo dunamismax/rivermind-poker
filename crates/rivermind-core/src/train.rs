@@ -577,11 +577,26 @@ pub fn write_npy<T, const N: usize>(
     values: &[T],
     bytes: impl Fn(&T) -> [u8; N],
 ) -> Result<(), String> {
-    let shape = values.len().to_string();
-    let mut header = format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': ({shape},), }}");
-    // NumPy leaves room for the shape to grow to 21 digits, then pads the
+    write_npy_shaped(path, descr, &[values.len()], values, bytes)
+}
+
+/// `np.save` of a C-ordered array of `shape`.
+pub fn write_npy_shaped<T, const N: usize>(
+    path: &Path,
+    descr: &str,
+    shape: &[usize],
+    values: &[T],
+    bytes: impl Fn(&T) -> [u8; N],
+) -> Result<(), String> {
+    assert_eq!(shape.iter().product::<usize>(), values.len(), "the values fill the shape");
+    let first = shape[0].to_string();
+    let dims: Vec<String> = shape.iter().map(usize::to_string).collect();
+    // A Python tuple's repr: `(n,)` for one axis, `(a, b, c)` for more.
+    let tuple = if dims.len() == 1 { format!("({},)", dims[0]) } else { format!("({})", dims.join(", ")) };
+    let mut header = format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': {tuple}, }}");
+    // NumPy leaves room for the first axis to grow to 21 digits, then pads the
     // magic, length and header (with its newline) to a multiple of 64.
-    header.push_str(&" ".repeat(21usize.saturating_sub(shape.len())));
+    header.push_str(&" ".repeat(21usize.saturating_sub(first.len())));
     let pad = 64 - (10 + header.len() + 1) % 64;
     header.push_str(&" ".repeat(pad));
     header.push('\n');
@@ -624,7 +639,7 @@ fn root() -> PathBuf {
 }
 
 /// The code this process runs: the commit and whether the trainer's sources had local changes.
-pub(crate) fn software() -> Value {
+pub fn software() -> Value {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)

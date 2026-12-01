@@ -16,6 +16,8 @@ pub struct SeatView {
     pub board: Vec<Card>,
     pub street: Street,
     pub button: usize,
+    pub small_blind_seat: usize,
+    pub big_blind_seat: usize,
     /// Players dealt in, clockwise from the player left of the button.
     pub seat_order: Vec<usize>,
     /// Chips behind per seat, `None` for seats not dealt in.
@@ -37,6 +39,21 @@ impl SeatView {
     pub fn num_seats(&self) -> usize {
         self.stacks.len()
     }
+
+    /// The seat's chips behind.
+    pub fn stack(&self) -> i64 {
+        self.stacks[self.seat].unwrap_or(0)
+    }
+
+    /// Other seats still in the hand.
+    pub fn opponents(&self) -> Vec<usize> {
+        self.seat_order.iter().copied().filter(|&s| s != self.seat && !self.folded[s]).collect()
+    }
+
+    /// This street's actions.
+    pub fn street_actions(&self) -> impl Iterator<Item = &ActionRecord> {
+        self.actions.iter().filter(move |a| a.street == self.street)
+    }
 }
 
 /// The view of `state` for `seat`.
@@ -49,6 +66,8 @@ pub fn seat_view(state: &HandState, seat: usize) -> SeatView {
         board: state.board.clone(),
         street: state.street,
         button: state.button,
+        small_blind_seat: state.small_blind_seat,
+        big_blind_seat: state.big_blind_seat,
         seat_order: state.seat_order(),
         stacks: state.final_stacks(),
         street_bets: state.street_bets.clone(),

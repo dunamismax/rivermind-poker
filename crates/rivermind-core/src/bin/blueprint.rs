@@ -14,6 +14,10 @@
 //!     serving bundle, with the file hashes Python's export writes; `--tables`
 //!     names a copy of the tables when they have moved. A nine-seat
 //!     checkpoint (`nine-train`) exports as its early table, `early.u8`.
+//!   blueprint nine-train <out> --bundle <six-seat bundle> --batches N
+//!     [--chunks 16] [--per-chunk 125] [--seed 0] [--easy 0] [--threads N]
+//!     Train the nine-seat model's early table on a six-seat bundle and write
+//!     a checkpoint (P5.6, option 1): Python's `nine-train` run, byte for byte.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,6 +25,7 @@ use std::process::ExitCode;
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
 use rivermind_core::export::export_any;
 use rivermind_core::game::{Game, table_set};
+use rivermind_core::nine::{Settings, train_checkpoint};
 use serde_json::{Value, json};
 
 fn abstraction(name: &str) -> Result<&'static Abstraction, String> {
@@ -132,6 +137,56 @@ fn export(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn nine_train(args: &[String]) -> Result<(), String> {
+    let mut out: Option<PathBuf> = None;
+    let mut bundle: Option<PathBuf> = None;
+    let mut settings = Settings { batches: 0, chunks: 16, per_chunk: 125, seed: 0, easy: 0.0 };
+    let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let mut name: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
+        let number = |v: String| v.parse::<u64>().map_err(|e| format!("{arg}: {e}"));
+        match arg.as_str() {
+            "--bundle" => bundle = Some(PathBuf::from(value()?)),
+            "--batches" => settings.batches = number(value()?)?,
+            "--chunks" => settings.chunks = number(value()?)?,
+            "--per-chunk" => settings.per_chunk = number(value()?)?,
+            "--seed" => settings.seed = number(value()?)?,
+            "--easy" => settings.easy = value()?.parse().map_err(|e| format!("--easy: {e}"))?,
+            "--threads" => threads = number(value()?)? as usize,
+            "--name" => name = Some(value()?),
+            other if !other.starts_with("--") && out.is_none() => out = Some(PathBuf::from(other)),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let usage = "usage: blueprint nine-train <out> --bundle <six-seat bundle> --batches N";
+    let (out, bundle) = (out.ok_or(usage)?, bundle.ok_or(usage)?);
+    if settings.batches == 0 || settings.chunks == 0 || settings.per_chunk == 0 {
+        return Err("--batches, --chunks and --per-chunk must be positive".into());
+    }
+    if out.exists() {
+        return Err(format!("{} exists", out.display()));
+    }
+    let every = (settings.batches / 20).max(1);
+    let batches = settings.batches;
+    let deals = settings.chunks * settings.per_chunk;
+    let manifest = train_checkpoint(&out, &bundle, &settings, threads, name.as_deref(), |b, rollouts, seconds| {
+        if b % every == 0 || b == batches {
+            eprintln!(
+                "{}",
+                json!({"batch": b, "deals": b * deals, "rollouts": rollouts, "seconds": (seconds * 10.0).round() / 10.0})
+            );
+        }
+    })?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({"checkpoint": out.display().to_string(), "training": manifest["training"], "files": manifest["files"]}))
+            .unwrap()
+    );
+    Ok(())
+}
+
 fn read_json(path: &Path) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
@@ -143,8 +198,10 @@ fn main() -> ExitCode {
         Some("tree") => tree(&args[1..]),
         Some("game") => game(&args[1..]),
         Some("export") => export(&args[1..]),
+        Some("nine-train") => nine_train(&args[1..]),
         _ => Err("usage: blueprint tree [--abstraction NAME] [--against BUNDLE] | blueprint game OUT --tables DIR \
-                      | blueprint export CHECKPOINT --out DIR [--tables DIR]"
+                      | blueprint export CHECKPOINT --out DIR [--tables DIR] \
+                      | blueprint nine-train OUT --bundle DIR --batches N"
             .into()),
     };
     match result {
