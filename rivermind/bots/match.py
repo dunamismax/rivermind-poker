@@ -497,8 +497,8 @@ def evaluate(
     }
     if aivat:
         game["aivat"] = (
-            "AIVAT (Burch et al., 2018) beside the plain result: chance corrections for the board cards and action corrections "
-            "for each blueprint's decisions, with both hands' check-down value (rivermind/bots/aivat.py)"
+            "AIVAT (Burch et al., 2018) beside the plain result: chance corrections for the board cards, valued by both hands' "
+            "check-down equity (rivermind/bots/aivat.py)"
         )
     if seats != 2:
         game = {
@@ -596,8 +596,8 @@ def render_markdown(report: dict[str, Any], *, name: str, command: str) -> str:
         lines.append("")
     if any("aivat_bb_per_100" in r for r in report["results"]):
         lines += [
-            "With AIVAT (Burch et al., 2018) beside the plain result, from the same hands: the corrections take out the luck of the board"
-            " and of each blueprint's own random choices, so the interval is narrower (`rivermind/bots/aivat.py`).",
+            "With AIVAT (Burch et al., 2018) beside the plain result, from the same hands: its chance corrections take out the luck of the board,"
+            " so the interval is narrower (`rivermind/bots/aivat.py`). “Variance kept” is AIVAT's variance over deals as a share of the plain one.",
             "",
             "| Opponent | Stacks (bb) | Plain bb/100 | Plain 95% | AIVAT bb/100 | AIVAT 95% | Variance kept |",
             "| --- | --- | --- | --- | --- | --- | --- |",

@@ -72,6 +72,29 @@ def test_aivat_is_unbiased_where_the_value_is_known(bundle: Path) -> None:
     assert r["aivat_variance_ratio"] < 0.65
 
 
+def test_decision_corrections_are_unbiased_too(bundle: Path) -> None:
+    """With the blueprints' decisions corrected as well, the mirror match is still estimated at zero."""
+    from rivermind.bots import aivat
+    from rivermind.bots.match import _model, _seed_int, deck_for, make_policy
+
+    spec = f"bundle:{bundle}"
+    one, two = make_policy(spec), make_policy(spec)
+    models = (_model(one), _model(two))
+    values = []
+    for deal in range(300):
+        deck = deck_for(3, deal)
+        total = 0.0
+        for rotation in (0, 1):
+            seats = (one, two) if rotation == 0 else (two, one)
+            rngs = [random.Random(_seed_int("seat", 3, deal, rotation, s)) for s in (0, 1)]
+            pair = models if rotation == 0 else (models[1], models[0])
+            *_, corrected = aivat.play_hand(seats, rngs, deck, 10_000, HandConfig(50, 100), pair, np.random.default_rng(deal), correct_actions=True)
+            total += corrected if rotation == 0 else -corrected
+        values.append(total / 2)
+    mean, half = np.mean(values), 1.96 * np.std(values, ddof=1) / np.sqrt(len(values))
+    assert mean - half < 0 < mean + half
+
+
 def test_evaluate_reports_both(bundle: Path) -> None:
     report = evaluate(f"bundle:{bundle}", [("calling_station", 100)], deals=4, seed=0, aivat=True)
     assert "aivat" in report["game"]

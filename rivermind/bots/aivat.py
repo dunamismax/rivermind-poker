@@ -15,9 +15,17 @@ is the hand's real result. The equity is exact from the flop on and
 estimated from random boards before it, which leaves the corrections'
 expectation zero, since the estimate is unbiased. Chance events are the
 flop, turn and river cards, including a board run out after an all-in.
-Decisions are corrected only for a blueprint (``PolicyModel`` reads its
-probabilities); the simple bots' are left as they fell. The deal itself is
-left to the duplicate format, which plays each deal with the seats swapped.
+The deal itself is left to the duplicate format, which plays each deal with
+the seats swapped.
+
+Decisions are corrected only with ``correct_actions``, and only for a
+blueprint (``PolicyModel`` reads its probabilities). Measured on 4,000 deals
+of the heads-up champion's served bundle (2026-12-01), the chance
+corrections alone kept 66% of the variance against the previous champion
+and 63% against RiverMind Easy; with the blueprints' decisions corrected
+too, 95% and 58%. A check-down value takes every raise as called, which is
+far from what follows when the other bot folds often, so the decision
+corrections are off by default until a better value function is built.
 """
 
 from __future__ import annotations
@@ -76,8 +84,13 @@ def play_hand(
     models: Sequence[PolicyModel | None],
     cards_rng: np.random.Generator,
     samples: int = SAMPLES,
+    correct_actions: bool = False,
 ) -> tuple[int, int, bool, float]:
-    """``match.play_hand`` with AIVAT: each seat's winnings, whether it reached showdown, and seat 0's corrected winnings."""
+    """``match.play_hand`` with AIVAT: each seat's winnings, whether it reached showdown, and seat 0's corrected winnings.
+
+    ``models`` are the seats' blueprints, for ``correct_actions``; they are
+    asked for their probabilities only then, and never change a hand.
+    """
     for policy in policies:
         if hasattr(policy, "new_hand"):
             policy.new_hand()
@@ -90,7 +103,7 @@ def play_hand(
         view = seat_view(state, seat)
         model = models[seat]
         known: list[tuple[Action, float]] | None = None
-        if model is None:
+        if model is None or not correct_actions:
             action = policies[seat].act(view, rngs[seat])
         else:
             action, probs = model.act(view, rngs[seat])

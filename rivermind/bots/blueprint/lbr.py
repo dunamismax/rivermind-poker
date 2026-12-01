@@ -537,7 +537,8 @@ def render_markdown(report: dict[str, Any], *, name: str, command: str) -> str:
         f"# LBR: {name}",
         "",
         (
-            f"Local best response against `{name}` ({policy.get('spec')} `{policy.get('bundle') or policy.get('checkpoint')}`), "
+            f"Local best response against the {'serving bundle' if policy.get('spec') == 'bundle' else 'checkpoint'} "
+            f"`{policy.get('bundle') or policy.get('checkpoint')}` ({policy.get('iteration') or 0:,} iterations), "
             f"{r['deals']:,} deals ({r['hands']:,} hands) at {s['stack_bb']} big blinds, seed {s['seed']}."
         ),
         "",
