@@ -18,11 +18,15 @@ from rivermind.bots.blueprint.lbr import (
     PolicyModel,
     Showdowns,
     all_buckets,
+    check,
     choose,
+    comparable,
     equity,
     lbr_report,
     play_block,
+    position_names,
     run_lbr,
+    seats_of,
 )
 from rivermind.bots.cards.iso import pair_cards
 from rivermind.bots.cards.ranks import rank7, rank_grid
@@ -354,3 +358,154 @@ def test_lbr_command_writes_a_report(bundle: Path, tmp_path: Path) -> None:
     assert report["settings"]["sizes"] == ["3/4"]
     assert "--size 3/4" in report["command"]
     assert "# LBR: syn-lbr" in (out / "syn-lbr.md").read_text()
+
+
+# At a table (six and nine seats)
+
+
+@pytest.fixture(scope="module")
+def six_bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("lbr-six") / "six"
+    synthetic_bundle(path, seed=3, abstraction="6max-s1", depths=(50,))
+    return path
+
+
+@pytest.fixture(scope="module")
+def nine_bundle(six_bundle: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from rivermind.bots.blueprint.nine import synthetic
+
+    return synthetic(tmp_path_factory.mktemp("lbr-nine") / "nine", six_bundle, seed=4)
+
+
+def test_position_names() -> None:
+    assert position_names(2) == ["BTN", "SB"]
+    assert position_names(6) == ["BTN", "SB", "BB", "UTG", "HJ", "CO"]
+    assert position_names(9) == ["BTN", "SB", "BB", "UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO"]
+
+
+def _table_policy(spec: str) -> object:
+    from rivermind.bots.match import make_policy
+
+    return make_policy(spec)
+
+
+@pytest.mark.parametrize("which", ["six", "nine"])
+def test_the_table_ranges_hold_each_opponents_own_probabilities(which: str, six_bundle: Path, nine_bundle: Path) -> None:
+    """Every action an opponent takes, early table included, is read back from the model with the probability the policy gave it."""
+    seats, spec = (6, f"bundle:{six_bundle}") if which == "six" else (9, f"nine:{nine_bundle}")
+    policy = _table_policy(spec)
+    model = PolicyModel(policy, table=True)
+    checked = early = 0
+    for deal in range(25):
+        deck = list(range(52))
+        random.Random(deal).shuffle(deck)
+        state = start_hand(HandConfig(50, 100), [5_000] * seats, 0, deck=deck)
+        rng = random.Random(deal)
+        policy.new_hand()  # type: ignore[attr-defined]
+        while not state.is_over:
+            seat = state.to_act
+            assert seat is not None
+            view = seat_view(state, seat)
+            lost = policy.stats["lost"]  # type: ignore[attr-defined]
+            action, probs = model.act(view, rng)
+            shown = policy.last_probabilities  # type: ignore[attr-defined]
+            if shown is not None:
+                assert probs is not None
+                matrix, actions = probs
+                own = pair_cards().tolist().index(sorted(view.hole_cards))
+                row = matrix[own]
+                if len(row) == 4 and policy.stats["early"]:  # type: ignore[attr-defined]
+                    early += 1
+                np.testing.assert_allclose(row, shown)
+                assert row[[i for i, a in enumerate(actions) if a == action]].sum() > 0
+                checked += 1
+            elif probs is not None:
+                # An early class with no data: the policy's fallback, certain for this pair.
+                assert policy.stats["lost"] == lost  # type: ignore[attr-defined]
+                matrix, actions = probs
+                own = pair_cards().tolist().index(sorted(view.hole_cards))
+                assert matrix[own][[i for i, a in enumerate(actions) if a == action]].sum() == pytest.approx(1.0)
+            state = apply(state, action)
+    assert checked > 100
+    if which == "nine":
+        assert early > 10
+
+
+def test_lbr_at_a_table_replays_the_policys_hand_until_it_takes_over(six_bundle: Path) -> None:
+    """Until LBR takes over, its hand is the policy's own, draw for draw: where it never does, the paired hand wins the same."""
+    from rivermind.bots.match import deck_for
+
+    settings = LbrSettings(seats=6, stack_bb=50, samples=100)
+    lbr = LocalBestResponse(_table_policy(f"bundle:{six_bundle}"), settings)
+    config = HandConfig(50, 100)
+    took = 0
+    for deal in range(12):
+        for seat in range(6):
+            seeds = [deal * 100 + seat * 10 + s for s in range(6)]
+            won, base, over, _ = lbr.play_table(deck_for(0, deal), seat, 5_000, config, seeds, random.Random(1), np.random.default_rng(1))
+            took += over
+            if not over:
+                assert won == base
+            # The paired hand alone, every seat the policy's.
+            policy = lbr.policy
+            rngs = [random.Random(s) for s in seeds]
+            policy.new_hand()
+            state = start_hand(config, [5_000] * 6, 0, deck=deck_for(0, deal))
+            while not state.is_over:
+                s = state.to_act
+                assert s is not None
+                state = apply(state, policy.act(seat_view(state, s), rngs[s]))
+            assert (state.final_stacks[seat] or 0) - 5_000 == base
+    assert took > 0
+
+
+def test_table_runs_are_reproducible_and_the_report_says_how(six_bundle: Path, nine_bundle: Path) -> None:
+    settings = LbrSettings(deals=3, seed=2, samples=100, seats=6, stack_bb=50)
+    one = play_block(f"bundle:{six_bundle}", settings, 0, 3)
+    two = run_lbr(f"bundle:{six_bundle}", settings)
+    assert one.summary() == two.summary()
+    report = lbr_report(f"bundle:{six_bundle}", settings, one)
+    r = report["result"]
+    assert report["game"]["seats"] == 6 and report["settings"]["seats"] == 6 and seats_of(report) == 6
+    assert r["hands"] == 18 and list(r["positions_bb_per_100"]) == position_names(6)
+    assert sum(r["positions_bb_per_100"].values()) / 6 == pytest.approx(r["lbr_bb_per_100"], abs=0.02)
+    assert "deviator" in report["method"]
+    nine = play_block(f"nine:{nine_bundle}", LbrSettings(deals=2, seed=1, samples=100, seats=9, stack_bb=50), 0, 2)
+    assert nine.summary()["hands"] == 18
+
+
+def test_lbr_command_at_a_table(six_bundle: Path, nine_bundle: Path, tmp_path: Path) -> None:
+    out = tmp_path / "evals"
+    base = ["--out", str(out), "--deals", "2", "--samples", "100", "--workers", "1", "--stack", "50"]
+    result = CliRunner().invoke(cli, ["blueprint", "lbr", str(six_bundle), "--name", "six-lbr", *base])
+    assert result.exit_code == 0, result.output
+    report = json.loads((out / "six-lbr.json").read_text())
+    assert report["settings"]["seats"] == 6 and "--seats" not in report["command"]
+    assert "at 6 seats" in (out / "six-lbr.md").read_text()
+    result = CliRunner().invoke(cli, ["blueprint", "lbr", str(nine_bundle), "--name", "eight-lbr", "--seats", "8", *base])
+    assert result.exit_code == 0, result.output
+    report = json.loads((out / "eight-lbr.json").read_text())
+    assert report["policy"]["spec"] == "nine" and report["settings"]["seats"] == 8 and "--seats 8" in report["command"]
+    refused = CliRunner().invoke(cli, ["blueprint", "lbr", str(six_bundle), "--name", "x", "--seats", "2", *base])
+    assert refused.exit_code != 0 and "three to 6 seats" in refused.output
+
+
+def test_the_lbr_check() -> None:
+    def report(value: float, lo: float, hi: float, **settings: object) -> dict[str, object]:
+        return {
+            "kind": "rivermind-lbr",
+            "method": {"name": "x"},
+            "game": {"blinds": [50, 100], "stack_bb": 100},
+            "settings": {"sizes": ["1/2", "1"], "samples": 1000, **settings},
+            "result": {"lbr_bb_per_100": value, "ci95_bb_per_100": [lo, hi]},
+        }
+
+    incumbent = report(120.0, 110.0, 130.0)
+    assert check(report(129.0, 100.0, 158.0), incumbent)["outcome"] == "passed"
+    assert check(report(80.0, 70.0, 90.0), incumbent)["passed"]
+    assert check(report(135.0, 125.0, 145.0), incumbent)["outcome"] == "inconclusive"
+    assert check(report(150.0, 140.0, 160.0), incumbent)["outcome"] == "failed"
+    assert comparable(report(1, 0, 2, samples=10), incumbent) == ["samples"]
+    assert comparable(report(1, 0, 2, seats=6), incumbent) == ["seats"]
+    with pytest.raises(ValueError, match="sizes"):
+        check(report(1, 0, 2, sizes=["1"]), incumbent)

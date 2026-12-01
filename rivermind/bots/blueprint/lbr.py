@@ -174,10 +174,15 @@ def all_buckets(tables: Any, board: Sequence[int]) -> np.ndarray:
 
 
 class PolicyModel:
-    """A heads-up ``BlueprintPolicy``'s action probabilities for every pair at once, as its ``act`` would play them."""
+    """A ``BlueprintPolicy``'s action probabilities for every pair at once, as its ``act`` would play them.
 
-    def __init__(self, policy: Any) -> None:
-        if policy.game.seats != 2:
+    Heads-up unless ``table``, which allows the six-seat policy and the
+    nine-seat model (``nine.py``), whose early seats' first decisions come
+    from the early table by preflop class.
+    """
+
+    def __init__(self, policy: Any, *, table: bool = False) -> None:
+        if policy.game.seats != 2 and not table:
             raise ValueError("LBR plays heads-up blueprints")
         self.policy = policy
         self._matrices: dict[tuple[int, int], np.ndarray | None] = {}
@@ -237,12 +242,44 @@ class PolicyModel:
 
     def act(self, view: SeatView, rng: random.Random) -> tuple[Action, tuple[np.ndarray, list[Action]] | None]:
         """The policy's action, and every pair's probabilities at the node it acted at (``None`` when any pair would check or call)."""
+        early = self.early_probabilities(view)
+        if early is not False:
+            return self.policy.act(view, rng), early
         lost = self.policy.stats["lost"]
         action = self.policy.act(view, rng)
         if self.policy.stats["lost"] != lost:
             return action, None
         d, node = self.node(view, random.Random(0))
         return action, self.probabilities(view, d, node)
+
+    def early_probabilities(self, view: SeatView) -> tuple[np.ndarray, list[Action | None]] | None | bool:
+        """A nine-seat early seat's first decision as ``NineSeatPolicy._early`` plays it, by pair; ``False`` for any other decision.
+
+        ``None`` when the decision has no row, where every pair plays the
+        same fallback. A class with no data folds (or checks) as the policy
+        does.
+        """
+        policy = self.policy
+        if not hasattr(policy, "early"):
+            return False
+        from .nine import ACTIONS, early_options, early_row, is_early_first
+
+        if view.legal is None or not is_early_first(view):
+            return False
+        options = early_options(view, policy.abstraction)
+        row = early_row(view, policy.game.trees[policy.depth_index(view)].depth)
+        if row is None:
+            return None
+        allowed = np.array([a in options for a in ACTIONS], dtype=np.float64)
+        weights = np.asarray(policy.early.weights[row], dtype=np.float64)
+        totals = weights.sum(axis=1)
+        probs = np.divide(weights, totals[:, None], out=np.zeros_like(weights), where=totals[:, None] > 0) * allowed
+        sums = probs.sum(axis=1)
+        fallback = np.zeros(len(ACTIONS))
+        fallback[ACTIONS.index("f" if "f" in options else "c")] = 1.0
+        by_class = np.where(sums[:, None] > 0, probs / np.where(sums > 0, sums, 1.0)[:, None], fallback[None, :])
+        classes = self.buckets(())
+        return by_class[classes], [options.get(a) for a in ACTIONS]
 
     def probabilities(self, view: SeatView, d: int, node: int | None) -> tuple[np.ndarray, list[Action]] | None:
         """``(1326, actions)`` probabilities by pair and the real action of each choice, or ``None`` when the policy checks or calls with any pair."""
@@ -287,6 +324,8 @@ class LbrSettings:
     big_blind: int = 100
     sizes: tuple[str, ...] = tuple(str(s) for s in SIZES)
     samples: int = SAMPLES
+    seats: int = 2
+    """More than two: LBR in one seat against the policy in every other (``play_table``)."""
 
     @property
     def fractions(self) -> tuple[Fraction, ...]:
@@ -304,6 +343,13 @@ class LbrResult:
     showdowns: int = 0
     lbr: Counter[str] = field(default_factory=Counter)
     policy: Counter[str] = field(default_factory=Counter)
+    plain: float = 0.0
+    """At a table: LBR's own winnings, before the paired hand's are taken away."""
+    plain_squares: float = 0.0
+    took_over: int = 0
+    """At a table: hands in which LBR made a decision of its own."""
+    positions: list[float] = field(default_factory=list)
+    """At a table: the paired value summed by LBR's seat, the button's first."""
 
     def add(self, other: LbrResult) -> None:
         self.deals += other.deals
@@ -314,8 +360,21 @@ class LbrResult:
         self.showdowns += other.showdowns
         self.lbr.update(other.lbr)
         self.policy.update(other.policy)
+        self.plain += other.plain
+        self.plain_squares += other.plain_squares
+        self.took_over += other.took_over
+        if other.positions:
+            self.positions = [a + b for a, b in zip(self.positions or [0.0] * len(other.positions), other.positions)]
+
+    def _interval(self, total: float, squares: float) -> tuple[float, float]:
+        n = self.deals
+        mean = total / n if n else 0.0
+        variance = (squares - n * mean * mean) / (n - 1) if n > 1 else 0.0
+        return mean, 1.96 * math.sqrt(max(variance, 0.0) / n) if n else 0.0
 
     def summary(self) -> dict[str, Any]:
+        if self.settings.seats > 2:
+            return self._table_summary()
         n = self.deals
         bb = self.settings.big_blind
         mean = self.total / n if n else 0.0
@@ -336,12 +395,48 @@ class LbrResult:
             "policy_trained_share": round(self.policy["trained"] / decisions, 4) if decisions else 0.0,
         }
 
+    def _table_summary(self) -> dict[str, Any]:
+        n, seats = self.deals, self.settings.seats
+        bb = self.settings.big_blind
+        mean, half = self._interval(self.total, self.total_squares)
+        plain, plain_half = self._interval(self.plain, self.plain_squares)
+        decisions = self.policy["decisions"]
+        names = position_names(seats)
+        return {
+            "deals": n,
+            "hands": seats * n,
+            "lbr_bb_per_100": round(100 * mean / bb, 2),
+            "ci95_bb_per_100": [round(100 * (mean - half) / bb, 2), round(100 * (mean + half) / bb, 2)],
+            "mbb_per_hand": round(1000 * mean / bb, 1),
+            "plain_bb_per_100": round(100 * plain / bb, 2),
+            "plain_ci95_bb_per_100": [round(100 * (plain - plain_half) / bb, 2), round(100 * (plain + plain_half) / bb, 2)],
+            "positions_bb_per_100": {names[i]: round(100 * v / n / bb, 2) for i, v in enumerate(self.positions)} if n else {},
+            "took_over_share": round(self.took_over / (seats * n), 4) if n else 0.0,
+            "showdown_share": round(self.showdowns / (seats * n), 4) if n else 0.0,
+            "lbr_actions": dict(sorted(self.lbr.items())),
+            "policy_decisions": dict(sorted(self.policy.items())),
+            "policy_trained_share": round(self.policy["trained"] / decisions, 4) if decisions else 0.0,
+        }
+
+
+def position_names(seats: int) -> list[str]:
+    """Each seat's position with the button at seat 0: BTN, SB, BB, UTG, then the late seats counted back from the button."""
+    names = ["BTN", "SB", "BB"] + [""] * (seats - 3)
+    if seats > 3:
+        names[3] = "UTG"
+        late = iter(("CO", "HJ", "LJ"))
+        for seat in range(seats - 1, 3, -1):
+            names[seat] = next(late, "")
+        for k, seat in enumerate(i for i in range(4, seats) if not names[i]):
+            names[seat] = f"UTG+{k + 1}"
+    return names[:seats]
+
 
 class LocalBestResponse:
     """LBR against one heads-up policy."""
 
     def __init__(self, policy: Any, settings: LbrSettings) -> None:
-        self.model = PolicyModel(policy)
+        self.model = PolicyModel(policy, table=settings.seats > 2)
         self.policy = policy
         self.settings = settings
         self.stats: Counter[str] = Counter()
@@ -359,7 +454,8 @@ class LocalBestResponse:
         tos.append(legal.max_to)
         return [Action(legal.raise_kind, to) for to in sorted(set(tos))]
 
-    def act(self, state: HandState, seat: int, weights: np.ndarray, probe_rng: random.Random, cards_rng: np.random.Generator) -> Action:
+    def act(self, state: HandState, seat: int, weights: np.ndarray, probe_rng: random.Random, cards_rng: np.random.Generator, other: int | None = None) -> Action:
+        """LBR's action for ``seat`` against ``other``'s range ``weights``: the last opponent left in (heads-up, the other seat)."""
         view = seat_view(state, seat)
         legal = view.legal
         assert legal is not None and view.hole_cards is not None
@@ -368,7 +464,8 @@ class LocalBestResponse:
         owed = view.current_bet - view.street_bets[seat]
         call = legal.call
         pot = view.pot - (owed - call)  # an all-in call for less gets the rest of the bet back
-        other = 1 - seat
+        if other is None:
+            other = 1 - seat
         options = self._raises(state, view)
         raises = []
         total = float(weights.sum())
@@ -434,6 +531,73 @@ class LocalBestResponse:
         assert state.result is not None
         return (state.final_stacks[lbr_seat] or 0) - stack, state.result.showdown
 
+    def play_table(self, deck: Sequence[int], lbr_seat: int, stack: int, config: HandConfig, seeds: Sequence[int], probe_rng: random.Random, cards_rng: np.random.Generator) -> tuple[int, int, bool, bool]:
+        """One hand at a table of ``settings.seats``, seat 0 on the button, with LBR in ``lbr_seat`` and the policy everywhere else.
+
+        LBR plays the policy's own strategy in its seat until every opponent
+        but one has folded, and from then on its local best response against
+        that opponent's range. Each opponent's range is kept from the start,
+        from its own actions only, without the cards the other opponents
+        hold. ``seeds`` seed each seat's policy draws. Returns LBR's
+        winnings, the winnings of the same seat in the same hand played by
+        the policy in every seat with the same draws (equal when LBR never
+        took over, which is then not replayed), whether LBR took over and
+        whether the hand reached a showdown.
+        """
+        seats = self.settings.seats
+        rngs = [random.Random(s) for s in seeds]
+        self.policy.new_hand()
+        state = start_hand(config, [stack] * seats, 0, deck=deck)
+        hole = state.hole_cards[lbr_seat]
+        assert hole is not None
+        masks = pair_masks()
+        start = ((masks & ((1 << hole[0]) | (1 << hole[1]))) == 0).astype(np.float64)
+        ranges = {s: start.copy() for s in range(seats) if s != lbr_seat}
+        board: tuple[int, ...] = ()
+        took = False
+        while not state.is_over:
+            if state.board != board:
+                board = state.board
+                taken = 0
+                for c in board:
+                    taken |= 1 << c
+                for weights in ranges.values():
+                    weights[(masks & taken) != 0] = 0.0
+            seat = state.to_act
+            assert seat is not None
+            if seat == lbr_seat:
+                left = [s for s in range(seats) if s != seat and state.dealt_in[s] and not state.folded[s]]
+                if len(left) == 1:
+                    took = True
+                    state = apply(state, self.act(state, seat, ranges[left[0]], probe_rng, cards_rng, other=left[0]))
+                else:
+                    state = apply(state, self.policy.act(seat_view(state, seat), rngs[seat]))
+                continue
+            view = seat_view(state, seat)
+            action, probs = self.model.act(view, rngs[seat])
+            seen = likelihood(probs, action, view)
+            if seen is not None:
+                updated = ranges[seat] * seen
+                if updated.sum() > 0:
+                    ranges[seat] = updated
+                else:
+                    self.stats["range_emptied"] += 1
+            state = apply(state, action)
+        assert state.result is not None
+        won = (state.final_stacks[lbr_seat] or 0) - stack
+        if not took:
+            return won, won, False, state.result.showdown
+        stats = self.policy.stats.copy()
+        rngs = [random.Random(s) for s in seeds]
+        self.policy.new_hand()
+        base = start_hand(config, [stack] * seats, 0, deck=deck)
+        while not base.is_over:
+            seat = base.to_act
+            assert seat is not None
+            base = apply(base, self.policy.act(seat_view(base, seat), rngs[seat]))
+        self.policy.stats = stats
+        return won, (base.final_stacks[lbr_seat] or 0) - stack, True, state.result.showdown
+
 
 def _seed_int(*parts: object) -> int:
     return int.from_bytes(hashlib.sha256(repr(parts).encode()).digest()[:8], "big")
@@ -447,6 +611,11 @@ def play_block(spec: str, settings: LbrSettings, first: int, last: int) -> LbrRe
     config = HandConfig(settings.small_blind, settings.big_blind)
     stack = settings.stack_bb * settings.big_blind
     result = LbrResult(settings)
+    if settings.seats > 2:
+        _play_table_block(lbr, settings, first, last, stack, config, result)
+        result.lbr.update(lbr.stats)
+        result.policy.update(policy.stats)
+        return result
     for deal in range(first, last):
         deck = deck_for(settings.seed, deal)
         won = []
@@ -468,6 +637,40 @@ def play_block(spec: str, settings: LbrSettings, first: int, last: int) -> LbrRe
     result.lbr.update(lbr.stats)
     result.policy.update(policy.stats)
     return result
+
+
+def _play_table_block(lbr: LocalBestResponse, settings: LbrSettings, first: int, last: int, stack: int, config: HandConfig, result: LbrResult) -> None:
+    """Deals at a table: each played once with LBR in every seat; a deal's value is the mean over seats of LBR's winnings less the paired hand's."""
+    from rivermind.bots.match import deck_for
+
+    seats = settings.seats
+    result.positions = [0.0] * seats
+    for deal in range(first, last):
+        deck = deck_for(settings.seed, deal)
+        paired, plain = 0.0, 0.0
+        for lbr_seat in range(seats):
+            seeds = [_seed_int("lbr-seat", settings.seed, deal, lbr_seat, s) for s in range(seats)]
+            won, base, took, showdown = lbr.play_table(
+                deck,
+                lbr_seat,
+                stack,
+                config,
+                seeds,
+                random.Random(_seed_int("lbr-probe", settings.seed, deal, lbr_seat)),
+                np.random.default_rng(_seed_int("lbr-cards", settings.seed, deal, lbr_seat)),
+            )
+            paired += won - base
+            plain += won
+            result.positions[lbr_seat] += won - base
+            result.took_over += took
+            result.showdowns += showdown
+        paired /= seats
+        plain /= seats
+        result.deals += 1
+        result.total += paired
+        result.total_squares += paired * paired
+        result.plain += plain
+        result.plain_squares += plain * plain
 
 
 def _play_block_args(args: tuple[str, LbrSettings, int, int]) -> LbrResult:
@@ -499,6 +702,8 @@ def lbr_report(spec: str, settings: LbrSettings, result: LbrResult) -> dict[str,
     from .train import engine_identity, software
 
     code = software()
+    if settings.seats > 2:
+        return _table_report(spec, settings, result, code)
     return {
         "format": FORMAT,
         "kind": KIND,
@@ -520,6 +725,51 @@ def lbr_report(spec: str, settings: LbrSettings, result: LbrResult) -> dict[str,
             "interval": "95%, normal approximation over deals, both seats of a deal together",
         },
         "seed": settings.seed,
+        "settings": {k: v for k, v in asdict(settings).items() if k != "seats"},
+        "policy": describe_policy(spec),
+        "engine": engine_identity(),
+        "software": {k: code[k] for k in ("python", "numpy", "commit", "dirty")},
+        "result": result.summary(),
+    }
+
+
+TABLE_METHOD = {
+    "name": "local best response from heads-up (after Lisý and Bowling, 2017)",
+    "deviator": "LBR sits in one seat and the policy in every other; LBR plays the policy's own strategy until every opponent but one has folded, then the local best response against that opponent",
+    "ranges": "one per opponent, kept from its own actions since the deal, without the cards the other opponents hold",
+    "value": "LBR's winnings less those of the same seat when the policy plays the same hand with the same draws in every seat; that hand is played only when LBR took over, since otherwise it is the same hand",
+    "why_paired": "the policy against copies of itself wins nothing on average over the seats of a deal, so the paired value estimates the same gain with less variance; the plain winnings are reported beside it",
+}
+"""How the table measure works, beside the heads-up method's other entries."""
+
+
+def _table_report(spec: str, settings: LbrSettings, result: LbrResult, code: dict[str, Any]) -> dict[str, Any]:
+    from rivermind.bots.match import describe_policy
+
+    from .train import engine_identity
+
+    return {
+        "format": FORMAT,
+        "kind": KIND,
+        "method": {
+            **TABLE_METHOD,
+            "raises": [*settings.sizes, "all-in"],
+            "raise_unit": "fractions of the called pot",
+            "equity": f"exact on the flop, turn and river; {settings.samples} random boards before the flop",
+            "assumes": "the hand is checked or called to the showdown after LBR's action; the policy's folds to each raise are read from its strategy",
+            "raise_equity": "a raise is valued by LBR's equity against the part of the range that does not fold to it, not the whole range",
+            "known_advantage": "LBR reads the policy's node after the policy's own random mapping of off-tree sizes, not only its probabilities",
+            "known_gaps": "LBR never deviates while two or more opponents are in, and a decision the policy hands to RiverMind Easy (nine seats) leaves that opponent's range as it was",
+        },
+        "game": {
+            "rules": f"no-limit Texas hold'em, 52-card deck, {settings.seats} seats, no ante (docs/rules.md)",
+            "seats": settings.seats,
+            "blinds": [settings.small_blind, settings.big_blind],
+            "stack_bb": settings.stack_bb,
+            "format": f"each deal played {settings.seats} times, LBR once in every seat with the button at seat 0, fresh stacks each hand",
+            "interval": "95%, normal approximation over deals, every seat of a deal together",
+        },
+        "seed": settings.seed,
         "settings": asdict(settings),
         "policy": describe_policy(spec),
         "engine": engine_identity(),
@@ -528,30 +778,100 @@ def lbr_report(spec: str, settings: LbrSettings, result: LbrResult) -> dict[str,
     }
 
 
+def seats_of(report: dict[str, Any]) -> int:
+    """The table size an LBR report measured (heads-up reports do not say)."""
+    return int(report.get("settings", {}).get("seats", 2))
+
+
+def comparable(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+    """What makes two LBR reports measure differently, apart from their deals and seeds; empty when they can be compared."""
+    differ = []
+    if a.get("kind") != KIND or b.get("kind") != KIND:
+        return ["not both LBR reports"]
+    if seats_of(a) != seats_of(b):
+        differ.append("seats")
+    if a["method"] != b["method"]:
+        differ.append("method")
+    for key in ("blinds", "stack_bb"):
+        if a["game"].get(key) != b["game"].get(key):
+            differ.append(key)
+    for key in ("sizes", "samples"):
+        if a["settings"].get(key) != b["settings"].get(key):
+            differ.append(key)
+    return differ
+
+
+def check(candidate: dict[str, Any], incumbent: dict[str, Any]) -> dict[str, Any]:
+    """The promotion gate's LBR rule (P9.1): a replacement may not be more exploitable than the incumbent's interval allows.
+
+    ``passed`` when the candidate's LBR result is at most the upper end of
+    the incumbent's 95% interval, ``failed`` when the candidate's whole
+    interval lies above it, and ``inconclusive`` otherwise. The two reports
+    must measure the same way (``comparable``).
+    """
+    differ = comparable(candidate, incumbent)
+    if differ:
+        raise ValueError(f"the LBR reports were not measured alike: {', '.join(differ)} differ")
+    value = candidate["result"]["lbr_bb_per_100"]
+    lo, hi = candidate["result"]["ci95_bb_per_100"]
+    ceiling = incumbent["result"]["ci95_bb_per_100"][1]
+    outcome = "passed" if value <= ceiling else "failed" if lo > ceiling else "inconclusive"
+    return {
+        "lbr_bb_per_100": value,
+        "ci95_bb_per_100": [lo, hi],
+        "incumbent_lbr_bb_per_100": incumbent["result"]["lbr_bb_per_100"],
+        "incumbent_ci95_bb_per_100": incumbent["result"]["ci95_bb_per_100"],
+        "passed": outcome == "passed",
+        "outcome": outcome,
+    }
+
+
 def render_markdown(report: dict[str, Any], *, name: str, command: str) -> str:
     r = report["result"]
     s = report["settings"]
     policy = report["policy"]
     lo, hi = r["ci95_bb_per_100"]
+    seats = s.get("seats", 2)
+    served = policy.get("spec") == "bundle" or (policy.get("spec") == "nine" and policy.get("kind") == "bundle")
+    where = f" at {seats} seats" if seats > 2 else ""
     lines = [
         f"# LBR: {name}",
         "",
         (
-            f"Local best response against the {'serving bundle' if policy.get('spec') == 'bundle' else 'checkpoint'} "
-            f"`{policy.get('bundle') or policy.get('checkpoint')}` ({policy.get('iteration') or 0:,} iterations), "
+            f"Local best response{where} against the {'serving bundle' if served else 'checkpoint'} "
+            f"`{policy.get('bundle') or policy.get('checkpoint') or policy.get('model')}` ({policy.get('iteration') or 0:,} iterations), "
             f"{r['deals']:,} deals ({r['hands']:,} hands) at {s['stack_bb']} big blinds, seed {s['seed']}."
         ),
         "",
-        (
-            f"**LBR wins {r['lbr_bb_per_100']:+.2f} bb/100 ({lo:+.2f} to {hi:+.2f}), {r['mbb_per_hand']:+.1f} mbb a hand.** "
-            "That is a lower bound on how much a best response would win: the policy is at least this exploitable."
-        ),
-        "",
-        "| | bb/100 |",
-        "| --- | --- |",
-        f"| LBR on the button | {r['lbr_button_bb_per_100']:+.2f} |",
-        f"| LBR in the big blind | {r['lbr_big_blind_bb_per_100']:+.2f} |",
-        "",
+    ]
+    if seats > 2:
+        plo, phi = r["plain_ci95_bb_per_100"]
+        lines += [
+            (
+                f"**LBR wins {r['lbr_bb_per_100']:+.2f} bb/100 ({lo:+.2f} to {hi:+.2f}) more than the policy in its seat, {r['mbb_per_hand']:+.1f} mbb a hand.** "
+                "That is a lower bound on how much one player could gain by changing its strategy at a table of these copies of the policy."
+                f" Its plain winnings were {r['plain_bb_per_100']:+.2f} bb/100 ({plo:+.2f} to {phi:+.2f}); LBR played its own decisions in {100 * r['took_over_share']:.1f}% of hands."
+            ),
+            "",
+            "| LBR's seat | bb/100 more than the policy |",
+            "| --- | --- |",
+            *[f"| {k} | {v:+.2f} |" for k, v in r["positions_bb_per_100"].items()],
+            "",
+        ]
+    else:
+        lines += [
+            (
+                f"**LBR wins {r['lbr_bb_per_100']:+.2f} bb/100 ({lo:+.2f} to {hi:+.2f}), {r['mbb_per_hand']:+.1f} mbb a hand.** "
+                "That is a lower bound on how much a best response would win: the policy is at least this exploitable."
+            ),
+            "",
+            "| | bb/100 |",
+            "| --- | --- |",
+            f"| LBR on the button | {r['lbr_button_bb_per_100']:+.2f} |",
+            f"| LBR in the big blind | {r['lbr_big_blind_bb_per_100']:+.2f} |",
+            "",
+        ]
+    lines += [
         f"Showdowns: {100 * r['showdown_share']:.1f}% of hands. The policy's decisions from trained info sets: {100 * r['policy_trained_share']:.1f}%.",
         "",
         "## Method",
@@ -584,6 +904,11 @@ def render_markdown(report: dict[str, Any], *, name: str, command: str) -> str:
 
 
 __all__ = [
+    "TABLE_METHOD",
+    "check",
+    "comparable",
+    "position_names",
+    "seats_of",
     "LbrResult",
     "LbrSettings",
     "LocalBestResponse",
