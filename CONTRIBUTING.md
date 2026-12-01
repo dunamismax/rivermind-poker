@@ -49,10 +49,11 @@ target/release/engine-reference fuzz --hands 100000                             
 target/release/engine-reference hands --hands 625 | head -1                             # the reference pnpm engine:parity replays
 target/release/bundle-parity ../artifacts/models/hu-m1-s0-1024m/bundle                 # a real bundle, heads-up or six-seat
 target/release/policy-parity ../artifacts/models/hu-m1-s0-1024m/bundle --decisions 100000   # a heads-up bundle
-target/release/bots-parity policies --hands 300                                        # the simple bots, RiverMind Easy among them (P9.3c)
-target/release/bots-parity multiway ../artifacts/models/6max-s1-s0-3600m/bundle --decisions 20000   # the six-seat policy
-(cd .. && crates/target/release/bots-parity nine artifacts/models/9max-o1-e50-s0/bundle --decisions 20000)   # the nine-seat model, from the root, where it names its six-seat bundle
-target/release/bots-parity medium ../artifacts/models/hu-m1-s0-1024m/bundle --decisions 20000   # RiverMind Medium (also a six-seat bundle or, from the root, a nine-seat model)
+target/release/bots-reference policies --hands 300 | head -1                           # the bots' differential hands: the simple bots, RiverMind Easy among them (P9.3c)
+target/release/bots-reference multiway ../artifacts/models/6max-s1-s0-3600m/bundle --decisions 20000 | head -1   # the six-seat policy
+(cd .. && crates/target/release/bots-reference nine artifacts/models/9max-o1-e50-s0/bundle | head -1)   # the nine-seat model, from the root, where it names its six-seat bundle
+target/release/bots-reference medium ../artifacts/models/hu-m1-s0-1024m/bundle | head -1   # RiverMind Medium (also a six-seat bundle or a nine-seat model)
+target/release/bots-reference synthetic /tmp/hu                                         # a synthetic bundle (--abstraction 6max-s1 --depths 50 for six seats; synthetic-nine on one)
 RIVERMIND_TEST_SIX_BUNDLE=../artifacts/models/6max-s1-s0-3600m/bundle cargo test --release --lib nine   # the nine-seat trainer's checks
 nice -n 19 target/release/search-match ../artifacts/models/hu-m1-s0-1024m/bundle --deals 20000 --out report.json   # search against the blueprint
 nice -n 19 target/release/search-match ../artifacts/models/hu-m1-s0-1024m/bundle --turn --deals 20000 --out report.json   # the turn searched too
@@ -237,7 +238,7 @@ crates/target/release/blueprint evaluate artifacts/bundles/<run> --name <run>-se
 crates/target/release/blueprint promote docs/evaluations/<run>.json --served docs/evaluations/<run>-served.json   # Rust (P9.3c)
 ```
 
-Training gives the same files whatever `--threads` is, and the same bytes as Python's retired `nine-train` on this Mac (it reproduces both promoted runs). `bots-parity nine <model>` holds the Rust nine-seat policy to Python's, hand for hand. `--easy SHARE` plays that share of deals against a table of RiverMind Easy instead of the six-seat field (P6A.12), from a draw of its own, so a run without it is unchanged. In TypeScript, [`nine.ts`](web/src/lib/server/bots/nine.ts) ports the policy, `TablePolicy` gives it the hands of seven to nine dealt in, and `pnpm bots:parity` checks it against Python on a synthetic nine-seat model (`--nine-model` for a real one, which must build on `--multiway-bundle`). [`nine-seat.spec.ts`](web/src/lib/server/api/nine-seat.spec.ts) serves a synthetic one, and the browser tests' server has one too.
+Training gives the same files whatever `--threads` is, and the same bytes as Python's retired `nine-train` on this Mac (it reproduces both promoted runs). `bots-reference nine <model>` writes the nine-seat policy's hands, which Python's deleted writer wrote byte for byte (P9.3c). `--easy SHARE` plays that share of deals against a table of RiverMind Easy instead of the six-seat field (P6A.12), from a draw of its own, so a run without it is unchanged. In TypeScript, [`nine.ts`](web/src/lib/server/bots/nine.ts) ports the policy, `TablePolicy` gives it the hands of seven to nine dealt in, and `pnpm bots:parity` checks it against the Rust reference on a synthetic nine-seat model (`--nine-model` for a real one, which must build on `--multiway-bundle`). [`nine-seat.spec.ts`](web/src/lib/server/api/nine-seat.spec.ts) serves a synthetic one, and the browser tests' server has one too.
 
 ### RiverMind Medium: a difficulty level (P5.7)
 

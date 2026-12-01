@@ -1,6 +1,8 @@
-// Differential test of the TypeScript bots against the Python reference
-// (P4B.6). Runs `python -m rivermind.bots.differential` through uv from the
-// repository root and checks, with the same deals and generator seeds:
+// Differential test of the TypeScript bots against the bots' reference, the
+// Rust core's `bots-reference` (P9.3c; before it Python's
+// `rivermind.bots.differential`, whose bytes it writes). Builds it with cargo
+// in crates/ (or runs the binary RIVERMIND_BOTS_REFERENCE names) and checks,
+// with the same deals and generator seeds:
 //
 //   1. the random, calling-station, heuristic and min-bet bots play every
 //      fuzz deal to a byte-identical hand record;
@@ -22,18 +24,18 @@
 //      5 at a table of nine, and RiverMind Medium made from it as in 6.
 //
 // Without --bundle it checks a synthetic bundle (the real trees with random
-// strategies and card tables), which CI can build in a second. Without
-// --multiway-bundle it checks a synthetic six-seat bundle of the 50 big
-// blind graph, which Python compiles in half a minute where no cache holds it.
-// Without --nine-model it checks a synthetic nine-seat model (random early
-// weights) on the multiway bundle; a real one must build on --multiway-bundle.
+// strategies and card tables), which the reference writes in a second.
+// Without --multiway-bundle it checks a synthetic six-seat bundle of the 50
+// big blind graph. Without --nine-model it checks a synthetic nine-seat model
+// (random early weights) on the multiway bundle; a real one must build on
+// --multiway-bundle.
 //
 //   node scripts/bots-parity.ts [--hands 250] [--seats 2-9] [--seed 0]
 //     [--bundle <dir>] [--tables <dir>] [--decisions 2000] [--boards 200]
 //     [--multiway-bundle <dir>] [--multiway-decisions 2000]
 //     [--nine-model <dir>] [--nine-decisions 2000]
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -74,16 +76,31 @@ const { values } = parseArgs({
 });
 const TOLERANCE = 1e-9;
 
-function python(args: string[]) {
-	const child = spawn(
-		'uv',
-		['run', '--locked', 'python', '-m', 'rivermind.bots.differential', ...args],
-		{ cwd: root, stdio: ['ignore', 'pipe', 'inherit'] }
+function referenceBinary(): string {
+	const named = process.env.RIVERMIND_BOTS_REFERENCE;
+	if (named) return named;
+	const crates = resolve(root, 'crates');
+	const build = spawnSync(
+		'cargo',
+		['build', '--locked', '--release', '--quiet', '--bin', 'bots-reference'],
+		{ cwd: crates, stdio: ['ignore', 'inherit', 'inherit'] }
 	);
+	if (build.error || build.status !== 0) {
+		fail(`cargo could not build bots-reference in ${crates}: ${build.error ?? build.status}`);
+	}
+	return resolve(crates, 'target', 'release', 'bots-reference');
+}
+
+const binary = referenceBinary();
+
+function reference(args: string[]) {
+	const child = spawn(binary, args, { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
 	const exited = new Promise<void>((resolveExit, reject) => {
 		child.on('error', reject);
 		child.on('close', (code) =>
-			code === 0 ? resolveExit() : reject(new Error(`differential ${args[0]} exited with ${code}`))
+			code === 0
+				? resolveExit()
+				: reject(new Error(`bots-reference ${args[0]} exited with ${code}`))
 		);
 	});
 	return { child, exited };
@@ -95,7 +112,7 @@ function fail(message: string): never {
 }
 
 async function lines(args: string[], each: (fields: string[], n: number) => void): Promise<number> {
-	const { child, exited } = python(args);
+	const { child, exited } = reference(args);
 	let count = 0;
 	for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
 		const fields = line.split('\t');
@@ -128,18 +145,18 @@ async function checkBlueprint(
 		const gap = largestDifference(result.probabilities, meta.probabilities);
 		if (gap === null || gap > TOLERANCE) {
 			fail(
-				`${label} line ${n}: probabilities differ (${gap}):\n  python: ${JSON.stringify(meta.probabilities)}\n  ts:     ${JSON.stringify(result.probabilities)}`
+				`${label} line ${n}: probabilities differ (${gap}):\n  reference: ${JSON.stringify(meta.probabilities)}\n  ts:     ${JSON.stringify(result.probabilities)}`
 			);
 		}
 		if (JSON.stringify(result.probabilities) !== JSON.stringify(meta.probabilities)) exact = false;
 		largest = Math.max(largest, gap);
 		if (JSON.stringify(result.stats) !== JSON.stringify(meta.stats)) {
 			fail(
-				`${label} line ${n}: statistics differ:\n  python: ${JSON.stringify(meta.stats)}\n  ts:     ${JSON.stringify(result.stats)}`
+				`${label} line ${n}: statistics differ:\n  reference: ${JSON.stringify(meta.stats)}\n  ts:     ${JSON.stringify(result.stats)}`
 			);
 		}
 		if (result.record !== record) {
-			fail(`${label} line ${n} differs:\n  python: ${record}\n  ts:     ${result.record}`);
+			fail(`${label} line ${n} differs:\n  reference: ${record}\n  ts:     ${result.record}`);
 		}
 		decisions += result.probabilities.length;
 	});
@@ -176,7 +193,7 @@ async function checkMedium(
 		);
 		if (JSON.stringify(result.strong) !== JSON.stringify(meta.strong)) {
 			fail(
-				`${label} line ${n}: the bots chosen differ:\n  python: ${JSON.stringify(meta.strong)}\n  ts:     ${JSON.stringify(result.strong)}`
+				`${label} line ${n}: the bots chosen differ:\n  reference: ${JSON.stringify(meta.strong)}\n  ts:     ${JSON.stringify(result.strong)}`
 			);
 		}
 		const gap = largestDifference(result.probabilities, meta.probabilities);
@@ -185,11 +202,11 @@ async function checkMedium(
 		}
 		if (JSON.stringify(result.stats) !== JSON.stringify(meta.stats)) {
 			fail(
-				`${label} line ${n}: statistics differ:\n  python: ${JSON.stringify(meta.stats)}\n  ts:     ${JSON.stringify(result.stats)}`
+				`${label} line ${n}: statistics differ:\n  reference: ${JSON.stringify(meta.stats)}\n  ts:     ${JSON.stringify(result.stats)}`
 			);
 		}
 		if (result.record !== record) {
-			fail(`${label} line ${n} differs:\n  python: ${record}\n  ts:     ${result.record}`);
+			fail(`${label} line ${n} differs:\n  reference: ${record}\n  ts:     ${result.record}`);
 		}
 		decisions += result.strong.length;
 	});
@@ -205,7 +222,7 @@ report.policy_hands = await lines(
 		const result = replayLine(JSON.parse(meta), JSON.parse(record), bots);
 		if (result.record !== record) {
 			fail(
-				`policies line ${n} (${meta}) differs:\n  python: ${record}\n  ts:     ${result.record}`
+				`policies line ${n} (${meta}) differs:\n  reference: ${record}\n  ts:     ${result.record}`
 			);
 		}
 	}
@@ -217,7 +234,7 @@ let bundlePath = values.bundle;
 if (bundlePath === undefined) {
 	scratch = mkdtempSync(join(tmpdir(), 'rivermind-bundle-'));
 	bundlePath = join(scratch, 'synthetic');
-	const { exited } = python(['synthetic', bundlePath, '--seed', seed]);
+	const { exited } = reference(['synthetic', bundlePath, '--seed', seed]);
 	await exited;
 }
 bundlePath = resolve(bundlePath);
@@ -251,7 +268,7 @@ try {
 
 	// 3. Card buckets.
 	const boards = Number(values.boards);
-	const { child, exited } = python([
+	const { child, exited } = reference([
 		'buckets',
 		bundlePath,
 		'--boards',
@@ -267,7 +284,7 @@ try {
 	const actual = bucketReport(bundle.tables, boards, Number(seed));
 	const sorted = (o: object) => JSON.stringify(Object.fromEntries(Object.entries(o).sort()));
 	if (sorted(actual) !== sorted(expected)) {
-		fail(`bucket digests differ:\n  python: ${sorted(expected)}\n  ts:     ${sorted(actual)}`);
+		fail(`bucket digests differ:\n  reference: ${sorted(expected)}\n  ts:     ${sorted(actual)}`);
 	}
 	report.buckets = { boards_per_street: boards, against: values.tables ? 'tables' : 'bundle' };
 } finally {
@@ -280,7 +297,7 @@ let multiwayPath = values['multiway-bundle'];
 if (multiwayPath === undefined) {
 	multiwayScratch = mkdtempSync(join(tmpdir(), 'rivermind-bundle-'));
 	multiwayPath = join(multiwayScratch, 'synthetic');
-	const { exited } = python([
+	const { exited } = reference([
 		'synthetic',
 		multiwayPath,
 		'--seed',
@@ -325,7 +342,7 @@ try {
 	let ninePath = values['nine-model'];
 	if (ninePath === undefined) {
 		ninePath = join(multiwayScratch ?? mkdtempSync(join(tmpdir(), 'rivermind-nine-')), 'nine');
-		const { exited } = python(['synthetic-nine', ninePath, multiwayPath, '--seed', seed]);
+		const { exited } = reference(['synthetic-nine', ninePath, multiwayPath, '--seed', seed]);
 		await exited;
 	}
 	ninePath = resolve(ninePath);

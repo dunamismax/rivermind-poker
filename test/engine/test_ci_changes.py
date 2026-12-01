@@ -62,6 +62,10 @@ def test_the_workflow_and_this_script_run_everything():
         ("crates/rivermind-core/src/state.rs", {"web", "rust"}),
         ("crates/rivermind-core/src/bin/engine-reference.rs", {"web", "rust"}),
         ("crates/rivermind-core/src/mccfr.rs", {"rust"}),
+        # Its bots write bots:parity's reference (P9.3c).
+        ("crates/rivermind-core/src/multiway.rs", {"web", "rust"}),
+        ("crates/rivermind-core/src/bin/bots-reference.rs", {"web", "rust"}),
+        ("crates/rivermind-core/src/search.rs", {"rust"}),
         ("crates/Cargo.lock", {"web", "rust"}),
         ("crates/rivermind-core/AGENTS.md", set()),
         ("rivermind/bots/differential.py", {"test", "web", "rust"}),

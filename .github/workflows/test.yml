@@ -57,10 +57,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # PostgreSQL for the Vitest database tests (*.db.spec.ts), which fail
-    # rather than skip in CI. engine:parity builds the Rust core's
-    # engine-reference with cargo (the runner's rustup takes Rust from
-    # crates/rust-toolchain.toml), and bots:parity runs the Python bots, so the
-    # job needs uv as well.
+    # rather than skip in CI. engine:parity and bots:parity build the Rust
+    # core's engine-reference and bots-reference with cargo (the runner's
+    # rustup takes Rust from crates/rust-toolchain.toml; P9.3c).
     services:
       postgres:
         image: postgres:18
@@ -82,9 +81,6 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
-      - run: uv sync --locked
-        working-directory: .
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: web/package.json
@@ -100,9 +96,10 @@ jobs:
       # The TypeScript engine against the Rust reference (P9.3c): 5,000 fuzzed
       # hands (625 at each of 2 to 9 seats) byte for byte, and evaluator samples.
       - run: pnpm engine:parity
-      # The TypeScript bots against the Python ones: 2,000 hands of the simple
-      # bots on fuzz deals, 2,000 blueprint decisions and bucket lookups on a
-      # synthetic serving bundle (the real trees, random strategies and tables).
+      # The TypeScript bots against the Rust reference (P9.3c): 2,000 hands of
+      # the simple bots on fuzz deals, then 2,000 decisions of each blueprint and
+      # of Medium, and bucket lookups, on synthetic heads-up, six-seat and
+      # nine-seat models (the real trees, random strategies and tables).
       - run: pnpm bots:parity
       - run: pnpm build
 
@@ -337,10 +334,10 @@ jobs:
         working-directory: ios/mls/swift
 
   # The Rust core (P9.3): formatting, clippy and its tests (the hand-worked rule
-  # hands of rules.json and a fuzz of its invariants), then its engine against
-  # the Python reference on the differential fuzz (625 hands at each of 2 to 9
-  # seats, the evaluator on 100,000 sampled hands of each size), and its
-  # memory-mapped bundle reader on synthetic heads-up and six-seat bundles:
+  # hands of rules.json and a fuzz of its invariants), then its engine's
+  # invariants on the reference fuzz, synthetic heads-up, six-seat and
+  # nine-seat models from the bots' reference (P9.3c), every bot playing it
+  # through, and its memory-mapped bundle reader on them against Python's:
   # every pair's bucket on sampled boards, and seeded strategy lookups. Then
   # the heads-up policy decision for decision (P5.8), and short matches of the
   # river search and the depth-limited turn search against their blueprint,
@@ -371,24 +368,23 @@ jobs:
       # The engine's invariants on the reference fuzz, nearby illegal actions refused (P9.3c).
       - run: target/release/engine-reference fuzz --hands 1000
       - run: |
-          uv run --locked python -m rivermind.bots.differential synthetic "$RUNNER_TEMP/hu" --seed 0
-          uv run --locked python -m rivermind.bots.differential synthetic "$RUNNER_TEMP/six" --seed 0 --abstraction 6max-s1 --depths 50
+          # Synthetic bundles and a nine-seat model, written by the bots' reference (P9.3c).
+          target/release/bots-reference synthetic "$RUNNER_TEMP/hu" --seed 0
+          target/release/bots-reference synthetic "$RUNNER_TEMP/six" --seed 0 --abstraction 6max-s1 --depths 50
+          target/release/bots-reference synthetic-nine "$RUNNER_TEMP/nine" "$RUNNER_TEMP/six" --seed 0
           target/release/bundle-parity "$RUNNER_TEMP/hu"
           target/release/bundle-parity "$RUNNER_TEMP/six"
           target/release/blueprint tree --against "$RUNNER_TEMP/hu"
           target/release/blueprint tree --abstraction 6max-s1 --depths 50 --against "$RUNNER_TEMP/six"
           target/release/policy-parity "$RUNNER_TEMP/hu"
-          # Every bot against Python's, hand for hand (P9.3c): the simple bots, each blueprint policy and Medium.
-          target/release/bots-parity policies --hands 100
-          target/release/bots-parity blueprint "$RUNNER_TEMP/hu" --decisions 2000
-          target/release/bots-parity multiway "$RUNNER_TEMP/six" --decisions 3000
-          uv run --locked python -m rivermind.bots.differential synthetic-nine "$RUNNER_TEMP/nine" "$RUNNER_TEMP/six" --seed 0
-          target/release/bots-parity nine "$RUNNER_TEMP/nine" --decisions 3000
-          for model in hu six nine; do target/release/bots-parity medium "$RUNNER_TEMP/$model" --decisions 2000; done
+          # Every bot plays the bots' reference through (the web job holds TypeScript to it).
+          target/release/bots-reference multiway "$RUNNER_TEMP/six" --decisions 3000 > /dev/null
+          target/release/bots-reference nine "$RUNNER_TEMP/nine" --decisions 3000 > /dev/null
+          for model in hu six nine; do target/release/bots-reference medium "$RUNNER_TEMP/$model" --decisions 2000 > /dev/null; done
           RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib nine
           target/release/blueprint nine-train "$RUNNER_TEMP/nine-run" --bundle "$RUNNER_TEMP/six" --batches 2 --chunks 3 --per-chunk 8 --easy 0.5 --threads 2
           target/release/blueprint export "$RUNNER_TEMP/nine-run" --out "$RUNNER_TEMP/nine-run-bundle"
-          target/release/bots-parity nine "$RUNNER_TEMP/nine-run-bundle" --decisions 1000
+          target/release/bots-reference nine "$RUNNER_TEMP/nine-run-bundle" --decisions 1000 > /dev/null
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"
           RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib -- turn aivat lbr

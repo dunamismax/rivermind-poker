@@ -1,8 +1,8 @@
 //! The simple bots (P9.3c): random, calling station, the min-bet and shove
 //! probes, and the tight-aggressive heuristic that is RiverMind Easy. A port of
-//! `rivermind/bots/policies.py`, which is the reference while it exists; the
-//! `bots-parity` check plays Python's recorded hands again with these bots and
-//! must write the same records.
+//! `rivermind/bots/policies.py`, whose recorded hands they played again byte for
+//! byte before they became the bots' reference (`reference`, `bots-reference`),
+//! which `pnpm bots:parity` holds the TypeScript bots to.
 //!
 //! Every bot draws from the generator the caller passes in, in Python's order
 //! (only the random bot draws at all).

@@ -1,8 +1,8 @@
 //! Play a six-seat serving bundle, and the nine-seat model built on one
 //! (P9.3c): ports of `MultiwayBlueprintPolicy` in
 //! `rivermind/bots/blueprint/policy.py` and `NineSeatPolicy` in `nine.py`,
-//! the reference while they exist, held to them decision for decision by
-//! `bots-parity multiway` and `bots-parity nine`.
+//! which write Python's hands byte for byte; `bots-reference multiway` and
+//! `nine` write them now, for `pnpm bots:parity`.
 //!
 //! The six-seat policy seats the real players in the graph by their position
 //! from the button, folds the graph's early seats when fewer are dealt in, and

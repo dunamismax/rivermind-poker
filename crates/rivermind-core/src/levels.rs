@@ -1,6 +1,6 @@
 //! Difficulty levels (P5.7): RiverMind Medium, a format's champion mixed with
-//! RiverMind Easy. A port of `rivermind/bots/levels.py` (P9.3c), held to it
-//! hand for hand by `bots-parity medium`.
+//! RiverMind Easy. A port of `rivermind/bots/levels.py` (P9.3c), which wrote
+//! Python's hands of Medium byte for byte; `bots-reference medium` writes them now.
 //!
 //! Medium plays each hand as one bot or the other: at its first decision in a
 //! hand it draws once from the generator it is given, and plays the whole hand

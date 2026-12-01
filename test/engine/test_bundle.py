@@ -1,4 +1,4 @@
-"""Serving bundles (P4B.6): read-back and the bots' differential reference; Rust exports them (P9.3c).
+"""Serving bundles (P4B.6): read-back and the policy's decisions reference; Rust exports them and writes the bots' differential reference (P9.3c).
 
 The TypeScript side is checked by ``pnpm bots:parity`` and
 ``web/src/lib/server/bots/bots.spec.ts``. These tests read a synthetic
@@ -21,14 +21,9 @@ from rivermind.bots.blueprint.bundle import (
     synthetic_bundle,
 )
 from rivermind.bots.blueprint.policy import BlueprintPolicy
-from rivermind.bots.differential import (
-    lookup_report,
-    write_blueprint,
-    write_decisions,
-    write_policies,
-)
+from rivermind.bots.differential import lookup_report, write_decisions
 from rivermind.engine import Action, ActionKind, HandConfig, apply, start_hand
-from rivermind.engine.history import hand_record, loads, replay_record
+from rivermind.engine.history import loads, replay_record
 from rivermind.engine.view import seat_view
 
 
@@ -109,22 +104,6 @@ def test_the_blueprint_plays_its_tree_from_either_seat_on_the_button(exported: P
         Action.raise_to(400),
         Action.raise_to(10_000),
     )
-
-
-def test_the_differential_reference_repeats_and_replays(tmp_path: Path) -> None:
-    out, again = io.StringIO(), io.StringIO()
-    write_policies(out, 5, [2, 6, 9], 3)
-    write_policies(again, 5, [2, 6, 9], 3)
-    assert out.getvalue() == again.getvalue()
-    for line in out.getvalue().splitlines():
-        meta, record = line.split("\t")
-        assert len(json.loads(meta)["bots"]) in (2, 6, 9)
-        assert json.dumps(hand_record(replay_record(loads(record))), separators=(",", ":"), sort_keys=True) == record
-    synthetic_bundle(tmp_path / "syn", seed=2)
-    hands = io.StringIO()
-    assert write_blueprint(hands, tmp_path / "syn", 50, 0) > 0
-    decisions = sum(len(json.loads(line.split("\t")[0])["probabilities"]) for line in hands.getvalue().splitlines())
-    assert decisions >= 50
 
 
 def test_the_decisions_reference_gives_the_blueprint_a_generator_of_its_own(tmp_path: Path) -> None:

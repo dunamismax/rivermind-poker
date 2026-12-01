@@ -14,11 +14,11 @@
 #              then the Python suite (uv.lock, Python from .python-version), the
 #              champions on this host against the registry, and the web suite
 #              (frozen pnpm-lock.yaml on the pinned Node 26 and pnpm: check, lint,
-#              Vitest with the database tests on the test database, the bot
-#              parity check against the Python bots) and the build. The engine's
-#              parity check needs the Rust core's reference (P9.3c) and this host
-#              has no Rust: CI's web job runs it, as it runs Playwright's
-#              browsers, which are not on this host either.
+#              Vitest with the database tests on the test database) and the
+#              build. The engine's and the bots' parity checks need the Rust
+#              core's references (P9.3c) and this host has no Rust: CI's web
+#              job runs them, as it runs Playwright's browsers, which are not
+#              on this host either.
 #              When GitHub's CI has passed the commit's `test` and `web` jobs
 #              (deploy/ci-status.py, P6A.14; a job the push left out counts as
 #              the earlier push's, P6A.17), the Python suite, Vitest and the
@@ -256,7 +256,7 @@ build)
     [[ $(id -un) == sawyer ]] || die "the build runs as sawyer"
     [[ $suites == run || $suites == skip ]] || die "suites must be run or skip, not $suites"
     [[ -n ${RIVERMIND_TEST_DATABASE_URL:-} ]] || die "no test database for the web suite"
-    # The pinned toolchain first, and uv for the parity checks' Python side.
+    # The pinned toolchain first, and uv for the Python suite.
     pnpm() { /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:${UV%/*}:/usr/bin:/bin" pnpm "$@"; }
     [[ $(/usr/local/bin/node-26 node --version) == "v$(cat web/.node-version)" ]] || die "Node is not web/.node-version"
     "$UV" sync --locked
@@ -273,8 +273,7 @@ build)
     pnpm run lint
     if [[ $suites == run ]]; then
         pnpm run test
-        # engine:parity reads the Rust core's reference (P9.3c): CI's web job runs it.
-        pnpm run bots:parity
+        # engine:parity and bots:parity read the Rust core's references (P9.3c): CI's web job runs them.
     else
         echo "pytest, Vitest and the parity checks: passed in CI for $commit, not run again"
     fi

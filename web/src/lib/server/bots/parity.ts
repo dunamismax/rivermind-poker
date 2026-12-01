@@ -1,5 +1,5 @@
 // The TypeScript side of the bots' differential tests (P4B.6): replays the
-// lines `python -m rivermind.bots.differential` writes and reports the first
+// lines the Rust core's `bots-reference` writes (P9.3c) and reports the first
 // difference. scripts/bots-parity.ts drives it.
 
 import { dumps, handRecord, historyFromDict, type Json } from '../engine/history.ts';
@@ -108,7 +108,7 @@ export interface MediumLineResult extends LineResult {
 }
 
 /**
- * Play the deal of one `differential medium` line: RiverMind Medium (`mixed`,
+ * Play the deal of one `bots-reference medium` line: RiverMind Medium (`mixed`,
  * whose strong bot is `champion`) against the line's other bot, which may be
  * `blueprint`, a second copy of the champion, or Medium itself.
  */
@@ -166,7 +166,7 @@ export function largestDifference(
 
 // Card buckets
 
-/** Boards drawn as `rivermind.bots.differential.boards` draws them (SplitMix32). */
+/** Boards drawn as the bots' reference draws them (`bundle.rs`) (SplitMix32). */
 export function* sampleBoards(size: number, count: number, seed: number): Generator<number[]> {
 	let state = seed >>> 0;
 	const next = () => {

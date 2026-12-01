@@ -24,8 +24,10 @@
 //! exports as a serving bundle with Python's file hashes (`export`,
 //! `blueprint export`). Kuhn poker (`kuhn`) checks the trainer by exact
 //! exploitability. The simple bots (`simple`, RiverMind Easy among them), the
-//! six-seat policy and the nine-seat model (`multiway`) and Medium (`levels`) play as Python's do,
-//! hand for hand (`bots-parity`), and the nine-seat early table trains here
+//! six-seat policy and the nine-seat model (`multiway`) and Medium (`levels`) play as Python's did,
+//! hand for hand, and write the bots' differential reference (`reference`,
+//! `bots-reference`) that the TypeScript bots are held to, with the synthetic
+//! bundles it plays on; the nine-seat early table trains here
 //! (`nine`, `blueprint nine-train`), Python's run byte for byte.
 //! Card tables build here (`tables`, `tables build`), the files Python's
 //! build wrote, byte for byte.
@@ -61,6 +63,7 @@ pub mod policy;
 pub mod pots;
 pub mod pyjson;
 pub mod pyrandom;
+pub mod reference;
 pub mod registry;
 pub mod search;
 pub mod seating;

@@ -363,10 +363,6 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _file_entry(path: Path) -> dict[str, Any]:
-    return {"sha256": _sha256(path), "bytes": path.stat().st_size}
-
-
 def read_manifest(directory: str | Path, *, verify: bool = False) -> dict[str, Any]:
     directory = Path(directory)
     manifest: dict[str, Any] = json.loads((directory / "manifest.json").read_text())
@@ -412,35 +408,6 @@ def load_policy(directory: str | Path, *, six: str | Path | None = None, **kwarg
     served = ServingBundle(six_seat_bundle(directory, six), verify=False)
     base = served.policy()
     return NineSeatPolicy(base.blueprint, base.tables, load_table(directory), **kwargs)
-
-
-def synthetic(out: str | Path, bundle: str | Path, *, seed: int = 0, untrained: float = 0.1) -> Path:
-    """A nine-seat bundle with random early weights on a six-seat bundle, for checks that have no trained model, such as CI.
-
-    A share ``untrained`` of rows and classes stays zero, so the untrained fallback is exercised.
-    """
-    out, bundle = Path(out), Path(bundle)
-    rng = np.random.default_rng(seed)
-    weights = rng.integers(0, LEVELS + 1, SHAPE, dtype=np.int64).astype(np.uint8)
-    weights[rng.random(SHAPE[:2]) < untrained] = 0
-    out.mkdir(parents=True, exist_ok=True)
-    weights.tofile(out / "early.u8")
-    six = json.loads((bundle / "manifest.json").read_text())
-    manifest = {
-        "format": FORMAT,
-        "kind": BUNDLE_KIND,
-        "abstraction": NAME,
-        "seats": SEATS,
-        "builds_on": {"bundle": str(bundle), "files": {k: v["sha256"] for k, v in six["files"].items()}, "table_set": six["cards"]["table_set"]},
-        "rows": [list(r) for r in ROWS],
-        "actions": list(ACTIONS),
-        "strategy": {"levels": LEVELS, "shape": list(SHAPE)},
-        "checkpoint": {"iteration": None, "manifest_sha256": None, "strategy_sha256": None},
-        "files": {"early.u8": _file_entry(out / "early.u8")},
-        "software": {"git_commit": None},
-    }
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    return out
 
 
 __all__ = [

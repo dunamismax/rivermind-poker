@@ -57,13 +57,14 @@ RULES: dict[str, tuple[str, str]] = {
     # check, lint, Vitest, the parity checks and the build: everything but the
     # app and the Rust core, except the files Vitest reads from the app (the
     # fixtures, the generated look and protocol, the asset catalogue) and the
-    # Rust engine that writes engine:parity's reference (P9.3c). bots:parity
-    # still runs the Python references.
+    # Rust engine and bots that write engine:parity's and bots:parity's
+    # references (P9.3c).
     "web": (
         r".",
         r"^crates/(?!Cargo\.(toml|lock)$|rust-toolchain\.toml$|rivermind-core/(Cargo\.toml$"
-        r"|src/(cards|evaluator|history|pots|seating|state|view|parity|fuzz|pyrandom)\.rs$"
-        r"|src/bin/engine-reference\.rs$))"
+        r"|src/(cards|evaluator|history|pots|seating|state|view|parity|fuzz|pyrandom|lib|reference|simple|policy"
+        r"|multiway|levels|bundle|abstraction|export|game|tree|iso|nprandom|nine|train)\.rs$"
+        r"|src/bin/(engine|bots)-reference\.rs$))"
         r"|^ios/(?!RiverMindKit/Fixtures/|RiverMindKit/Sources/RiverMindKit/(Look|Protocol)/"
         r"|RiverMind/Assets\.xcassets/)",
     ),
