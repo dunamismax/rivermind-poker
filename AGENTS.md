@@ -267,6 +267,8 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 | Check a report against the promotion gate (P5.5) | `blueprint gate <report.json>` | Exits 1 on failure; `--incumbent` for a replacement |
 | Export a serving bundle (P4B.6) | `uv run --locked rivermind-poker blueprint export <checkpoint> --out <dir>` | Bundles go under `artifacts/bundles/` |
 | Evaluate what the site serves (P5.5) | `blueprint evaluate <bundle> --name <name>-served` | A bundle plays its rounded strategy on its own card tables |
+| Local best response against a heads-up model (P9.1) | `blueprint lbr <checkpoint or bundle> --name <name>` | A lower bound on how exploitable it is; `docs/bots.md` has the method |
+| AIVAT beside a heads-up match's result (P9.1) | add `--aivat` to `blueprint evaluate` | Same hands, narrower interval; heads-up only |
 | Put a run to the gate and record it (P5.5) | `blueprint promote <report.json> --served <bundle report.json>` | Writes `docs/models.json` and `docs/models.md` whatever the outcome, and keeps a promoted run in `artifacts/models/<name>/`; exits 1 unless promoted |
 | List the champions and check their kept files | `blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file |
 
