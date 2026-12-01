@@ -385,7 +385,7 @@ jobs:
           target/release/bots-parity nine "$RUNNER_TEMP/nine-run-bundle" --decisions 1000
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"
-          RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" cargo test --locked --release --lib turn
+          RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" cargo test --locked --release --lib -- turn aivat
           target/release/search-match "$RUNNER_TEMP/hu" --deals 100 --iterations 50 --turn --turn-iterations 20 --threads 2 --out "$RUNNER_TEMP/turn.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["turn_searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/turn.json"
           uv run --locked python -m rivermind.bots.differential synthetic-tables "$RUNNER_TEMP/tables" --seed 0

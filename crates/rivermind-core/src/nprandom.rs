@@ -1,6 +1,7 @@
 //! NumPy's default generator (P9.3b): `np.random.default_rng(entropy)`, a
 //! PCG64 seeded through a `SeedSequence`, with the two draws the trainer makes
-//! from it, `random()` and `integers(1 << 62)`.
+//! from it, `random()` and `integers(1 << 62)`, and the draws AIVAT's sampled
+//! boards make, `choice(pool, k, replace=False)` (P9.3c).
 //!
 //! The Python trainer (`rivermind/bots/blueprint/mccfr.py`) seeds one from
 //! `[seed, chunk index]` for each chunk, and deals, picks depth classes and
@@ -98,6 +99,8 @@ const PCG_MULT: u128 = (2_549_297_995_355_413_924u128 << 64) | 4_865_540_595_714
 pub struct Pcg64 {
     state: u128,
     inc: u128,
+    /// The upper half of a 64-bit draw kept for the next 32-bit one, as NumPy's `pcg64_next32` keeps it.
+    spare: Option<u32>,
 }
 
 impl Pcg64 {
@@ -106,7 +109,7 @@ impl Pcg64 {
         let words = SeedSequence::new(entropy).generate_state_u64(4);
         let seed = (words[0] as u128) << 64 | words[1] as u128;
         let initseq = (words[2] as u128) << 64 | words[3] as u128;
-        let mut rng = Pcg64 { state: 0, inc: (initseq << 1) | 1 };
+        let mut rng = Pcg64 { state: 0, inc: (initseq << 1) | 1, spare: None };
         rng.step();
         rng.state = rng.state.wrapping_add(seed);
         rng.step();
@@ -132,6 +135,56 @@ impl Pcg64 {
     /// over a power of two takes the high bits of one draw and never rejects.
     pub fn integers_62(&mut self) -> u64 {
         self.next_u64() >> 2
+    }
+
+    /// `pcg64_next32`: the low half of a 64-bit draw, keeping the high half for the next call.
+    pub fn next_u32(&mut self) -> u32 {
+        if let Some(spare) = self.spare.take() {
+            return spare;
+        }
+        let next = self.next_u64();
+        self.spare = Some((next >> 32) as u32);
+        next as u32
+    }
+
+    /// `random_bounded_uint64(0, rng)`, a whole number from 0 to `rng`
+    /// inclusive, for `rng` below 2³²: Lemire's method on 32-bit draws, as
+    /// NumPy's `buffered_bounded_lemire_uint32` makes it.
+    pub fn bounded(&mut self, rng: u32) -> u32 {
+        if rng == 0 {
+            return 0;
+        }
+        if rng == u32::MAX {
+            return self.next_u32();
+        }
+        let excl = rng + 1;
+        let mut m = self.next_u32() as u64 * excl as u64;
+        let mut leftover = m as u32;
+        if leftover < excl {
+            let threshold = (u32::MAX - rng) % excl;
+            while leftover < threshold {
+                m = self.next_u32() as u64 * excl as u64;
+                leftover = m as u32;
+            }
+        }
+        (m >> 32) as u32
+    }
+
+    /// `Generator.choice(n, k, replace=False)` for a population of at most
+    /// 10,000: Floyd's algorithm, then the chosen indices shuffled, every
+    /// draw NumPy's.
+    pub fn choice_without_replacement(&mut self, n: usize, k: usize) -> Vec<usize> {
+        assert!(k <= n && n <= 10_000, "choice draws k of n, n at most 10,000");
+        let mut chosen: Vec<usize> = Vec::with_capacity(k);
+        for j in n - k..n {
+            let val = self.bounded(j as u32) as usize;
+            chosen.push(if chosen.contains(&val) { j } else { val });
+        }
+        for i in (1..k).rev() {
+            let j = self.bounded(i as u32) as usize;
+            chosen.swap(i, j);
+        }
+        chosen
     }
 }
 
@@ -162,5 +215,21 @@ mod tests {
         let mut r = rng;
         assert_eq!([r.random(), r.random()], [0.6369616873214543, 0.2697867137638703]);
         assert_eq!(r.integers_62(), 188_957_027_462_249_006);
+    }
+
+    // `[rng.choice(np.arange(50), 5, replace=False) for _ in range(3)]` with
+    // `default_rng(12345)`, and two draws from 50 cards then `random()` with
+    // `default_rng(2**63 + 977)`, from NumPy 2.5.5.
+    #[test]
+    fn choice_matches_numpy() {
+        let mut r = Pcg64::default_rng(&[12_345]);
+        let draws: Vec<Vec<usize>> = (0..3).map(|_| r.choice_without_replacement(50, 5)).collect();
+        assert_eq!(draws, [[32, 10, 49, 37, 15], [15, 29, 27, 17, 39], [44, 28, 12, 33, 45]]);
+        let pool: Vec<usize> = (0..52).filter(|c| *c != 7 && *c != 30).collect();
+        let mut r = Pcg64::default_rng(&[(1 << 63) + 977]);
+        let cards: Vec<Vec<usize>> =
+            (0..2).map(|_| r.choice_without_replacement(50, 5).into_iter().map(|i| pool[i]).collect()).collect();
+        assert_eq!(cards, [[10, 34, 47, 38, 19], [37, 2, 18, 45, 22]]);
+        assert_eq!(r.random(), 0.13977004469352117);
     }
 }

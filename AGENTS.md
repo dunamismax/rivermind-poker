@@ -276,7 +276,7 @@ target/release/mccfr-train <run> --tables <dir> --until N   # the Rust trainer; 
 target/release/blueprint tree [--abstraction 6max-s1] [--against <bundle>]   # compile the trees in Rust; check them against a bundle's trees.json
 target/release/blueprint game <out> --tables <dir>   # the training document, for mccfr-train --game
 target/release/blueprint export <checkpoint> --out <dir> [--tables <dir>]   # a serving bundle, Python's file hashes (P9.3c)
-target/release/blueprint evaluate <bundle or nine-seat model> --name <name> [--against OPP@BB]... [--level medium] [--seats N]   # duplicate matches, Python's reports (P9.3c)
+target/release/blueprint evaluate <bundle or nine-seat model> --name <name> [--against OPP@BB]... [--level medium] [--seats N] [--aivat]   # duplicate matches, Python's reports (P9.3c)
 target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19;
                                              # --turn searches the turn too, to a depth limit
 RIVERMIND_TEST_BUNDLE=<bundle> cargo test --release --lib turn   # the turn search's tests, which need a heads-up bundle
@@ -301,7 +301,7 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 | Export a serving bundle (P4B.6) | `crates/target/release/blueprint export <checkpoint> --out <dir>` (Rust, P9.3c) | Bundles go under `artifacts/bundles/`; the same files as Python's `blueprint export` |
 | Evaluate what the site serves (P5.5) | `blueprint evaluate <bundle> --name <name>-served` | A bundle plays its rounded strategy on its own card tables |
 | Local best response against a heads-up model (P9.1) | `blueprint lbr <checkpoint or bundle> --name <name>` | A lower bound on how exploitable it is; `docs/bots.md` has the method |
-| AIVAT beside a heads-up match's result (P9.1) | add `--aivat` to `blueprint evaluate` | Same hands, narrower interval; heads-up only |
+| AIVAT beside a heads-up match's result (P9.1) | add `--aivat` to `crates/target/release/blueprint evaluate` (Rust since P9.3c) | Same hands, usually a narrower interval; heads-up only |
 | Put a run to the gate and record it (P5.5) | `blueprint promote <report.json> --served <bundle report.json>` | Writes `docs/models.json` and `docs/models.md` whatever the outcome, and keeps a promoted run in `artifacts/models/<name>/`; exits 1 unless promoted |
 | List the champions and check their kept files | `blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file |
 

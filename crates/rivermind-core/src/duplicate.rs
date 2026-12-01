@@ -28,11 +28,13 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::abstraction::abstraction_named;
+use crate::aivat;
 use crate::bundle::ServingBundle;
 use crate::cards::Card;
 use crate::export::{KIND as BUNDLE_KIND, NINE_BUNDLE_KIND, NINE_CHECKPOINT_KIND};
 use crate::levels::{MEDIUM_SHARE, medium};
 use crate::multiway::{EarlyTable, MultiwayPolicy, SEATS as NINE_SEATS, load_table};
+use crate::nprandom::Pcg64;
 use crate::parity::hex;
 use crate::policy::BlueprintPolicy;
 use crate::pyrandom::PythonRandom;
@@ -319,6 +321,8 @@ pub struct Matchup {
     pub deals: u64,
     pub seed: u64,
     pub seats: usize,
+    /// Also estimate the result with AIVAT (`aivat.rs`, P9.1); heads-up only.
+    pub aivat: bool,
 }
 
 impl Matchup {
@@ -344,6 +348,9 @@ pub struct Tally {
     pub stats: BTreeMap<String, u64>,
     /// At a table of more than two: the candidate's winnings in each seat (the button is seat 0), summed over deals.
     pub positions: Vec<f64>,
+    /// With AIVAT: the sum over deals of the candidate's corrected mean winnings a hand, and of its squares.
+    pub aivat_total: f64,
+    pub aivat_squares: f64,
 }
 
 impl Tally {
@@ -351,6 +358,8 @@ impl Tally {
         self.deals += other.deals;
         self.total += other.total;
         self.total_squares += other.total_squares;
+        self.aivat_total += other.aivat_total;
+        self.aivat_squares += other.aivat_squares;
         self.button += other.button;
         self.big_blind += other.big_blind;
         self.showdowns += other.showdowns;
@@ -368,7 +377,7 @@ impl Tally {
     }
 
     /// The matchup's result, as Python's `Result.summary` writes it.
-    pub fn summary(&self, seats: usize) -> Map<String, Value> {
+    pub fn summary(&self, seats: usize, aivat: bool) -> Map<String, Value> {
         let n = self.deals;
         let nf = n as f64;
         let bb = Matchup::BIG_BLIND as f64;
@@ -388,6 +397,18 @@ impl Tally {
         out.insert("big_blind_bb_per_100".into(), json!(per(self.big_blind)));
         let share = if n > 0 { py_round(self.showdowns as f64 / (seats as u64 * n) as f64, 4) } else { 0.0 };
         out.insert("showdown_share".into(), json!(share));
+        if aivat && n > 0 {
+            let a_mean = self.aivat_total / nf;
+            let a_var = if n > 1 { (self.aivat_squares - nf * a_mean * a_mean) / (n - 1) as f64 } else { 0.0 };
+            let a_half = 1.96 * (a_var.max(0.0) / nf).sqrt();
+            out.insert("aivat_bb_per_100".into(), json!(py_round(100.0 * a_mean / bb, 2)));
+            out.insert(
+                "aivat_ci95_bb_per_100".into(),
+                json!([py_round(100.0 * (a_mean - a_half) / bb, 2), py_round(100.0 * (a_mean + a_half) / bb, 2)]),
+            );
+            let ratio = if variance > 0.0 { json!(py_round(a_var / variance, 4)) } else { Value::Null };
+            out.insert("aivat_variance_ratio".into(), ratio);
+        }
         if seats != 2 {
             let zeros = vec![0.0; seats];
             let positions = if self.positions.is_empty() { &zeros } else { &self.positions };
@@ -454,14 +475,24 @@ pub fn play_block(matchup: &Matchup, models: &Models, first: u64, last: u64) -> 
     for deal in first..last {
         let deck = deck_for(matchup.seed, deal);
         let mut won = Vec::with_capacity(seats);
+        let mut corrected = Vec::new();
         for rotation in 0..seats {
             let mut table: Vec<&mut (dyn Bot + '_)> = opponents.iter_mut().map(|b| b.as_mut()).collect();
             table.insert(rotation, candidate.as_mut());
             let mut rngs: Vec<PythonRandom> = (0..seats as u64)
                 .map(|s| PythonRandom::new(seed_int("seat", &[matchup.seed, deal, rotation as u64, s])))
                 .collect();
-            let (winnings, showdown) = play_table(&mut table, &mut rngs, &deck, matchup.stack(), config)
-                .map_err(|e| format!("deal {deal}: {e}"))?;
+            let (winnings, showdown) = if matchup.aivat {
+                let cards = Pcg64::default_rng(&[seed_int("aivat", &[matchup.seed, deal, rotation as u64])]);
+                let (w0, w1, showdown, c0) =
+                    aivat::play_hand(&mut table, &mut rngs, &deck, matchup.stack(), config, cards)
+                        .map_err(|e| format!("deal {deal}: {e}"))?;
+                corrected.push(if rotation == 0 { c0 } else { -c0 });
+                (vec![w0, w1], showdown)
+            } else {
+                play_table(&mut table, &mut rngs, &deck, matchup.stack(), config)
+                    .map_err(|e| format!("deal {deal}: {e}"))?
+            };
             won.push(winnings[rotation]);
             tally.showdowns += showdown as u64;
         }
@@ -469,6 +500,11 @@ pub fn play_block(matchup: &Matchup, models: &Models, first: u64, last: u64) -> 
         tally.deals += 1;
         tally.total += value;
         tally.total_squares += value * value;
+        if let [first, second] = corrected[..] {
+            let fixed = (first + second) / 2.0;
+            tally.aivat_total += fixed;
+            tally.aivat_squares += fixed * fixed;
+        }
         tally.button += won[0] as f64;
         // Heads-up the candidate's second hand is in the big blind; at a table, seat 2 is.
         tally.big_blind += won[if seats == 2 { 1 } else { 2 }] as f64;
@@ -517,24 +553,36 @@ pub fn run_matchup(matchup: &Matchup, models: &Models, threads: usize) -> Result
     Ok(total)
 }
 
+/// How a plan is played.
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    /// Deals per matchup, each played once in every rotation.
+    pub deals: u64,
+    pub seed: u64,
+    /// A multiway candidate at a smaller table than its own, of three seats
+    /// or more (P5.7); such a report is never put to the gate.
+    pub seats: Option<usize>,
+    /// Also estimate each heads-up result with AIVAT; it changes no hand.
+    pub aivat: bool,
+    pub threads: usize,
+}
+
 /// Run every matchup of a plan and return the report, without timings, so a rerun matches it exactly.
-///
-/// `seats` plays a multiway candidate at a smaller table than its own, of
-/// three seats or more (P5.7); such a report is never put to the gate.
 pub fn evaluate(
     candidate: &Spec,
     plan: &[(Spec, i64)],
-    deals: u64,
-    seed: u64,
-    seats: Option<usize>,
-    threads: usize,
+    settings: Settings,
     mut progress: impl FnMut(&Map<String, Value>),
 ) -> Result<Value, String> {
+    let Settings { deals, seed, seats, aivat, threads } = settings;
     let own = candidate.seats()?;
     let seats = seats.unwrap_or(own);
     if seats != own && !(own > 2 && (3..=own).contains(&seats)) {
         let more = if own > 2 { format!(", or of 3 to {own}") } else { String::new() };
         return Err(format!("{} plays tables of {own}{more}, not {seats}", candidate.text()));
+    }
+    if aivat && seats != 2 {
+        return Err("AIVAT is for heads-up matches".into());
     }
     for (opponent, _) in plan {
         if opponent.served() && opponent.seats()? != own {
@@ -560,15 +608,16 @@ pub fn evaluate(
             deals,
             seed,
             seats,
+            aivat,
         };
         let mut row = Map::new();
         row.insert("opponent".into(), json!(opponent.text()));
         row.insert("stack_bb".into(), json!(stack_bb));
-        row.extend(run_matchup(&matchup, &models, threads)?.summary(seats));
+        row.extend(run_matchup(&matchup, &models, threads)?.summary(seats, aivat));
         progress(&row);
         results.push(Value::Object(row));
     }
-    let game = if seats == 2 {
+    let mut game = if seats == 2 {
         json!({
             "rules": "no-limit Texas hold'em, 52-card deck, heads-up, no ante (docs/rules.md)",
             "seats": 2,
@@ -588,6 +637,11 @@ pub fn evaluate(
             "interval": format!("95%, normal approximation over deals, all {seats} rotations of a deal together"),
         })
     };
+    if aivat {
+        game["aivat"] = json!(
+            "AIVAT (Burch et al., 2018) beside the plain result: chance corrections for the board cards, valued by both hands' check-down equity (crates/rivermind-core/src/aivat.rs)"
+        );
+    }
     let (commit, dirty) = commit();
     Ok(json!({
         "format": FORMAT,
@@ -762,6 +816,29 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
         }
         lines.push(String::new());
     }
+    if results.iter().any(|r| r.get("aivat_bb_per_100").is_some()) {
+        lines.push("With AIVAT (Burch et al., 2018) beside the plain result, from the same hands: its chance corrections take out the luck of the board, so the interval is narrower (`crates/rivermind-core/src/aivat.rs`). “Variance kept” is AIVAT's variance over deals as a share of the plain one.".into());
+        lines.push(String::new());
+        lines.push(
+            "| Opponent | Stacks (bb) | Plain bb/100 | Plain 95% | AIVAT bb/100 | AIVAT 95% | Variance kept |".into(),
+        );
+        lines.push("| --- | --- | --- | --- | --- | --- | --- |".into());
+        for r in &results {
+            let kept = r["aivat_variance_ratio"].as_f64().map(|k| format!("{:.1}%", 100.0 * k)).unwrap_or("—".into());
+            lines.push(format!(
+                "| {} | {} | {:+.2} | {:+.2} to {:+.2} | {:+.2} | {:+.2} to {:+.2} | {kept} |",
+                s(&r["opponent"]),
+                r["stack_bb"],
+                f(&r["bb_per_100"]),
+                f(&r["ci95_bb_per_100"][0]),
+                f(&r["ci95_bb_per_100"][1]),
+                f(&r["aivat_bb_per_100"]),
+                f(&r["aivat_ci95_bb_per_100"][0]),
+                f(&r["aivat_ci95_bb_per_100"][1]),
+            ));
+        }
+        lines.push(String::new());
+    }
     lines.extend([
         "Reproduce with:".into(),
         String::new(),
@@ -898,13 +975,78 @@ mod tests {
             deals: 130,
             seed: 3,
             seats: 3,
+            aivat: false,
         };
         let models = Models::default();
         let one = run_matchup(&matchup, &models, 1).unwrap();
         let three = run_matchup(&matchup, &models, 3).unwrap();
         assert_eq!(one.deals, 130);
-        assert_eq!(one.summary(3), three.summary(3));
+        assert_eq!(one.summary(3, false), three.summary(3, false));
         assert_eq!(one.total.to_bits(), three.total.to_bits());
+    }
+
+    fn heads_up(candidate: &str, opponent: &str, deals: u64, seed: u64, aivat: bool) -> Matchup {
+        Matchup {
+            candidate: Spec::parse(candidate).unwrap(),
+            opponent: Spec::parse(opponent).unwrap(),
+            stack_bb: 100,
+            deals,
+            seed,
+            seats: 2,
+            aivat,
+        }
+    }
+
+    #[test]
+    fn aivat_changes_no_hand() {
+        let models = Models::default();
+        let plain = run_matchup(&heads_up("heuristic", "random", 60, 4, false), &models, 2).unwrap().summary(2, false);
+        let with = run_matchup(&heads_up("heuristic", "random", 60, 4, true), &models, 2).unwrap().summary(2, true);
+        let without: Map<String, Value> =
+            with.iter().filter(|(k, _)| !k.starts_with("aivat")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        assert_eq!(without, plain);
+        assert!(with.contains_key("aivat_bb_per_100") && !plain.contains_key("aivat_bb_per_100"));
+    }
+
+    /// A bot against itself in duplicate is worth exactly zero in expectation, and AIVAT's interval
+    /// holds zero: the random bot, whose interval it narrows a little (its luck is mostly its own
+    /// decisions, which chance corrections leave alone), and a blueprint (`RIVERMIND_TEST_BUNDLE`, a
+    /// heads-up bundle, as `turn.rs`'s tests read it). On the champion's mirror the chance corrections
+    /// narrow nothing, so only the random bot's is held to a width.
+    #[test]
+    fn aivat_is_unbiased_where_the_value_is_known() {
+        let mut models = Models::default();
+        let bundle = std::env::var("RIVERMIND_TEST_BUNDLE").ok().filter(|b| !b.is_empty());
+        let mut mirrors = vec![("random".to_string(), 600, Some(1.0))];
+        if let Some(b) = bundle {
+            let spec = format!("bundle:{b}");
+            models.load(&Spec::parse(&spec).unwrap()).unwrap();
+            mirrors.push((spec, 400, None));
+        }
+        for (spec, deals, narrower) in mirrors {
+            let r = run_matchup(&heads_up(&spec, &spec, deals, 1, true), &models, 4).unwrap().summary(2, true);
+            let interval = |key: &str| (r[key][0].as_f64().unwrap(), r[key][1].as_f64().unwrap());
+            let (lo, hi) = interval("aivat_ci95_bb_per_100");
+            let (plain_lo, plain_hi) = interval("ci95_bb_per_100");
+            assert!(lo < 0.0 && 0.0 < hi, "{spec}: {lo} to {hi}");
+            if let Some(narrower) = narrower {
+                let width = narrower * (plain_hi - plain_lo);
+                assert!(hi - lo < width, "{spec}: {lo} to {hi} against {plain_lo} to {plain_hi}");
+            }
+        }
+    }
+
+    #[test]
+    fn evaluate_reports_both() {
+        let settings = Settings { deals: 4, seed: 0, seats: None, aivat: true, threads: 1 };
+        let plan = [(Spec::parse("calling_station").unwrap(), 100)];
+        let report = evaluate(&Spec::parse("heuristic").unwrap(), &plan, settings, |_| {}).unwrap();
+        assert!(report["game"].get("aivat").is_some());
+        for key in ["bb_per_100", "aivat_bb_per_100", "aivat_ci95_bb_per_100", "aivat_variance_ratio"] {
+            assert!(report["results"][0].get(key).is_some(), "{key}");
+        }
+        let bigger = Settings { seats: Some(3), ..settings };
+        assert!(evaluate(&Spec::parse("heuristic").unwrap(), &plan, bigger, |_| {}).is_err());
     }
 
     #[test]

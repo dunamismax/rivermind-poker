@@ -367,7 +367,6 @@ def strategy_command(checkpoint: str, hole: str, board: str, history: str, depth
     default=None,
     help="Play a multiway model at a smaller table than its own, of 3 seats or more (P5.7). Such a report is never put to the gate.",
 )
-@click.option("--aivat", is_flag=True, help="Also estimate each heads-up result with AIVAT, beside the plain one (P9.1); it changes no hand.")
 def evaluate_command(
     checkpoint: str,
     name: str,
@@ -379,7 +378,6 @@ def evaluate_command(
     against: tuple[str, ...],
     level: str | None,
     seats: int | None,
-    aivat: bool,
 ) -> None:
     """Evaluate a blueprint CHECKPOINT (or a run's latest) in duplicate heads-up matches (P5.4).
 
@@ -433,7 +431,6 @@ def evaluate_command(
             tables=tables_path,
             progress=progress,
             seats=seats,
-            aivat=aivat,
         )
     except (ValueError, OSError) as e:
         raise click.ClickException(str(e)) from e
@@ -447,8 +444,6 @@ def evaluate_command(
         argv += ["--level", level]
     if seats is not None:
         argv += ["--seats", str(seats)]
-    if aivat:
-        argv += ["--aivat"]
     command = shlex.join(argv)
     report["command"] = command
     out_dir = Path(out)

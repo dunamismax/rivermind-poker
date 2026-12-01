@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3c first part and P9.3b's multiway walk: trees and six-seat training in Rust, byte for byte.**
+- **Built:** `tree.rs` (the `hu-m1` trees and `6max-s1` merged graphs from the Rust engine), `game.rs` (layout, training document, engine identity), `blueprint tree [--against BUNDLE]` and `blueprint game`; `mccfr-train` compiles its own game (`--abstraction`); `run_chunk_multiway` and `CardDealer::deal_seats`. Deleted Python's `blueprint tree` and `blueprint game`.
+- **Measured:** pinned hashes held; both champions' `trees.json` identical field for field; a `6max-s1` run on `c200` the same bytes as Python's `blueprint train`, cross-resumed both ways; `6max-s1` at ~494,000 iterations a second against Python's ~17,900 (~28×, ten cores, same load); the 100 big blind graph compiles in ~2 s.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (with `RIVERMIND_TEST_TABLES`), chunk and train parity on synthetic tables, pytest 415, actionlint. **Changes what is deployed:** no.
+- **Next:** Kuhn poker in Rust (P9.3b's last check), then P9.3c's training and export (nine-seat early tables, `blueprint export` from `Tree::document`) and evaluation tools; P5.8's turn search beside them.
+
 **2026-12-01 · D-32 recorded: Rust only, Python frozen, ported and deleted (coordinator).**
 - **Decided (owner):** asked why agents wrote everything twice, the owner approved Rust only: no new Python, not even parity helpers; new work held by Rust tests and measurements; Python ported to Rust tool by tool and deleted; the site's bots end on Rust.
 - **Recorded:** D-32; new step `P9.3c` (trees, training and export, evaluation, card tables, the engine's reference, Python deleted); `P9.3b` and `P5.8` reworded (no Python bridge); **Now**; `AGENTS.md`, `rivermind/AGENTS.md`, `docs/roadmap.md`, `CONTRIBUTING.md`.

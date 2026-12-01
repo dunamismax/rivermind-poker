@@ -20,7 +20,7 @@
 //!     a checkpoint (P5.6, option 1): Python's `nine-train` run, byte for byte.
 //!   blueprint evaluate <model> --name NAME [--out docs/evaluations] [--deals 20000]
 //!     [--seed 0] [--against OPPONENT@STACK_BB]... [--level medium] [--seats N]
-//!     [--threads N]
+//!     [--aivat] [--threads N]
 //!     Duplicate matches of a serving bundle or a nine-seat model against each
 //!     opponent of a plan (the P5.4 plan by default), written to OUT/NAME.json
 //!     and OUT/NAME.md: Python's `blueprint evaluate`, deal for deal.
@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
-use rivermind_core::duplicate::{DEFAULT_PLAN, Spec, candidate_for, evaluate, render_markdown, shell_join};
+use rivermind_core::duplicate::{self, DEFAULT_PLAN, Spec, candidate_for, evaluate, render_markdown, shell_join};
 use rivermind_core::export::export_any;
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::nine::{Settings, train_checkpoint};
@@ -202,6 +202,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
     let mut against: Vec<String> = Vec::new();
     let mut level: Option<String> = None;
     let mut seats: Option<usize> = None;
+    let mut aivat = false;
     let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -216,6 +217,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
             "--level" => level = Some(value()?),
             "--seats" => seats = Some(number(value()?)? as usize),
             "--threads" => threads = number(value()?)? as usize,
+            "--aivat" => aivat = true,
             other if !other.starts_with("--") && model.is_none() => model = Some(PathBuf::from(other)),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -237,7 +239,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
         plan = DEFAULT_PLAN.iter().map(|&(o, s)| (Spec::parse(o).expect("a simple bot"), s)).collect();
     }
     let started = std::time::Instant::now();
-    let mut report = evaluate(&candidate, &plan, deals, seed, seats, threads, |r| {
+    let mut report = evaluate(&candidate, &plan, duplicate::Settings { deals, seed, seats, aivat, threads }, |r| {
         let (lo, hi) =
             (r["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0), r["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0));
         eprintln!(
@@ -264,6 +266,9 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
     }
     if let Some(seats) = seats {
         argv.extend(["--seats".into(), seats.to_string()]);
+    }
+    if aivat {
+        argv.push("--aivat".into());
     }
     let command = shell_join(&argv);
     report["command"] = json!(command);

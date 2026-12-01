@@ -29,6 +29,7 @@
 //! fixture, and lands here in the same commit.
 
 pub mod abstraction;
+pub mod aivat;
 pub mod bundle;
 pub mod cards;
 pub mod duplicate;
