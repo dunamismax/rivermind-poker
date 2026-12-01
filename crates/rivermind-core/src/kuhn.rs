@@ -373,7 +373,7 @@ impl Dealer for KuhnDealer {
 mod tests {
     use super::*;
     use crate::mccfr::{Chunk, ChunkResult, run_chunk};
-    use crate::train::{Settings, Trainer};
+    use crate::train::{Scheme, Settings, Trainer};
 
     /// The settings of Python's Kuhn tests (`kuhn_settings`).
     fn settings() -> Settings {
@@ -595,5 +595,32 @@ mod tests {
         eprintln!("three-player Kuhn: NashConv {conv:.5}, values {values:?}");
         assert!(conv < 0.02, "{conv}");
         assert!(values.iter().sum::<f64>().abs() < 1e-9 && values[2] > 0.0, "{values:?}");
+    }
+
+    #[test]
+    fn discounted_cfr_beats_linear_cfr_on_kuhn_poker() {
+        // P9.3b's third criterion. At two and three players, discounting at every
+        // batch, three seeds and 300,000 iterations each: DCFR's mean NashConv
+        // is well below linear CFR's (5 seeds measured 0.0086 against 0.0119 at
+        // two players, 0.0165 against 0.0310 at three).
+        for players in [2, 3] {
+            let kuhn = Kuhn::new(players);
+            let game = if players == 2 { kuhn.heads_up() } else { kuhn.game() };
+            let dealer = KuhnDealer { cards: kuhn.cards() };
+            let mean = |scheme: Scheme| -> f64 {
+                (0..3u64)
+                    .map(|seed| {
+                        let st =
+                            Settings { seed, scheme, discount_every: 400, discount_until: u64::MAX / 2, ..settings() };
+                        let name = format!("{}-{players}-{seed}", scheme.name());
+                        kuhn.nash_conv(&kuhn.profile(&train(&game, &dealer, st, 300_000, &name)))
+                    })
+                    .sum::<f64>()
+                    / 3.0
+            };
+            let (linear, discounted) = (mean(Scheme::Linear), mean(Scheme::Discounted));
+            eprintln!("{players}-player Kuhn: linear {linear:.5}, dcfr {discounted:.5}");
+            assert!(discounted < 0.85 * linear, "{players} players: dcfr {discounted}, linear {linear}");
+        }
     }
 }

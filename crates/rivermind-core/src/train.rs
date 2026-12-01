@@ -36,6 +36,48 @@ const CHECKPOINTS: &str = "checkpoints";
 const LATEST: &str = "latest";
 const LIVE: &str = "live";
 
+/// How a discount step scales the regrets and the average-strategy sums.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scheme {
+    /// Linear CFR, the default (Pluribus's): at step *d* everything is scaled by *d* / (*d* + 1).
+    #[default]
+    Linear,
+    /// Discounted CFR's (Brown and Sandholm, 2019; α 1.5, β 0, γ 2): positive
+    /// regrets by *d*^1.5 / (*d*^1.5 + 1), negative ones by 1/2 and the sums by
+    /// (*d* / (*d* + 1))². Measured on Kuhn poker (`kuhn.rs`); Rust only, so
+    /// Python neither reads nor resumes such a run.
+    Discounted,
+}
+
+impl Scheme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Scheme::Linear => "linear",
+            Scheme::Discounted => "dcfr",
+        }
+    }
+
+    pub fn named(name: &str) -> Result<Scheme, String> {
+        match name {
+            "linear" => Ok(Scheme::Linear),
+            "dcfr" => Ok(Scheme::Discounted),
+            other => Err(format!("unknown scheme {other:?}; use linear or dcfr")),
+        }
+    }
+
+    /// The factors for positive regrets, negative regrets and sums at discount step `d`.
+    pub fn factors(self, d: u64) -> (f64, f64, f64) {
+        let linear = d as f64 / (d + 1) as f64;
+        match self {
+            Scheme::Linear => (linear, linear, linear),
+            Scheme::Discounted => {
+                let t = (d as f64).powf(1.5);
+                (t / (t + 1.0), 0.5, linear * linear)
+            }
+        }
+    }
+}
+
 /// Everything that decides what a run computes (`train.Settings`); the
 /// abstraction and depth classes come from the game.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +91,8 @@ pub struct Settings {
     pub prune_probability: f64,
     pub prune_threshold: i64,
     pub regret_floor: i64,
+    /// Linear unless chosen; a manifest names it only when it is not.
+    pub scheme: Scheme,
 }
 
 impl Default for Settings {
@@ -63,6 +107,7 @@ impl Default for Settings {
             prune_probability: 0.95,
             prune_threshold: -10_000_000,
             regret_floor: -11_000_000,
+            scheme: Scheme::Linear,
         }
     }
 }
@@ -88,9 +133,9 @@ impl Settings {
         Ok(())
     }
 
-    /// As `dataclasses.asdict(settings)` writes it into a manifest.
+    /// As `dataclasses.asdict(settings)` writes it into a manifest, with the scheme where it is not linear.
     pub fn to_json(&self, game: &TrainingGame) -> Value {
-        json!({
+        let mut out = json!({
             "abstraction": game.abstraction,
             "depths": game.depths,
             "seed": self.seed,
@@ -102,7 +147,11 @@ impl Settings {
             "prune_probability": self.prune_probability,
             "prune_threshold": self.prune_threshold,
             "regret_floor": self.regret_floor,
-        })
+        });
+        if self.scheme != Scheme::Linear {
+            out["scheme"] = json!(self.scheme.name());
+        }
+        out
     }
 
     /// From a manifest's settings, which must be for `game`.
@@ -121,6 +170,7 @@ impl Settings {
             "prune_probability",
             "prune_threshold",
             "regret_floor",
+            "scheme",
         ];
         if let Some(k) = o.keys().find(|k| !known.contains(&k.as_str())) {
             return Err(format!("unknown setting {k}"));
@@ -145,6 +195,7 @@ impl Settings {
                 .map_or(Ok(defaults.prune_probability), |v| v.as_f64().ok_or("prune_probability is not a number"))?,
             prune_threshold: i("prune_threshold", defaults.prune_threshold)?,
             regret_floor: i("regret_floor", defaults.regret_floor)?,
+            scheme: o.get("scheme").map_or(Ok(Scheme::Linear), |v| Scheme::named(v.as_str().unwrap_or("")))?,
         })
     }
 }
@@ -281,17 +332,18 @@ impl<'a> Trainer<'a> {
         }
     }
 
-    /// Apply every linear-CFR discount whose iteration lies in `(before, after]`.
+    /// Apply every discount whose iteration lies in `(before, after]`.
     fn discount(&mut self, before: u64, after: u64) {
         let s = &self.settings;
         let mut d = before / s.discount_every + 1;
         while d * s.discount_every <= after.min(s.discount_until) {
-            let factor = d as f64 / (d + 1) as f64;
+            let (positive, negative, sums) = s.scheme.factors(d);
             for r in self.regrets.iter_mut() {
+                let factor = if *r > 0 { positive } else { negative };
                 *r = (*r as f64 * factor).round_ties_even() as i32;
             }
             for g in self.strategy.iter_mut() {
-                *g *= factor;
+                *g *= sums;
             }
             d += 1;
         }

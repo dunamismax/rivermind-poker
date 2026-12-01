@@ -10,7 +10,10 @@
 //!     --until <iterations> [--resume] [--workers N] [--checkpoint-every N] [--keep 2]
 //!     [--seed 0] [--chunk-size 1000] [--chunks-per-batch 64] [--discount-every 1000000]
 //!     [--discount-until 40000000] [--prune-after 20000000] [--prune-probability 0.95]
-//!     [--prune-threshold -10000000] [--regret-floor -11000000]
+//!     [--prune-threshold -10000000] [--regret-floor -11000000] [--scheme linear|dcfr]
+//!
+//! `--scheme dcfr` discounts as discounted CFR does (measured better on Kuhn
+//! poker; Rust only: Python neither reads nor resumes such a run).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,7 +21,7 @@ use std::process::ExitCode;
 use rivermind_core::abstraction::abstraction_named;
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::mccfr::{CardDealer, TrainingGame};
-use rivermind_core::train::{Settings, Trainer, latest_checkpoint};
+use rivermind_core::train::{Scheme, Settings, Trainer, latest_checkpoint};
 use serde_json::json;
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -54,6 +57,7 @@ fn run(args: &[String]) -> Result<(), String> {
             "--prune-probability" => s.prune_probability = num(arg, value()?)?,
             "--prune-threshold" => s.prune_threshold = num(arg, value()?)?,
             "--regret-floor" => s.regret_floor = num(arg, value()?)?,
+            "--scheme" => s.scheme = Scheme::named(&value()?)?,
             "--" => {}
             other if !other.starts_with("--") && run.is_none() => run = Some(PathBuf::from(other)),
             other => return Err(format!("unknown argument {other}")),

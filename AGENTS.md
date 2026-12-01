@@ -270,7 +270,7 @@ target/release/bundle-parity <bundle>        # buckets and strategy lookups agai
 target/release/policy-parity <bundle>        # the heads-up policy, decision for decision (P5.8); --decisions 100000 on a real bundle
 target/release/chunk-parity <tables>         # Rust MCCFR chunks against Python's (P9.3b); --regrets <regrets.npy> to start from a checkpoint
 target/release/train-parity <tables>         # a short run in both trainers, checkpoint for checkpoint, straight and resumed
-target/release/mccfr-train <run> --tables <dir> --until N   # the Rust trainer; compiles the trees itself (--abstraction, or --game <file>)
+target/release/mccfr-train <run> --tables <dir> --until N   # the Rust trainer; compiles the trees itself (--abstraction, or --game <file>); --scheme dcfr (Rust only)
 target/release/blueprint tree [--abstraction 6max-s1] [--against <bundle>]   # compile the trees in Rust; check them against a bundle's trees.json
 target/release/blueprint game <out> --tables <dir>   # the training document, for mccfr-train --game
 target/release/blueprint export <checkpoint> --out <dir> [--tables <dir>]   # a serving bundle, Python's file hashes (P9.3c)
