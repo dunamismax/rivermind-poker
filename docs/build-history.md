@@ -17,6 +17,15 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 **Handoff moved from BUILD.md (2026-12-01):**
 
+**2026-12-01 · P5.8 third part: depth-limited turn search in Rust, inconclusive; the owner's decisions recorded.**
+- **Built:** `4a80005`: `turn.rs` solves each heads-up turn decision to a depth limit: real chips and real turn actions kept, blueprint ranges, four continuations per player at the leaves (blueprint, fold, call and raise biased ×5) valued by the blueprint's river on 3 sampled river cards an iteration, discounted CFR (beat CFR+ ~3× at equal cost). `search.rs`'s showdown tables became a shared `Board`; `policy::street_entry` exposes re-entry; `search-match --turn` and `--control river`; CI runs the turn tests on the synthetic bundle.
+- **Measured:** 20,000 deals: +7.08 bb/100, **+0.58 paired (−9.08 to +10.24)**, inconclusive ([report](docs/evaluations/hu-m1-s0-1024m-turn-search.md)); 2.1 s a turn search under load. River-only search reproduces the old binary exactly.
+- **Recorded (coordinator, owner's words):** D-29 (Phase 9 before `v1.0.0`; the app ships now), D-30 (Q-20 yes); P5D.16's sitting done, closing P5D.10, P5D.13, P6A.3, P6A.9, P7.1a, P7.1b; P7.5 closed; P6A.13 closed on three clean `ios-ui` runs (`c6be652`).
+- **Gate:** `cargo fmt`, clippy, `cargo test` (22 + 4), the turn tests on the champion and the synthetic bundle, `policy-parity` on both (20,001 decisions), river `search-match` reproduced, `test_ci_changes.py` 56, actionlint; CI passed `4a80005` (`ios-ui` included). **Changes what is deployed:** no.
+- **Next:** Track A: `P5D.17` (release work handed over, see its note), then the D-30 promotion. Track B: make the turn search pay (ranges into the river first), or `P9.3b`.
+
+**Handoff moved from BUILD.md (2026-12-01):**
+
 **2026-12-01 · P5D.17: build 9 uploaded and attached to App Store version 1.0.0; the submission waits on three website items of the owner's.**
 - **Built:** build 9 (build 8 plus `Voice.bundle`'s third-party notices and the update screen's App Store link), `OLDEST_APP_BUILD` 9 with `build-1..8.json` retired and `build-9.json` recorded, the Smart App Banner (`app.html`, `content.e2e.ts`), README and CONTRIBUTING (“Cutting a new version”), and `ios/appstore.py` (listing, screenshots, build, submit and status on the API key).
 - **App Store Connect (API):** version 1.0.0's listing from `ios/AppStore/`, eight screenshots, Games → Card and Board, age rating, content rights, free price, every territory but France; build 9 `VALID`, attached, in TestFlight (Owner; Friends waiting for beta review).

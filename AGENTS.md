@@ -37,6 +37,7 @@ These settled decisions (the `D-n` table in BUILD.md) settle most design questio
 - **Guests, not accounts** (D-12). No sign-in before 1.0.
 - **Player priorities** (D-13). One-click practice, then one evaluated heads-up opponent, then replay from the table, verified together at P5.9 before more bot formats, site features or hardening. The stack migration (D-14) comes first, and table voice (D-15) runs alongside, ahead of a ready Phase 5A step.
 - **Phase 9 before 1.0** (D-29). The stronger bots of Phase 9 are done before the `v1.0.0` tag, and their serving deploys when ready; the App Store release does not wait for them.
+- **Rust only for offline work** (D-32). No new Python, not even a parity helper or test: Python under `rivermind/` and `test/` is frozen (bug fixes only), ported to Rust tool by tool and deleted (P9.3c). New bot, training, search and evaluation code goes in `crates/`, held by its own tests and measurements.
 - **Table voice is end-to-end encrypted** (D-15). The site’s headline feature: seated people talk live, and the voice server relays only frames it cannot decrypt. No unencrypted fallback, and nothing is recorded or stored. Phase 4C and [docs/voice.md](docs/voice.md) hold the plan.
 - **No third-party tracking** (Q-6) and **no free-text chat in 1.0** (Q-4).
 
@@ -128,7 +129,7 @@ The stack is SvelteKit 3 · Svelte 5 · TypeScript · Tailwind CSS 4 · PostgreS
 **Where new code goes.**
 
 - Write new site, API, table, engine-serving and database code in TypeScript in `web/`, with server-only code under `web/src/lib/server/`.
-- Python stays for offline work alone: `rivermind/engine` is the reference engine and `rivermind/bots` builds card tables, trains, evaluates and exports serving bundles, behind the `rivermind-poker` command (`rivermind/cli.py`). The Python table model was retired at P7.6a, and the short-deck prototype (`poker_ai`), its terminal client and its protocol at P7.6.
+- New offline code (training, search, card tables, evaluation, bundles) goes in Rust, in `crates/` (D-32). Python is frozen and on its way out: `rivermind/engine` is still the reference engine and `rivermind/bots` still builds card tables, trains, evaluates and exports serving bundles, behind the `rivermind-poker` command (`rivermind/cli.py`), until P9.3c replaces each piece in Rust and deletes it. Never add Python, even to check a Rust port; compare against what the frozen Python already writes instead. The Python table model was retired at P7.6a, and the short-deck prototype (`poker_ai`), its terminal client and its protocol at P7.6.
 - The iPhone app's logic goes in the `RiverMindKit` package (`ios/RiverMindKit/`), and only its screens in the app target (`ios/RiverMind/`). The app is a client of the same server: never give it a rule, table or wallet of its own (D-19).
 - Keep protocol v2, session cookies, table snapshots and hand histories readable by the next release, so open tables, stored hands and guests survive every deploy. A format change gets a version bump and a reader for the old version.
 
