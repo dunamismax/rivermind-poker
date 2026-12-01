@@ -11,7 +11,8 @@
 //! CPython's generator (`pyrandom`); `cargo run --release --bin policy-parity
 //! -- <bundle>` checks it. It is where real-time search (P5.8) starts:
 //! `search` re-solves each river decision over every hand from the
-//! blueprint's ranges, and `cargo run --release --bin search-match -- <bundle>`
+//! blueprint's ranges, `turn` solves the turn to a depth limit with the
+//! blueprint's continuations at its leaves, and `cargo run --release --bin search-match -- <bundle>`
 //! plays it against the blueprint.
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
@@ -29,4 +30,5 @@ pub mod pyrandom;
 pub mod search;
 pub mod seating;
 pub mod state;
+pub mod turn;
 pub mod view;

@@ -142,7 +142,12 @@ impl Real {
 /// The start of `street` whose stack-to-pot ratio is closest to the real one.
 fn reenter(tree: &Tree, street: Street, real: &Real, stats: &mut Stats) -> Option<usize> {
     bump(stats, "reentries");
-    let target = real.spr();
+    street_entry(tree, street, real.spr())
+}
+
+/// The start of `street` in `tree` whose stack-to-pot ratio (the effective
+/// stack behind over the pot) is closest to `target`, as re-entry chooses it.
+pub fn street_entry(tree: &Tree, street: Street, target: f64) -> Option<usize> {
     let distance = |v: usize| -> f64 {
         let (a, b) = (tree.spr[v], target);
         if a <= 0.0 || b <= 0.0 || b.is_infinite() {

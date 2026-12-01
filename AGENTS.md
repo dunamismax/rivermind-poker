@@ -199,7 +199,8 @@ crates/                          the Rust core of Phase 9 (P9.3), a cargo worksp
                                  rivermind-core/ ports the engine (cards, evaluator, pots, seating, state, history)
                                  and reads serving bundles through read-only memory maps (bundle.rs, iso.rs);
                                  policy.rs, abstraction.rs and pyrandom.rs play a heads-up bundle as Python does (P5.8);
-                                 search.rs re-solves heads-up river decisions (P5.8), played by src/bin/search-match.rs;
+                                 search.rs re-solves heads-up river decisions and turn.rs solves turn decisions to a depth
+                                 limit with the blueprint's continuations at its leaves (P5.8), played by src/bin/search-match.rs;
                                  src/bin/engine-parity.rs, bundle-parity.rs and policy-parity.rs check them against Python
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
@@ -265,7 +266,9 @@ cargo build --release
 target/release/engine-parity                 # add --hands 100000 --evaluator-hands 10000000 --all-five for the long run
 target/release/bundle-parity <bundle>        # buckets and strategy lookups against Python; a synthetic bundle in CI
 target/release/policy-parity <bundle>        # the heads-up policy, decision for decision (P5.8); --decisions 100000 on a real bundle
-target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19
+target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19;
+                                             # --turn searches the turn too, to a depth limit
+RIVERMIND_TEST_BUNDLE=<bundle> cargo test --release --lib turn   # the turn search's tests, which need a heads-up bundle
 ```
 
 ### Bots, card tables and training

@@ -36,6 +36,7 @@ use crate::iso::pair_cards;
 use crate::policy::{BlueprintPolicy, PolicyError, Served, served};
 use crate::pyrandom::PythonRandom;
 use crate::state::{Action, ActionKind, ActionRecord, HandState, Street, apply, legal_actions, start_hand};
+use crate::turn::{SEARCH_TURN, TurnSolve};
 use crate::view::SeatView;
 
 /// The river sizes search may bet and raise, by level, as fractions of the
@@ -62,11 +63,24 @@ pub struct SearchSettings {
     pub time_limit: Option<Duration>,
     /// The least weight a blueprint action keeps in a range.
     pub floor: f64,
+    /// Whether turn decisions are searched too (`turn.rs`).
+    pub turn: bool,
+    /// Discounted CFR iterations of a turn search.
+    pub turn_iterations: usize,
+    /// River cards each turn iteration evaluates its leaves on.
+    pub rivers_per_iteration: usize,
 }
 
 impl Default for SearchSettings {
     fn default() -> SearchSettings {
-        SearchSettings { iterations: 400, time_limit: None, floor: 0.002 }
+        SearchSettings {
+            iterations: 400,
+            time_limit: None,
+            floor: 0.002,
+            turn: false,
+            turn_iterations: 100,
+            rivers_per_iteration: 3,
+        }
     }
 }
 
@@ -121,7 +135,7 @@ struct ShowdownIndex {
     total: [u32; 2],
 }
 
-fn showdown_tables(hands: &[[Card; 2]], order: &[usize], groups: &[(usize, usize)]) -> (CardLists, Vec<ShowdownIndex>) {
+fn card_lists(hands: &[[Card; 2]], order: &[usize]) -> (Vec<Vec<u16>>, CardLists) {
     let mut lists: Vec<Vec<u16>> = vec![Vec::new(); DECK_SIZE];
     for (k, &i) in order.iter().enumerate() {
         for &c in &hands[i] {
@@ -133,25 +147,113 @@ fn showdown_tables(hands: &[[Card; 2]], order: &[usize], groups: &[(usize, usize
         offsets[c + 1] = offsets[c] + lists[c].len();
     }
     let held: Vec<u16> = lists.concat().into_iter().map(|k| order[k as usize] as u16).collect();
-    let mut index = Vec::with_capacity(order.len());
-    for &(start, end) in groups {
-        for k in start..end {
-            let cards = hands[order[k]];
-            let at = |c: Card, bound: usize| -> u32 {
-                let list = &lists[c as usize];
-                let before = list.partition_point(|&p| (p as usize) < bound);
-                (offsets[c as usize] + c as usize + before) as u32
-            };
-            index.push(ShowdownIndex {
-                start: start as u16,
-                end: end as u16,
-                below: cards.map(|c| at(c, start)),
-                through: cards.map(|c| at(c, end)),
-                total: cards.map(|c| (offsets[c as usize + 1] + c as usize) as u32),
-            });
+    (lists, CardLists { offsets, hands: held })
+}
+
+/// A set of hands on one board, with what evaluating a terminal over them
+/// needs: for every board, which hands hold each card (card removal); on a
+/// full board, also their showdown order.
+#[derive(Clone, Debug)]
+pub(crate) struct Board {
+    pub(crate) hands: Vec<[Card; 2]>,
+    /// Indices of `hands` from the weakest to the strongest (river only).
+    order: Vec<usize>,
+    /// For each card, the hands holding it.
+    card_sums: CardLists,
+    /// For each position in `order`, where its sums are read (river only).
+    showdown_index: Vec<ShowdownIndex>,
+}
+
+impl Board {
+    /// The tables for `hands` on `board`: showdown tables only when the
+    /// board is complete.
+    pub(crate) fn new(hands: &[[Card; 2]], board: &[Card]) -> Board {
+        if board.len() != 5 {
+            let order: Vec<usize> = (0..hands.len()).collect();
+            let (_, card_sums) = card_lists(hands, &order);
+            return Board { hands: hands.to_vec(), order: Vec::new(), card_sums, showdown_index: Vec::new() };
+        }
+        let ranks: Vec<u16> =
+            hands.iter().map(|h| evaluate(&[h[0], h[1], board[0], board[1], board[2], board[3], board[4]])).collect();
+        let mut order: Vec<usize> = (0..hands.len()).collect();
+        // Weakest first: a larger evaluator value is a weaker hand.
+        order.sort_by(|&a, &b| ranks[b].cmp(&ranks[a]).then(a.cmp(&b)));
+        let mut groups = Vec::new();
+        let mut first = 0;
+        for i in 1..=order.len() {
+            if i == order.len() || ranks[order[i]] != ranks[order[first]] {
+                groups.push((first, i));
+                first = i;
+            }
+        }
+        let (lists, card_sums) = card_lists(hands, &order);
+        let offsets = &card_sums.offsets;
+        let mut index = Vec::with_capacity(order.len());
+        for &(start, end) in &groups {
+            for k in start..end {
+                let cards = hands[order[k]];
+                let at = |c: Card, bound: usize| -> u32 {
+                    let list = &lists[c as usize];
+                    let before = list.partition_point(|&p| (p as usize) < bound);
+                    (offsets[c as usize] + c as usize + before) as u32
+                };
+                index.push(ShowdownIndex {
+                    start: start as u16,
+                    end: end as u16,
+                    below: cards.map(|c| at(c, start)),
+                    through: cards.map(|c| at(c, end)),
+                    total: cards.map(|c| (offsets[c as usize + 1] + c as usize) as u32),
+                });
+            }
+        }
+        Board { hands: hands.to_vec(), order, card_sums, showdown_index: index }
+    }
+
+    /// `out[i] = value ×` the reach of the hands that share no card with hand `i`.
+    pub(crate) fn fold(&self, reach: &[F], value: F, out: &mut [F]) {
+        let total: F = reach.iter().sum();
+        let card = &self.card_sums;
+        let mut by_card = [0.0 as F; DECK_SIZE];
+        for (c, sum) in by_card.iter_mut().enumerate() {
+            *sum = card.hands[card.offsets[c]..card.offsets[c + 1]].iter().map(|&i| reach[i as usize]).sum();
+        }
+        for (i, h) in self.hands.iter().enumerate() {
+            out[i] = value * (total - by_card[h[0] as usize] - by_card[h[1] as usize] + reach[i]);
         }
     }
-    (CardLists { offsets, hands: held }, index)
+
+    /// `out[i] = amount ×` (the reach hand `i` beats less the reach it loses
+    /// to), among hands sharing no card with it. `scratch` is reused.
+    pub(crate) fn showdown(&self, reach: &[F], amount: F, out: &mut [F], scratch: &mut Vec<F>) {
+        // In strength order, weakest first: a hand wins everything strictly
+        // weaker and loses to everything strictly stronger that shares no
+        // card with it, read from prefix sums.
+        let n = self.order.len();
+        let card = &self.card_sums;
+        scratch.clear();
+        scratch.resize(n + 1 + card.hands.len() + DECK_SIZE, 0.0);
+        let (below, sums) = scratch.split_at_mut(n + 1);
+        for (k, &i) in self.order.iter().enumerate() {
+            below[k + 1] = below[k] + reach[i];
+        }
+        let all = below[n];
+        for c in 0..DECK_SIZE {
+            let (first, last) = (card.offsets[c], card.offsets[c + 1]);
+            let mut acc = 0.0 as F;
+            for j in first..last {
+                sums[j + c] = acc;
+                acc += reach[card.hands[j] as usize];
+            }
+            sums[last + c] = acc;
+        }
+        for (k, x) in self.showdown_index.iter().enumerate() {
+            let won = below[x.start as usize] - sums[x.below[0] as usize] - sums[x.below[1] as usize];
+            let lost = (all - below[x.end as usize])
+                - (sums[x.total[0] as usize] - sums[x.through[0] as usize])
+                - (sums[x.total[1] as usize] - sums[x.through[1] as usize]);
+            out[self.order[k]] = amount * (won - lost);
+        }
+    }
 }
 
 /// A river subgame and its solve.
@@ -159,12 +261,8 @@ pub struct RiverSolve {
     nodes: Vec<Node>,
     /// The hands either player may hold: every pair the board leaves.
     pub hands: Vec<[Card; 2]>,
-    /// Indices of `hands` from the weakest to the strongest.
-    order: Vec<usize>,
-    /// For each card, the positions in `order` of the hands holding it.
-    card_sums: CardLists,
-    /// For each position in `order`, where its sums are read.
-    showdown_index: Vec<ShowdownIndex>,
+    /// Their showdown and card-removal tables on the river's board.
+    board: Board,
     /// Each role's range over `hands` at the river's start.
     pub ranges: [Vec<F>; 2],
     regrets: Vec<F>,
@@ -177,14 +275,14 @@ pub struct RiverSolve {
     pub iterations: usize,
 }
 
-fn real_action(record: &ActionRecord) -> Action {
+pub(crate) fn real_action(record: &ActionRecord) -> Action {
     match record.kind {
         ActionKind::Bet | ActionKind::Raise => Action { kind: record.kind, amount: Some(record.to) },
         kind => Action { kind, amount: None },
     }
 }
 
-fn role_of(state: &HandState, seat: usize) -> usize {
+pub(crate) fn role_of(state: &HandState, seat: usize) -> usize {
     if seat == state.button { 0 } else { 1 }
 }
 
@@ -192,9 +290,17 @@ fn role_of(state: &HandState, seat: usize) -> usize {
 /// `view.seat` may see. The other seat's hole cards are stand-ins: the
 /// subgame reads only the betting from it, never a showdown.
 pub fn river_start(view: &SeatView) -> Result<HandState, PolicyError> {
-    let fail = |what: &str| PolicyError(format!("cannot rebuild the river: {what}"));
-    if view.board.len() != 5 || view.seat_order.len() != 2 {
-        return Err(fail("search plays heads-up rivers only"));
+    street_start(view, Street::River)
+}
+
+/// The hand as the engine had it at the start of `street` (the turn or the
+/// river), rebuilt as `river_start` does. Board cards not yet dealt are
+/// stand-ins too.
+pub fn street_start(view: &SeatView, street: Street) -> Result<HandState, PolicyError> {
+    let fail = |what: &str| PolicyError(format!("cannot rebuild the {}: {what}", street.name()));
+    let shown = BOARD_SIZES[street as usize];
+    if street < Street::Turn || view.street != street || view.board.len() != shown || view.seat_order.len() != 2 {
+        return Err(fail("search plays heads-up turns and rivers only"));
     }
     let hole = view.hole_cards.ok_or_else(|| fail("the seat holds no cards"))?;
     let order = &view.seat_order;
@@ -207,7 +313,7 @@ pub fn river_start(view: &SeatView) -> Result<HandState, PolicyError> {
     let mine = order.iter().position(|&s| s == view.seat).ok_or_else(|| fail("the seat is not dealt in"))?;
     place(&mut deck, mine, hole[0]);
     place(&mut deck, 2 + mine, hole[1]);
-    for (k, &at) in [5, 6, 7, 9, 11].iter().enumerate() {
+    for (k, &at) in [5, 6, 7, 9, 11].iter().enumerate().take(shown) {
         place(&mut deck, at, view.board[k]);
     }
     let mut spare = (0..DECK_SIZE as Card).filter(|&c| !used[c as usize]);
@@ -216,17 +322,18 @@ pub fn river_start(view: &SeatView) -> Result<HandState, PolicyError> {
         .map(|s| view.stacks[s].filter(|_| order.contains(&s)).map(|behind| behind + view.contributions[s]))
         .collect();
     let mut state = start_hand(view.config, &stacks, view.button, &deck).map_err(|e| fail(&e.0))?;
-    for record in view.actions.iter().filter(|r| r.street < Street::River) {
+    for record in view.actions.iter().filter(|r| r.street < street) {
         state = apply(&state, real_action(record)).map_err(|e| fail(&e.0))?;
     }
-    if state.street != Street::River || state.to_act.is_none() {
-        return Err(fail("no betting is left on the river"));
+    if state.street != street || state.to_act.is_none() {
+        return Err(fail("no betting is left on it"));
     }
     Ok(state)
 }
 
-/// Each role's range at the river's start, over `hands`, from the blueprint's
-/// play along `path` (the nodes and tokens of `BlueprintPolicy::last_path`).
+/// Each role's range at the start of `until` (the turn or the river), over
+/// `hands`, from the blueprint's play along `path` (the nodes and tokens of
+/// `BlueprintPolicy::last_path`).
 pub fn blueprint_ranges(
     bundle: &ServingBundle,
     d: usize,
@@ -234,13 +341,14 @@ pub fn blueprint_ranges(
     board: &[Card],
     hands: &[[Card; 2]],
     floor: f64,
+    until: Street,
 ) -> Result<[Vec<f64>; 2], PolicyError> {
     let tree = &bundle.trees[d];
     let mut ranges = [vec![1.0; hands.len()], vec![1.0; hands.len()]];
     let mut buckets: [Option<Vec<usize>>; 3] = [None, None, None];
     for (node, token) in path {
         let street = tree.street[*node] as usize;
-        if street >= Street::River as usize {
+        if street >= until as usize {
             break;
         }
         let Some(k) = tree.actions(*node).iter().position(|t| t == token) else {
@@ -280,27 +388,11 @@ impl RiverSolve {
         hands: Vec<[Card; 2]>,
         fixed: Option<(usize, [Card; 2])>,
     ) -> Result<RiverSolve, PolicyError> {
-        let board = &start.board;
-        let ranks: Vec<u16> =
-            hands.iter().map(|h| evaluate(&[h[0], h[1], board[0], board[1], board[2], board[3], board[4]])).collect();
-        let mut order: Vec<usize> = (0..hands.len()).collect();
-        // Weakest first: a larger evaluator value is a weaker hand.
-        order.sort_by(|&a, &b| ranks[b].cmp(&ranks[a]).then(a.cmp(&b)));
-        let mut groups = Vec::new();
-        let mut first = 0;
-        for i in 1..=order.len() {
-            if i == order.len() || ranks[order[i]] != ranks[order[first]] {
-                groups.push((first, i));
-                first = i;
-            }
-        }
-        let (card_sums, showdown_index) = showdown_tables(&hands, &order, &groups);
+        let board = Board::new(&hands, &start.board);
         let mut solve = RiverSolve {
             nodes: Vec::new(),
             hands,
-            order,
-            card_sums,
-            showdown_index,
+            board,
             ranges: ranges.map(|r| r.into_iter().map(|x| x as F).collect()),
             regrets: Vec::new(),
             average: Vec::new(),
@@ -447,47 +539,8 @@ impl RiverSolve {
         let node = &self.nodes[v];
         let amount = node.amount as F;
         match node.kind {
-            Kind::Fold { folder } => {
-                let sign = if folder == p { -amount } else { amount };
-                let total: F = reach.iter().sum();
-                let card = &self.card_sums;
-                let mut by_card = [0.0 as F; DECK_SIZE];
-                for (c, sum) in by_card.iter_mut().enumerate() {
-                    *sum = card.hands[card.offsets[c]..card.offsets[c + 1]].iter().map(|&i| reach[i as usize]).sum();
-                }
-                for (i, h) in self.hands.iter().enumerate() {
-                    out[i] = sign * (total - by_card[h[0] as usize] - by_card[h[1] as usize] + reach[i]);
-                }
-            }
-            Kind::Showdown => {
-                // In strength order, weakest first: a hand wins everything
-                // strictly weaker and loses to everything strictly stronger
-                // that shares no card with it, read from prefix sums.
-                let n = self.order.len();
-                let mut below = vec![0.0 as F; n + 1];
-                for (k, &i) in self.order.iter().enumerate() {
-                    below[k + 1] = below[k] + reach[i];
-                }
-                let all = below[n];
-                let card = &self.card_sums;
-                let mut sums = vec![0.0 as F; card.hands.len() + DECK_SIZE];
-                for c in 0..DECK_SIZE {
-                    let (first, last) = (card.offsets[c], card.offsets[c + 1]);
-                    let mut acc = 0.0 as F;
-                    for j in first..last {
-                        sums[j + c] = acc;
-                        acc += reach[card.hands[j] as usize];
-                    }
-                    sums[last + c] = acc;
-                }
-                for (k, x) in self.showdown_index.iter().enumerate() {
-                    let won = below[x.start as usize] - sums[x.below[0] as usize] - sums[x.below[1] as usize];
-                    let lost = (all - below[x.end as usize])
-                        - (sums[x.total[0] as usize] - sums[x.through[0] as usize])
-                        - (sums[x.total[1] as usize] - sums[x.through[1] as usize]);
-                    out[self.order[k]] = amount * (won - lost);
-                }
-            }
+            Kind::Fold { folder } => self.board.fold(reach, if folder == p { -amount } else { amount }, out),
+            Kind::Showdown => self.board.showdown(reach, amount, out, &mut Vec::new()),
             Kind::Decision { .. } => unreachable!("not a terminal"),
         }
     }
@@ -631,7 +684,7 @@ impl RiverSolve {
 
 /// Regret matching over non-negative weights laid out action-major
 /// (`n × h`): each hand's weights over their sum, uniform where they sum to 0.
-fn normalize(weights: &[F], n: usize, h: usize, out: &mut [F]) {
+pub(crate) fn normalize(weights: &[F], n: usize, h: usize, out: &mut [F]) {
     let mut total = vec![0.0; h];
     for a in 0..n {
         for (t, x) in total.iter_mut().zip(&weights[a * h..(a + 1) * h]) {
@@ -657,10 +710,13 @@ pub fn hands_off(board: &[Card]) -> Vec<[Card; 2]> {
 pub struct SearchPolicy<'a> {
     pub blueprint: BlueprintPolicy<'a>,
     pub settings: SearchSettings,
-    /// `searched` and `fallback` counts, beside the blueprint's own.
+    /// `searched`, `turn_searched` and `fallback` counts, beside the
+    /// blueprint's own.
     pub stats: BTreeMap<String, u64>,
-    /// Seconds each search took.
+    /// Seconds each river search took.
     pub times: Vec<f64>,
+    /// Seconds each turn search took.
+    pub turn_times: Vec<f64>,
 }
 
 impl<'a> SearchPolicy<'a> {
@@ -670,6 +726,7 @@ impl<'a> SearchPolicy<'a> {
             settings,
             stats: BTreeMap::new(),
             times: Vec::new(),
+            turn_times: Vec::new(),
         })
     }
 
@@ -696,6 +753,7 @@ impl<'a> SearchPolicy<'a> {
             &view.board,
             &hands,
             self.settings.floor,
+            Street::River,
         )?;
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::River).map(real_action).collect();
         let role = role_of(&start, view.seat);
@@ -705,26 +763,65 @@ impl<'a> SearchPolicy<'a> {
         Ok(solve)
     }
 
+    /// The solved depth-limited subgame for the turn decision facing `view.seat`.
+    pub fn solve_turn(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<TurnSolve, PolicyError> {
+        let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
+        let start = street_start(view, Street::Turn)?;
+        self.blueprint.locate(view, rng);
+        let d = self.blueprint.depth_index(view);
+        let hands = hands_off(&view.board);
+        let ranges = blueprint_ranges(
+            self.blueprint.bundle,
+            d,
+            &self.blueprint.last_path,
+            &view.board,
+            &hands,
+            self.settings.floor,
+            Street::Turn,
+        )?;
+        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
+        let role = role_of(&start, view.seat);
+        let mut solve = TurnSolve::new(
+            &start,
+            &real,
+            &SEARCH_TURN,
+            ranges,
+            hands,
+            Some((role, hole)),
+            self.blueprint.bundle,
+            d,
+            self.blueprint.abstraction,
+            self.settings.rivers_per_iteration,
+        )?;
+        let deadline = self.settings.time_limit.map(|t| Instant::now() + t);
+        solve.run(self.settings.turn_iterations, deadline);
+        Ok(solve)
+    }
+
     /// Choose an action for the seat to act.
     pub fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
-        if view.street != Street::River || view.seat_order.len() != 2 {
+        let turn = view.street == Street::Turn && self.settings.turn;
+        if !(view.street == Street::River || turn) || view.seat_order.len() != 2 {
             return self.blueprint.act(view, rng);
         }
         let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let started = Instant::now();
-        let solved = match self.solve(view, rng) {
-            Ok(solve) => solve,
-            Err(_) => {
-                self.bump("fallback");
-                return self.blueprint.act(view, rng);
-            }
+        let found = if turn {
+            self.solve_turn(view, rng).map(|s| s.strategy_for(hole))
+        } else {
+            self.solve(view, rng).map(|s| s.strategy_for(hole))
         };
-        let Some((actions, probabilities)) = solved.strategy_for(hole) else {
+        let Ok(Some((actions, probabilities))) = found else {
             self.bump("fallback");
             return self.blueprint.act(view, rng);
         };
-        self.times.push(started.elapsed().as_secs_f64());
-        self.bump("searched");
+        if turn {
+            self.turn_times.push(started.elapsed().as_secs_f64());
+            self.bump("turn_searched");
+        } else {
+            self.times.push(started.elapsed().as_secs_f64());
+            self.bump("searched");
+        }
         let x = rng.random();
         let mut acc = 0.0;
         let mut choice = actions.len() - 1;

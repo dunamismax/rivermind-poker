@@ -11,7 +11,13 @@
 //!
 //!   cargo run --release --bin search-match -- <bundle> [--deals 2000] [--seed 0]
 //!     [--threads 8] [--iterations 400] [--floor 0.002] [--stack-bb 100]
-//!     [--candidate search|blueprint] [--out report.json] [--no-verify]
+//!     [--turn] [--turn-iterations 100] [--rivers 3]
+//!     [--candidate search|blueprint] [--control blueprint|river]
+//!     [--out report.json] [--no-verify]
+//!
+//! `--turn` searches turn decisions too, to a depth limit (`turn.rs`), and
+//! `--control river` makes the control river search instead of the
+//! blueprint, so that the paired result is what searching the turn adds.
 //!
 //! Beside the plain result it reports a paired one: every deal is played
 //! again with the blueprint in the candidate's seat, with the same decks and
@@ -96,6 +102,7 @@ struct Options {
     settings: SearchSettings,
     stack_bb: i64,
     candidate: String,
+    control: String,
     out: Option<PathBuf>,
     verify: bool,
 }
@@ -110,6 +117,7 @@ fn options() -> Result<Options, String> {
         settings: SearchSettings::default(),
         stack_bb: 100,
         candidate: "search".into(),
+        control: "blueprint".into(),
         out: None,
         verify: true,
     };
@@ -122,8 +130,14 @@ fn options() -> Result<Options, String> {
             "--threads" => o.threads = value()?.parse().map_err(|e| format!("--threads: {e}"))?,
             "--iterations" => o.settings.iterations = value()?.parse().map_err(|e| format!("--iterations: {e}"))?,
             "--floor" => o.settings.floor = value()?.parse().map_err(|e| format!("--floor: {e}"))?,
+            "--turn" => o.settings.turn = true,
+            "--turn-iterations" => {
+                o.settings.turn_iterations = value()?.parse().map_err(|e| format!("--turn-iterations: {e}"))?
+            }
+            "--rivers" => o.settings.rivers_per_iteration = value()?.parse().map_err(|e| format!("--rivers: {e}"))?,
             "--stack-bb" => o.stack_bb = value()?.parse().map_err(|e| format!("--stack-bb: {e}"))?,
             "--candidate" => o.candidate = value()?,
+            "--control" => o.control = value()?,
             "--out" => o.out = Some(PathBuf::from(value()?)),
             "--no-verify" => o.verify = false,
             _ if !arg.starts_with('-') && bundle.is_none() => bundle = Some(PathBuf::from(&arg)),
@@ -134,6 +148,9 @@ fn options() -> Result<Options, String> {
     if !matches!(o.candidate.as_str(), "search" | "blueprint") {
         return Err("--candidate is search or blueprint".into());
     }
+    if !matches!(o.control.as_str(), "blueprint" | "river") {
+        return Err("--control is blueprint or river".into());
+    }
     Ok(o)
 }
 
@@ -141,10 +158,12 @@ fn options() -> Result<Options, String> {
 /// and the search times.
 struct Deal {
     won: [i64; 2],
-    /// The control's winnings: the blueprint in the candidate's seat.
+    /// The control's winnings: the blueprint (or river search) in the candidate's seat.
     control: [i64; 2],
     times: Vec<f64>,
+    turn_times: Vec<f64>,
     searched: u64,
+    turn_searched: u64,
     fallback: u64,
 }
 
@@ -152,19 +171,32 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
     let config = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
     let stack = o.stack_bb * config.big_blind;
     let deck = deck_for(o.seed, deal);
-    let make = |candidate: bool| -> Result<Bot<'_>, String> {
-        Ok(if candidate && o.candidate == "search" {
-            Bot::Search(Box::new(SearchPolicy::new(bundle, o.settings).map_err(|e| e.0)?))
-        } else {
-            Bot::Blueprint(BlueprintPolicy::new(bundle).map_err(|e| e.0)?)
-        })
+    // The candidate's seat holds the candidate, or in the control's hands the
+    // control; the other seat always holds the blueprint.
+    let make = |mine: bool, control: bool| -> Result<Bot<'_>, String> {
+        let search = |settings| -> Result<Bot<'_>, String> {
+            Ok(Bot::Search(Box::new(SearchPolicy::new(bundle, settings).map_err(|e| e.0)?)))
+        };
+        match (mine, control) {
+            (true, false) if o.candidate == "search" => search(o.settings),
+            (true, true) if o.control == "river" => search(SearchSettings { turn: false, ..o.settings }),
+            _ => Ok(Bot::Blueprint(BlueprintPolicy::new(bundle).map_err(|e| e.0)?)),
+        }
     };
-    let mut out = Deal { won: [0; 2], control: [0; 2], times: Vec::new(), searched: 0, fallback: 0 };
+    let mut out = Deal {
+        won: [0; 2],
+        control: [0; 2],
+        times: Vec::new(),
+        turn_times: Vec::new(),
+        searched: 0,
+        turn_searched: 0,
+        fallback: 0,
+    };
     for control in [false, true] {
         for rotation in 0..2u64 {
             // Seat 0 holds the button; the candidate sits there in rotation 0.
             let mine = rotation as usize;
-            let mut bots = [make(mine == 0 && !control)?, make(mine == 1 && !control)?];
+            let mut bots = [make(mine == 0, control)?, make(mine == 1, control)?];
             let mut rngs = [0u64, 1].map(|s| PythonRandom::new(seed_int("seat", &[o.seed, deal, rotation, s])));
             bots.iter_mut().for_each(Bot::new_hand);
             let mut state = start_hand(config, &[Some(stack), Some(stack)], 0, &deck).map_err(|e| e.0)?;
@@ -178,9 +210,11 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
             } else {
                 out.won[mine] = won;
             }
-            if let Bot::Search(p) = &bots[mine] {
+            if let (false, Bot::Search(p)) = (control, &bots[mine]) {
                 out.times.extend(&p.times);
+                out.turn_times.extend(&p.turn_times);
                 out.searched += p.stats.get("searched").copied().unwrap_or(0);
+                out.turn_searched += p.stats.get("turn_searched").copied().unwrap_or(0);
                 out.fallback += p.stats.get("fallback").copied().unwrap_or(0);
             }
         }
@@ -244,8 +278,8 @@ fn run() -> Result<(), String> {
     let n = deals.len() as f64;
     let (mut total, mut squares, mut button, mut blind) = (0.0, 0.0, 0.0, 0.0);
     let (mut paired, mut paired_squares) = (0.0, 0.0);
-    let mut times: Vec<f64> = Vec::new();
-    let (mut searched, mut fallback) = (0, 0);
+    let (mut times, mut turn_times): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+    let (mut searched, mut turn_searched, mut fallback) = (0, 0, 0);
     for (_, d) in &deals {
         let value = (d.won[0] + d.won[1]) as f64 / 2.0;
         total += value;
@@ -256,7 +290,9 @@ fn run() -> Result<(), String> {
         button += d.won[0] as f64;
         blind += d.won[1] as f64;
         times.extend(&d.times);
+        turn_times.extend(&d.turn_times);
         searched += d.searched;
+        turn_searched += d.turn_searched;
         fallback += d.fallback;
     }
     let interval = |sum: f64, sum_squares: f64| -> (f64, f64) {
@@ -267,17 +303,37 @@ fn run() -> Result<(), String> {
     let (mean, half) = interval(total, squares);
     let (gain, gain_half) = interval(paired, paired_squares);
     let per100 = |x: f64| (x * 100.0 / big * 100.0).round() / 100.0;
-    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let ms = |x: f64| (x * 10_000.0).round() / 10.0;
+    let timing = |times: &mut Vec<f64>| {
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        json!({
+            "mean": ms(if times.is_empty() { 0.0 } else { times.iter().sum::<f64>() / times.len() as f64 }),
+            "p50": ms(percentile(times, 0.5)),
+            "p95": ms(percentile(times, 0.95)),
+            "max": ms(times.last().copied().unwrap_or(0.0)),
+        })
+    };
+    let mut settings =
+        json!({"iterations": o.settings.iterations, "floor": o.settings.floor, "river_sizes": "search-river"});
+    if o.settings.turn {
+        settings["turn"] = json!({
+            "iterations": o.settings.turn_iterations,
+            "rivers_per_iteration": o.settings.rivers_per_iteration,
+            "turn_sizes": "search-turn",
+            "continuations": rivermind_core::turn::CONTINUATIONS,
+            "bias": rivermind_core::turn::BIAS,
+        });
+    }
     let report = json!({
         "candidate": o.candidate,
         "commit": commit(),
         "opponent": "blueprint",
+        "control": o.control,
         "bundle": o.bundle.display().to_string(),
         "deals": o.deals,
         "seed": o.seed,
         "stack_bb": o.stack_bb,
-        "settings": {"iterations": o.settings.iterations, "floor": o.settings.floor, "river_sizes": "search-river"},
+        "settings": settings,
         "bb_per_100": per100(mean),
         "interval_bb_per_100": [per100(mean - half), per100(mean + half)],
         "paired_bb_per_100": per100(gain),
@@ -285,13 +341,10 @@ fn run() -> Result<(), String> {
         "button_bb_per_100": per100(button / n),
         "big_blind_bb_per_100": per100(blind / n),
         "searches": searched,
+        "turn_searches": turn_searched,
         "fallbacks": fallback,
-        "search_ms": {
-            "mean": ms(if times.is_empty() { 0.0 } else { times.iter().sum::<f64>() / times.len() as f64 }),
-            "p50": ms(percentile(&times, 0.5)),
-            "p95": ms(percentile(&times, 0.95)),
-            "max": ms(times.last().copied().unwrap_or(0.0)),
-        },
+        "search_ms": timing(&mut times),
+        "turn_search_ms": timing(&mut turn_times),
         "threads": o.threads,
         "seconds": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });

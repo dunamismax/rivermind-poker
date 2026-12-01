@@ -339,8 +339,10 @@ jobs:
   # seats, the evaluator on 100,000 sampled hands of each size), and its
   # memory-mapped bundle reader on synthetic heads-up and six-seat bundles:
   # every pair's bucket on sampled boards, and seeded strategy lookups. Then
-  # the heads-up policy decision for decision (P5.8), and a short match of the
-  # river search against its blueprint, which must run without a fallback.
+  # the heads-up policy decision for decision (P5.8), and short matches of the
+  # river search and the depth-limited turn search against their blueprint,
+  # which must run without a fallback; the turn search's tests read the
+  # synthetic bundle.
   # cargo comes with the runner; crates/rust-toolchain.toml pins Rust.
   rust:
     needs: changes
@@ -367,3 +369,6 @@ jobs:
           target/release/policy-parity "$RUNNER_TEMP/hu"
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"
+          RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" cargo test --locked --release --lib turn
+          target/release/search-match "$RUNNER_TEMP/hu" --deals 100 --iterations 50 --turn --turn-iterations 20 --threads 2 --out "$RUNNER_TEMP/turn.json"
+          python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["turn_searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/turn.json"
