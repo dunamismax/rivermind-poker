@@ -83,7 +83,7 @@ Approval for one of these does not carry over to the next.
   - **While working on a step:** run only the tests the edit touches (affected pytest files, `cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
   - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.py`, D-28):
     - **Python** (`rivermind/`, `test/`, `docs/models*`, `champions.json`, `rules.json`): `uv run --locked pytest` (plus `pnpm engine:parity` or `pnpm bots:parity` when engine or bot code changed).
-    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-parity` when engine code changed, `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or `target/release/policy-parity <bundle>` when the policy or abstraction changed (P5.8).
+    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-parity` when engine code changed, `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or `target/release/policy-parity <bundle>` when the policy or abstraction changed (P5.8), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
     - **Web** (`web/`): `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL`, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set (plus `pnpm voice:check` when voice changed, `pnpm visual` when styles/markup changed, `pnpm voice:mls` when the MLS group or `ios/mls/` changed).
     - **iOS** (`ios/`, API, protocol v2, voice signalling or ported files): Simulator build + `ios/test.sh package` with the database.
     - **Deploy / ops only** (`deploy/`): run affected deploy/CI checks (e.g. `test_ci_changes.py`, `actionlint`, host smoke checks); no web Playwright run needed unless `web/` changed.
@@ -199,6 +199,7 @@ crates/                          the Rust core of Phase 9 (P9.3), a cargo worksp
                                  rivermind-core/ ports the engine (cards, evaluator, pots, seating, state, history)
                                  and reads serving bundles through read-only memory maps (bundle.rs, iso.rs);
                                  policy.rs, abstraction.rs and pyrandom.rs play a heads-up bundle as Python does (P5.8);
+                                 search.rs re-solves heads-up river decisions (P5.8), played by src/bin/search-match.rs;
                                  src/bin/engine-parity.rs, bundle-parity.rs and policy-parity.rs check them against Python
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
@@ -264,6 +265,7 @@ cargo build --release
 target/release/engine-parity                 # add --hands 100000 --evaluator-hands 10000000 --all-five for the long run
 target/release/bundle-parity <bundle>        # buckets and strategy lookups against Python; a synthetic bundle in CI
 target/release/policy-parity <bundle>        # the heads-up policy, decision for decision (P5.8); --decisions 100000 on a real bundle
+target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19
 ```
 
 ### Bots, card tables and training

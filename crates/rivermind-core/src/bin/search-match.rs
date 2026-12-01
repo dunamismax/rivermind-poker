@@ -1,0 +1,328 @@
+//! Heads-up search against the blueprint it starts from (P5.8).
+//!
+//! Plays a duplicate match as `rivermind.bots.match` does: each deal is one
+//! deck played twice with the seats swapped, from fresh stacks, and the
+//! candidate's result is its mean over the two hands, with a 95% interval over
+//! deals. Deal *i* uses Python's deck (`deck_for(seed, i)`) and each seat's
+//! generator is seeded as Python seeds it (`_seed_int("seat", seed, deal,
+//! rotation, seat)`), so the same deals and draws are reproducible here and
+//! there. Deals are shared out among threads and summed in deal order, so a
+//! match gives the same numbers whatever the thread count.
+//!
+//!   cargo run --release --bin search-match -- <bundle> [--deals 2000] [--seed 0]
+//!     [--threads 8] [--iterations 400] [--floor 0.002] [--stack-bb 100]
+//!     [--candidate search|blueprint] [--out report.json] [--no-verify]
+//!
+//! Beside the plain result it reports a paired one: every deal is played
+//! again with the blueprint in the candidate's seat, with the same decks and
+//! the same generators, and the candidate's result is compared deal by deal
+//! with that control's. The blueprint against itself is worth exactly zero in
+//! expectation (the duplicate swaps the seats), so the paired difference
+//! estimates the same thing; and since the searching bot plays its blueprint,
+//! drawing the same numbers, until its first river decision, every hand
+//! without one cancels exactly, which narrows the interval several times.
+//!
+//! `--candidate blueprint` plays the blueprint against itself, a check of the
+//! harness: its result must sit near zero and its paired result at zero.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use rivermind_core::bundle::ServingBundle;
+use rivermind_core::cards::Card;
+use rivermind_core::policy::{BlueprintPolicy, PolicyError};
+use rivermind_core::pyrandom::PythonRandom;
+use rivermind_core::search::{SearchPolicy, SearchSettings};
+use rivermind_core::state::{Action, HandConfig, apply, start_hand};
+use rivermind_core::view::{SeatView, seat_view};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+/// `int.from_bytes(sha256(repr(("name", *numbers))).digest()[:8], "big")`.
+fn seed_int(name: &str, numbers: &[u64]) -> u64 {
+    let mut text = format!("('{name}'");
+    for n in numbers {
+        text.push_str(&format!(", {n}"));
+    }
+    text.push(')');
+    let digest = Sha256::digest(text.as_bytes());
+    u64::from_be_bytes(digest[..8].try_into().expect("eight bytes"))
+}
+
+/// `random.Random(seed).shuffle(list(range(52)))`.
+fn deck_for(seed: u64, deal: u64) -> Vec<Card> {
+    let mut rng = PythonRandom::new(seed_int("deck", &[seed, deal]));
+    let mut deck: Vec<Card> = (0..52).collect();
+    for i in (1..deck.len()).rev() {
+        let n = (i + 1) as u32;
+        let k = 32 - n.leading_zeros();
+        let mut r = rng.getrandbits32(k);
+        while r >= n {
+            r = rng.getrandbits32(k);
+        }
+        deck.swap(i, r as usize);
+    }
+    deck
+}
+
+enum Bot<'a> {
+    Blueprint(BlueprintPolicy<'a>),
+    Search(Box<SearchPolicy<'a>>),
+}
+
+impl Bot<'_> {
+    fn new_hand(&mut self) {
+        match self {
+            Bot::Blueprint(p) => p.new_hand(),
+            Bot::Search(p) => p.new_hand(),
+        }
+    }
+
+    fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
+        match self {
+            Bot::Blueprint(p) => p.act(view, rng),
+            Bot::Search(p) => p.act(view, rng),
+        }
+    }
+}
+
+struct Options {
+    bundle: PathBuf,
+    deals: u64,
+    seed: u64,
+    threads: usize,
+    settings: SearchSettings,
+    stack_bb: i64,
+    candidate: String,
+    out: Option<PathBuf>,
+    verify: bool,
+}
+
+fn options() -> Result<Options, String> {
+    let mut args = std::env::args().skip(1);
+    let mut o = Options {
+        bundle: PathBuf::new(),
+        deals: 2_000,
+        seed: 0,
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
+        settings: SearchSettings::default(),
+        stack_bb: 100,
+        candidate: "search".into(),
+        out: None,
+        verify: true,
+    };
+    let mut bundle = None;
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--deals" => o.deals = value()?.parse().map_err(|e| format!("--deals: {e}"))?,
+            "--seed" => o.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
+            "--threads" => o.threads = value()?.parse().map_err(|e| format!("--threads: {e}"))?,
+            "--iterations" => o.settings.iterations = value()?.parse().map_err(|e| format!("--iterations: {e}"))?,
+            "--floor" => o.settings.floor = value()?.parse().map_err(|e| format!("--floor: {e}"))?,
+            "--stack-bb" => o.stack_bb = value()?.parse().map_err(|e| format!("--stack-bb: {e}"))?,
+            "--candidate" => o.candidate = value()?,
+            "--out" => o.out = Some(PathBuf::from(value()?)),
+            "--no-verify" => o.verify = false,
+            _ if !arg.starts_with('-') && bundle.is_none() => bundle = Some(PathBuf::from(&arg)),
+            _ => return Err(format!("unknown argument {arg}")),
+        }
+    }
+    o.bundle = bundle.ok_or("usage: search-match <bundle> [options]")?;
+    if !matches!(o.candidate.as_str(), "search" | "blueprint") {
+        return Err("--candidate is search or blueprint".into());
+    }
+    Ok(o)
+}
+
+/// One deal: the candidate's winnings with the button, then in the big blind,
+/// and the search times.
+struct Deal {
+    won: [i64; 2],
+    /// The control's winnings: the blueprint in the candidate's seat.
+    control: [i64; 2],
+    times: Vec<f64>,
+    searched: u64,
+    fallback: u64,
+}
+
+fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, String> {
+    let config = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
+    let stack = o.stack_bb * config.big_blind;
+    let deck = deck_for(o.seed, deal);
+    let make = |candidate: bool| -> Result<Bot<'_>, String> {
+        Ok(if candidate && o.candidate == "search" {
+            Bot::Search(Box::new(SearchPolicy::new(bundle, o.settings).map_err(|e| e.0)?))
+        } else {
+            Bot::Blueprint(BlueprintPolicy::new(bundle).map_err(|e| e.0)?)
+        })
+    };
+    let mut out = Deal { won: [0; 2], control: [0; 2], times: Vec::new(), searched: 0, fallback: 0 };
+    for control in [false, true] {
+        for rotation in 0..2u64 {
+            // Seat 0 holds the button; the candidate sits there in rotation 0.
+            let mine = rotation as usize;
+            let mut bots = [make(mine == 0 && !control)?, make(mine == 1 && !control)?];
+            let mut rngs = [0u64, 1].map(|s| PythonRandom::new(seed_int("seat", &[o.seed, deal, rotation, s])));
+            bots.iter_mut().for_each(Bot::new_hand);
+            let mut state = start_hand(config, &[Some(stack), Some(stack)], 0, &deck).map_err(|e| e.0)?;
+            while let Some(seat) = state.to_act {
+                let action = bots[seat].act(&seat_view(&state, seat), &mut rngs[seat]).map_err(|e| e.0)?;
+                state = apply(&state, action).map_err(|e| format!("deal {deal}: {}", e.0))?;
+            }
+            let won = state.final_stacks()[mine].unwrap_or(0) - stack;
+            if control {
+                out.control[mine] = won;
+            } else {
+                out.won[mine] = won;
+            }
+            if let Bot::Search(p) = &bots[mine] {
+                out.times.extend(&p.times);
+                out.searched += p.stats.get("searched").copied().unwrap_or(0);
+                out.fallback += p.stats.get("fallback").copied().unwrap_or(0);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The commit the binary runs from, marked `-dirty` when the tree has changes.
+fn commit() -> String {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let head = git(&["rev-parse", "HEAD"]);
+    if git(&["status", "--porcelain"]).is_empty() { head } else { format!("{head}-dirty") }
+}
+
+fn percentile(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    sorted[((sorted.len() - 1) as f64 * q).round() as usize]
+}
+
+fn run() -> Result<(), String> {
+    let o = options()?;
+    let bundle = ServingBundle::open(&o.bundle, o.verify).map_err(|e| e.0)?;
+    let started = Instant::now();
+    let next = AtomicUsize::new(0);
+    let block = 10u64;
+    let results: Vec<Result<Vec<(u64, Deal)>, String>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads.max(1))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let first = next.fetch_add(1, Ordering::Relaxed) as u64 * block;
+                        if first >= o.deals {
+                            return Ok(mine);
+                        }
+                        for deal in first..(first + block).min(o.deals) {
+                            mine.push((deal, play_deal(&o, &bundle, deal)?));
+                        }
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap_or_else(|_| Err("a worker panicked".into()))).collect()
+    });
+    let mut deals: Vec<(u64, Deal)> = Vec::new();
+    for r in results {
+        deals.extend(r?);
+    }
+    deals.sort_by_key(|(d, _)| *d);
+    let big = 100.0;
+    let n = deals.len() as f64;
+    let (mut total, mut squares, mut button, mut blind) = (0.0, 0.0, 0.0, 0.0);
+    let (mut paired, mut paired_squares) = (0.0, 0.0);
+    let mut times: Vec<f64> = Vec::new();
+    let (mut searched, mut fallback) = (0, 0);
+    for (_, d) in &deals {
+        let value = (d.won[0] + d.won[1]) as f64 / 2.0;
+        total += value;
+        squares += value * value;
+        let gain = value - (d.control[0] + d.control[1]) as f64 / 2.0;
+        paired += gain;
+        paired_squares += gain * gain;
+        button += d.won[0] as f64;
+        blind += d.won[1] as f64;
+        times.extend(&d.times);
+        searched += d.searched;
+        fallback += d.fallback;
+    }
+    let interval = |sum: f64, sum_squares: f64| -> (f64, f64) {
+        let mean = sum / n;
+        let sd = ((sum_squares / n - mean * mean) * n / (n - 1.0)).max(0.0).sqrt();
+        (mean, 1.96 * sd / n.sqrt())
+    };
+    let (mean, half) = interval(total, squares);
+    let (gain, gain_half) = interval(paired, paired_squares);
+    let per100 = |x: f64| (x * 100.0 / big * 100.0).round() / 100.0;
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let ms = |x: f64| (x * 10_000.0).round() / 10.0;
+    let report = json!({
+        "candidate": o.candidate,
+        "commit": commit(),
+        "opponent": "blueprint",
+        "bundle": o.bundle.display().to_string(),
+        "deals": o.deals,
+        "seed": o.seed,
+        "stack_bb": o.stack_bb,
+        "settings": {"iterations": o.settings.iterations, "floor": o.settings.floor, "river_sizes": "search-river"},
+        "bb_per_100": per100(mean),
+        "interval_bb_per_100": [per100(mean - half), per100(mean + half)],
+        "paired_bb_per_100": per100(gain),
+        "paired_interval_bb_per_100": [per100(gain - gain_half), per100(gain + gain_half)],
+        "button_bb_per_100": per100(button / n),
+        "big_blind_bb_per_100": per100(blind / n),
+        "searches": searched,
+        "fallbacks": fallback,
+        "search_ms": {
+            "mean": ms(if times.is_empty() { 0.0 } else { times.iter().sum::<f64>() / times.len() as f64 }),
+            "p50": ms(percentile(&times, 0.5)),
+            "p95": ms(percentile(&times, 0.95)),
+            "max": ms(times.last().copied().unwrap_or(0.0)),
+        },
+        "threads": o.threads,
+        "seconds": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+    });
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    println!("{text}");
+    if let Some(path) = &o.out {
+        std::fs::write(path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("search-match: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // From Python: `deck_for(0, 0)`, `deck_for(7, 123)` and `_seed_int("seat", 0, 5, 1, 0)`.
+    #[test]
+    fn deals_as_python_does() {
+        assert_eq!(seed_int("seat", &[0, 5, 1, 0]), 12_990_377_943_531_474_785);
+        assert_eq!(&deck_for(0, 0)[..8], &[35, 26, 27, 32, 25, 45, 31, 41]);
+        assert_eq!(&deck_for(7, 123)[..8], &[26, 35, 43, 42, 46, 36, 10, 4]);
+        assert_eq!(deck_for(7, 123)[51], 15);
+    }
+}

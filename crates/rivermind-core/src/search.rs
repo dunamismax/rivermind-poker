@@ -1,0 +1,869 @@
+//! Real-time search, heads-up (P5.8): re-solving the river.
+//!
+//! At a river decision the bot no longer reads its blueprint's probabilities.
+//! It builds the river's betting from the real chips at the river's start,
+//! with the search sizes below and every real river action so far (an
+//! opponent's bet is kept at the size it was made, never mapped to a nearby
+//! one), gives each player the range the blueprint's play to the river
+//! implies, and solves that subgame with CFR+ over all 1,081 hands each
+//! player can hold. It plays the solved strategy for its real hand.
+//!
+//! The ranges come from the blueprint: each pre-river action on the path its
+//! mapping walked (`BlueprintPolicy::last_path`) multiplies the acting
+//! player's weight for every hand by the probability the bundle serves that
+//! hand's bucket there, floored at `SearchSettings::floor` so that no hand an
+//! opponent might really hold is ruled out. Every decision re-solves the river
+//! from its start, so the river's real actions are part of the tree; the
+//! bot's own actions there are held fixed for its real hand, as Pluribus did
+//! (Brown and Sandholm, 2019). This is re-solving without the safety gadget
+//! of Brown and Sandholm (2017): the opponent's range at the river's start is
+//! the blueprint's, not one the solve may exploit. The turn and earlier
+//! streets, which need continuation strategies at a depth limit (Brown,
+//! Sandholm and Amos, 2018), still play the blueprint.
+//!
+//! The solve is deterministic for its settings: the same decision gives the
+//! same strategy whatever the machine, and the only random draw is the one
+//! that picks the action, from the generator the caller passes (D-8).
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use crate::abstraction::{Abstraction, abstract_actions, street_level};
+use crate::bundle::ServingBundle;
+use crate::cards::{Card, DECK_SIZE};
+use crate::evaluator::evaluate;
+use crate::iso::pair_cards;
+use crate::policy::{BlueprintPolicy, PolicyError, Served, served};
+use crate::pyrandom::PythonRandom;
+use crate::state::{Action, ActionKind, ActionRecord, HandState, Street, apply, legal_actions, start_hand};
+use crate::view::SeatView;
+
+/// The river sizes search may bet and raise, by level, as fractions of the
+/// called pot: four bets, two raises, one re-raise, then all-in only. Finer
+/// than `hu-m1`'s river (three bets, one raise), since a solve can afford it.
+pub const SEARCH_RIVER: Abstraction = Abstraction {
+    name: "search-river",
+    seats: 2,
+    preflop: &[],
+    postflop: [&[], &[], &[&[(1, 3), (2, 3), (1, 1), (3, 2)], &[(1, 2), (1, 1)], &[(1, 1)]]],
+    depths: &[],
+    merged: false,
+};
+
+const BOARD_SIZES: [usize; 4] = [0, 3, 4, 5];
+
+/// How a decision is searched.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SearchSettings {
+    /// CFR+ iterations, each updating both players once.
+    pub iterations: usize,
+    /// Stop early once this much time has gone (serving only: a time limit
+    /// makes the result depend on the machine, so evaluations leave it off).
+    pub time_limit: Option<Duration>,
+    /// The least weight a blueprint action keeps in a range.
+    pub floor: f64,
+}
+
+impl Default for SearchSettings {
+    fn default() -> SearchSettings {
+        SearchSettings { iterations: 400, time_limit: None, floor: 0.002 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// `role` acts: 0 is the button, 1 the big blind, as in the bundle's trees.
+    Decision {
+        role: usize,
+    },
+    Fold {
+        folder: usize,
+    },
+    Showdown,
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    kind: Kind,
+    /// At a terminal, the chips each player stands to win or lose: the
+    /// smaller of the two contributions to the hand.
+    amount: f64,
+    actions: Vec<Action>,
+    children: Vec<usize>,
+    /// Where the regrets and average strategy of a decision start.
+    slot: usize,
+}
+
+/// The solver's number type: single precision, so the vectors over hands
+/// run twice as wide.
+pub type F = f32;
+
+/// For each card, the hands holding it, in strength order: card `c`'s are
+/// `hands[offsets[c]..offsets[c + 1]]`. A terminal's
+/// running sums over card `c`'s list sit at `offsets[c] + c ..= offsets[c + 1] + c`.
+#[derive(Clone, Debug, Default)]
+struct CardLists {
+    offsets: Vec<usize>,
+    /// The index in `hands` of the hand at each of those positions.
+    hands: Vec<u16>,
+}
+
+/// Where the showdown sums for one hand are read: its group's first and
+/// one-past-last positions, and for each of its two cards the running sums
+/// of the hands strictly weaker (`below`), up to the end of its group
+/// (`through`) and in all (`total`).
+#[derive(Clone, Copy, Debug)]
+struct ShowdownIndex {
+    start: u16,
+    end: u16,
+    below: [u32; 2],
+    through: [u32; 2],
+    total: [u32; 2],
+}
+
+fn showdown_tables(hands: &[[Card; 2]], order: &[usize], groups: &[(usize, usize)]) -> (CardLists, Vec<ShowdownIndex>) {
+    let mut lists: Vec<Vec<u16>> = vec![Vec::new(); DECK_SIZE];
+    for (k, &i) in order.iter().enumerate() {
+        for &c in &hands[i] {
+            lists[c as usize].push(k as u16);
+        }
+    }
+    let mut offsets = vec![0usize; DECK_SIZE + 1];
+    for c in 0..DECK_SIZE {
+        offsets[c + 1] = offsets[c] + lists[c].len();
+    }
+    let held: Vec<u16> = lists.concat().into_iter().map(|k| order[k as usize] as u16).collect();
+    let mut index = Vec::with_capacity(order.len());
+    for &(start, end) in groups {
+        for k in start..end {
+            let cards = hands[order[k]];
+            let at = |c: Card, bound: usize| -> u32 {
+                let list = &lists[c as usize];
+                let before = list.partition_point(|&p| (p as usize) < bound);
+                (offsets[c as usize] + c as usize + before) as u32
+            };
+            index.push(ShowdownIndex {
+                start: start as u16,
+                end: end as u16,
+                below: cards.map(|c| at(c, start)),
+                through: cards.map(|c| at(c, end)),
+                total: cards.map(|c| (offsets[c as usize + 1] + c as usize) as u32),
+            });
+        }
+    }
+    (CardLists { offsets, hands: held }, index)
+}
+
+/// A river subgame and its solve.
+pub struct RiverSolve {
+    nodes: Vec<Node>,
+    /// The hands either player may hold: every pair the board leaves.
+    pub hands: Vec<[Card; 2]>,
+    /// Indices of `hands` from the weakest to the strongest.
+    order: Vec<usize>,
+    /// For each card, the positions in `order` of the hands holding it.
+    card_sums: CardLists,
+    /// For each position in `order`, where its sums are read.
+    showdown_index: Vec<ShowdownIndex>,
+    /// Each role's range over `hands` at the river's start.
+    pub ranges: [Vec<F>; 2],
+    regrets: Vec<F>,
+    average: Vec<F>,
+    /// A node at which one hand's action is held fixed: (hand, action).
+    frozen: Vec<Option<(usize, usize)>>,
+    /// The node where the real river actions lead.
+    pub current: usize,
+    /// Iterations run so far.
+    pub iterations: usize,
+}
+
+fn real_action(record: &ActionRecord) -> Action {
+    match record.kind {
+        ActionKind::Bet | ActionKind::Raise => Action { kind: record.kind, amount: Some(record.to) },
+        kind => Action { kind, amount: None },
+    }
+}
+
+fn role_of(state: &HandState, seat: usize) -> usize {
+    if seat == state.button { 0 } else { 1 }
+}
+
+/// The hand as the engine had it at the start of the river, rebuilt from what
+/// `view.seat` may see. The other seat's hole cards are stand-ins: the
+/// subgame reads only the betting from it, never a showdown.
+pub fn river_start(view: &SeatView) -> Result<HandState, PolicyError> {
+    let fail = |what: &str| PolicyError(format!("cannot rebuild the river: {what}"));
+    if view.board.len() != 5 || view.seat_order.len() != 2 {
+        return Err(fail("search plays heads-up rivers only"));
+    }
+    let hole = view.hole_cards.ok_or_else(|| fail("the seat holds no cards"))?;
+    let order = &view.seat_order;
+    let mut deck: Vec<Option<Card>> = vec![None; DECK_SIZE];
+    let mut used = [false; DECK_SIZE];
+    let mut place = |deck: &mut Vec<Option<Card>>, at: usize, card: Card| {
+        deck[at] = Some(card);
+        used[card as usize] = true;
+    };
+    let mine = order.iter().position(|&s| s == view.seat).ok_or_else(|| fail("the seat is not dealt in"))?;
+    place(&mut deck, mine, hole[0]);
+    place(&mut deck, 2 + mine, hole[1]);
+    for (k, &at) in [5, 6, 7, 9, 11].iter().enumerate() {
+        place(&mut deck, at, view.board[k]);
+    }
+    let mut spare = (0..DECK_SIZE as Card).filter(|&c| !used[c as usize]);
+    let deck: Vec<Card> = deck.into_iter().map(|c| c.unwrap_or_else(|| spare.next().expect("52 cards"))).collect();
+    let stacks: Vec<Option<i64>> = (0..view.num_seats())
+        .map(|s| view.stacks[s].filter(|_| order.contains(&s)).map(|behind| behind + view.contributions[s]))
+        .collect();
+    let mut state = start_hand(view.config, &stacks, view.button, &deck).map_err(|e| fail(&e.0))?;
+    for record in view.actions.iter().filter(|r| r.street < Street::River) {
+        state = apply(&state, real_action(record)).map_err(|e| fail(&e.0))?;
+    }
+    if state.street != Street::River || state.to_act.is_none() {
+        return Err(fail("no betting is left on the river"));
+    }
+    Ok(state)
+}
+
+/// Each role's range at the river's start, over `hands`, from the blueprint's
+/// play along `path` (the nodes and tokens of `BlueprintPolicy::last_path`).
+pub fn blueprint_ranges(
+    bundle: &ServingBundle,
+    d: usize,
+    path: &[(usize, String)],
+    board: &[Card],
+    hands: &[[Card; 2]],
+    floor: f64,
+) -> Result<[Vec<f64>; 2], PolicyError> {
+    let tree = &bundle.trees[d];
+    let mut ranges = [vec![1.0; hands.len()], vec![1.0; hands.len()]];
+    let mut buckets: [Option<Vec<usize>>; 3] = [None, None, None];
+    for (node, token) in path {
+        let street = tree.street[*node] as usize;
+        if street >= Street::River as usize {
+            break;
+        }
+        let Some(k) = tree.actions(*node).iter().position(|t| t == token) else {
+            return Err(PolicyError(format!("token {token} is not at node {node}")));
+        };
+        let role = tree.player[*node] as usize;
+        if buckets[street].is_none() {
+            let cut = &board[..BOARD_SIZES[street]];
+            let found: Result<Vec<usize>, _> =
+                hands.iter().map(|&h| bundle.tables.bucket(h, cut).map(|b| b as usize)).collect();
+            buckets[street] = Some(found.map_err(|e| PolicyError(e.to_string()))?);
+        }
+        let of_hand = buckets[street].as_ref().expect("just filled");
+        let mut rows: BTreeMap<usize, Option<f64>> = BTreeMap::new();
+        for (h, &b) in of_hand.iter().enumerate() {
+            let p = *rows.entry(b).or_insert_with(|| match served(bundle, d, *node, b) {
+                Served::Trained(p) | Served::Borrowed(p) => Some(p[k]),
+                Served::Untrained => None,
+            });
+            if let Some(p) = p {
+                ranges[role][h] *= p.max(floor);
+            }
+        }
+    }
+    Ok(ranges)
+}
+
+impl RiverSolve {
+    /// The river subgame from `start` (the hand at the river's start), with
+    /// `real` the river's actions so far, all of which the tree keeps. The
+    /// actions of `fixed_role` along them are held fixed for `fixed_hand`.
+    pub fn new(
+        start: &HandState,
+        real: &[Action],
+        sizes: &Abstraction,
+        ranges: [Vec<f64>; 2],
+        hands: Vec<[Card; 2]>,
+        fixed: Option<(usize, [Card; 2])>,
+    ) -> Result<RiverSolve, PolicyError> {
+        let board = &start.board;
+        let ranks: Vec<u16> =
+            hands.iter().map(|h| evaluate(&[h[0], h[1], board[0], board[1], board[2], board[3], board[4]])).collect();
+        let mut order: Vec<usize> = (0..hands.len()).collect();
+        // Weakest first: a larger evaluator value is a weaker hand.
+        order.sort_by(|&a, &b| ranks[b].cmp(&ranks[a]).then(a.cmp(&b)));
+        let mut groups = Vec::new();
+        let mut first = 0;
+        for i in 1..=order.len() {
+            if i == order.len() || ranks[order[i]] != ranks[order[first]] {
+                groups.push((first, i));
+                first = i;
+            }
+        }
+        let (card_sums, showdown_index) = showdown_tables(&hands, &order, &groups);
+        let mut solve = RiverSolve {
+            nodes: Vec::new(),
+            hands,
+            order,
+            card_sums,
+            showdown_index,
+            ranges: ranges.map(|r| r.into_iter().map(|x| x as F).collect()),
+            regrets: Vec::new(),
+            average: Vec::new(),
+            frozen: Vec::new(),
+            current: usize::MAX,
+            iterations: 0,
+        };
+        let fixed = match fixed {
+            Some((role, cards)) => {
+                let h = solve.hands.iter().position(|h| *h == cards || *h == [cards[1], cards[0]]);
+                Some((role, h.ok_or_else(|| PolicyError("the fixed hand is not in the ranges".into()))?))
+            }
+            None => None,
+        };
+        let mut slots = 0;
+        solve.build(start, Some(real), sizes, fixed, &mut slots)?;
+        if solve.current == usize::MAX {
+            return Err(PolicyError("the real river actions left the subgame".into()));
+        }
+        solve.regrets = vec![0.0; slots];
+        solve.average = vec![0.0; slots];
+        Ok(solve)
+    }
+
+    fn build(
+        &mut self,
+        state: &HandState,
+        real: Option<&[Action]>,
+        sizes: &Abstraction,
+        fixed: Option<(usize, usize)>,
+        slots: &mut usize,
+    ) -> Result<usize, PolicyError> {
+        let id = self.nodes.len();
+        let seats: Vec<usize> = state.seat_order();
+        let amount = seats.iter().map(|&s| state.contributions[s]).min().unwrap_or(0) as f64;
+        if state.is_over() {
+            let kind = match seats.iter().find(|&&s| state.folded[s]) {
+                Some(&s) => Kind::Fold { folder: role_of(state, s) },
+                None => Kind::Showdown,
+            };
+            self.nodes.push(Node { kind, amount, actions: Vec::new(), children: Vec::new(), slot: 0 });
+            self.frozen.push(None);
+            return Ok(id);
+        }
+        if real.is_some_and(|r| r.is_empty()) {
+            self.current = id;
+        }
+        let legal = legal_actions(state).map_err(|e| PolicyError(e.0))?;
+        let role = role_of(state, legal.seat);
+        let level = street_level(&state.actions, Street::River);
+        let mut actions: Vec<Action> =
+            abstract_actions(&legal, Street::River, level, state.pot(), state.current_bet, &state.street_bets, sizes)
+                .into_iter()
+                .map(|o| o.action)
+                .collect();
+        let next = real.and_then(|r| r.first().copied());
+        if let Some(next) = next
+            && !actions.contains(&next)
+        {
+            // Keep the real size: passive actions first, then sizes ascending.
+            let at = actions
+                .iter()
+                .position(|a| a.amount.is_some() && next.amount.is_some_and(|n| a.amount.unwrap_or(0) > n))
+                .unwrap_or(actions.len());
+            actions.insert(at, next);
+        }
+        let slot = *slots;
+        *slots += actions.len() * self.hands.len();
+        self.nodes.push(Node {
+            kind: Kind::Decision { role },
+            amount,
+            actions: actions.clone(),
+            children: Vec::new(),
+            slot,
+        });
+        self.frozen.push(match (fixed, next) {
+            (Some((r, h)), Some(n)) if r == role => Some((h, actions.iter().position(|a| *a == n).unwrap_or(0))),
+            _ => None,
+        });
+        let mut children = Vec::with_capacity(actions.len());
+        for action in &actions {
+            let after = apply(state, *action).map_err(|e| PolicyError(e.0))?;
+            let rest = match (real, next) {
+                (Some(r), Some(n)) if n == *action => Some(&r[1..]),
+                _ => None,
+            };
+            children.push(self.build(&after, rest, sizes, fixed, slots)?);
+        }
+        self.nodes[id].children = children;
+        Ok(id)
+    }
+
+    pub fn decision_nodes(&self) -> usize {
+        self.nodes.iter().filter(|n| matches!(n.kind, Kind::Decision { .. })).count()
+    }
+
+    /// The current strategy at a decision, by regret matching+, into `out`
+    /// (action-major, `actions × hands`).
+    fn current_strategy(&self, v: usize, out: &mut [F]) {
+        let node = &self.nodes[v];
+        let (n, h) = (node.actions.len(), self.hands.len());
+        let regrets = &self.regrets[node.slot..node.slot + n * h];
+        normalize(regrets, n, h, out);
+        self.freeze(v, out);
+    }
+
+    fn freeze(&self, v: usize, out: &mut [F]) {
+        if let Some((i, k)) = self.frozen[v] {
+            let h = self.hands.len();
+            for a in 0..self.nodes[v].actions.len() {
+                out[a * h + i] = if a == k { 1.0 } else { 0.0 };
+            }
+        }
+    }
+
+    /// The average strategy at a decision, into `out`.
+    fn average_strategy(&self, v: usize, out: &mut [F]) {
+        let node = &self.nodes[v];
+        let (n, h) = (node.actions.len(), self.hands.len());
+        let average = &self.average[node.slot..node.slot + n * h];
+        let mut current = vec![0.0; n * h];
+        self.current_strategy(v, &mut current);
+        normalize(average, n, h, out);
+        // A hand that never reached the node plays the current strategy.
+        let mut total = vec![0.0; h];
+        for a in 0..n {
+            for (t, x) in total.iter_mut().zip(&average[a * h..(a + 1) * h]) {
+                *t += x;
+            }
+        }
+        for a in 0..n {
+            for i in 0..h {
+                if total[i] <= 0.0 {
+                    out[a * h + i] = current[a * h + i];
+                }
+            }
+        }
+        self.freeze(v, out);
+    }
+
+    /// Counterfactual values at a terminal for the player `p`, against the
+    /// other's reach `reach`: card removal counted exactly.
+    fn terminal(&self, v: usize, p: usize, reach: &[F], out: &mut [F]) {
+        let node = &self.nodes[v];
+        let amount = node.amount as F;
+        match node.kind {
+            Kind::Fold { folder } => {
+                let sign = if folder == p { -amount } else { amount };
+                let total: F = reach.iter().sum();
+                let card = &self.card_sums;
+                let mut by_card = [0.0 as F; DECK_SIZE];
+                for (c, sum) in by_card.iter_mut().enumerate() {
+                    *sum = card.hands[card.offsets[c]..card.offsets[c + 1]].iter().map(|&i| reach[i as usize]).sum();
+                }
+                for (i, h) in self.hands.iter().enumerate() {
+                    out[i] = sign * (total - by_card[h[0] as usize] - by_card[h[1] as usize] + reach[i]);
+                }
+            }
+            Kind::Showdown => {
+                // In strength order, weakest first: a hand wins everything
+                // strictly weaker and loses to everything strictly stronger
+                // that shares no card with it, read from prefix sums.
+                let n = self.order.len();
+                let mut below = vec![0.0 as F; n + 1];
+                for (k, &i) in self.order.iter().enumerate() {
+                    below[k + 1] = below[k] + reach[i];
+                }
+                let all = below[n];
+                let card = &self.card_sums;
+                let mut sums = vec![0.0 as F; card.hands.len() + DECK_SIZE];
+                for c in 0..DECK_SIZE {
+                    let (first, last) = (card.offsets[c], card.offsets[c + 1]);
+                    let mut acc = 0.0 as F;
+                    for j in first..last {
+                        sums[j + c] = acc;
+                        acc += reach[card.hands[j] as usize];
+                    }
+                    sums[last + c] = acc;
+                }
+                for (k, x) in self.showdown_index.iter().enumerate() {
+                    let won = below[x.start as usize] - sums[x.below[0] as usize] - sums[x.below[1] as usize];
+                    let lost = (all - below[x.end as usize])
+                        - (sums[x.total[0] as usize] - sums[x.through[0] as usize])
+                        - (sums[x.total[1] as usize] - sums[x.through[1] as usize]);
+                    out[self.order[k]] = amount * (won - lost);
+                }
+            }
+            Kind::Decision { .. } => unreachable!("not a terminal"),
+        }
+    }
+
+    /// One CFR+ pass for player `p`: its counterfactual values at `v`.
+    fn walk(&mut self, v: usize, p: usize, own: &[F], other: &[F], weight: F) -> Vec<F> {
+        let h = self.hands.len();
+        let mut values = vec![0.0; h];
+        let Kind::Decision { role } = self.nodes[v].kind else {
+            self.terminal(v, p, other, &mut values);
+            return values;
+        };
+        let n = self.nodes[v].actions.len();
+        let mut strategy = vec![0.0; n * h];
+        self.current_strategy(v, &mut strategy);
+        let children = self.nodes[v].children.clone();
+        if role == p {
+            let mut child_values = Vec::with_capacity(n);
+            for (a, &c) in children.iter().enumerate() {
+                let row = &strategy[a * h..(a + 1) * h];
+                let reach: Vec<F> = own.iter().zip(row).map(|(o, s)| o * s).collect();
+                let got = self.walk(c, p, &reach, other, weight);
+                for ((x, s), g) in values.iter_mut().zip(row).zip(&got) {
+                    *x += s * g;
+                }
+                child_values.push(got);
+            }
+            let slot = self.nodes[v].slot;
+            for (a, got) in child_values.iter().enumerate() {
+                let regrets = &mut self.regrets[slot + a * h..slot + (a + 1) * h];
+                for ((r, g), x) in regrets.iter_mut().zip(got).zip(&values) {
+                    *r = (*r + g - x).max(0.0);
+                }
+                let average = &mut self.average[slot + a * h..slot + (a + 1) * h];
+                let row = &strategy[a * h..(a + 1) * h];
+                for ((m, o), s) in average.iter_mut().zip(own).zip(row) {
+                    *m += weight * o * s;
+                }
+            }
+        } else {
+            for (a, &c) in children.iter().enumerate() {
+                let row = &strategy[a * h..(a + 1) * h];
+                let reach: Vec<F> = other.iter().zip(row).map(|(o, s)| o * s).collect();
+                let got = self.walk(c, p, own, &reach, weight);
+                for (x, g) in values.iter_mut().zip(&got) {
+                    *x += g;
+                }
+            }
+        }
+        values
+    }
+
+    /// Run CFR+ (alternating updates, linear averaging) for `iterations`
+    /// more iterations, or until `deadline`.
+    pub fn run(&mut self, iterations: usize, deadline: Option<Instant>) {
+        let ranges = self.ranges.clone();
+        for _ in 0..iterations {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            self.iterations += 1;
+            let weight = self.iterations as F;
+            for p in 0..2 {
+                self.walk(0, p, &ranges[p], &ranges[1 - p], weight);
+            }
+        }
+    }
+
+    /// The best response's counterfactual values for `p` against the other's
+    /// average strategy.
+    fn best_response(&self, v: usize, p: usize, other: &[F]) -> Vec<F> {
+        let h = self.hands.len();
+        let mut values = vec![0.0; h];
+        let Kind::Decision { role } = self.nodes[v].kind else {
+            self.terminal(v, p, other, &mut values);
+            return values;
+        };
+        let node = &self.nodes[v];
+        if role == p {
+            values.iter_mut().for_each(|x| *x = F::NEG_INFINITY);
+            for &c in &node.children {
+                let got = self.best_response(c, p, other);
+                for i in 0..h {
+                    values[i] = values[i].max(got[i]);
+                }
+            }
+        } else {
+            let mut strategy = vec![0.0; node.actions.len() * h];
+            self.average_strategy(v, &mut strategy);
+            for (a, &c) in node.children.iter().enumerate() {
+                let reach: Vec<F> = (0..h).map(|i| other[i] * strategy[a * h + i]).collect();
+                let got = self.best_response(c, p, &reach);
+                for i in 0..h {
+                    values[i] += got[i];
+                }
+            }
+        }
+        values
+    }
+
+    /// How much a best response gains against the average strategy, as the
+    /// mean of the two players' gains in chips per hand dealt from the ranges.
+    /// Zero at an equilibrium of the subgame.
+    pub fn exploitability(&self) -> f64 {
+        let mut gained = 0.0;
+        for p in 0..2 {
+            let values = self.best_response(0, p, &self.ranges[1 - p]);
+            gained += values.iter().zip(&self.ranges[p]).map(|(v, r)| v * r).sum::<F>();
+        }
+        (gained as f64) / 2.0 / (self.pairs() as f64)
+    }
+
+    /// The total weight of the pairs of hands the ranges can deal together.
+    fn pairs(&self) -> F {
+        let (r0, r1) = (&self.ranges[0], &self.ranges[1]);
+        let mut total = 0.0;
+        let mut by_card = [0.0 as F; DECK_SIZE];
+        for (i, h) in self.hands.iter().enumerate() {
+            total += r1[i];
+            by_card[h[0] as usize] += r1[i];
+            by_card[h[1] as usize] += r1[i];
+        }
+        self.hands
+            .iter()
+            .enumerate()
+            .map(|(i, h)| r0[i] * (total - by_card[h[0] as usize] - by_card[h[1] as usize] + r1[i]))
+            .sum()
+    }
+
+    /// The actions at the current node, and the average strategy's
+    /// probabilities for `cards` there.
+    pub fn strategy_for(&self, cards: [Card; 2]) -> Option<(Vec<Action>, Vec<f64>)> {
+        let i = self.hands.iter().position(|h| *h == cards || *h == [cards[1], cards[0]])?;
+        let node = &self.nodes[self.current];
+        let h = self.hands.len();
+        let mut strategy = vec![0.0; node.actions.len() * h];
+        self.average_strategy(self.current, &mut strategy);
+        Some((node.actions.clone(), (0..node.actions.len()).map(|a| strategy[a * h + i] as f64).collect()))
+    }
+}
+
+/// Regret matching over non-negative weights laid out action-major
+/// (`n × h`): each hand's weights over their sum, uniform where they sum to 0.
+fn normalize(weights: &[F], n: usize, h: usize, out: &mut [F]) {
+    let mut total = vec![0.0; h];
+    for a in 0..n {
+        for (t, x) in total.iter_mut().zip(&weights[a * h..(a + 1) * h]) {
+            *t += x.max(0.0);
+        }
+    }
+    let uniform = 1.0 / n as F;
+    for a in 0..n {
+        let row = &weights[a * h..(a + 1) * h];
+        for ((o, x), t) in out[a * h..(a + 1) * h].iter_mut().zip(row).zip(&total) {
+            *o = if *t > 0.0 { x.max(0.0) / t } else { uniform };
+        }
+    }
+}
+
+/// Every pair of hole cards the board leaves, lower card first.
+pub fn hands_off(board: &[Card]) -> Vec<[Card; 2]> {
+    pair_cards().into_iter().filter(|h| !board.contains(&h[0]) && !board.contains(&h[1])).collect()
+}
+
+/// A heads-up bot that plays its blueprint to the river and re-solves every
+/// river decision.
+pub struct SearchPolicy<'a> {
+    pub blueprint: BlueprintPolicy<'a>,
+    pub settings: SearchSettings,
+    /// `searched` and `fallback` counts, beside the blueprint's own.
+    pub stats: BTreeMap<String, u64>,
+    /// Seconds each search took.
+    pub times: Vec<f64>,
+}
+
+impl<'a> SearchPolicy<'a> {
+    pub fn new(bundle: &'a ServingBundle, settings: SearchSettings) -> Result<SearchPolicy<'a>, PolicyError> {
+        Ok(SearchPolicy {
+            blueprint: BlueprintPolicy::new(bundle)?,
+            settings,
+            stats: BTreeMap::new(),
+            times: Vec::new(),
+        })
+    }
+
+    pub fn new_hand(&mut self) {
+        self.blueprint.new_hand();
+    }
+
+    fn bump(&mut self, name: &str) {
+        *self.stats.entry(name.to_string()).or_insert(0) += 1;
+    }
+
+    /// The solved subgame for the river decision facing `view.seat`.
+    pub fn solve(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<RiverSolve, PolicyError> {
+        let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
+        let start = river_start(view)?;
+        // Fills `last_path`, mapping and drawing as the blueprint would.
+        self.blueprint.locate(view, rng);
+        let d = self.blueprint.depth_index(view);
+        let hands = hands_off(&view.board);
+        let ranges = blueprint_ranges(
+            self.blueprint.bundle,
+            d,
+            &self.blueprint.last_path,
+            &view.board,
+            &hands,
+            self.settings.floor,
+        )?;
+        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::River).map(real_action).collect();
+        let role = role_of(&start, view.seat);
+        let mut solve = RiverSolve::new(&start, &real, &SEARCH_RIVER, ranges, hands, Some((role, hole)))?;
+        let deadline = self.settings.time_limit.map(|t| Instant::now() + t);
+        solve.run(self.settings.iterations, deadline);
+        Ok(solve)
+    }
+
+    /// Choose an action for the seat to act.
+    pub fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
+        if view.street != Street::River || view.seat_order.len() != 2 {
+            return self.blueprint.act(view, rng);
+        }
+        let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
+        let started = Instant::now();
+        let solved = match self.solve(view, rng) {
+            Ok(solve) => solve,
+            Err(_) => {
+                self.bump("fallback");
+                return self.blueprint.act(view, rng);
+            }
+        };
+        let Some((actions, probabilities)) = solved.strategy_for(hole) else {
+            self.bump("fallback");
+            return self.blueprint.act(view, rng);
+        };
+        self.times.push(started.elapsed().as_secs_f64());
+        self.bump("searched");
+        let x = rng.random();
+        let mut acc = 0.0;
+        let mut choice = actions.len() - 1;
+        for (k, p) in probabilities.iter().enumerate() {
+            acc += p;
+            if x < acc {
+                choice = k;
+                break;
+            }
+        }
+        Ok(actions[choice])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cards::cards;
+    use crate::state::HandConfig;
+
+    /// A hand checked to the river: 1,000-chip pot, 9,500 behind each.
+    pub(super) fn checked_down(board: &str) -> HandState {
+        let board = cards(board).unwrap();
+        let mut deck: Vec<Card> = (0..52).filter(|c| !board.contains(c)).collect();
+        // Seats: order [1, 0] with the button 0; deck[5..8], 9, 11 are the board.
+        for (k, &at) in [5, 6, 7, 9, 11].iter().enumerate() {
+            deck.insert(at, board[k]);
+        }
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        let mut state = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
+        state = apply(&state, Action::raise_to(500)).unwrap();
+        state = apply(&state, Action::CALL).unwrap();
+        for _ in 0..4 {
+            state = apply(&state, Action::CHECK).unwrap();
+        }
+        assert_eq!(state.street, Street::River);
+        state
+    }
+
+    #[test]
+    fn showdown_values_count_card_removal_exactly() {
+        let state = checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let ranges = [vec![1.0; n], (0..n).map(|i| ((i * 37) % 11) as f64 / 10.0).collect::<Vec<_>>()];
+        let solve = RiverSolve::new(&state, &[], &SEARCH_RIVER, ranges.clone(), hands.clone(), None).unwrap();
+        // The check-check showdown is the root's first child's first child.
+        let check = solve.nodes[0].children[0];
+        let showdown = solve.nodes[check].children[0];
+        assert_eq!(solve.nodes[showdown].kind, Kind::Showdown);
+        let mut fast = vec![0.0; n];
+        solve.terminal(showdown, 0, &solve.ranges[1], &mut fast);
+        let board = &state.board;
+        let rank = |h: &[Card; 2]| evaluate(&[h[0], h[1], board[0], board[1], board[2], board[3], board[4]]);
+        for (i, h) in hands.iter().enumerate().step_by(13) {
+            let mut slow = 0.0;
+            for (j, o) in hands.iter().enumerate() {
+                if o.iter().any(|c| h.contains(c)) {
+                    continue;
+                }
+                // A larger evaluator value is a weaker hand; a tie wins nothing.
+                slow += ranges[1][j] * 500.0 * (rank(o).cmp(&rank(h)) as i8) as f64;
+            }
+            // Single precision: a relative error near 1e-6.
+            assert!((fast[i] as f64 - slow).abs() < 1e-5 * slow.abs().max(1.0), "hand {i}: {} against {slow}", fast[i]);
+        }
+        // The button bets a third of the pot after the check and the big blind folds.
+        let bet = solve.nodes[check].children[1];
+        let fold = solve.nodes[bet].children[0];
+        assert_eq!(solve.nodes[fold].kind, Kind::Fold { folder: 1 });
+        solve.terminal(fold, 0, &solve.ranges[1], &mut fast);
+        for (i, h) in hands.iter().enumerate().step_by(13) {
+            let blocked: f64 = hands
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| !o.iter().any(|c| h.contains(c)))
+                .map(|(j, _)| ranges[1][j])
+                .sum();
+            let slow = 500.0 * blocked;
+            assert!(
+                (fast[i] as f64 - slow).abs() < 1e-5 * slow.abs().max(1.0),
+                "fold, hand {i}: {} against {slow}",
+                fast[i]
+            );
+        }
+    }
+
+    #[test]
+    fn converges_on_a_river() {
+        let state = checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let ranges = [vec![1.0; n], vec![1.0; n]];
+        let mut solve = RiverSolve::new(&state, &[], &SEARCH_RIVER, ranges, hands, None).unwrap();
+        solve.run(20, None);
+        let early = solve.exploitability();
+        solve.run(280, None);
+        let late = solve.exploitability();
+        // In chips, against a 1,000-chip pot.
+        assert!(late < early / 3.0, "exploitability went from {early} to {late}");
+        assert!(late < 5.0, "still exploitable by {late} chips a hand");
+    }
+
+    #[test]
+    fn keeps_a_real_bet_at_its_size_and_freezes_the_hero() {
+        let state = checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        // The big blind acts first on the river: a check, then the button bets 130 (off every size).
+        let real = [Action::CHECK, Action::bet(130)];
+        let hero = [cards("Ah").unwrap()[0], cards("Kd").unwrap()[0]];
+        let solve = RiverSolve::new(&state, &real, &SEARCH_RIVER, [vec![1.0; n], vec![1.0; n]], hands, Some((1, hero)))
+            .unwrap();
+        let check = solve.nodes[0].children[0];
+        assert!(solve.nodes[check].actions.contains(&Action::bet(130)));
+        let current = &solve.nodes[solve.current];
+        assert_eq!(current.kind, Kind::Decision { role: 1 });
+        assert_eq!(current.actions[0], Action::FOLD);
+        // The big blind's check is held for its real hand.
+        let i = solve.hands.iter().position(|h| *h == hero || *h == [hero[1], hero[0]]).unwrap();
+        assert_eq!(solve.frozen[0], Some((i, 0)));
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn time_a_solve() {
+        let state = super::tests::checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let mut solve = RiverSolve::new(&state, &[], &SEARCH_RIVER, [vec![1.0; n], vec![1.0; n]], hands, None).unwrap();
+        eprintln!("decision nodes {} total {}", solve.decision_nodes(), solve.nodes.len());
+        let t = Instant::now();
+        for k in [50, 50, 100, 200, 400] {
+            solve.run(k, None);
+            eprintln!("{} iterations {:?}, exploitability {}", solve.iterations, t.elapsed(), solve.exploitability());
+        }
+    }
+}

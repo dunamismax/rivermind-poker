@@ -338,8 +338,10 @@ jobs:
   # the Python reference on the differential fuzz (625 hands at each of 2 to 9
   # seats, the evaluator on 100,000 sampled hands of each size), and its
   # memory-mapped bundle reader on synthetic heads-up and six-seat bundles:
-  # every pair's bucket on sampled boards, and seeded strategy lookups. cargo
-  # comes with the runner; crates/rust-toolchain.toml pins Rust.
+  # every pair's bucket on sampled boards, and seeded strategy lookups. Then
+  # the heads-up policy decision for decision (P5.8), and a short match of the
+  # river search against its blueprint, which must run without a fallback.
+  # cargo comes with the runner; crates/rust-toolchain.toml pins Rust.
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
@@ -363,3 +365,5 @@ jobs:
           target/release/bundle-parity "$RUNNER_TEMP/hu"
           target/release/bundle-parity "$RUNNER_TEMP/six"
           target/release/policy-parity "$RUNNER_TEMP/hu"
+          target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
+          python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"

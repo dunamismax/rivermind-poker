@@ -228,6 +228,7 @@ fn token(
 
 /// Map one street's actions from `node`: whether that worked, and the node
 /// reached (`None` after a terminal).
+#[allow(clippy::too_many_arguments)]
 fn map_street(
     tree: &Tree,
     node: usize,
@@ -236,6 +237,7 @@ fn map_street(
     hand: &mut Hand,
     rng: &mut PythonRandom,
     stats: &mut Stats,
+    steps: &mut Vec<(usize, String)>,
 ) -> (bool, Option<usize>) {
     let mut at = Some(node);
     for (index, record) in records {
@@ -244,12 +246,55 @@ fn map_street(
         };
         let found = token(tree, v, hand, *index, record, real, rng, stats);
         real.apply(record);
-        match found.and_then(|t| tree.child(v, &t)) {
-            Some(child) => at = child,
+        match found.as_deref().and_then(|t| tree.child(v, t)) {
+            Some(child) => {
+                steps.push((v, found.unwrap_or_default()));
+                at = child;
+            }
             None => return (false, None),
         }
     }
     (true, at)
+}
+
+/// What a bundle serves at an info set.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Served {
+    /// The info set's own probabilities.
+    Trained(Vec<f64>),
+    /// Training never reached it: the nearest bucket at the node that has data.
+    Borrowed(Vec<f64>),
+    /// No bucket at the node has data.
+    Untrained,
+}
+
+/// The served probabilities at node `node` of depth class `d` for `bucket`,
+/// normalized, as the policy plays them.
+pub fn served(bundle: &ServingBundle, d: usize, node: usize, bucket: usize) -> Served {
+    let tree = &bundle.trees[d];
+    let n = tree.actions(node).len();
+    let s = tree.street[node] as usize;
+    let width = tree.width[s];
+    let first = bundle.base[d][s] + tree.offset[node] as usize;
+    let bytes = bundle.strategy.bytes();
+    let row = |b: usize| &bytes[first + b * width..first + b * width + n];
+    let total = |b: usize| row(b).iter().map(|&p| p as u64).sum::<u64>();
+    let normalized = |b: usize, sum: u64| -> Vec<f64> { row(b).iter().map(|&p| p as f64 / sum as f64).collect() };
+    let own = total(bucket);
+    if own > 0 {
+        return Served::Trained(normalized(bucket, own));
+    }
+    let mut nearest: Option<(usize, u64)> = None;
+    for b in 0..bundle.buckets[s] {
+        let sum = total(b);
+        if sum > 0 && nearest.is_none_or(|(best, _)| b.abs_diff(bucket) < best.abs_diff(bucket)) {
+            nearest = Some((b, sum));
+        }
+    }
+    match nearest {
+        Some((b, sum)) => Served::Borrowed(normalized(b, sum)),
+        None => Served::Untrained,
+    }
 }
 
 /// A `Policy` that plays a heads-up serving bundle.
@@ -261,6 +306,11 @@ pub struct BlueprintPolicy<'a> {
     /// The probabilities of the last decision, or `None` when it checked or
     /// called without data.
     pub last_probabilities: Option<Vec<f64>>,
+    /// The abstract nodes and tokens the last mapping walked through, street
+    /// by street (a re-entered street's failed attempt left out): where
+    /// search (`search.rs`) reads the blueprint's ranges from. Bookkeeping
+    /// only; it never changes a decision or a draw.
+    pub last_path: Vec<(usize, String)>,
     /// Hands mapped so far, oldest first.
     hands: Vec<(HandKey, Hand)>,
 }
@@ -273,7 +323,14 @@ impl<'a> BlueprintPolicy<'a> {
         if bundle.format != FORMAT || abstraction.seats != 2 {
             return Err(PolicyError("the Rust policy plays heads-up bundles only".into()));
         }
-        Ok(BlueprintPolicy { bundle, abstraction, stats: Stats::new(), last_probabilities: None, hands: Vec::new() })
+        Ok(BlueprintPolicy {
+            bundle,
+            abstraction,
+            stats: Stats::new(),
+            last_probabilities: None,
+            last_path: Vec::new(),
+            hands: Vec::new(),
+        })
     }
 
     /// Forget the hands mapped so far.
@@ -338,6 +395,8 @@ impl<'a> BlueprintPolicy<'a> {
     fn position(&mut self, view: &SeatView, i: usize, rng: &mut PythonRandom) -> Option<usize> {
         let hand = &mut self.hands[i].1;
         let stats = &mut self.stats;
+        let path = &mut self.last_path;
+        path.clear();
         let tree = &self.bundle.trees[hand.d];
         let mut real = Real::new(view);
         let mut node: Option<usize> = Some(0);
@@ -353,15 +412,18 @@ impl<'a> BlueprintPolicy<'a> {
             let records: Vec<(usize, ActionRecord)> =
                 view.actions.iter().copied().enumerate().filter(|(_, r)| r.street == street).collect();
             let start = real.clone();
-            let (mut ok, mut reached) = map_street(tree, from, &records, &mut real, hand, rng, stats);
+            let mut steps = Vec::new();
+            let (mut ok, mut reached) = map_street(tree, from, &records, &mut real, hand, rng, stats, &mut steps);
             if !ok {
                 real = start;
+                steps.clear();
                 let again = reenter(tree, street, &real, stats)?;
-                (ok, reached) = map_street(tree, again, &records, &mut real, hand, rng, stats);
+                (ok, reached) = map_street(tree, again, &records, &mut real, hand, rng, stats, &mut steps);
                 if !ok {
                     return None;
                 }
             }
+            path.append(&mut steps);
             node = reached;
         }
         let node = match node {
@@ -374,34 +436,13 @@ impl<'a> BlueprintPolicy<'a> {
     }
 
     fn strategy_at(&mut self, d: usize, node: usize, bucket: usize) -> Option<Vec<f64>> {
-        let bundle = self.bundle;
-        let tree = &bundle.trees[d];
-        let n = tree.actions(node).len();
-        let s = tree.street[node] as usize;
-        let width = tree.width[s];
-        let first = bundle.base[d][s] + tree.offset[node] as usize;
-        let bytes = bundle.strategy.bytes();
-        let row = |b: usize| &bytes[first + b * width..first + b * width + n];
-        let total = |b: usize| row(b).iter().map(|&p| p as u64).sum::<u64>();
-        let normalized = |b: usize, sum: u64| -> Vec<f64> { row(b).iter().map(|&p| p as f64 / sum as f64).collect() };
-        let own = total(bucket);
-        if own > 0 {
-            bump(&mut self.stats, "trained");
-            return Some(normalized(bucket, own));
-        }
-        let mut nearest: Option<(usize, u64)> = None;
-        for b in 0..bundle.buckets[s] {
-            let sum = total(b);
-            if sum > 0 && nearest.is_none_or(|(best, _)| b.abs_diff(bucket) < best.abs_diff(bucket)) {
-                nearest = Some((b, sum));
-            }
-        }
-        let Some((b, sum)) = nearest else {
-            bump(&mut self.stats, "untrained_node");
-            return None;
+        let (served, probabilities) = match served(self.bundle, d, node, bucket) {
+            Served::Trained(p) => ("trained", Some(p)),
+            Served::Borrowed(p) => ("borrowed", Some(p)),
+            Served::Untrained => ("untrained_node", None),
         };
-        bump(&mut self.stats, "borrowed");
-        Some(normalized(b, sum))
+        bump(&mut self.stats, served);
+        probabilities
     }
 
     /// The depth class and node this policy's mapping puts the decision now
