@@ -30,6 +30,7 @@ Promoted on 2026-11-21, replacing `hu-m1-s0-128m`. Against the simple bots it wi
 - **Training settings:** `abstraction` hu-m1, `depths` [50, 100], `seed` 0, `chunk_size` 1,000, `chunks_per_batch` 64, `discount_every` 1,000,000, `discount_until` 40,000,000, `prune_after` 20,000,000, `prune_probability` 0.95, `prune_threshold` -10,000,000, `regret_floor` -11,000,000.
 - **Serving bundle:** `strategy.u8` `31a782ea5d70fb72f363c685e31c8d0c70b05938d295b96b9face1fdc340fc8b`, probabilities in multiples of 1/255. `models.json` has all 12 files.
 - **Kept in:** `artifacts/models/hu-m1-s0-1024m/` (`checkpoint/` and `bundle/`).
+- **Exploitability (LBR, served bundle):** at least +126.52 (+120.41 to +132.63) big blinds per 100 hands, over 200,000 deals, seed 0 ([report](evaluations/hu-m1-s0-1024m-lbr.md); recorded 2026-12-01).
 - **RiverMind Medium:** each hand played as this served bundle with probability 0.5 and as RiverMind Easy otherwise; +26.23 (+20.01 to +32.45) against RiverMind Easy; +261.93 (+246.94 to +276.92) against the calling station; -38.36 (-48.14 to -28.58) against RiverMind Hard, the champion itself at 100 big blinds, over 20,000 duplicate deals each, seed 0 ([report](evaluations/hu-m1-s0-1024m-medium-2.md); recorded 2026-11-30).
 
 ### 6-max: `6max-s1-s0-3600m`
@@ -44,6 +45,7 @@ Promoted on 2026-11-23, replacing `6max-s1-s0-1000m`.
 - **Training settings:** `abstraction` 6max-s1, `depths` [50, 100], `seed` 0, `chunk_size` 1,000, `chunks_per_batch` 64, `discount_every` 4,000,000, `discount_until` 160,000,000, `prune_after` 80,000,000, `prune_probability` 0.95, `prune_threshold` -60,000,000, `regret_floor` -66,000,000.
 - **Serving bundle:** `strategy.u8` `32fdd163adb8ca9625d3d4524bfefefe1a8f0d540b32524867f78bb566d73154`, probabilities in multiples of 1/255. `models.json` has all 12 files.
 - **Kept in:** `artifacts/models/6max-s1-s0-3600m/` (`checkpoint/` and `bundle/`).
+- **Exploitability (LBR from heads-up at 6 seats, served bundle):** at least +77.14 (+73.92 to +80.35) big blinds per 100 hands, over 100,000 deals, seed 0 ([report](evaluations/6max-s1-s0-3600m-lbr.md); recorded 2026-12-01).
 - **RiverMind Medium:** each hand played as this served bundle with probability 0.5 and as RiverMind Easy otherwise; +10.05 (+6.06 to +14.03) against RiverMind Easy; +773.54 (+725.49 to +821.58) against the calling station; -4.92 (-9.54 to -0.30) against RiverMind Hard, the champion itself at 100 big blinds, over 20,000 duplicate deals each, seed 0 ([report](evaluations/6max-s1-s0-3600m-medium-2.md); recorded 2026-11-30).
 
 ### 9-max: `9max-o1-s0`
@@ -57,6 +59,7 @@ Promoted on 2026-11-24, as the first 9-max champion.
 - **Training settings:** `batches` 15,000, `chunks` 16, `per_chunk` 125, `seed` 0.
 - **Serving bundle:** `early.u8` `4b12d5a5a612a0e1188ac0566f1ed6caa9fe42cbf9abce8b7eb254b419d8c094`, probabilities in multiples of 1/255. `models.json` has all 1 files.
 - **Kept in:** `artifacts/models/9max-o1-s0/` (`checkpoint/` and `bundle/`).
+- **Exploitability (LBR from heads-up at 9 seats, served bundle):** at least +50.68 (+48.46 to +52.90) big blinds per 100 hands, over 100,000 deals, seed 0 ([report](evaluations/9max-o1-s0-lbr.md); recorded 2026-12-01).
 - **RiverMind Medium:** each hand played as this model with probability 0.5 and as RiverMind Easy otherwise; -0.78 (-4.37 to +2.80) against RiverMind Easy; +1125.80 (+1082.70 to +1168.91) against the calling station; +7.36 (+0.40 to +14.33) against RiverMind Hard, the champion itself at 100 big blinds, over 20,000 duplicate deals each, seed 0 ([report](evaluations/9max-o1-s0-medium-2.md); recorded 2026-11-30).
 
 ## Decisions

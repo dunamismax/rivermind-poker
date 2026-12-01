@@ -1745,5 +1745,79 @@
         }
       ]
     }
+  ],
+  "lbr": [
+    {
+      "date": "2026-12-01",
+      "format": "heads-up",
+      "model": "hu-m1-s0-128m",
+      "candidate": "bundle",
+      "report": "evaluations/hu-m1-s0-128m-lbr.json",
+      "sha256": "d6d0a24061728485bbfdc2cd9ead9f818c41d9b1815cdb9dbf9382c304e59a6d",
+      "seats": 2,
+      "deals": 100000,
+      "seed": 0,
+      "method": "local best response (Lis\u00fd and Bowling, 2017)",
+      "lbr_bb_per_100": 111.89,
+      "ci95_bb_per_100": [
+        103.25,
+        120.53
+      ],
+      "after_decisions": 9
+    },
+    {
+      "date": "2026-12-01",
+      "format": "heads-up",
+      "model": "hu-m1-s0-1024m",
+      "candidate": "bundle",
+      "report": "evaluations/hu-m1-s0-1024m-lbr.json",
+      "sha256": "a60337de4500cb4f271681fd6ce6eb4c63ebe0f7b4e3335ed0fa705b3c06d3d5",
+      "seats": 2,
+      "deals": 200000,
+      "seed": 0,
+      "method": "local best response (Lis\u00fd and Bowling, 2017)",
+      "lbr_bb_per_100": 126.52,
+      "ci95_bb_per_100": [
+        120.41,
+        132.63
+      ],
+      "after_decisions": 9
+    },
+    {
+      "date": "2026-12-01",
+      "format": "6-max",
+      "model": "6max-s1-s0-3600m",
+      "candidate": "bundle",
+      "report": "evaluations/6max-s1-s0-3600m-lbr.json",
+      "sha256": "d8b7ca2022d97907ef43cef5fcaf6a28a08fc7b2fb06599e2a9236e3ef92dedb",
+      "seats": 6,
+      "deals": 100000,
+      "seed": 0,
+      "method": "local best response from heads-up (after Lis\u00fd and Bowling, 2017)",
+      "lbr_bb_per_100": 77.14,
+      "ci95_bb_per_100": [
+        73.92,
+        80.35
+      ],
+      "after_decisions": 9
+    },
+    {
+      "date": "2026-12-01",
+      "format": "9-max",
+      "model": "9max-o1-s0",
+      "candidate": "bundle",
+      "report": "evaluations/9max-o1-s0-lbr.json",
+      "sha256": "2a2c214d9c7a2bb0ef9d3c2b285044ddc683f59597bba806a7c8edee492d3b54",
+      "seats": 9,
+      "deals": 100000,
+      "seed": 0,
+      "method": "local best response from heads-up (after Lis\u00fd and Bowling, 2017)",
+      "lbr_bb_per_100": 50.68,
+      "ci95_bb_per_100": [
+        48.46,
+        52.9
+      ],
+      "after_decisions": 9
+    }
   ]
 }
