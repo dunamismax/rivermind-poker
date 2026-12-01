@@ -758,10 +758,11 @@ struct DeleteGuestSection: View {
     }
 }
 
-/// The app's App Store page, once Q-13 gives the app its id; until then the update
-/// screen has no link.
+/// The app's App Store page (P5D.17), where the update screen sends a build the server no
+/// longer serves. The id is the app's in App Store Connect, as the site's Smart App Banner
+/// (`web/src/app.html`) names it.
 enum AppStoreLink {
-    static let url: URL? = nil
+    static let url = URL(string: "https://apps.apple.com/app/id6840760635")
 }
 
 #if DEBUG

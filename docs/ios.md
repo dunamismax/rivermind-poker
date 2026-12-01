@@ -300,6 +300,8 @@ With standard algorithms only and no French store, App Store Connect needs no do
 
 **The release build** is made by `ios/release.sh` (CONTRIBUTING.md says how): an archive signed with the owner's team, which Xcode's signed-in account names (D-23), exported for App Store Connect, and checked: a release configuration, no plain-HTTP exception, the microphone's usage description, the version and build, and `Voice.bundle` inside.
 
+**The App Store record** (P5D.17). The app is `6840760635` in App Store Connect (“RiverMind Poker: Hold’em”, SKU `rivermind-poker`), at https://apps.apple.com/app/id6840760635 once released; the site's Smart App Banner (`web/src/app.html`) and the update screen of a build the server no longer serves (`AppStoreLink` in `LobbyView.swift`) name it. On 2026-12-01 the API set version 1.0.0's listing from `ios/AppStore/`, its eight screenshots, Games → Card and Board, the age rating above, the content rights (no third-party content), a free price and every territory but France; [`ios/appstore.py`](../ios/appstore.py) does it again for later versions (CONTRIBUTING.md). The privacy label and the App Review contact are not in the API, and are set on the website.
+
 ## Licensing
 
 Everything under `ios/` is written for this project, for the owner, and is GPL-3.0-or-later like the rest of the repository. Nothing from the original Poker AI project or any other GPL author goes into the app (Q-14's default): the code the app ports from `web/` was written for RiverMind, and a port of a file whose history reaches back to the Poker AI project (the Deuces-derived evaluator is MIT) records where it came from in `licenses/` before it is ported. The additional permission for the App Store is the owner's to word, at P5D.15.

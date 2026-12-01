@@ -17,6 +17,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 **Handoff moved from BUILD.md (2026-12-01):**
 
+**2026-12-01 · P5.8 first part: the heads-up blueprint policy runs in Rust, decision for decision with Python.**
+- **Built:** `crates/rivermind-core`'s `policy.rs` (Python's heads-up `BlueprintPolicy` whole, with `locate` for search to start from), `abstraction.rs` (both size tables, exact fractions), `pyrandom.rs` (CPython's generator) and `view.rs`; the tree reader now keeps children, measures, stack-to-pot ratios and street starts, parsed exactly (`serde_json`'s `float_roundtrip`).
+- **Checked:** `policy-parity` against the new `differential decisions` (the blueprint on a generator of its own, so the opponents' recorded actions replay): 100,001 decisions of `hu-m1-s0-1024m` and 100,002 of a synthetic bundle, every path hit, 1.1 µs a decision; `bundle-parity` still agrees on both champions (six-seat opens in 3.6 s). CI's `rust` job runs it; `ci-changes.py` now counts `bots/policies.py`.
+- **Gate:** pytest 411 passed (2 new), `test_ci_changes.py` 56, `cargo test` 18, clippy and fmt clean, actionlint clean, `pnpm bots:parity`. **Changes what is deployed:** no (offline Rust and Python, CI and docs). CI for `878a4e9` passed `rust`, `test` and `web`; its `ios-ui` was still queued.
+- **Next:** Track B: P5.8's search on `locate` (or `P9.3b`); Track A waits on the owner and the `ios-ui` runs.
+
+**Handoff moved from BUILD.md (2026-12-01):**
+
 **2026-12-01 · P9.3 closed: the Rust core holds the engine and a memory-mapped bundle reader, both byte for byte with Python.**
 - **Built:** `crates/` (a cargo workspace on Rust 1.99.1) with `rivermind-core`: the engine ported from `rivermind/engine`, a reader that maps a bundle's files read-only and looks up buckets and served probabilities (heads-up trees and six-seat graphs), and `engine-parity` and `bundle-parity`, which run the Python references; `differential lookups` is the new reference for the second. Crates: serde, serde_json, sha2, memmap2, all exact.
 - **Measured:** engine parity on 800,000 hands (100,000 at each of 2 to 9 seats), 30 million sampled evaluator hands and every five-card hand; bundle parity on both real champions' bundles (heads-up opened and verified in 1.6 s, six-seat in 3.8 s).
