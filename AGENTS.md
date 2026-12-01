@@ -329,6 +329,7 @@ ios/release.sh         # a release archive signed with the owner's team, exporte
 | --- | --- |
 | Generate a Drizzle migration from `schema.ts` | `pnpm db:generate` |
 | Apply migrations (what production will run) | `pnpm db:migrate` |
+| Write the notices of every package the pages and the app's voice page bundle (P7.7); a client build fails on a package or version it does not list | `pnpm notices` |
 | Draw the deck, sprites and icons, and the iPhone app's tokens, art and icons (P5D.5) | `pnpm art`, or `pnpm art --preview <dir outside the repo>` for a page to review them on |
 | Write the iPhone app's protocol types (P5D.2), and the fixtures its tests read: the protocol's, the display logic's (P5D.4) and the art's reference sheets, drawn in Chromium (P5D.5) | `pnpm protocol:swift`, `pnpm ios:fixtures` |
 | Review reports and collusion signals, give a player a new handle, or list and lift speaking suspensions | `DATABASE_URL=… pnpm moderation reports`, `signals`, `rename PLAYER_ID`, `suspensions` or `lift PLAYER_ID`; `build/moderation.js` in a release |
@@ -349,7 +350,7 @@ Area-specific invariants moved to scoped manuals under D-28 so sessions load onl
 
 - **Keep wire and saved formats backwards-compatible.** Protocol v2 (`web/src/lib/protocol-v2.ts`), voice signalling v2, session cookies, table snapshots, hand histories and older supported app builds (`OLDEST_APP_BUILD`) must keep working across deploys; breaking changes bump a version and keep a reader for the old version.
 - **Land cross-language changes together.** Changes to engine rules, bots, protocol types (`pnpm protocol:swift`), generated art (`pnpm art`), shared wording (`content.ts`, `table.ts`, `layout.ts`, `voice-words.ts`, `pnpm ios:fixtures`) or MLS group rules land in every language in the same commit with parity tests passing.
-- **Never edit generated files by hand** (`web/src/lib/art/`, `static/` icons, `ProtocolV2.swift`, `VoiceSignalling.swift`, `Look/Tokens.swift`, `Look/ArtLibrary.swift`, `Assets.xcassets`, `rules.json`, `docs/models.md`, `app-sessions/build-*.json`). Regenerate from source and commit both.
+- **Never edit generated files by hand** (`web/src/lib/art/`, `static/` icons, `ProtocolV2.swift`, `VoiceSignalling.swift`, `Look/Tokens.swift`, `Look/ArtLibrary.swift`, `Assets.xcassets`, `rules.json`, `docs/models.md`, `app-sessions/build-*.json`, `licenses/browser-packages.txt`). Regenerate from source and commit both.
 
 ## 9. Testing pitfalls
 
@@ -384,7 +385,7 @@ The site runs on the owner’s ubuntu-vm under the web platform contract (`/home
 
 - Keep RiverMind’s independent Git history rooted at its source snapshot (`0cca63f`).
 - Preserve GPL-3.0-or-later, the [license](LICENSE), the [original human credits](README.md#origins-and-license) and every third-party notice, including the [Deuces evaluator notice](licenses/Deuces.txt). Preserve existing human authorship credits.
-- Don’t add third-party art, fonts or code without recording its license in `licenses/`.
+- Don’t add third-party art, fonts or code without recording its license in `licenses/`. A package bundled into the pages or the app's voice page is recorded by `pnpm notices` in `licenses/browser-packages.txt`.
 - Keep generated tables, checkpoints, bundles and training runs under `artifacts/`, out of Git.
 
 ## 13. Documentation

@@ -67,6 +67,9 @@ def test_the_workflow_and_this_script_run_everything():
         ("web/e2e/table.e2e.ts", {"web", "e2e"}),
         ("web/scripts/engine-parity.ts", {"web"}),
         ("web/scripts/voice-files.js", {"web", "e2e", "ios_package"}),
+        # The client builds check the bundled packages' notices, and Vitest reads them (P7.7).
+        ("licenses/browser-packages.txt", {"web"}),
+        ("web/scripts/third-party.js", {"web", "e2e", "ios_package"}),
         # What the app is tested against, or ports.
         ("web/src/lib/nl/table.ts", {"web", "e2e", "ios_package"}),
         ("web/src/lib/server/api/http.ts", {"web", "e2e", "ios_package"}),

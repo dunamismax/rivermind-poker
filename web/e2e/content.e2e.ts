@@ -34,7 +34,13 @@ test('each content page arrives whole, with its metadata and social card', async
 	expect(manifest.status()).toBe(200);
 	expect(manifest.headers()['content-type']).toMatch(/^application\/manifest\+json/);
 	for (const icon of ((await manifest.json()) as { icons: { src: string }[] }).icons)
-		expect((await request.get(icon.src)).status(), icon.src).toBe(200);
+		expect((await request.get(icon.src)).status(), icon.src).toBe(200); // The notices of the packages the pages bundle, which the terms link (P7.7).
+	const notices = await request.get('/third-party-notices.txt');
+	expect(notices.status()).toBe(200);
+	expect(notices.headers()['content-type']).toMatch(/^text\/plain/);
+	expect(await notices.text()).toContain('== svelte ');
+	const terms = await (await request.get('/terms')).text();
+	expect(terms).toContain('href="/third-party-notices.txt"');
 });
 
 test('the lobby’s own head names it for link previews, and an invite’s stays generic and unlisted', async ({

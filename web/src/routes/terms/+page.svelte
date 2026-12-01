@@ -8,6 +8,9 @@
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import { POLICIES_UPDATED, REPORT_REVIEW_DAYS, SOURCE } from '#lib/nl/policies.ts';
 
+	// Written by scripts/third-party.js with every client build (P7.7).
+	const NOTICES = '/third-party-notices.txt';
+
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
 </script>
@@ -119,6 +122,10 @@
 				<li>
 					The site’s code is free software under the GNU General Public License, version 3 or later,
 					and its <a class="text-gold-light" href={SOURCE} rel="external">source</a> is public.
+				</li>
+				<li>
+					The free code its pages are built with, and each one’s licence, are in its
+					<a class="text-gold-light" href={NOTICES} rel="external">third-party notices</a>.
 				</li>
 				<li>
 					These terms change when the site does, and their date above says when. What the site keeps

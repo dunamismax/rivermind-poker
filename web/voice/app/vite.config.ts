@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
+import { thirdPartyNotices } from '../../scripts/third-party.js';
 
 // The iPhone app's voice page (P5D.10): bridge.svelte.ts and the site's voice
 // code, built into the app's own files (`pnpm voice:bundle`). ios/test.sh and
@@ -10,7 +11,8 @@ export const OUT = path.resolve(import.meta.dirname, '../../../ios/RiverMind/Voi
 
 export default defineConfig({
 	root: import.meta.dirname,
-	plugins: [svelte({ compilerOptions: { runes: true } })],
+	// The notices of every package the voice page bundles, in Voice.bundle (P7.7).
+	plugins: [svelte({ compilerOptions: { runes: true } }), thirdPartyNotices()],
 	logLevel: 'warn',
 	base: './',
 	build: {

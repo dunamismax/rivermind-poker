@@ -29,7 +29,8 @@ JOBS = ("test", "web", "e2e", "voice_check", "voice_mls", "ios_package", "ios_ui
 # Prose no check reads. docs/models.md is generated and checked by pytest, and
 # docs/evaluations/ holds the reports the registry pins by hash, so neither is here.
 # The scoped manuals (web/AGENTS.md, ios/AGENTS.md, rivermind/AGENTS.md) are prose too (D-28).
-TEXT = r"^[^/]+\.md$|(^|/)AGENTS\.md$|^docs/(?!models\.md$)[^/]+\.md$|^licenses/|^LICENSE$"
+# licenses/browser-packages.txt is not: every client build checks it (P7.7).
+TEXT = r"^[^/]+\.md$|(^|/)AGENTS\.md$|^docs/(?!models\.md$)[^/]+\.md$|^licenses/(?!browser-packages\.txt$)|^LICENSE$"
 
 # Anything here runs every job.
 EVERYTHING = r"^\.github/(workflows/test\.yml|ci-changes\.py)$"
@@ -49,7 +50,7 @@ RULES: dict[str, tuple[str, str]] = {
     # rules.json). Nothing else in ios/ or web/.
     "test": (
         r".",
-        r"^ios/|^web/(?!src/lib/champions\.json$|src/lib/server/engine/rules\.json$)",
+        r"^ios/|^licenses/|^web/(?!src/lib/champions\.json$|src/lib/server/engine/rules\.json$)",
     ),
     # check, lint, Vitest, the parity checks (which run the Python references)
     # and the build: everything but the app, except the files Vitest reads from

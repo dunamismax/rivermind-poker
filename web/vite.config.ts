@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vitest/config';
 import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
+import { thirdPartyNotices } from './scripts/third-party.js';
 
 // In development the Node server (`RIVERMIND_API=1 PORT=8000 node server/index.ts`
 // after a build) on another port owns /api and /ws. In development and preview,
@@ -37,6 +38,8 @@ export default defineConfig({
 	plugins: [
 		tailwindcss(),
 		announcerWithoutInlineStyle(),
+		// The notices of every package the pages bundle, at /third-party-notices.txt (P7.7).
+		thirdPartyNotices(),
 		sveltekit({
 			compilerOptions: {
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
