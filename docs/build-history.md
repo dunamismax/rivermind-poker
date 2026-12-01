@@ -15,6 +15,30 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-12-01 · Phase 6A · Review fixes (closed; P6A.12 the last step)
+
+**Why** (owner, 2026-11-29). A code review of the whole repository found bugs and risks to fix before 1.0, and the owner asked for each to become a step here, with a change to the lobby they asked for themselves (P6A.1). Every finding was checked against the code at `1a08f0b` before it was written down. Each step's **Found** line says what the check saw and where; where the review was wrong, it says that too, so nobody builds on the wrong claim. The review's ideas for after 1.0 are P8.5 and P8.6 in Phase 8, and P9.3a and the new place of P5.8 in Phase 9.
+
+**Order.** These steps go beside P6.7a and whatever of Phase 5D waits on the owner, and before Phase 7: P7.3 and P7.5 measure what P6A.4 to P6A.7 change. The steps do not depend on each other, and each is sized for one session. P6A.1 comes first, as the owner's own request. What a step changes in the app goes out in the next TestFlight build. P6A.8 was closed without code under D-27.
+
+**Exit criteria**
+- [x] Every step below is ticked. P6A.10 may ship in an update after the first release, as P5D.12 may.
+- [x] The site's part is deployed and the live checks pass; the app's part is in a TestFlight build. (2026-12-01: all but P6A.12's reworded caveat, which rides in the next batched TestFlight build; BUILD.md's **Next step** carries it.)
+
+- Done / closed, in [docs/build-history.md](docs/build-history.md): **P6A.1–P6A.7**, **P6A.8** (closed without code, D-27), **P6A.9–P6A.11**, **P6A.13–P6A.18**.
+
+- [x] **P6A.12 · The nine-seat model beats the fixed Easy again** · Depends on: P6A.2 · Heavy work on this Mac at `nice -n 19` (may run in parallel with Phase 7)
+  - Found (P6A.2): against eight of the fixed RiverMind Easy, `9max-o1-s0` as served wins −4.72 (−9.57 to +0.13) over 20,000 deals at 100 bb (+6.48 against the old Easy); heads-up and six-seat champions are unaffected.
+  - [x] Measured first: the model against the fixed Easy with its fallback's decisions counted, and its early seats' share of hands entered against the six-seat champion's first seat.
+  - Evidence (2026-12-01): −4.72 again, all of it in the early seats (UTG −18.86, UTG+1 −34.82, UTG+2 −25.82; later seats unchanged), mostly early all-ins that Easy now calls; Easy's fallback made 10 of 227,446 decisions; the early seats fold 79.5–89.4% against the six-seat first seat's 86.5% ([docs/bots.md](docs/bots.md#nine-seats-against-the-fixed-easy-p6a12-2026-12-01)).
+  - [x] A nine-seat model trained on `6max-s1-s0-3600m` with the fixed Easy is put to the gate (`blueprint promote`) and promoted, or the reason it cannot be is recorded and the bots page and the app say plainly that RiverMind Hard does not beat RiverMind Easy at seven to nine seats.
+  - Evidence (2026-12-01): `nine-train --easy 0.5` (`7b1cc30`) trained `9max-o1-e50-s0` (30 M deals, 7,946 s); as served it won +9.13 (+4.61 to +13.64) against Easy and +1,219.28 against the calling stations, but +0.22 (−7.38 to +7.81) against eight copies of `9max-o1-s0`, so `blueprint promote` recorded it **inconclusive** and the champion stays. The reason (the two differ only in the early seats' first decision, and the champion's is the better answer to its own field) is in docs/bots.md; the bots page and the app already say the nine-seat model no longer beats Easy. Replacing it anyway was Q-20.
+  - Evidence (2026-12-01): the owner answered Q-20 yes (D-30): `9max-o1-e50-s0` replaces `9max-o1-s0`.
+  - [x] Once every champion's results against Easy are measured against the fixed one, the caveat P6A.2 added (`BOT_CAVEATS` in `content.ts`, `ContentWords.swift`) is removed or reworded.
+  - Evidence (2026-12-01): `blueprint override NAME --by D-n --note …` records the owner's promotion of a run inconclusive against the champion alone (every other check passed, the same champion, the LBR rule still applied), cited on `docs/models.md`, in `champions.json` and on the bots page (registry tests 17). Measured as the champion was, LBR against `9max-o1-e50-s0` as served is **+56.53 (+54.31 to +58.76)** against `9max-o1-s0`'s +50.68 (+48.46 to +52.90), so the LBR rule **fails** ([report](docs/evaluations/9max-o1-e50-s0-lbr.md), recorded; the looser early seats are what LBR exploits) and the override refuses it.
+  - Evidence (2026-12-01): the owner chose to promote anyway (D-30 extended to the LBR rule). `blueprint override --waive-lbr` made `9max-o1-e50-s0` the nine-seat champion (registry, `docs/models.md`, `champions.json`, kept in `artifacts/models/`, copied to ubuntu-vm's champions directory with matching hashes); its Medium is recorded (Easy +4.38, +0.96 to +7.80; its Hard +0.06). `BOT_CAVEATS` and `ContentWords.swift` now say the nine-seat model was measured against Easy as it plays now; the bots page says it was served by the owner's decision, with the waived LBR rule and both LBR figures (`champion.e2e.ts`). pytest 413, Vitest 1,389 (DB), `champion`, `content` and `site` e2e in Chromium desktop and phone 28 passed, `ios/test.sh package` 157.
+  - Deployed (2026-12-01, by the coordinator) as `3fba1b6`, release `20261201T183631Z-3fba1b66c06c`: the host's suites ran (pytest 410, Vitest 1,388), candidate, voice candidate and public smoke passed, `/healthz` reports `3fba1b6`, the server logs RiverMind Hard playing `9max-o1-e50-s0` with seven or more dealt in, the bots page names it, and `pnpm e2e:live` 25 passed / 3 skipped. The app's reworded caveat (`ContentWords.swift`) rides in the next batched TestFlight build.
+
 **Handoff moved from BUILD.md (2026-12-01):**
 
 **2026-12-01 · P5.8 second part: river search in Rust beats the blueprint it starts from.**
