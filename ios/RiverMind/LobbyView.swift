@@ -150,10 +150,10 @@ struct LobbyView: View {
             ContentUnavailableView {
                 Label("Update RiverMind Poker", systemImage: "arrow.down.app")
             } description: {
-                Text("This version of the app is too old for the tables. Update it from the App Store to keep playing.")
+                Text("This version of the app is too old for the tables. Update it from TestFlight to keep playing.")
             } actions: {
-                if let store = AppStoreLink.url {
-                    Link("Open the App Store", destination: store)
+                if let update = UpdateLink.url {
+                    Link("Open TestFlight", destination: update)
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Try again") { Task { await model.load() } }
@@ -758,11 +758,12 @@ struct DeleteGuestSection: View {
     }
 }
 
-/// The app's App Store page (P5D.17), where the update screen sends a build the server no
-/// longer serves. The id is the app's in App Store Connect, as the site's Smart App Banner
-/// (`web/src/app.html`) names it.
-enum AppStoreLink {
-    static let url = URL(string: "https://apps.apple.com/app/id6840760635")
+/// Where the update screen sends a build the server no longer serves: the app's page in
+/// TestFlight, where every build is until the App Store release, which comes last (D-31,
+/// P5D.17); then it becomes https://apps.apple.com/app/id6840760635. The id is the app's in
+/// App Store Connect.
+enum UpdateLink {
+    static let url = URL(string: "itms-beta://beta.itunes.apple.com/v1/app/6840760635")
 }
 
 #if DEBUG

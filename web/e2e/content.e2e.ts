@@ -21,8 +21,8 @@ test('each content page arrives whole, with its metadata and social card', async
 		expect(html).toContain(`<link rel="canonical" href="${SITE_URL}${page.path}"`);
 		expect(html).toContain(`<meta property="og:image" content="${SITE_URL}/social-card.png"`);
 		expect(html).toContain('<meta name="twitter:card" content="summary_large_image"');
-		// The Smart App Banner (P5D.17): Safari on an iPhone offers the app, with no script.
-		expect(html).toContain('<meta name="apple-itunes-app" content="app-id=6840760635" />');
+		// No Smart App Banner until the App Store release, which comes last (D-31, P5D.17).
+		expect(html).not.toContain('apple-itunes-app');
 		// Links a crawler can follow back to the lobby and to the learning pages
 		// (relative, as SvelteKit writes them).
 		expect(html).toMatch(/<a [^>]*href="\.\/"/);

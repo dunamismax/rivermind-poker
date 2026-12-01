@@ -95,9 +95,9 @@ labelled bots, or both.
 RiverMind Poker is also a native iPhone app, written in Swift and SwiftUI. It
 is one more client of the same server, so people in the app and people in any
 browser share every table, invite and voice room. It has no purchases, no ads
-and no third-party SDKs. Version 1.0.0 is on its way to the
-[App Store](https://apps.apple.com/app/id6840760635), whose page opens once Apple
-approves it; [docs/ios.md](docs/ios.md) is its design.
+and no third-party SDKs. It is in testing on TestFlight, and goes to the App
+Store once everything else in [BUILD.md](BUILD.md) is done;
+[docs/ios.md](docs/ios.md) is its design.
 
 <table>
   <tr>
@@ -167,7 +167,7 @@ design, the card abstraction, training and evaluation.
 ## Status and roadmap
 
 **Pre-1.0, live and playable.** The site’s features for 1.0 are built and the
-iPhone app is going to the App Store. What remains is a review fix or two, the
+iPhone app is in testing on TestFlight. What remains is a review fix or two, the
 hardening that leads to the 1.0 tag, and much stronger bots: an offline track
 that runs alongside and, since December 2026, comes before the tag.
 
@@ -187,7 +187,7 @@ in this order.
 | 5A | One-click practice, an evaluated heads-up opponent, replay from the table | Done |
 | 5B | 6-max and 9-max bots, difficulty levels | Done |
 | 5C | A clean, professional look, now the site’s only one | Done |
-| 5D | A native iPhone app on the App Store, with cross-play | In progress: build 9 going to App Review |
+| 5D | A native iPhone app on the App Store, with cross-play | In progress: build 9 in TestFlight; the App Store release comes last |
 | 6 | The rest of the site: stats, settings, acting ahead of the turn, accessibility, content pages, friend invites | Done |
 | 6A | Fixes from a code review | In progress |
 | 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | In progress |

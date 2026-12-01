@@ -17,6 +17,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 **Handoff moved from BUILD.md (2026-12-01):**
 
+**2026-12-01 · P5.8 second part: river search in Rust beats the blueprint it starts from.**
+- **Built:** `06fd03b`: `search.rs` rebuilds the river from the real chips, keeps every real river action at its size, takes both ranges from the blueprint's pre-river play (`BlueprintPolicy::last_path`, bookkeeping only) and solves with CFR+ over all 1,081 hands; `search-match` plays Python's duplicate format on Python's decks and seeds, with a paired blueprint control on the same draws (exactly 0 for the blueprint against itself).
+- **Measured:** over 60,000 deals, +11.84 bb/100 (+6.30 to +17.37), +7.93 paired (+3.74 to +12.12); seed 0 (20,000) alone was inconclusive, seed 1 (40,000) significant, both published ([report](docs/evaluations/hu-m1-s0-1024m-river-search.md)). A search: 0.39 s mean and 0.59 s p95 on an idle core here, 400 iterations; ubuntu-vm not yet measured.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (17 + 4, the solver's showdown and fold values checked against brute force), `policy-parity` on the champion (20,000 decisions), pytest 411, actionlint; CI's `rust` job runs a short `search-match` on the synthetic bundle. CI on arrival: `4fda152` passed every job but `ios-ui` (cancelled unstarted); `878a4e9`'s `ios-ui` passed (P6A.13's second clean run). **Changes what is deployed:** no (offline Rust, CI and docs).
+- **Next:** Track B: the turn's depth-limited search (continuation strategies, the river solver as its leaf), then search reached from Python's evaluation and LBR; or `P9.3b`. Track A waits on the owner and the `ios-ui` runs.
+
+**Handoff moved from BUILD.md (2026-12-01):**
+
 **2026-12-01 · P5.8 first part: the heads-up blueprint policy runs in Rust, decision for decision with Python.**
 - **Built:** `crates/rivermind-core`'s `policy.rs` (Python's heads-up `BlueprintPolicy` whole, with `locate` for search to start from), `abstraction.rs` (both size tables, exact fractions), `pyrandom.rs` (CPython's generator) and `view.rs`; the tree reader now keeps children, measures, stack-to-pot ratios and street starts, parsed exactly (`serde_json`'s `float_roundtrip`).
 - **Checked:** `policy-parity` against the new `differential decisions` (the blueprint on a generator of its own, so the opponents' recorded actions replay): 100,001 decisions of `hu-m1-s0-1024m` and 100,002 of a synthetic bundle, every path hit, 1.1 µs a decision; `bundle-parity` still agrees on both champions (six-seat opens in 3.6 s). CI's `rust` job runs it; `ci-changes.py` now counts `bots/policies.py`.
