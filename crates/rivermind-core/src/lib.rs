@@ -25,6 +25,8 @@
 //! six-seat policy and the nine-seat model (`multiway`) and Medium (`levels`) play as Python's do,
 //! hand for hand (`bots-parity`), and the nine-seat early table trains here
 //! (`nine`, `blueprint nine-train`), Python's run byte for byte.
+//! Card tables build here (`tables`, `tables build`), the files Python's
+//! build wrote, byte for byte.
 //! The evaluation tools are here too: the duplicate match with AIVAT
 //! (`duplicate`, `aivat`) and local best response (`lbr`), behind
 //! `blueprint evaluate` and `blueprint lbr`, reproducing Python's reports, and
@@ -61,6 +63,7 @@ pub mod search;
 pub mod seating;
 pub mod simple;
 pub mod state;
+pub mod tables;
 pub mod train;
 pub mod tree;
 pub mod turn;

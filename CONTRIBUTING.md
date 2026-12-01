@@ -106,7 +106,7 @@ cd web && RIVERMIND_TEST_DATABASE_URL=postgresql://localhost/rivermind_test pnpm
 
 ## Train and evaluate the bots
 
-`rivermind-poker tables` builds the card tables and `rivermind-poker blueprint` trains, evaluates, promotes and exports the trained bots; [docs/bots.md](docs/bots.md) has the design and every command, and AGENTS.md's command table the common ones. The short-deck prototype these sections once described (`poker_ai`, its clustering, trainer, benchmark, terminal client and FastAPI server) was removed at P7.6 and is in Git history before that commit.
+`crates/target/release/tables` builds the card tables (Rust since P9.3c), `crates/target/release/blueprint` evaluates, promotes and exports the trained bots, and `rivermind-poker blueprint` keeps Python's trainer and the deploy's champion check until they are ported; [docs/bots.md](docs/bots.md) has the design and every command, and AGENTS.md's command table the common ones. The short-deck prototype these sections once described (`poker_ai`, its clustering, trainer, benchmark, terminal client and FastAPI server) was removed at P7.6 and is in Git history before that commit.
 
 ## No-limit table server
 

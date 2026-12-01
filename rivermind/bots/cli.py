@@ -1,90 +1,16 @@
-"""``rivermind-poker tables``: build, verify and query card tables (P5.2)."""
+"""``rivermind-poker blueprint``: training and the champions' check (P5.3); card tables are Rust's ``tables`` (P9.3c)."""
 
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import threading
 from pathlib import Path
 
 import click
 
 from rivermind.engine.cards import cards as parse_cards
-
-
-@click.group()
-def tables() -> None:
-    """Card abstraction tables for the trained no-limit bots (docs/bots.md)."""
-
-
-@tables.command("build")
-@click.option("--out", default="artifacts/tables/hu-m1", show_default=True, help="Directory to create.")
-@click.option("--name", "abstraction", default="hu-m1", show_default=True, help="The card abstraction's name, recorded in the manifest.")
-@click.option("--seed", default=0, show_default=True)
-@click.option("--workers", default=None, type=int, help="Processes to use (default: every CPU).")
-@click.option("--flop_buckets", default=1000, show_default=True)
-@click.option("--turn_buckets", default=1000, show_default=True)
-@click.option("--river_buckets", default=1000, show_default=True)
-@click.option("--sample", default=500_000, show_default=True, help="Flop and turn hands k-means is fitted on.")
-@click.option("--max_iter", default=300, show_default=True)
-@click.option("--limit", default=None, type=int, hidden=True, help="Only the first classes of each street (tests).")
-@click.option("--keep_work", is_flag=True, help="Keep the river equities and histograms in work/.")
-def build_command(
-    out: str,
-    abstraction: str,
-    seed: int,
-    workers: int | None,
-    flop_buckets: int,
-    turn_buckets: int,
-    river_buckets: int,
-    sample: int,
-    max_iter: int,
-    limit: int | None,
-    keep_work: bool,
-) -> None:
-    """Build a table set with exact equities and seeded k-means."""
-    from rivermind.bots.cards import Settings, build
-
-    settings = Settings(
-        abstraction=abstraction,
-        flop_buckets=flop_buckets,
-        turn_buckets=turn_buckets,
-        river_buckets=river_buckets,
-        seed=seed,
-        sample=sample,
-        max_iter=max_iter,
-        limit=limit,
-    )
-    try:
-        manifest = build(Path(out), settings, workers=workers, keep_work=keep_work)
-    except (FileExistsError, ValueError) as e:
-        raise click.ClickException(str(e)) from e
-    click.echo(json.dumps({"out": out, "build": manifest["build"], "files": manifest["files"]}, indent=2))
-
-
-@tables.command("verify")
-@click.argument("path")
-def verify_command(path: str) -> None:
-    """Check every file against the manifest's SHA-256s."""
-    from rivermind.bots.cards import verify_files
-
-    bad = verify_files(Path(path))
-    if bad:
-        raise click.ClickException(f"differ from the manifest: {', '.join(bad)}")
-    click.echo(f"{path}: every file matches its manifest")
-
-
-@tables.command("bucket")
-@click.argument("path")
-@click.argument("hole")
-@click.argument("board", default="")
-def bucket_command(path: str, hole: str, board: str) -> None:
-    """Print the bucket of HOLE (such as AsKd) on BOARD (such as Qh7c2s)."""
-    from rivermind.bots.cards import CardTables, TableError
-
-    try:
-        found = CardTables(path).bucket(parse_cards(hole), parse_cards(board) if board else ())
-    except (TableError, ValueError) as e:
-        raise click.ClickException(str(e)) from e
-    click.echo(found)
 
 
 SETTING_OPTIONS = (
@@ -151,7 +77,6 @@ def train_command(
     from rivermind.bots.blueprint import CardDealer, CheckpointError, Settings, Trainer, latest_checkpoint
     from rivermind.bots.blueprint.train import RunInUseError
     from rivermind.bots.cards import TableError
-    from rivermind.bots.cards.build import MemorySampler
 
     run_path = Path(run)
     workers = workers or os.cpu_count() or 1
@@ -336,3 +261,45 @@ def champions_command(registry_path: str, verify: str | None) -> None:
     click.echo(json.dumps(shown, indent=2))
     if bad:
         raise SystemExit(1)
+
+
+class MemorySampler:
+    """Polls the resident memory of this process and its descendants, keeping the peak sum."""
+
+    def __init__(self, interval: float = 0.5) -> None:
+        self.interval = interval
+        self.peak = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def __enter__(self) -> MemorySampler:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _loop(self) -> None:
+        root = os.getpid()
+        while not self._stop.is_set():
+            try:
+                listing = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, check=True)
+            except (OSError, subprocess.CalledProcessError):
+                return
+            parent: dict[int, int] = {}
+            rss: dict[int, int] = {}
+            for line in listing.stdout.splitlines():
+                parts = line.split()
+                if len(parts) == 3:
+                    pid, ppid, kib = (int(x) for x in parts)
+                    parent[pid], rss[pid] = ppid, kib
+            total = 0
+            for pid, kib in rss.items():
+                p = pid
+                while p and p != root and p in parent and p != parent[p]:
+                    p = parent[p]
+                if p == root:
+                    total += kib * 1024
+            self.peak = max(self.peak, total)
+            self._stop.wait(self.interval)

@@ -86,9 +86,9 @@ Each player’s cards are reduced to a **bucket** on each street. The bucket dep
 
 Clustering weights each class by the number of raw hands it stands for, so a class with all-distinct suits counts more than a monotone one.
 
-**Reproducibility (P5.2).** Equities are computed exactly by enumeration, with no simulation. River equity ranks all 1,081 hole pairs on a board once, then removes the opponents that share a card by inclusion and exclusion. The turn and flop histograms read those river rows through the board index instead of evaluating again. K-means is RiverMind’s own weighted k-means++ and Lloyd’s iteration, seeded per street. Its centre updates add in a fixed order: scikit-learn’s parallel version gave slightly different centres from run to run. The river clusters the 1,981 possible equities with their weights. The flop and turn are fitted on 500,000 hands sampled without replacement (weighted by the raw hands each stands for), and then every hand goes to its nearest centre. Buckets are renumbered so that bucket 0 has the lowest mean equity. A table set is therefore a pure function of its settings and software, whatever the number of worker processes. Its manifest records the settings, seed, software versions, Git commit, build times, peak memory and the SHA-256 of every file.
+**Reproducibility (P5.2).** Equities are computed exactly by enumeration, with no simulation. River equity ranks all 1,081 hole pairs on a board once, then removes the opponents that share a card by inclusion and exclusion. The turn and flop histograms read those river rows through the board index instead of evaluating again. K-means is RiverMind’s own weighted k-means++ and Lloyd’s iteration, seeded per street. Its centre updates add in a fixed order: scikit-learn’s parallel version gave slightly different centres from run to run. Since P9.3c the build is Rust’s ([below](#card-tables-in-rust-p93c-2026-12-01)), with the same files. The river clusters the 1,981 possible equities with their weights. The flop and turn are fitted on 500,000 hands sampled without replacement (weighted by the raw hands each stands for), and then every hand goes to its nearest centre. Buckets are renumbered so that bucket 0 has the lowest mean equity. A table set is therefore a pure function of its settings and software, whatever the number of threads. Its manifest records the settings, seed, software versions, Git commit, build times and the SHA-256 of every file.
 
-**Storage and lookup.** For each street, an index array maps every board (by its combinatorial rank among 3-, 4- or 5-card sets) to its board class and the suit permutation that maps it there. A bucket array holds, for each board class, a `uint16` bucket for each of the 1,326 hole-card pairs (slots that collide with the board are unused). To look up a hand: rank the board, read its class and permutation, apply the permutation to the hole cards and read the bucket. The arrays are 357 MB for the river, 43.6 MB for the turn, 4.7 MB for the flop, and 15.6 MB of board indexes and class keys: 421 MB in all, as `.npy` files opened memory-mapped, so a server reads only the pages it uses and several processes share them. A lookup takes about 5 µs in Python. `rivermind-poker tables build`, `verify` and `bucket` build a set (by default in `artifacts/tables/hu-m1`), check it against its manifest and print one hand’s bucket; [the table sets](#table-sets) lists the one built.
+**Storage and lookup.** For each street, an index array maps every board (by its combinatorial rank among 3-, 4- or 5-card sets) to its board class and the suit permutation that maps it there. A bucket array holds, for each board class, a `uint16` bucket for each of the 1,326 hole-card pairs (slots that collide with the board are unused). To look up a hand: rank the board, read its class and permutation, apply the permutation to the hole cards and read the bucket. The arrays are 357 MB for the river, 43.6 MB for the turn, 4.7 MB for the flop, and 15.6 MB of board indexes and class keys: 421 MB in all, as `.npy` files opened memory-mapped, so a server reads only the pages it uses and several processes share them. A lookup takes about 5 µs in Python. `crates/target/release/tables build`, `verify` and `bucket` build a set (by default in `artifacts/tables/hu-m1`), check it against its manifest and print one hand’s bucket; [the table sets](#table-sets) lists the one built.
 
 ## Info-set key
 
@@ -155,7 +155,7 @@ Training memory is then about 0.35 GB of shared tables, plus 0.42 GB of memory-m
 
 ## Table sets
 
-Built sets live under `artifacts/` (ignored by Git), so a checkpoint’s manifest names the set by these hashes. Build one with `uv run --locked rivermind-poker tables build` and check it with `rivermind-poker tables verify`.
+Built sets live under `artifacts/` (ignored by Git), so a checkpoint’s manifest names the set by these hashes. Build one with `crates/target/release/tables build` (from the repository root) and check it with `crates/target/release/tables verify <dir>`.
 
 | Set | Settings | Bucket files (SHA-256) |
 | --- | --- | --- |
@@ -420,7 +420,7 @@ A node’s **history** in an info-set key is the one the depth-first walk met fi
 The same pipeline as `hu-m1`’s tables ([card abstraction](#card-abstraction)) with 200 buckets on the flop, turn and river, as Pluribus used: 169 classes before the flop.
 
 ```sh
-uv run --locked rivermind-poker tables build --out artifacts/tables/c200 --name c200 \
+crates/target/release/tables build --out artifacts/tables/c200 --name c200 \
   --flop_buckets 200 --turn_buckets 200 --river_buckets 200
 ```
 
@@ -747,7 +747,7 @@ AIVAT can also correct a known player's decisions, the value after the action ta
   | 3 players | every 2,000 to 40,000 | 0.0467, 0.0256, 0.0136 | **0.0359, 0.0220, 0.0122** | as above |
 
   DCFR is the best of the three in every cell, by 28 to 47% below linear where discounting runs throughout; linear discounting at every batch does worse than none on Kuhn. `kuhn.rs` holds DCFR below 85% of linear's NashConv at 300,000 iterations, two and three players. Kuhn's info sets are reached many times a batch, unlike `hu-m1`'s, so whether it helps a real blueprint is P9.4's to measure with a run head to head; the criterion's caution that DCFR suits sampling less well is why linear stays the default until then.
-- **Left (P9.3b):** predictive CFR+ on small games; DCFR on a real abstraction (P9.4); card tables in Rust if P9.4 needs them. The nine-seat early tables (`blueprint nine-train`) train in Rust since P9.3c ([below](#the-bots-and-the-nine-seat-trainer-in-rust-p93c-2026-12-01)).
+- **Left (P9.3b):** predictive CFR+ on small games; DCFR on a real abstraction (P9.4); card tables build in Rust since P9.3c ([below](#card-tables-in-rust-p93c-2026-12-01)). The nine-seat early tables (`blueprint nine-train`) train in Rust since P9.3c ([below](#the-bots-and-the-nine-seat-trainer-in-rust-p93c-2026-12-01)).
 
 ### Bundles exported in Rust (P9.3c, 2026-12-01)
 
@@ -780,6 +780,14 @@ AIVAT can also correct a known player's decisions, the value after the action ta
 - **The gate.** `crates/target/release/blueprint gate REPORT [--incumbent SPEC] [--lbr R --incumbent-lbr R]` gives Python's verdicts and exit codes on recorded reports, with and without the LBR rule. `blueprint promote` and `override` apply the same rule (`registry::check`), in Rust since the registry was ported ([below](#the-registry-in-rust-p93c-2026-12-01)).
 - **Tests.** Leduc hold'em's exact best response, against 12 random policies in both seats and a policy that only calls; the Showdowns against brute force on the flop; `Ranker` against `evaluate` on 200,000 random hands; with `RIVERMIND_TEST_BUNDLE` and `RIVERMIND_TEST_SIX_BUNDLE`, the model's row for the policy's own cards against the probabilities it played, and runs the same on one thread or several. CI runs them on the synthetic bundles and a short `blueprint lbr` at two, six and seven seats.
 - **Deleted:** Python's `lbr.py`, `cards/ranks.py`, `test_lbr.py`, and its `blueprint lbr` and `blueprint gate` commands.
+
+### Card tables in Rust (P9.3c, 2026-12-01)
+
+`crates/target/release/tables build`, `verify` and `bucket` (`tables.rs`) replace `rivermind-poker tables`, with the same options (`--threads` for `--workers`; `--keep_work` went, since the work stays in memory). The build writes the files Python's wrote, byte for byte: the board indexes (each board's canonical key over the 24 suit permutations, the first permutation reaching the smallest), the exact river equities (every pair's rank on a board, opponents sharing a card removed by inclusion and exclusion), the turn and flop histograms read through the river rows, and the k-means with NumPy's draws (`default_rng([seed, salt])`, `Generator.choice` with and without weights, the sample drawn by NumPy's tail shuffle) and NumPy's sums (pairwise for `.sum()`, running for `bincount` and `cumsum`, a column added point by point for `np.average` over wider rows). The one sum NumPy hands to the BLAS, `_nearest`'s `(2x) @ centersᵀ`, is a fused multiply-add per feature in order on this Mac's Accelerate; with it every nearest centre came out as Python's.
+
+- **Reproduced.** A full rebuild of `hu-m1` and of `c200` (with 200 buckets a street) gave all 16 files the SHA-256s their manifests record, on ten threads at `nice -n 19`: `hu-m1` in 67 s with a peak of 2.2 GB (Python: 193 s and 3.2 GB summed over its workers), `c200` in 36 s. A limited set (`--limit 300`, a 30,000-hand sample, 50, 60 and 40 buckets) matched Python's in 1.7 s against 18. The manifest keeps Python's fields but names the Rust crate and toolchain under `software` and the threads under `build`; the files, settings and classes are the same.
+- **Tests.** The class counts against Burnside's, every board mapped onto its class's representative, river equity against enumerating every opponent hand (and a royal board's ties, quads' wins), a hand's equity read through its class row, the turn histogram against counting every river, the k-means seeded and renumbered by mean, and a limited set held to the SHA-256s Python's build wrote for it (`PYTHON_LIMITED`), the same on one thread or four, verified, with a damaged and a stray file caught and an existing set never overwritten.
+- **Deleted:** Python's `cards/build.py`, `cards/equity.py`, the board index and the pre-flop classes in `cards/iso.py`, the `rivermind-poker tables` commands and their tests. `CardTables` and the set indexes stay, read by the Python trainer and differential writers until those go.
 
 ### The registry in Rust (P9.3c, 2026-12-01)
 

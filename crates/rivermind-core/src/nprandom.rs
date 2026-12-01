@@ -170,15 +170,29 @@ impl Pcg64 {
         (m >> 32) as u32
     }
 
-    /// `Generator.choice(n, k, replace=False)` for a population of at most
-    /// 10,000: Floyd's algorithm, then the chosen indices shuffled, every
-    /// draw NumPy's.
+    /// `Generator.choice(n, k, replace=False)`, every draw NumPy's. A
+    /// population above 10,000 of which more than a fiftieth is drawn is
+    /// shuffled from its tail (`_shuffle_int`) and its last `k` taken; any
+    /// other draw is Floyd's algorithm, the chosen indices then shuffled.
     pub fn choice_without_replacement(&mut self, n: usize, k: usize) -> Vec<usize> {
-        assert!(k <= n && n <= 10_000, "choice draws k of n, n at most 10,000");
+        assert!(k <= n && n <= u32::MAX as usize, "choice draws k of n");
+        if n > 10_000 && k > n / 50 {
+            let mut idx: Vec<usize> = (0..n).collect();
+            for i in (n.saturating_sub(k).max(1)..n).rev() {
+                let j = self.bounded(i as u32) as usize;
+                idx.swap(i, j);
+            }
+            return idx.split_off(n - k);
+        }
         let mut chosen: Vec<usize> = Vec::with_capacity(k);
+        let mut seen = std::collections::HashSet::with_capacity(k);
         for j in n - k..n {
             let val = self.bounded(j as u32) as usize;
-            chosen.push(if chosen.contains(&val) { j } else { val });
+            let val = if seen.insert(val) { val } else { j };
+            if val == j {
+                seen.insert(j);
+            }
+            chosen.push(val);
         }
         for i in (1..k).rev() {
             let j = self.bounded(i as u32) as usize;

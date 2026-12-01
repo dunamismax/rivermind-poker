@@ -1,17 +1,16 @@
-"""The ``rivermind-poker`` command: card tables and blueprints."""
+"""The ``rivermind-poker`` command: blueprints (card tables are Rust's ``tables`` since P9.3c)."""
 
 from __future__ import annotations
 
 import click
 
-from rivermind.bots.cli import blueprint, tables
+from rivermind.bots.cli import blueprint
 
 
 @click.group()
 @click.version_option(package_name="rivermind-poker")
 def cli() -> None:
-    """Build card tables and train, evaluate and export RiverMind Poker's bots."""
+    """Train RiverMind Poker's bots and check the champions (the rest is Rust's, in crates/)."""
 
 
-cli.add_command(tables, name="tables")
 cli.add_command(blueprint, name="blueprint")

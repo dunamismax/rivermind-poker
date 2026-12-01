@@ -1,7 +1,13 @@
-"""Load a set of card tables and look up buckets (P5.2, ``docs/bots.md``)."""
+"""Load a set of card tables and look up buckets (P5.2, ``docs/bots.md``).
+
+The tables are built and verified by Rust's ``tables build`` and ``verify``
+(``crates/rivermind-core/src/tables.rs``, P9.3c); Python keeps only this
+reader, for its trainer and differential writers until they are ported too.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,9 +15,13 @@ from typing import Any
 
 import numpy as np
 
-from .build import FORMAT, KIND, STREETS, file_hashes
-from .equity import INVALID
 from .iso import PERMS, pair_index, ranks_of, set_rank
+
+FORMAT = 1
+KIND = "rivermind-card-tables"
+STREETS = ("flop", "turn", "river")
+INVALID = np.uint16(0xFFFF)
+"""Stored for a pair that shares a card with the board."""
 
 _PERM_ARRAY = np.array(PERMS, dtype=np.int64)
 
@@ -109,3 +119,16 @@ def verify_files(path: Path, manifest: dict[str, Any] | None = None) -> list[str
     expected = {name: entry["sha256"] for name, entry in manifest["files"].items()}
     found = {name: entry["sha256"] for name, entry in file_hashes(Path(path)).items()}
     return sorted(name for name in expected.keys() | found.keys() if expected.get(name) != found.get(name))
+
+
+def file_hashes(directory: Path) -> dict[str, dict[str, Any]]:
+    """SHA-256 and size of every table file (``manifest.json`` and ``work/`` excluded)."""
+    found = {}
+    for path in sorted(Path(directory).iterdir()):
+        if path.is_file() and path.name != "manifest.json":
+            digest = hashlib.sha256()
+            with path.open("rb") as f:
+                for block in iter(lambda: f.read(1 << 22), b""):
+                    digest.update(block)
+            found[path.name] = {"sha256": digest.hexdigest(), "bytes": path.stat().st_size}
+    return found

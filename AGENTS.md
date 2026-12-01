@@ -200,6 +200,7 @@ rivermind/cli.py                 the rivermind-poker command: tables and bluepri
 crates/                          the Rust core of Phase 9 (P9.3), a cargo workspace with its own rust-toolchain.toml:
                                  rivermind-core/ ports the engine (cards, evaluator, pots, seating, state, history)
                                  and reads serving bundles through read-only memory maps (bundle.rs, iso.rs);
+                                 tables.rs builds the card tables (src/bin/tables.rs, P9.3c);
                                  policy.rs, abstraction.rs and pyrandom.rs play a heads-up bundle as Python does (P5.8);
                                  search.rs re-solves heads-up river decisions and turn.rs solves turn decisions to a depth
                                  limit with the blueprint's continuations at its leaves (P5.8), played by src/bin/search-match.rs;
@@ -279,6 +280,7 @@ target/release/blueprint export <checkpoint> --out <dir> [--tables <dir>]   # a 
 target/release/blueprint evaluate <checkpoint, run, bundle or nine-seat model> --name <name> [--against OPP@BB]... [--level medium] [--seats N] [--aivat] [--tables <dir>]   # duplicate matches, Python's reports (P9.3c)
 target/release/blueprint lbr <bundle or nine-seat model> --name <name> [--deals N] [--seats N]   # local best response, Python's reports (P9.3c)
 target/release/blueprint gate <report.json> [--incumbent SPEC] [--lbr R --incumbent-lbr R]   # the promotion gate, with LBR's rule (P9.3c)
+target/release/tables build [--out DIR --name NAME --flop_buckets N ...]   # card tables, Python's files byte for byte (P9.3c); verify <dir>, bucket <dir> <hole> [<board>]
 target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19;
                                              # --turn searches the turn too, to a depth limit
 RIVERMIND_TEST_BUNDLE=<bundle> cargo test --release --lib turn   # the turn search's tests, which need a heads-up bundle
@@ -290,13 +292,13 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 
 | Task | Command | Notes |
 | --- | --- | --- |
-| Build the heads-up card tables (P5.2) | `uv run --locked rivermind-poker tables build` | Writes `artifacts/tables/hu-m1`; about 4 minutes and 3 GB |
-| Check a table set | `uv run --locked rivermind-poker tables verify <dir>` | Checks every file against its manifest |
+| Build the heads-up card tables (P5.2) | `crates/target/release/tables build` (Rust since P9.3c) | Writes `artifacts/tables/hu-m1`; about a minute and 2.2 GB, the files Python's build wrote |
+| Check a table set | `crates/target/release/tables verify <dir>` | Checks every file against its manifest |
 | Train the heads-up blueprint (P5.3) | `uv run --locked rivermind-poker blueprint train <run> --iterations N` | Add `--resume` to continue |
-| Build the six-seat card tables (P5.6) | `uv run --locked rivermind-poker tables build --out artifacts/tables/c200 --name c200 --flop_buckets 200 --turn_buckets 200 --river_buckets 200` | About 3 minutes and 3 GB |
+| Build the six-seat card tables (P5.6) | `crates/target/release/tables build --out artifacts/tables/c200 --name c200 --flop_buckets 200 --turn_buckets 200 --river_buckets 200` | About 40 seconds and 2.2 GB |
 | Compile the six-seat graphs (P5.6) | `crates/target/release/blueprint tree --abstraction 6max-s1` (Rust, P9.3c) | About 2 seconds; Python's trainer still compiles its own copy into `artifacts/trees/` |
 | Train the six-seat blueprint (P5.6) | `blueprint train <run> --abstraction 6max-s1 --tables artifacts/tables/c200 --iterations N` with the schedule in [docs/bots.md](docs/bots.md#training-six-seats) | A checkpoint is 5.3 GB; ask the owner before starting one ([section 5](#5-parallel-sessions-and-background-runs)) |
-| Look up a hand’s bucket | `tables bucket <dir> <hole> [<board>]` | For example `artifacts/tables/hu-m1 AsKd Qh7c2s` |
+| Look up a hand’s bucket | `crates/target/release/tables bucket <dir> <hole> [<board>]` | For example `artifacts/tables/hu-m1 AsKd Qh7c2s` |
 | Read a checkpoint | `blueprint info <checkpoint or run>`, `blueprint strategy <checkpoint> <hole> [<board>]` | |
 | Evaluate a checkpoint (P5.4) | `crates/target/release/blueprint evaluate <checkpoint or run> --name <name> --out docs/evaluations` (Rust since P9.3c) | Its average strategy, unrounded, on the card tables it records (`--tables` if they moved); the results of Python's reports, such as [this one](docs/evaluations/hu-m1-s0-128m.md) |
 | Check a report against the promotion gate (P5.5) | `crates/target/release/blueprint gate <report.json>` (Rust since P9.3c) | Exits 1 on failure; `--incumbent` for a replacement; `--lbr` and `--incumbent-lbr` add the LBR rule (P9.1) |

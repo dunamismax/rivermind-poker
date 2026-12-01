@@ -47,10 +47,8 @@ from typing import Any
 
 import numpy as np
 
-from rivermind.bots.cards.build import STREETS
-from rivermind.bots.cards.equity import INVALID
 from rivermind.bots.cards.iso import PERMS, pair_index, set_rank
-from rivermind.bots.cards.tables import STREET_OF_BOARD, TableError
+from rivermind.bots.cards.tables import INVALID, STREET_OF_BOARD, STREETS, TableError
 
 from .abstraction import abstraction_named
 from .game import Game

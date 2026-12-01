@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3c: LBR and the gate's command in Rust.**
+- **Built:** `lbr.rs` and `blueprint lbr` (heads-up, and from heads-up at three to nine seats; Python's seeds, blocks and NumPy's pre-flop board draws), `probe`/`real_action_at` on both policies (the policy's node with its tokens and statistics put back), `evaluator::Ranker` (seven cards in one lookup), `gate_with_lbr` and `blueprint gate`. Deleted Python's `lbr.py`, `cards/ranks.py`, `test_lbr.py` and its `lbr` and `gate` commands; `check`, `comparable` and `seats_of` moved into `registry.py`, which `promote` still runs.
+- **Measured:** all five recorded LBR reports reproduce result for result (`hu-m1-s0-128m`, `hu-m1-s0-1024m`, `6max-s1-s0-3600m`, `9max-o1-s0`, `9max-o1-e50-s0`), six and nine seats in 3 to 4 minutes on ten threads (Python 6 to 7 on nine); the Rust gate gives Python's verdicts and exit codes on recorded reports.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (debug, and release with the synthetic and champion bundles; Leduc's exact best response ported), CI's new LBR steps locally, pytest 392, actionlint. **Changes what is deployed:** no.
+- **Next:** the registry in Rust (`promote`, `level`, `override`, `record-lbr`, `champions`) and a checkpoint's float strategy, then `match.py` goes; P5.8's search measured through the Rust tools.
+
 **2026-12-01 · P9.3c: the duplicate match and AIVAT in Rust.**
 - **Built:** `duplicate.rs` and `blueprint evaluate` (bundles and nine-seat models, opponents by spec, `--level medium`, `--seats`, `--aivat`, threads; Python's decks, seeds, blocks and `round`), `aivat.rs` (chance corrections, check-down equity) and NumPy's `Generator.choice` in `nprandom.rs`; `search-match` shares the deck code. Deleted Python's `aivat.py`, `test_aivat.py` and `--aivat`.
 - **Measured:** all seven recorded evaluations made since Easy last changed (`5ab263e`) reproduce result for result, and `hu-m1-s0-1024m-served-aivat` to the last digit with AIVAT; the heads-up Medium report in 46.6 CPU-seconds against Python's 261. Older reports differ only where Easy's P6A.2 call plays (heuristic at 40 bb).

@@ -88,8 +88,7 @@ from rivermind.engine.history import dumps, hand_record
 from rivermind.engine.state import HandConfig, HandState, apply, start_hand
 from rivermind.engine.view import seat_view
 
-from .cards.build import STREETS
-from .cards.equity import INVALID
+from .cards.tables import INVALID, STREETS
 from .cards.iso import PERMS, pair_cards, permuted_pairs, set_rank
 from .policies import (
     CallingStationPolicy,
@@ -507,7 +506,7 @@ def synthetic_tables(out: Path, *, seed: int = 0, buckets: int = 40, classes: in
     ``buckets`` buckets on each street after the flop. It plays nothing well;
     the trainers need only agree on it.
     """
-    from .cards.build import FORMAT, KIND, file_hashes
+    from .cards.tables import FORMAT, KIND, file_hashes
     from .cards.iso import PERMS
 
     rng = np.random.default_rng(seed)

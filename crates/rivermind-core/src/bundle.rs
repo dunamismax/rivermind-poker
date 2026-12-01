@@ -201,7 +201,7 @@ impl BundleTables {
         })
     }
 
-    /// A card table set as `rivermind-poker tables build` writes it: the same
+    /// A card table set as `tables build` writes it: the same
     /// arrays as a bundle's, in `.npy` files (`CardTables`).
     pub fn open_table_set(dir: &Path) -> Result<BundleTables, BundleError> {
         let open = |name: &str, dtype: &str| -> Result<(Mapped, Vec<usize>), BundleError> {
