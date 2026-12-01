@@ -32,6 +32,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from rivermind.engine import HandConfig, apply, start_hand
 from rivermind.engine.view import seat_view
 
@@ -113,6 +115,8 @@ class Matchup:
     big_blind: int = 100
     tables: str | None = None
     seats: int = 2
+    aivat: bool = False
+    """Also estimate the result with AIVAT (``aivat.py``, P9.1); heads-up only."""
 
     @property
     def stack(self) -> int:
@@ -143,11 +147,16 @@ class Result:
     candidate_stats: Counter[str] = field(default_factory=Counter)
     positions: list[float] = field(default_factory=list)
     """At a table of more than two: the candidate's winnings in each seat (the button is seat 0), summed over deals."""
+    aivat_total: float = 0.0
+    """With ``Matchup.aivat``: the sum over deals of the candidate's AIVAT-corrected mean winnings per hand."""
+    aivat_squares: float = 0.0
 
     def add(self, other: Result) -> None:
         self.deals += other.deals
         self.total += other.total
         self.total_squares += other.total_squares
+        self.aivat_total += other.aivat_total
+        self.aivat_squares += other.aivat_squares
         self.button += other.button
         self.big_blind += other.big_blind
         self.showdowns += other.showdowns
@@ -174,6 +183,13 @@ class Result:
             "big_blind_bb_per_100": round(100 * self.big_blind / n / bb, 2) if n else 0.0,
             "showdown_share": round(self.showdowns / (seats * n), 4) if n else 0.0,
         }
+        if self.matchup.aivat and n:
+            a_mean = self.aivat_total / n
+            a_var = (self.aivat_squares - n * a_mean * a_mean) / (n - 1) if n > 1 else 0.0
+            a_half = 1.96 * math.sqrt(max(a_var, 0.0) / n)
+            out["aivat_bb_per_100"] = round(100 * a_mean / bb, 2)
+            out["aivat_ci95_bb_per_100"] = [round(100 * (a_mean - a_half) / bb, 2), round(100 * (a_mean + a_half) / bb, 2)]
+            out["aivat_variance_ratio"] = round(a_var / variance, 4) if variance > 0 else None
         if seats != 2:
             out["position_bb_per_100"] = {
                 name: round(100 * x / n / bb, 2) if n else 0.0 for name, x in zip(position_names(seats), self.positions or [0.0] * seats)
@@ -264,25 +280,49 @@ def play_block(matchup: Matchup, first: int, last: int) -> Result:
     opponent = make_policy(matchup.opponent, matchup.tables)
     config = HandConfig(matchup.small_blind, matchup.big_blind)
     result = Result(matchup)
+    models = (_model(candidate), _model(opponent)) if matchup.aivat else (None, None)
     for deal in range(first, last):
         deck = deck_for(matchup.seed, deal)
         won = []
+        corrected = []
         for rotation in (0, 1):
             seats = (candidate, opponent) if rotation == 0 else (opponent, candidate)
             rngs = [random.Random(_seed_int("seat", matchup.seed, deal, rotation, s)) for s in (0, 1)]
-            w0, w1, showdown = play_hand(seats, rngs, deck, matchup.stack, config)
+            if matchup.aivat:
+                from . import aivat
+
+                cards_rng = np.random.default_rng(_seed_int("aivat", matchup.seed, deal, rotation))
+                pair = models if rotation == 0 else (models[1], models[0])
+                w0, w1, showdown, c0 = aivat.play_hand(seats, rngs, deck, matchup.stack, config, pair, cards_rng)
+                corrected.append(c0 if rotation == 0 else -c0)
+            else:
+                w0, w1, showdown = play_hand(seats, rngs, deck, matchup.stack, config)
             won.append(w0 if rotation == 0 else w1)
             result.showdowns += showdown
         value = (won[0] + won[1]) / 2
         result.deals += 1
         result.total += value
         result.total_squares += value * value
+        if corrected:
+            fixed = (corrected[0] + corrected[1]) / 2
+            result.aivat_total += fixed
+            result.aivat_squares += fixed * fixed
         result.button += won[0]
         result.big_blind += won[1]
     stats = getattr(candidate, "stats", None)
     if stats is not None:
         result.candidate_stats.update(stats)
     return result
+
+
+def _model(policy: Policy) -> Any:
+    """AIVAT's model of a heads-up blueprint's strategy, or ``None`` for a policy whose probabilities are not known."""
+    from .blueprint.lbr import PolicyModel
+    from .blueprint.policy import BlueprintPolicy, MultiwayBlueprintPolicy
+
+    if isinstance(policy, BlueprintPolicy) and not isinstance(policy, MultiwayBlueprintPolicy):
+        return PolicyModel(policy)
+    return None
 
 
 def _play_block_args(args: tuple[Matchup, int, int]) -> Result:
@@ -370,6 +410,8 @@ def matchup_record(matchup: Matchup) -> dict[str, Any]:
     out.pop("tables")
     if matchup.seats == 2:
         out.pop("seats")
+    if not matchup.aivat:
+        out.pop("aivat")
     return out
 
 
@@ -415,8 +457,12 @@ def evaluate(
     tables: str | None = None,
     progress: Any = None,
     seats: int | None = None,
+    aivat: bool = False,
 ) -> dict[str, Any]:
     """Run every matchup of a plan and return the report (without timings, so a rerun matches it exactly).
+
+    ``aivat`` also estimates each heads-up result with AIVAT (``aivat.py``),
+    beside the plain one; it changes no hand.
 
     ``seats`` plays a multiway candidate at a smaller table than its own, of
     three seats or more: the six-seat game with its first seats folded (P5.7).
@@ -429,12 +475,14 @@ def evaluate(
         seats = own
     elif seats != own and not (own > 2 and 3 <= seats <= own):
         raise ValueError(f"{candidate} plays tables of {own}" + (f", or of 3 to {own}" if own > 2 else "") + f", not {seats}")
+    if aivat and seats != 2:
+        raise ValueError("AIVAT is for heads-up matches")
     for opponent, _ in plan:
         if opponent.startswith(("blueprint:", "bundle:", "nine:")) and policy_seats(opponent) != own:
             raise ValueError(f"{opponent} does not play at a table of {own}")
     results = []
     for opponent, stack_bb in plan:
-        matchup = Matchup(candidate, opponent, stack_bb=stack_bb, deals=deals, seed=seed, tables=tables, seats=seats)
+        matchup = Matchup(candidate, opponent, stack_bb=stack_bb, deals=deals, seed=seed, tables=tables, seats=seats, aivat=aivat)
         summary = run_matchup(matchup, workers).summary()
         results.append({"opponent": opponent, "stack_bb": stack_bb, **summary})
         if progress is not None:
@@ -447,6 +495,11 @@ def evaluate(
         "format": "duplicate: each deal played twice with the seats swapped, fresh stacks each hand",
         "interval": "95%, normal approximation over deals, both rotations of a deal together",
     }
+    if aivat:
+        game["aivat"] = (
+            "AIVAT (Burch et al., 2018) beside the plain result: chance corrections for the board cards and action corrections "
+            "for each blueprint's decisions, with both hands' check-down value (rivermind/bots/aivat.py)"
+        )
     if seats != 2:
         game = {
             "rules": f"no-limit Texas hold'em, 52-card deck, {seats} seats, no ante (docs/rules.md)",
@@ -540,6 +593,22 @@ def render_markdown(report: dict[str, Any], *, name: str, command: str) -> str:
         for r in report["results"]:
             by_seat = r["position_bb_per_100"]
             lines.append(f"| {r['opponent']} | {r['stack_bb']} | " + " | ".join(f"{by_seat[n]:+.2f}" for n in names) + " |")
+        lines.append("")
+    if any("aivat_bb_per_100" in r for r in report["results"]):
+        lines += [
+            "With AIVAT (Burch et al., 2018) beside the plain result, from the same hands: the corrections take out the luck of the board"
+            " and of each blueprint's own random choices, so the interval is narrower (`rivermind/bots/aivat.py`).",
+            "",
+            "| Opponent | Stacks (bb) | Plain bb/100 | Plain 95% | AIVAT bb/100 | AIVAT 95% | Variance kept |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for r in report["results"]:
+            lo, hi = r["ci95_bb_per_100"]
+            alo, ahi = r["aivat_ci95_bb_per_100"]
+            kept = "—" if r["aivat_variance_ratio"] is None else f"{100 * r['aivat_variance_ratio']:.1f}%"
+            lines.append(
+                f"| {r['opponent']} | {r['stack_bb']} | {r['bb_per_100']:+.2f} | {lo:+.2f} to {hi:+.2f} | {r['aivat_bb_per_100']:+.2f} | {alo:+.2f} to {ahi:+.2f} | {kept} |"
+            )
         lines.append("")
     lines += [
         "Reproduce with:",

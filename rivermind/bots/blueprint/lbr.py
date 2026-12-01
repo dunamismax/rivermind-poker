@@ -98,8 +98,9 @@ def choose(wp: float, pot: float, call: float, raises: Sequence[tuple[float, flo
 class Showdowns:
     """How one hand fares against each pair on a board finished at random: per pair, the wins (ties half) and the runouts counted.
 
-    Every runout is enumerated when there are at most ``samples``; otherwise
-    ``samples`` runouts are drawn. A pair is counted on a runout only when it
+    Every runout is enumerated from the flop on (at most 1,081), and before
+    the flop when there are at most ``samples``; otherwise ``samples``
+    runouts are drawn. A pair is counted on a runout only when it
     shares no card with it. Its equity against any weighting of the pairs is
     then ``equity(weights)``, without ranking a hand again.
     """
@@ -116,7 +117,7 @@ class Showdowns:
         unseen = [c for c in range(52) if c not in seen]
         need = 5 - len(board)
         count = comb(len(unseen), need)
-        if count <= samples:
+        if len(board) >= 3 or count <= samples:
             runouts = np.array(list(combinations(unseen, need)), dtype=np.int64).reshape(count, need)
         else:
             pool = np.array(unseen, dtype=np.int64)
@@ -222,20 +223,30 @@ class PolicyModel:
             found = self._buckets[board] = all_buckets(self.policy.tables, board)
         return found
 
-    def node(self, view: SeatView, rng: random.Random, *, probe: bool) -> tuple[int, int | None]:
-        """The depth index and node the policy is at for ``view``; a probe leaves the policy as it was."""
+    def node(self, view: SeatView, rng: random.Random) -> tuple[int, int | None]:
+        """The depth index and node the policy is at for ``view``, leaving the policy as it was.
+
+        For a decision the policy has just made, every real action is already
+        mapped, so this draws nothing from ``rng`` and finds the node ``act``
+        used; for a decision to come (a probe), it maps what it must with
+        ``rng`` and then forgets it.
+        """
         policy = self.policy
         hand = policy._hand(view)
-        if not probe:
-            stats = policy.stats.copy()
-            node = policy._position(view, hand, rng)
-            policy.stats = stats
-            return hand.d, node
         tokens, seen, stats = dict(hand.tokens), hand.seen, policy.stats.copy()
         try:
             return hand.d, policy._position(view, hand, rng)
         finally:
             hand.tokens, hand.seen, policy.stats = tokens, seen, stats
+
+    def act(self, view: SeatView, rng: random.Random) -> tuple[Action, tuple[np.ndarray, list[Action]] | None]:
+        """The policy's action, and every pair's probabilities at the node it acted at (``None`` when any pair would check or call)."""
+        lost = self.policy.stats["lost"]
+        action = self.policy.act(view, rng)
+        if self.policy.stats["lost"] != lost:
+            return action, None
+        d, node = self.node(view, random.Random(0))
+        return action, self.probabilities(view, d, node)
 
     def probabilities(self, view: SeatView, d: int, node: int | None) -> tuple[np.ndarray, list[Action]] | None:
         """``(1326, actions)`` probabilities by pair and the real action of each choice, or ``None`` when the policy checks or calls with any pair."""
@@ -372,7 +383,7 @@ class LocalBestResponse:
             fp, wc = 0.0, wp
             if not after.is_over and after.to_act == other:
                 opp = seat_view(after, other)
-                d, node = self.model.node(opp, probe_rng, probe=True)
+                d, node = self.model.node(opp, probe_rng)
                 probs = self.model.probabilities(opp, d, node)
                 fold = likelihood(probs, Action.fold(), opp)
                 if fold is not None:
@@ -415,9 +426,8 @@ class LocalBestResponse:
                 state = apply(state, self.act(state, seat, weights, probe_rng, cards_rng))
                 continue
             view = seat_view(state, other)
-            d, node = self.model.node(view, policy_rng, probe=False)
-            action = self.policy.act(view, policy_rng)
-            seen = likelihood(self.model.probabilities(view, d, node), action, view)
+            action, probs = self.model.act(view, policy_rng)
+            seen = likelihood(probs, action, view)
             if seen is not None:
                 updated = weights * seen
                 if updated.sum() > 0:

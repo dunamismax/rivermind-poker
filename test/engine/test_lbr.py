@@ -311,9 +311,7 @@ def test_the_range_holds_the_policys_own_probabilities(bundle: Path) -> None:
                 state = apply(state, lbr.act(state, 0, weights, probe, np.random.default_rng(deal)))
                 continue
             view = seat_view(state, 1)
-            d, node = model.node(view, rng, probe=False)
-            action = policy.act(view, rng)
-            probs = model.probabilities(view, d, node)
+            action, probs = model.act(view, rng)
             if policy.last_probabilities is not None:
                 assert probs is not None
                 matrix, actions = probs
