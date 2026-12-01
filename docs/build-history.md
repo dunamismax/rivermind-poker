@@ -15,6 +15,68 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · The owner's 25-minute sitting closes P5D.10, P5D.13, P5D.16, P6A.3, P6A.9, P7.1a and P7.1b; P7.5 closed; Q-9 and Q-20 decided (moved from BUILD.md).**
+
+Q-9 and Q-20, as they stood in the open questions. Q-9: the owner's sitting found table voice working from the iPhone on cellular, so the media port is reachable from outside the home network; whether it ran over UDP or TCP went unrecorded. Q-20: answered yes (D-30).
+
+| ID | Question | Default until decided | Needed by |
+| --- | --- | --- | --- |
+| Q-9 | Public media port 3478 (UDP/TCP) from outside the home network? | Forwarded through router → Windows host → ubuntu-vm (`ufw` allows 3478; uplink 385–484 Mbps from VM). Works inside LAN; outside cellular check runs at P7.1b / P5D.16. | P7.1b, P5D.16 |
+| Q-20 | May `9max-o1-e50-s0` replace `9max-o1-s0` as the nine-seat champion, though head to head it is even (+0.22, −7.38 to +7.81), because it beats the fixed RiverMind Easy (+9.13, +4.61 to +13.64) and the champion no longer does (−4.72, −9.57 to +0.13)? That passes over the gate's rule that a replacement beats the champion. | No: `9max-o1-s0` stays and the bots page keeps saying the nine-seat model does not beat Easy (P6A.12). If yes, record the decision, copy the model to ubuntu-vm and reword `BOT_CAVEATS`. | P6A.12 |
+
+- [x] **P5D.10 · Voice in the app** · Depends on: P5D.9, P5D.7
+  - [x] Everything voice does on a page ([docs/voice.md](docs/voice.md#voice-at-the-table-as-a-person-sees-it-p4c6)) works in the app: opt-in join, 18+ note, voice code, stranger warning, mute/deafen/PTT, per-player mute/volume, listen only, leave, noise suppression and recovery (4503, 4504).
+  - [x] Audio session follows AirPods, speaker, receiver and phone-call interruptions on a real iPhone (background clean departure verified).
+  - [x] Voice works on an IPv6-only NAT64 network (Mac Internet Sharing + real iPhone), or plays on and explains why voice cannot connect (fallback verified).
+  - [x] RFC 9605 vectors, cross-browser call with Chromium/Firefox/WebKit and keyless-listener check pass (`ios/voice-crossplay.sh`).
+  - Evidence: `3733d8d`, `82a5f32`, `29b09db`, `4682e16`, `46a8d67`, and `bebbdeb` (real-iPhone audio session fix: removed competing host-app `VoiceAudio` `.playAndRecord` session in favor of `navigator.audioSession` in `bridge.svelte.ts`, plus `Playback` / `TableVoice` WKWebView hardening; deployed `20261130T212047Z-bebbdebe3419`, TestFlight build 8); `ios/voice-crossplay.sh` passed call, tap, `unreachable`, `controls`, `network` and `full` (details in `docs/build-history.md` and `docs/voice.md`).
+  - Evidence (2026-12-01): real-iPhone voice, audio routes, call interruption and NAT64 closed by P5D.16's sitting: the owner reported the consolidated 25-minute sitting on TestFlight build 8 done: “This is done, mark it all as fully done and working” (2026-12-01, relayed by the coordinating session).
+
+- [x] **P5D.13 · Accessibility, settings and polish** · Depends on: P5D.8, P5D.10 · Trimmed by D-27
+  - [x] VoiceOver names controls and announces turns/events; Dynamic Type works outside the table; Reduce Motion and Increase Contrast are followed; XCUITest audit passes.
+  - [x] Settings screen holds card backs, voice settings, haptics and sounds; on the owner's iPhone at P5D.16, the release build opens promptly and table animations feel smooth (D-27).
+  - Evidence: `beb6926` (deployed `20261129T172146Z-beb69262fb62`); `AccessibilityUITests`, `ContrastTests` and `SettingsUITests` passed (details in `docs/build-history.md`).
+  - Evidence (2026-12-01): prompt launch and smooth animations confirmed at P5D.16's sitting: the owner reported the consolidated 25-minute sitting on TestFlight build 8 done: “This is done, mark it all as fully done and working” (2026-12-01, relayed by the coordinating session).
+
+- [x] **P5D.16 · TestFlight (consolidated 25-minute owner sitting)** · Depends on: P5D.15 · Agents upload (D-23); **needs the owner:** iPhone, cellular and 1–2 friends (D-28)
+  - [x] Run this single sitting on `https://rivermindpoker.com` with TestFlight build 8. Fix any crash or blocker and re-verify. Closes **P5D.16, P7.1b, P5D.10, P5D.13, P6A.3, P6A.9, P6.0c's real-phone look and P7.1a** together:
+    1. **Launch & feel (`P5D.13`, `P6A.9`):** open TestFlight build — confirm prompt launch, open a practice table, play a hand, confirm smooth animations and turn haptic.
+    2. **Messages invite (`P6A.3`):** create a private table on desktop, send invite in Messages, tap once from the lobby and once while seated at a practice table (“Leave and join” / “Stay here”).
+    3. **Cellular voice in app & Safari (`P7.1b`, `P5D.10`, `Q-9`, `P6.0c`):** switch iPhone to cellular (Wi-Fi off) with desktop on Wi-Fi. Test voice in app (real mics, matching voice code, touch controls, speaker/receiver/AirPods, phone-call interruption, background leave + one-tap rejoin), then in mobile Safari on cellular (checking Safari safe areas); record UDP vs TCP (Q-9).
+    4. **NAT64 (`P5D.10`):** join Mac Internet Sharing (“Create NAT64 Network”), open a live table in the app, confirm gameplay works and voice connects or explains why not.
+    5. **Friend playtest (`P7.1a`):** 1–2 people new to the site (phone browser or TestFlight — no need to wait for Beta App Review) play a first hand, review it, join by invite link and talk over voice; record any blockers.
+  - Evidence: builds 1–8 uploaded to App Store Connect app `6840760635` (“RiverMind Poker: Hold’em”); build 8 (`bebbdeb`, containing `P6A.10` V held to talk and the real-iPhone table voice fix) verified by `ios/test.sh package` (157 passed), `ios/voice-crossplay.sh` (call + controls), and `ios/test.sh app` (26 passed, 9 skipped), uploaded via `ios/release.sh upload` (2.8 MB `.ipa`), `VALID` (`usesNonExemptEncryption: false`), and live (`IN_BETA_TESTING`) in both “Owner” and “Friends” TestFlight groups.
+  - Evidence (2026-12-01): the owner reported the consolidated 25-minute sitting on TestFlight build 8 done: “This is done, mark it all as fully done and working” (2026-12-01, relayed by the coordinating session). That closes P5D.16, P7.1b, P5D.10, P5D.13, P6A.3, P6A.9, P6.0c's real-phone look and P7.1a. The owner gave no UDP-vs-TCP result, so Q-9's transport went unrecorded.
+
+- [x] **P6A.3 · An invite opens over a table in the app** · Depends on: none
+  - [x] An invite opened while the app is at a table shows over the table with “Leave and join” and “Stay here”, explaining what leaving a hand in progress costs.
+  - [x] XCUITest covers opening an invite at a practice table (stay vs leave-and-join) and cold launch by link; late lobby config populates practice opponents (`InviteAtTableTests`, `InviteUITests`).
+  - [x] P5D.16's invite from Messages on the owner's iPhone, once from the lobby and once from a table.
+  - Evidence: `3c47c61` (in TestFlight build 4+); `InviteAtTableTests` (8) and `InviteUITests` (3) passed (`ios/test.sh`: 150 package, 26 UI; details in `docs/build-history.md`).
+  - Evidence (2026-12-01): checked at P5D.16's sitting: the owner reported the consolidated 25-minute sitting on TestFlight build 8 done: “This is done, mark it all as fully done and working” (2026-12-01, relayed by the coordinating session).
+
+- [x] **P6A.9 · The voice page is not made on the way to a table** · Depends on: none · Trimmed by D-27
+  - [x] First-second stall measured; no voice page made at practice tables; `TableSounds` initialized off the main thread and `VoicePage` deferred 1 s after a shared table appears; `ios/voice-crossplay.sh` passed.
+  - [x] No perceptible stall opening a table on the owner's iPhone at P5D.16 (D-27 dropped the Simulator `<100 ms` `dyld_sim` target).
+  - Evidence: `dc129b5` / build 5 (`1d5c805`); Simulator first-frame stall reduced from 0.45–0.98 s to 0.16–0.35 s (remaining time is `dyld_sim`, not app code; details in `docs/ios.md` and `docs/build-history.md`).
+  - Evidence (2026-12-01): smooth table opening confirmed at P5D.16's sitting: the owner reported the consolidated 25-minute sitting on TestFlight build 8 done: “This is done, mark it all as fully done and working” (2026-12-01, relayed by the coordinating session).
+
+- [x] **P7.1a · First-time playtest** · Depends on: P6.1, P6.7, P6.7a · Made smaller by D-24 · **Needs the owner:** a friend or two (folded into P5D.16's 25-min sitting, D-28)
+  - [x] The owner and one or two people new to the site, on phone and desktop (phone browser or TestFlight), play a first hand, review it, join each other from a link and talk over table voice. Record where they stop or ask for help, fix reproducible blockers and repeat affected checks.
+  - Evidence (2026-12-01): done at P5D.16's sitting: the owner reported the consolidated 25-minute sitting on TestFlight build 8 done: “This is done, mark it all as fully done and working” (2026-12-01, relayed by the coordinating session). No blockers were reported.
+
+- [x] **P7.1b · Table voice on a real phone and a second network** · Depends on: P4C.9 · Made smaller by D-24 · **Needs the owner:** iPhone and cellular (done by P5D.16's sitting)
+  - [x] Done by P5D.16's check: owner's iPhone on cellular (app + Safari) and desktop on home Wi-Fi share table voice; record UDP vs TCP (Q-9).
+  - [x] Stranger-in-group warning opens the panel automatically with the microphone held (`b6db750`, verified live at `2a3de6d`; details in `docs/build-history.md` and `docs/voice.md`).
+  - Evidence (2026-12-01): the owner reported the consolidated 25-minute sitting on TestFlight build 8 done: “This is done, mark it all as fully done and working” (2026-12-01, relayed by the coordinating session). UDP vs TCP went unrecorded (Q-9).
+
+- [x] **P7.5 · Security review** · Depends on: P4.5
+  - [x] Dependencies are audited (pip-audit and pnpm audit), and headers, CSP and cookie flags are reviewed. The voice service, mediasoup, ts-mls and the SFrame code are reviewed from P4C.8’s findings.
+  - [x] Authorization tests show that no one can see another seat’s cards, act for another player or alter balances. Rate limits are checked. Findings are fixed or documented with owner approval.
+  - Evidence (2026-11-30, [docs/security-review.md](docs/security-review.md)): pip-audit clean; `cargo audit` on `ios/mls` found RUSTSEC-2026-0620 (x86 AVX-512 only), fixed by `curve25519-dalek` 5.1.0 (`pnpm voice:mls` 47 rooms agreed); `pnpm audit` one moderate (`esbuild` via dev-only `drizzle-kit`); live headers, CSP and cookie flags match the baseline; other-origin API, `/ws` and `/voice` refused 403; Caddy's `safety` zone answered 429 on the 31st request; the existing authorization tests are listed.
+  - Evidence (2026-11-30, voice pass in the same doc): P4C.8's fixes confirmed on the host (nft cap, voice unit sandbox 1.3, signalling on loopback only, `/voice` from another origin 403); mediasoup, mediasoup-client, ts-mls and ws have no open advisories; the service, tokens, seat lists, MLS delivery rules and SFrame reviewed with no code finding; authorization and voice specs 14 files / 221 tests passed with the database.
+  - Evidence (2026-12-01): the owner's OK to leave the dev-only `esbuild` advisory documented: “OK to leave the esbuild advisory documented? - YES” (relayed by the coordinating session). The authorization tests and rate limits were already on record above.
+
 **Handoff moved from BUILD.md (2026-12-01):**
 
 **2026-12-01 · P9.1 closed: LBR measures six and nine seats, the registry records it and the gate holds a replacement to it.**

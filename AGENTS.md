@@ -36,6 +36,7 @@ These settled decisions (the `D-n` table in BUILD.md) settle most design questio
 - **Fair dealing** (D-8). Live tables shuffle with the operating system’s cryptographic randomness. Seeded generators are for tests, training and evaluation only.
 - **Guests, not accounts** (D-12). No sign-in before 1.0.
 - **Player priorities** (D-13). One-click practice, then one evaluated heads-up opponent, then replay from the table, verified together at P5.9 before more bot formats, site features or hardening. The stack migration (D-14) comes first, and table voice (D-15) runs alongside, ahead of a ready Phase 5A step.
+- **Phase 9 before 1.0** (D-29). The stronger bots of Phase 9 are done before the `v1.0.0` tag, and their serving deploys when ready; the App Store release does not wait for them.
 - **Table voice is end-to-end encrypted** (D-15). The site’s headline feature: seated people talk live, and the voice server relays only frames it cannot decrypt. No unencrypted fallback, and nothing is recorded or stored. Phase 4C and [docs/voice.md](docs/voice.md) hold the plan.
 - **No third-party tracking** (Q-6) and **no free-text chat in 1.0** (Q-4).
 
