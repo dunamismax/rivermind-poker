@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**Handoff moved from BUILD.md (2026-12-01):**
+
+**2026-12-01 · P9.3 closed: the Rust core holds the engine and a memory-mapped bundle reader, both byte for byte with Python.**
+- **Built:** `crates/` (a cargo workspace on Rust 1.99.1) with `rivermind-core`: the engine ported from `rivermind/engine`, a reader that maps a bundle's files read-only and looks up buckets and served probabilities (heads-up trees and six-seat graphs), and `engine-parity` and `bundle-parity`, which run the Python references; `differential lookups` is the new reference for the second. Crates: serde, serde_json, sha2, memmap2, all exact.
+- **Measured:** engine parity on 800,000 hands (100,000 at each of 2 to 9 seats), 30 million sampled evaluator hands and every five-card hand; bundle parity on both real champions' bundles (heads-up opened and verified in 1.6 s, six-seat in 3.8 s).
+- **CI:** a `rust` job (fmt, clippy `-D warnings`, `cargo test`, `engine-parity`, `bundle-parity` on synthetic heads-up and six-seat bundles), run for `crates/` and the Python it reads; `ci-changes.py` and `test_ci_changes.py` know it.
+- **Gate:** pytest 409 (1 new), `test_ci_changes.py` 55, `pnpm bots:parity`, `cargo test` 11, clippy clean, actionlint clean. **Changes what is deployed:** no (offline Rust and Python, CI and docs). **Next:** Track B `P5.8` (port the policy's action mapping to Rust, then search) or `P9.3b`; Track A waits on the owner and the next `ios-ui` runs.
+
 **2026-12-01 · P6A.13 closed: three consecutive clean `ios-ui` runs (moved from BUILD.md).**
 
 - [x] **P6A.13 · CI's `ios` job is split and passes on a slow runner** · Depends on: none · Reshaped by D-27, D-28
