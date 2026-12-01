@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-12-01 · P6A.19 · The table's board fits a phone-width window at every pixel density
+
+- [x] **P6A.19 · The table's board fits a phone-width window at every pixel density** · Depends on: none · Small; may ship after 1.0 if the owner prefers
+  - Found (2026-11-30, while fixing the hand review's board): a card's unit snaps to whole device pixels, so between whole densities a card is not the size asked for: 94.7px wide at 1.5 device pixels per CSS pixel and 81.1px at 1.75 and 2.625, for 71px at 1, 2 and 3. On a phone-width window the table's own board (`.centre .board` in `NlTable.svelte`) keeps its fixed overlap, so at 1.5 it is 449px in a 390px window and the page scrolls sideways by 30px, and at 2.625 in a 375px window it is 382px, 3px over. A 412px phone at 2.625 (a Pixel) fits, as every desktop width does.
+  - [x] The board stands inside the felt, and the page does not scroll sideways, at 360 to 430px wide at 1.25, 1.5, 1.75 and 2.625 device pixels per CSS pixel, with a browser test; `pnpm visual` is unchanged at 1, 2 and 3.
+  - Evidence (2026-12-01): on a phone the board's overlap is `--lap`, 6px or more where five cards would not fit `100vw − 40px` (the page's 4px sides and the felt's 16px rail); measured at 360–430px × seven densities, no board passes the rail (it did by up to 64.6px at 1.5, and by 5.5px at 1× on a 360px phone), and the new `table.e2e.ts` test fails on the old CSS (65px) and passes in the three phone engines. `pnpm visual` at 375 × 812 and 768 × 1024 at 1, 2 and 3: 324 captures identical in three browsers; the replay test now includes the phone at the table.
+  - Deployed (2026-12-01, by the coordinator) as `6e88146`, release `20261201T012504Z-6e88146f543e`: the host's suites ran (pytest 369, Vitest 1,393), candidate and voice candidate passed, `/healthz` reports `6e88146`, public smoke passed.
+
 ### 2026-12-01 · P7.3 · Load test
 
 - [x] **P7.3 · Load test** · Depends on: P4.4, P5.7, P4C.7 · Trimmed by D-24 and D-28
