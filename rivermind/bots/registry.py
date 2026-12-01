@@ -9,6 +9,11 @@ it, because the bundle's rounded strategy is what the site plays. It
 **failed** when some interval lies wholly below zero, and is
 **inconclusive** otherwise; either way the format keeps its champion.
 
+The owner may **override** the gate once for a run that was inconclusive
+against the champion alone and passed everything else (``override``): the
+decision is recorded as promoted, citing the owner's settled decision and
+its reason, beside the gate's own result (D-30).
+
 A **level** records the evaluation of a champion's difficulty level (P5.7):
 RiverMind Medium, the champion's served bundle mixed with RiverMind Easy a
 hand at a time (``levels.py``). It is not put to a gate, since it claims
@@ -37,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
@@ -475,6 +481,90 @@ def decide(
     return decision
 
 
+SETTLED = re.compile(r"D-[1-9][0-9]*")
+"""How BUILD.md names a settled decision of the owner's, which an override cites."""
+
+
+def override(
+    registry: dict[str, Any],
+    *,
+    name: str,
+    by: str,
+    date: str,
+    note: str,
+    lbr: dict[str, Any] | None = None,
+    lbr_path: str | None = None,
+    lbr_sha256: str | None = None,
+    docs: str | Path = "docs",
+) -> dict[str, Any]:
+    """The owner's promotion of a run the gate found inconclusive against the champion alone, appended to ``registry``.
+
+    The gate stays the rule; this records the one exception the owner may
+    make, by a settled decision (``by``, ``D-n`` in BUILD.md) whose reason is
+    ``note``. It passes over only the head-to-head check against the champion
+    the run was put to the gate against, and only when that check was
+    inconclusive: every other check of the checkpoint and of the served
+    bundle must have passed, the champion must not have changed since, and
+    where the champion has a recorded LBR the run's served bundle must pass
+    that check now (``lbr``). The decision keeps the earlier one's
+    evaluations, so the published reports are the ones the gate read.
+    """
+    if not SETTLED.fullmatch(by):
+        raise RegistryError(f"an override cites the owner's settled decision, D-n in BUILD.md, not {by!r}")
+    if not note.strip():
+        raise RegistryError("an override says why, in its note")
+    earlier = next((d for d in reversed(registry["decisions"]) if d["name"] == name), None)
+    if earlier is None:
+        raise RegistryError(f"no run named {name} has been put to the gate")
+    if earlier["outcome"] != "inconclusive":
+        raise RegistryError(f"{name} was {earlier['outcome']}; the owner may promote only a run that was inconclusive against the champion")
+    if [e["candidate"] for e in earlier["evaluations"]] != ["checkpoint", "bundle"] or earlier.get("bundle") is None:
+        raise RegistryError(f"{name} was not evaluated as served: promotion needs the gate on the bundle too")
+    for e in earlier["evaluations"]:
+        for c in e["checks"]:
+            wanted = "inconclusive" if c["opponent"] == "incumbent" else "passed"
+            if c["outcome"] != wanted:
+                raise RegistryError(f"{name}'s {e['candidate']} was {c['outcome']} against {c['opponent']}: an override passes over only an inconclusive result against the champion")
+    if earlier.get("lbr") and earlier["lbr"]["outcome"] != "passed":
+        raise RegistryError(f"{name}'s LBR check was {earlier['lbr']['outcome']}")
+    incumbent = champion(registry, earlier["format"])
+    if incumbent is None or incumbent["name"] != earlier["incumbent"]:
+        raise RegistryError(f"{name} was put to the gate against {earlier['incumbent']}, and the {earlier['format']} champion is now {incumbent and incumbent['name']}")
+    if lbr is not None:
+        if lbr.get("kind") != "rivermind-lbr" or lbr.get("policy", {}).get("files") != earlier["bundle"]["files"]:
+            raise RegistryError("the LBR report did not measure this run's served bundle")
+        if lbr_path is None or lbr_sha256 is None:
+            raise RegistryError("an LBR report needs its path and hash")
+    # An LBR of this run recorded before the override (blueprint record-lbr) is read, not recorded again.
+    recorded = next((e for e in lbr_entries(registry) if e["sha256"] == lbr_sha256), None) if lbr is not None else None
+    if recorded is not None and (recorded["model"], recorded["candidate"]) != (name, "bundle"):
+        raise RegistryError("this LBR report has already been recorded for another model")
+    lbr_check = lbr_gate(registry, incumbent, lbr, docs)
+    if lbr_check is not None and lbr_check["outcome"] != "passed":
+        raise RegistryError(f"the LBR check of {name}'s served bundle against the champion's was {lbr_check['outcome']}; an override does not pass over that")
+    decision = {
+        "date": date,
+        "format": earlier["format"],
+        "name": name,
+        "outcome": "promoted",
+        "incumbent": incumbent["name"],
+        "checkpoint": earlier["checkpoint"],
+        "bundle": earlier["bundle"],
+        "evaluations": earlier["evaluations"],
+        "note": note,
+        "override": {"by": by, "gate": "inconclusive", "decided": earlier["date"]},
+    }
+    if earlier.get("builds_on"):
+        decision["builds_on"] = earlier["builds_on"]
+    if lbr_check is not None:
+        decision["lbr"] = {"report": lbr_path, "sha256": lbr_sha256, **lbr_check}
+    registry["decisions"].append(decision)
+    if lbr is not None and recorded is None:
+        assert lbr_path is not None and lbr_sha256 is not None
+        record_lbr(registry, date=date, report=lbr, report_path=lbr_path, report_sha256=lbr_sha256)
+    return decision
+
+
 LEVEL_OPPONENTS = ("heuristic", "calling_station", "hard")
 """What a level's report must have played at the gate's stacks: the two gate bots and its own champion."""
 
@@ -645,6 +735,11 @@ def render(registry: dict[str, Any]) -> str:
         for fmt, d in current.items():
             c, b = d["checkpoint"], d["bundle"]
             replaced = f"replacing `{d['incumbent']}`" if d["incumbent"] else f"as the first {fmt} champion"
+            if d.get("override"):
+                replaced += (
+                    f", by the owner's decision ({d['override']['by']}): the gate found it {d['override']['gate']}"
+                    f" against `{d['incumbent']}` on {d['override']['decided']} and passed it against everything else"
+                )
             lines += [f"### {fmt.capitalize()}: `{d['name']}`", "", f"Promoted on {d['date']}, {replaced}." + (f" {d['note']}" if d.get("note") else ""), ""]
             for e in d["evaluations"]:
                 lines.append(
@@ -719,6 +814,8 @@ def render(registry: dict[str, Any]) -> str:
         if d.get("lbr"):
             cells["bundle"] = f"{cells.get('bundle', '')}; {_lbr_cell(d['lbr'])}"
         outcome = d["outcome"].capitalize() + (f", replacing `{d['incumbent']}`" if d["outcome"] == "promoted" and d["incumbent"] else "")
+        if d.get("override"):
+            outcome += f", by the owner's decision ({d['override']['by']})"
         candidate = f"`{d['name']}`, {d['checkpoint']['iteration']:,} iterations"
         lines.append(f"| {d['date']} | {d['format'].capitalize()} | {candidate} | {outcome} | {cells.get('checkpoint', '—')} | {cells.get('bundle', 'not evaluated')} |")
     lines.append("")
@@ -842,6 +939,7 @@ def site_data(registry: dict[str, Any], docs: str | Path) -> dict[str, Any]:
                 "bundle": {"levels": b["levels"], "table_set": b["table_set"], "files": b["files"]},
                 "evaluations": evaluations,
                 **({"builds_on": d["builds_on"]} if d.get("builds_on") else {}),
+                **({"override": {"by": d["override"]["by"], "note": d["note"]}} if d.get("override") else {}),
                 **({"levels": site_levels} if site_levels else {}),
             }
         )
@@ -950,6 +1048,7 @@ __all__ = [
     "level_of",
     "levels",
     "load",
+    "override",
     "read_lbr",
     "record_lbr",
     "page_text",

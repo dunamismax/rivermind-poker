@@ -441,6 +441,65 @@ def test_a_replacement_may_not_be_more_exploitable_than_the_champion(site: Site,
     assert lost.exit_code == 1 and json.loads(lost.output)["outcome"] == "failed" and json.loads(lost.output)["lbr"] is None
 
 
+def test_the_owner_may_promote_a_run_that_was_even_with_the_champion(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
+    first, second = candidates
+    assert site.promote_both(first, GOOD).exit_code == 0
+    assert site.record_lbr(site.lbr(f"bundle:{first.bundle}", 120.0)).exit_code == 0
+    old_checkpoint, old_bundle = f"blueprint:{first.checkpoint}", f"bundle:{first.bundle}"
+
+    def override(*args: str, by: str = "D-30") -> Any:
+        base = ["blueprint", "override", "second", "--by", by, "--note", "It beats RiverMind Easy and the champion no longer does."]
+        base += ["--checkpoint", str(second.checkpoint), "--bundle", str(second.bundle), "--registry", str(site.registry)]
+        base += ["--page", str(site.page), "--site", str(site.site), "--store", str(site.store), "--date", "2026-12-01"]
+        return CliRunner().invoke(cli, [*base, *args])
+
+    unknown = override()
+    assert unknown.exit_code == 1 and "no run named second" in unknown.output
+    failed = site.promote_both(second, {**GOOD, old_checkpoint: (-12.0, -2.0)})
+    assert failed.exit_code == 1 and json.loads(failed.output)["outcome"] == "failed"
+    refused = override()
+    assert refused.exit_code == 1 and "was failed" in refused.output
+    # Inconclusive against Easy as well: an override passes over the champion alone.
+    loose = site.promote_both(second, {**GOOD, "heuristic": (-1.0, 9.0), old_checkpoint: (-2.0, 12.0)})
+    assert loose.exit_code == 1 and json.loads(loose.output)["outcome"] == "inconclusive"
+    refused = override()
+    assert refused.exit_code == 1 and "against heuristic" in refused.output
+
+    even = site.promote_both(second, {**GOOD, old_checkpoint: (-2.0, 12.0)}, {**GOOD, old_bundle: (-3.0, 11.0)})
+    assert even.exit_code == 1 and json.loads(even.output)["outcome"] == "inconclusive"
+    earlier = site.decisions()[-1]
+    nameless = override(by="the owner")
+    assert nameless.exit_code == 1 and "D-n" in nameless.output
+    unmeasured = override()
+    assert unmeasured.exit_code == 1 and "must be measured the same way" in unmeasured.output
+    exploitable = override("--lbr", str(site.lbr(f"bundle:{second.bundle}", 140.0)))
+    assert exploitable.exit_code == 1 and "against the champion's was failed" in exploitable.output
+    assert site.champion() == "first" and len(site.decisions()) == 4 and not (site.store / "second").exists()
+
+    # An LBR recorded beforehand is read, not recorded twice.
+    measured = site.lbr(f"bundle:{second.bundle}", 118.0)
+    assert site.record_lbr(measured).exit_code == 0
+    done = override("--lbr", str(measured))
+    assert done.exit_code == 0, done.output
+    assert [e["model"] for e in reg.lbr_entries(reg.load(site.registry))] == ["first", "second"]
+    assert site.champion() == "second"
+    decision = site.decisions()[-1]
+    assert (decision["outcome"], decision["incumbent"], decision["date"]) == ("promoted", "first", "2026-12-01")
+    assert decision["override"] == {"by": "D-30", "gate": "inconclusive", "decided": "2026-11-21"}
+    assert decision["evaluations"] == earlier["evaluations"] and decision["bundle"] == earlier["bundle"]
+    assert decision["lbr"]["outcome"] == "passed"
+    registry = reg.load(site.registry)
+    assert reg.lbr_of(registry, "second")["lbr_bb_per_100"] == 118.0  # type: ignore[index]
+    assert reg.verify_kept(decision, site.store / "second") == []
+    page = site.page.read_text()
+    assert "Promoted on 2026-12-01, replacing `first`, by the owner's decision (D-30): the gate found it inconclusive against `first`" in page
+    assert "| Promoted, replacing `first`, by the owner's decision (D-30) |" in page
+    (model,) = json.loads(site.site.read_text())["champions"]
+    assert model["name"] == "second" and model["override"] == {"by": "D-30", "note": "It beats RiverMind Easy and the champion no longer does."}
+    again = override()
+    assert again.exit_code == 1 and "was promoted" in again.output
+
+
 def test_the_gate_command_reads_lbr(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
     first, second = candidates
     report = site.report(f"blueprint:{second.checkpoint}", GOOD)
@@ -495,7 +554,14 @@ def test_the_published_decisions_follow_from_their_reports() -> None:
         else:
             assert reg.lbr_gate(replayed, incumbent, None, ROOT / "docs", required=False) is None
         outcomes = {e["outcome"] for e in decision["evaluations"]} | ({decision["lbr"]["outcome"]} if decision.get("lbr") else set())
-        if decision["outcome"] == "promoted":
+        if decision.get("override"):
+            # The owner's promotion of a run inconclusive against the champion alone (D-30).
+            assert decision["outcome"] == "promoted" and reg.SETTLED.fullmatch(decision["override"]["by"]) and decision["note"]
+            assert [e["candidate"] for e in decision["evaluations"]] == ["checkpoint", "bundle"]
+            for e in decision["evaluations"]:
+                assert all(c["outcome"] == ("inconclusive" if c["opponent"] == "incumbent" else "passed") for c in e["checks"])
+            assert not decision.get("lbr") or decision["lbr"]["outcome"] == "passed"
+        elif decision["outcome"] == "promoted":
             assert outcomes == {"passed"} and [e["candidate"] for e in decision["evaluations"]] == ["checkpoint", "bundle"]
         else:
             assert ("failed" if "failed" in outcomes else "inconclusive") == decision["outcome"]

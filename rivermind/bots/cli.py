@@ -779,6 +779,65 @@ def record_lbr_command(report: str, registry_path: str, page: str, date: str | N
     click.echo(json.dumps(entry, indent=2))
 
 
+@blueprint.command("override")
+@click.argument("name")
+@click.option("--by", "by", required=True, help="The owner's settled decision that makes the exception, as BUILD.md names it (D-30).")
+@click.option("--note", required=True, help="Why, in a sentence, recorded with the decision and shown on the bots page.")
+@click.option("--checkpoint", required=True, help="The run's checkpoint, kept under --store.")
+@click.option("--bundle", required=True, help="The run's serving bundle, kept under --store.")
+@click.option("--lbr", "lbr_report", default=None, help="An LBR report (blueprint lbr) of the served bundle; needed when the champion has one (P9.1).")
+@click.option("--registry", "registry_path", default="docs/models.json", show_default=True)
+@click.option("--page", default="docs/models.md", show_default=True)
+@click.option("--site", default="web/src/lib/champions.json", show_default=True, help="The extract the site reads; empty to skip it.")
+@click.option("--store", default="artifacts/models", show_default=True, help="Where a promoted run's checkpoint and bundle are kept.")
+@click.option("--date", default=None, help="The decision's date (default: today).")
+def override_command(
+    name: str,
+    by: str,
+    note: str,
+    checkpoint: str,
+    bundle: str,
+    lbr_report: str | None,
+    registry_path: str,
+    page: str,
+    site: str,
+    store: str,
+    date: str | None,
+) -> None:
+    """Promote NAME, a run the gate found inconclusive against the champion alone, by the owner's decision (D-30).
+
+    Every other check of the run, as trained and as served, must have passed,
+    the champion must be the one it was put to the gate against, and where the
+    champion has a recorded LBR the served bundle's (--lbr) must pass it. The
+    decision cites --by and --note beside the gate's result, and the run's
+    checkpoint and bundle are kept under --store as for any champion.
+    """
+    import time
+
+    from rivermind.bots import registry as reg
+
+    try:
+        registry = reg.load(registry_path)
+        lbr_path = Path(lbr_report) if lbr_report else None
+        decision = reg.override(
+            registry,
+            name=name,
+            by=by,
+            date=date or time.strftime("%Y-%m-%d"),
+            note=note,
+            lbr=reg.read_lbr(lbr_path) if lbr_path else None,
+            lbr_path=reg._published(lbr_path, Path(registry_path)) if lbr_path else None,
+            lbr_sha256=reg._sha256(lbr_path) if lbr_path else None,
+            docs=Path(registry_path).parent,
+        )
+        kept = reg.keep(decision, Path(checkpoint), Path(bundle), store)
+        reg.write(registry, registry_path, page, site or None)
+    except (reg.RegistryError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    shown = {k: decision[k] for k in ("name", "format", "outcome", "incumbent", "override")}
+    click.echo(json.dumps({**shown, "lbr": decision.get("lbr"), "kept": str(kept), "registry": registry_path, "page": page}, indent=2))
+
+
 @blueprint.command("champions")
 @click.option("--registry", "registry_path", default="docs/models.json", show_default=True)
 @click.option("--verify", default=None, help="Check the champions' files kept in this directory, such as artifacts/models.")

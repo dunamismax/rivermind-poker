@@ -1818,6 +1818,24 @@
         52.9
       ],
       "after_decisions": 9
+    },
+    {
+      "date": "2026-12-01",
+      "format": "9-max",
+      "model": "9max-o1-e50-s0",
+      "candidate": "bundle",
+      "report": "evaluations/9max-o1-e50-s0-lbr.json",
+      "sha256": "74d5e13c5750f3e64658c5bd1f5f97ff50aca6b3e3ef8f3630bde10b39627aeb",
+      "seats": 9,
+      "deals": 100000,
+      "seed": 0,
+      "method": "local best response from heads-up (after Lis\u00fd and Bowling, 2017)",
+      "lbr_bb_per_100": 56.53,
+      "ci95_bb_per_100": [
+        54.31,
+        58.76
+      ],
+      "after_decisions": 9
     }
   ]
 }
