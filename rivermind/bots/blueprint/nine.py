@@ -25,7 +25,10 @@ the earlier early seats play the current strategy, and each of the
 traverser's choices is valued by playing the rest of the hand out with this
 policy, the same deal and the same random draws for every choice. The rest
 of the table never adapts to the early seats, so the result is the early
-seats' response to a fixed six-seat field, not an equilibrium.
+seats' response to a fixed field, not an equilibrium. With ``easy`` above
+zero, that share of deals seats RiverMind Easy everywhere but the traverser,
+so the table answers both fields: the six-seat champion folds to an early
+all-in nine times in ten, and Easy calls one with every hand it would raise.
 """
 
 from __future__ import annotations
@@ -464,6 +467,7 @@ class _Walker:
 
         base = ServingBundle(bundle, verify=False).policy()
         self.policy = NineSeatPolicy(base.blueprint, base.tables, _Sigma(regret_matching(np.zeros(SHAPE))))
+        self.field = HeuristicPolicy()
         self.hands = _class_hands(base.tables)
         self.classes = [c for c in range(CLASSES) if self.hands[c]]
         self.config = HandConfig(50, 100)
@@ -481,13 +485,15 @@ class _Walker:
         deck = rest[:at] + [hole[0]] + rest[at : at + k - 1] + [hole[1]] + rest[at + k - 1 :]
         return depth, k, i, cls, deck
 
-    def play_out(self, state: Any, rng: random.Random) -> Any:
+    def play_out(self, state: Any, rng: random.Random, traverser: int | None = None) -> Any:
+        """Play the hand out; with a ``traverser``, every other seat is RiverMind Easy."""
         while not state.is_over:
             seat = state.to_act
-            state = apply(state, self.policy.act(seat_view(state, seat), rng))
+            player = self.field if traverser is not None and seat != traverser else self.policy
+            state = apply(state, player.act(seat_view(state, seat), rng))
         return state
 
-    def chunk(self, sigma: np.ndarray, seed: int, batch: int, chunk: int, iterations: int) -> tuple[np.ndarray, np.ndarray, int]:
+    def chunk(self, sigma: np.ndarray, seed: int, batch: int, chunk: int, iterations: int, easy: float = 0.0) -> tuple[np.ndarray, np.ndarray, int]:
         self.policy.early = _Sigma(sigma)
         regrets = np.zeros(SHAPE)
         visits = np.zeros(SHAPE[:2])
@@ -499,9 +505,12 @@ class _Walker:
             stack = depth * self.config.big_blind
             state = start_hand(self.config, [stack] * k, 0, deck=deck)
             traverser = 3 + i
+            # A separate draw, so a run with no Easy deals is the run it always was.
+            against_easy = easy > 0 and random.Random(_seed("field", seed, batch, chunk, j)).random() < easy
+            before = self.field if against_easy else self.policy
             while state.to_act != traverser:
                 seat = state.to_act
-                state = apply(state, self.policy.act(seat_view(state, seat), rng))
+                state = apply(state, before.act(seat_view(state, seat), rng))
             view = seat_view(state, traverser)
             row = early_row(view, depth)
             assert row is not None
@@ -512,7 +521,7 @@ class _Walker:
                 if a not in options or a == "f":
                     continue
                 self.policy.new_hand()
-                end = self.play_out(apply(state, options[a]), random.Random(draw))
+                end = self.play_out(apply(state, options[a]), random.Random(draw), traverser if against_easy else None)
                 values[n] = (end.final_stacks[traverser] or 0) - stack
                 rollouts += 1
             mask = np.array([a in options for a in ACTIONS])
@@ -531,7 +540,7 @@ def _init(bundle: str) -> None:
     _WALKER = _Walker(bundle)
 
 
-def _run_chunk(args: tuple[np.ndarray, int, int, int, int]) -> tuple[np.ndarray, np.ndarray, int]:
+def _run_chunk(args: tuple[np.ndarray, int, int, int, int, float]) -> tuple[np.ndarray, np.ndarray, int]:
     assert _WALKER is not None
     return _WALKER.chunk(*args)
 
@@ -553,6 +562,7 @@ def train(
     chunks: int = 16,
     per_chunk: int = 250,
     seed: int = 0,
+    easy: float = 0.0,
     workers: int = 1,
     name: str | None = None,
     log: Callable[[dict[str, Any]], None] | None = None,
@@ -569,7 +579,13 @@ def train(
     adds its current strategy to the average with weight ``b`` squared where
     it visited, so the early batches, before the sums have outgrown their
     noise, count for little.
+
+    ``easy`` is the share of deals played against a table of RiverMind Easy
+    instead of the six-seat field (P6A.12); at 0 the run is as it was before
+    the option existed.
     """
+    if not 0 <= easy <= 1:
+        raise ValueError("easy is a share of deals, from 0 to 1")
     out, bundle = Path(out), Path(bundle)
     code = _git_commit()  # what the run starts from, before anything can change under it
     six = json.loads((bundle / "manifest.json").read_text())
@@ -584,7 +600,7 @@ def train(
     try:
         for b in range(1, batches + 1):
             sigma = regret_matching(regrets)
-            jobs = [(sigma, seed, b, c, per_chunk) for c in range(chunks)]
+            jobs = [(sigma, seed, b, c, per_chunk, easy) for c in range(chunks)]
             parts = pool.map(_run_chunk, jobs, chunksize=1) if pool is not None else [_run_chunk(j) for j in jobs]
             seen = np.zeros(SHAPE[:2])
             for r, v, n in parts:  # in chunk order
@@ -610,7 +626,7 @@ def train(
         "seats": SEATS,
         "name": name or out.name,
         "iteration": batches * chunks * per_chunk,
-        "settings": {"batches": batches, "chunks": chunks, "per_chunk": per_chunk, "seed": seed},
+        "settings": {"batches": batches, "chunks": chunks, "per_chunk": per_chunk, "seed": seed, **({"easy": easy} if easy else {})},
         "builds_on": {"bundle": str(bundle), "files": {k: v["sha256"] for k, v in six["files"].items()}, "table_set": six["cards"]["table_set"]},
         "rows": [list(r) for r in ROWS],
         "actions": list(ACTIONS),

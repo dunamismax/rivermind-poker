@@ -155,6 +155,18 @@ def test_training_does_not_depend_on_the_number_of_workers_and_exports_a_bundle(
         load_policy(bundle, six=other)
 
 
+def test_training_against_easy_is_a_setting_of_the_run(six: Path, tmp_path: Path) -> None:
+    # P6A.12: a share of deals seats RiverMind Easy everywhere but the traverser.
+    plain = train(tmp_path / "plain", six, batches=2, chunks=2, per_chunk=6, seed=5, workers=1)
+    runs = [train(tmp_path / f"easy{w}", six, batches=2, chunks=2, per_chunk=6, seed=5, easy=0.5, workers=w) for w in (1, 2)]
+    files = [{f: e["sha256"] for f, e in read_manifest(r, verify=True)["files"].items()} for r in (plain, *runs)]
+    assert files[1] == files[2] and files[0] != files[1]
+    assert "easy" not in read_manifest(plain)["settings"]
+    assert read_manifest(runs[0])["settings"]["easy"] == 0.5
+    with pytest.raises(ValueError, match="share of deals"):
+        train(tmp_path / "bad", six, batches=1, chunks=1, per_chunk=1, easy=1.5)
+
+
 def test_a_nine_seat_model_is_evaluated_at_nine(six: Path, tmp_path: Path) -> None:
     model = train(tmp_path / "run", six, batches=1, chunks=2, per_chunk=4, workers=1)
     spec = f"nine:{model}"

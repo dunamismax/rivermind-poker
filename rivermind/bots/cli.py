@@ -306,8 +306,9 @@ def export_command(checkpoint: str, out: str, tables_path: str | None) -> None:
 @click.option("--chunks", default=16, show_default=True)
 @click.option("--per-chunk", "per_chunk", default=125, show_default=True)
 @click.option("--seed", default=0, show_default=True)
+@click.option("--easy", default=0.0, show_default=True, type=click.FloatRange(0, 1), help="The share of deals played against a table of RiverMind Easy instead of the six-seat field (P6A.12).")
 @click.option("--workers", default=None, type=int, help="Processes to use (default: every CPU); the result does not depend on it.")
-def nine_train_command(out: str, bundle: str, batches: int, chunks: int, per_chunk: int, seed: int, workers: int | None) -> None:
+def nine_train_command(out: str, bundle: str, batches: int, chunks: int, per_chunk: int, seed: int, easy: float, workers: int | None) -> None:
     """Train the early-seat table of a nine-seat model on a six-seat bundle, and write a checkpoint to OUT (P5.6, option 1)."""
     import os
 
@@ -321,7 +322,7 @@ def nine_train_command(out: str, bundle: str, batches: int, chunks: int, per_chu
         if entry["batch"] % every == 0 or entry["batch"] == batches:
             click.echo(json.dumps(entry), err=True)
 
-    path = train(out, bundle, batches=batches, chunks=chunks, per_chunk=per_chunk, seed=seed, workers=workers or os.cpu_count() or 1, log=log)
+    path = train(out, bundle, batches=batches, chunks=chunks, per_chunk=per_chunk, seed=seed, easy=easy, workers=workers or os.cpu_count() or 1, log=log)
     click.echo(json.dumps({"checkpoint": str(path), "manifest": json.loads((path / "manifest.json").read_text())["training"]}, indent=2))
 
 
