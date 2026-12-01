@@ -161,6 +161,52 @@ test.describe('sideways', () => {
 	}
 });
 
+// A card's unit snaps to whole device pixels, so between whole densities a card is wider than
+// asked: 94.7px for 71px at 1.5 (Windows at 150%), 81.1px at 1.75 and 2.625 (a Pixel). On a
+// phone-width window the board's five places overlapped by a fixed 6px, so it was wider than
+// the felt and the page scrolled sideways by up to 45px (P6A.19). Each phone width is checked
+// at each density, with the five places at the start of a hand, so the board is at its widest.
+test('the board stands inside the felt on a phone at every pixel density', async ({
+	browser,
+	baseURL
+}, testInfo) => {
+	test.skip(!testInfo.project.name.endsWith('-phone'), 'the phone layout');
+	test.setTimeout(180_000);
+	for (const deviceScaleFactor of [1.25, 1.5, 1.75, 2.625]) {
+		const context = await browser.newContext({
+			baseURL,
+			viewport: { width: 390, height: 844 },
+			deviceScaleFactor,
+			hasTouch: true
+		});
+		const page = await context.newPage();
+		await sitDown(page, 2);
+		for (const width of [360, 375, 390, 412, 430]) {
+			await page.setViewportSize({ width, height: 844 });
+			const outside = () =>
+				page.evaluate(() => {
+					const felt = document.querySelector('.felt')!;
+					const rail = parseFloat(getComputedStyle(felt).borderLeftWidth);
+					const inner = felt.getBoundingClientRect();
+					const board = document.querySelector('.centre .board')!;
+					// Laid out, not as drawn: a winning card is drawn a little larger than its place.
+					const first = board.firstElementChild as HTMLElement;
+					const last = board.lastElementChild as HTMLElement;
+					const at = board.getBoundingClientRect().left - (board as HTMLElement).offsetLeft;
+					const left = at + first.offsetLeft;
+					const right = at + last.offsetLeft + last.offsetWidth;
+					return Math.max(0, inner.left + rail - left, right - (inner.right - rail));
+				});
+			await expect
+				.poll(outside, { message: `${width}px at ${deviceScaleFactor}` })
+				.toBeLessThanOrEqual(0.5);
+			await expect(page.locator('.centre .board img')).toHaveCount(5);
+			await noOverflow(page);
+		}
+		await context.close();
+	}
+});
+
 test('bets with the presets and the slider', async ({ page, cspViolations }) => {
 	await sitDown(page, 6);
 	const panel = page.getByRole('group', { name: 'Your action' });

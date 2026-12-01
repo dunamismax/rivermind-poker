@@ -768,10 +768,16 @@
 						{/key}
 					{/if}
 				</div>
-				<!-- On a phone the board's places overlap by 6px; that much is cut off each
-				     empty slot's drawn edge, so the row reads as single edges, as the replay's does. -->
+				<!-- On a phone the board's places overlap by --lap; that much is cut off each
+				     empty slot's drawn edge, so the row reads as single edges, as the replay's does.
+				     --lap is 6px, or more where five cards would not fit inside the felt's rail: a
+				     card's unit snaps to whole device pixels, so at 1.5 device pixels per CSS pixel
+				     a card is a third wider than at 1 or 2 (P6A.19). On a phone upright the felt
+				     fills the window but for the page's 4px sides and the 16px rail, hence
+				     100vw − 40px; wider windows never need more than 6px. 355 is five cards' width
+				     in card units. -->
 				<div
-					class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card+.card]:-ml-3 phone:[&>.card+.slot]:[clip-path:inset(0_0_0_6px)]"
+					class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card]:[--lap:max(6px,(355_*_var(--card-a)_-_100vw_+_40px)_/_4)] phone:[&>.card+.card]:ml-[calc(-1*var(--lap))] phone:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]"
 					role="group"
 					aria-label="Board"
 				>

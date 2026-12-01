@@ -133,11 +133,11 @@ test('the review’s board fits where cards are drawn larger', async ({ browser,
 		}
 	};
 
-	// At the table, in the wide side column and the laptop's narrower one. (A phone is left
-	// out: there the table's own board is wider than the screen at this density, P6A.19.)
+	// At the table, in the wide side column, the laptop's narrower one and on a phone.
 	for (const size of [
 		{ width: 1280, height: 800 },
-		{ width: 1024, height: 768 }
+		{ width: 1024, height: 768 },
+		{ width: 390, height: 844 }
 	]) {
 		await page.setViewportSize(size);
 		if (!(await review(page).isVisible())) await reviewHand.click();
