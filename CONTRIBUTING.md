@@ -53,6 +53,16 @@ nice -n 19 target/release/search-match ../artifacts/models/hu-m1-s0-1024m/bundle
 nice -n 19 target/release/search-match ../artifacts/models/hu-m1-s0-1024m/bundle --turn --deals 20000 --out report.json   # the turn searched too
 cargo test --release time_a_solve -- --ignored --nocapture                              # one river solve's speed and convergence
 RIVERMIND_TEST_BUNDLE=../artifacts/models/hu-m1-s0-1024m/bundle cargo test --release --lib turn -- --include-ignored --nocapture   # the turn search's checks, speed and convergence
+target/release/chunk-parity ../artifacts/tables/hu-m1 --regrets ../artifacts/models/hu-m1-s0-1024m/checkpoint/regrets.npy --chunks 40   # MCCFR chunks against Python's (P9.3b)
+target/release/train-parity ../artifacts/tables/hu-m1 --workers 8                       # a short run, checkpoint for checkpoint, straight and resumed
+```
+
+**The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up blueprint as `blueprint train` does and computes the same run, byte for byte, about 15 times faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). Python compiles the trees; its checkpoints are Python's format, so `blueprint export`, `evaluate` and `blueprint train --resume` read them, and it resumes Python's. Run it at `nice -n 19` like any training:
+
+```sh
+uv run --locked rivermind-poker blueprint game artifacts/hu-m1-game.json --tables artifacts/tables/hu-m1
+cd crates && nice -n 19 target/release/mccfr-train ../artifacts/blueprints/<run> --game ../artifacts/hu-m1-game.json --tables ../artifacts/tables/hu-m1 --until 1024000000
+# add --resume to continue a run; --workers, --checkpoint-every and every Settings field (--chunk-size, --prune-after, …) as flags
 ```
 
 ### The TypeScript bots

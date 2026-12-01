@@ -15,6 +15,15 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**Handoff moved from BUILD.md (2026-12-01):**
+
+**2026-12-01 · P5D.17: build 9 uploaded and attached to App Store version 1.0.0; the submission waits on three website items of the owner's.**
+- **Built:** build 9 (build 8 plus `Voice.bundle`'s third-party notices and the update screen's App Store link), `OLDEST_APP_BUILD` 9 with `build-1..8.json` retired and `build-9.json` recorded, the Smart App Banner (`app.html`, `content.e2e.ts`), README and CONTRIBUTING (“Cutting a new version”), and `ios/appstore.py` (listing, screenshots, build, submit and status on the API key).
+- **App Store Connect (API):** version 1.0.0's listing from `ios/AppStore/`, eight screenshots, Games → Card and Board, age rating, content rights, free price, every territory but France; build 9 `VALID`, attached, in TestFlight (Owner; Friends waiting for beta review).
+- **Blocked:** `submit` refuses until the owner answers App Privacy, two compliance forms (`SECURITYASF395E`, `AIGENERATEFD1DE`) and the App Review contact on the website; the browser pane could not be approved for App Store Connect in this run.
+- **Gate:** `ios/test.sh` with the database (package 157; app 25 passed, 9 skipped, 1 load flake that passed 3 of 3 alone), Vitest 1,389 (DB), `pnpm check` and `lint`, Chromium desktop and phone 110 passed / 10 skipped. **Changes what is deployed:** yes (`app.html`, `OLDEST_APP_BUILD`). **Deployed** by the coordinator as `20261201T180442Z-977251f62510` (suites ran; `/healthz` reports `977251f`).
+- **Next:** the coordinator deploys; the owner's three items, then `uv run ios/appstore.py submit`; Track A's D-30 promotion.
+
 ### 2026-12-01 · Phase 6A · Review fixes (closed; P6A.12 the last step)
 
 **Why** (owner, 2026-11-29). A code review of the whole repository found bugs and risks to fix before 1.0, and the owner asked for each to become a step here, with a change to the lobby they asked for themselves (P6A.1). Every finding was checked against the code at `1a08f0b` before it was written down. Each step's **Found** line says what the check saw and where; where the review was wrong, it says that too, so nobody builds on the wrong claim. The review's ideas for after 1.0 are P8.5 and P8.6 in Phase 8, and P9.3a and the new place of P5.8 in Phase 9.

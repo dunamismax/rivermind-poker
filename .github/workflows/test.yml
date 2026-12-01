@@ -342,7 +342,9 @@ jobs:
   # the heads-up policy decision for decision (P5.8), and short matches of the
   # river search and the depth-limited turn search against their blueprint,
   # which must run without a fallback; the turn search's tests read the
-  # synthetic bundle.
+  # synthetic bundle. Last, the MCCFR trainer (P9.3b) on a synthetic card
+  # table set: chunks from zero regrets byte for byte with Python's, and a
+  # short run checkpoint for checkpoint, straight and resumed.
   # cargo comes with the runner; crates/rust-toolchain.toml pins Rust.
   rust:
     needs: changes
@@ -372,3 +374,6 @@ jobs:
           RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" cargo test --locked --release --lib turn
           target/release/search-match "$RUNNER_TEMP/hu" --deals 100 --iterations 50 --turn --turn-iterations 20 --threads 2 --out "$RUNNER_TEMP/turn.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["turn_searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/turn.json"
+          uv run --locked python -m rivermind.bots.differential synthetic-tables "$RUNNER_TEMP/tables" --seed 0
+          target/release/chunk-parity "$RUNNER_TEMP/tables" --chunks 3 --size 500
+          target/release/train-parity "$RUNNER_TEMP/tables" --workers 2

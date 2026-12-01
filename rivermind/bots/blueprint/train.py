@@ -116,6 +116,22 @@ def build_game(settings: Settings, dealer: Dealer) -> Game:
     return Game(tuple(compile_tree(d, abstraction) for d in settings.depths), dealer.buckets)
 
 
+def training_game(settings: Settings, dealer: Dealer, game: Game | None = None) -> dict[str, Any]:
+    """The heads-up game as the Rust trainer reads it (P9.3b), with what its checkpoints' manifests record.
+
+    Python compiles the trees; the Rust trainer (`crates/rivermind-core`,
+    `mccfr-train`) walks them, and writes checkpoints this module resumes.
+    """
+    game = game or build_game(settings, dealer)
+    return {
+        **game.training_document(settings.abstraction),
+        "depths": list(settings.depths),
+        "describe": game.describe(),
+        "cards": dealer.describe(),
+        "engine": engine_identity(),
+    }
+
+
 # Workers
 
 _worker: dict[str, Any] = {}
@@ -498,4 +514,5 @@ __all__ = [
     "build_game",
     "latest_checkpoint",
     "read_manifest",
+    "training_game",
 ]

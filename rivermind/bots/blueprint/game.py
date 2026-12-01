@@ -107,6 +107,47 @@ class Game:
             ],
         }
 
+    def training_document(self, abstraction: str) -> dict[str, Any]:
+        """What the Rust trainer reads of a heads-up game (P9.3b): each tree's walk columns and the array layout.
+
+        Children are flat with ``child_start``, a negative child ``~t`` being
+        terminal ``t``; a terminal's value is the button's winnings in chips at
+        a fold, or the pot share a showdown multiplies by its outcome.
+        """
+        if any(t.multiway for t in self.trees):
+            raise ValueError("the Rust trainer reads heads-up trees only so far")
+        from .tree import FOLD
+
+        trees = []
+        for tree in self.trees:
+            starts = [0]
+            for kids in tree.children:
+                starts.append(starts[-1] + len(kids))
+            trees.append(
+                {
+                    "depth": tree.depth,
+                    "sha256": tree.sha256,
+                    "width": list(tree.width),
+                    "player": list(tree.player),
+                    "street": list(tree.street),
+                    "offset": list(tree.offset),
+                    "child_start": starts,
+                    "children": [c for kids in tree.children for c in kids],
+                    "terminal_fold": [k == FOLD for k in tree.terminal_kind],
+                    "terminal_value": list(tree.terminal_value),
+                }
+            )
+        return {
+            "format": 1,
+            "kind": "rivermind-training-game",
+            "abstraction": abstraction,
+            "buckets": list(self.buckets),
+            "size": self.size,
+            "base": [list(row) for row in self.base],
+            "depth_weights": list(self.depth_weights),
+            "trees": trees,
+        }
+
     def slices(self) -> Sequence[tuple[int, int, int, int]]:
         """``(depth index, street, start, stop)`` of each block of the flat arrays."""
         out = []

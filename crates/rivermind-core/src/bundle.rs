@@ -56,9 +56,10 @@ fn error(message: impl Into<String>) -> BundleError {
     BundleError(message.into())
 }
 
-/// One file mapped read-only.
+/// One file mapped read-only, from `start` on (past a `.npy` header).
 pub struct Mapped {
     map: Mmap,
+    start: usize,
 }
 
 impl Mapped {
@@ -66,26 +67,64 @@ impl Mapped {
         let file = File::open(path).map_err(|e| error(format!("{}: {e}", path.display())))?;
         // Safety: the bundle's files are written once by `blueprint export`
         // and never changed in place; a release keeps its own copy, and
-        // `verify` checks their hashes before they are used.
+        // `verify` checks their hashes before they are used. Card table sets
+        // and checkpoints are likewise written once and never changed.
         let map = unsafe { Mmap::map(&file) }.map_err(|e| error(format!("{}: {e}", path.display())))?;
-        Ok(Mapped { map })
+        Ok(Mapped { map, start: 0 })
+    }
+
+    /// A NumPy `.npy` file (format 1 or 2, C order), with its dtype and shape.
+    pub fn open_npy(path: &Path) -> Result<(Mapped, String, Vec<usize>), BundleError> {
+        let mut mapped = Mapped::open(path)?;
+        let bad = || error(format!("{} is not a .npy file this reader knows", path.display()));
+        let b = &mapped.map[..];
+        if b.len() < 10 || &b[..6] != b"\x93NUMPY" {
+            return Err(bad());
+        }
+        let (len, at) = match b[6] {
+            1 => (u16::from_le_bytes([b[8], b[9]]) as usize, 10),
+            2 | 3 if b.len() >= 12 => (u32::from_le_bytes([b[8], b[9], b[10], b[11]]) as usize, 12),
+            _ => return Err(bad()),
+        };
+        let header = std::str::from_utf8(b.get(at..at + len).ok_or_else(bad)?).map_err(|_| bad())?;
+        let field = |key: &str| -> Option<&str> {
+            let i = header.find(&format!("'{key}':"))? + key.len() + 3;
+            Some(header[i..].trim_start())
+        };
+        let descr =
+            field("descr").and_then(|v| v.strip_prefix('\'')).and_then(|v| v.split('\'').next()).ok_or_else(bad)?;
+        if !field("fortran_order").is_some_and(|v| v.starts_with("False")) {
+            return Err(bad());
+        }
+        let shape_text =
+            field("shape").and_then(|v| v.strip_prefix('(')).and_then(|v| v.split(')').next()).ok_or_else(bad)?;
+        let shape = shape_text
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| t.parse::<usize>().map_err(|_| bad()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let descr = descr.to_string();
+        mapped.start = at + len;
+        Ok((mapped, descr, shape))
     }
 
     pub fn bytes(&self) -> &[u8] {
-        &self.map
+        &self.map[self.start..]
     }
 
     pub fn u16(&self, i: usize) -> u16 {
-        u16::from_le_bytes([self.map[2 * i], self.map[2 * i + 1]])
+        let b = self.bytes();
+        u16::from_le_bytes([b[2 * i], b[2 * i + 1]])
     }
 
     pub fn i32(&self, i: usize) -> i32 {
-        let b = &self.map[4 * i..4 * i + 4];
+        let b = &self.bytes()[4 * i..4 * i + 4];
         i32::from_le_bytes([b[0], b[1], b[2], b[3]])
     }
 
     pub fn u8(&self, i: usize) -> u8 {
-        self.map[i]
+        self.bytes()[i]
     }
 }
 
@@ -146,6 +185,53 @@ impl BundleTables {
             let (b, shape) = map_array(dir, manifest, &format!("{street}.u16"), "<u2", 2)?;
             if shape.len() != 2 || shape[1] != PAIRS {
                 return Err(error(format!("{street}.u16 is not classes × 1,326")));
+            }
+            classes[i] = shape[0];
+            class.push(c);
+            perm.push(p);
+            buckets.push(b);
+        }
+        let three = |v: Vec<Mapped>| -> [Mapped; 3] { v.try_into().unwrap_or_else(|_| unreachable!()) };
+        Ok(BundleTables {
+            preflop,
+            board_class: three(class),
+            board_perm: three(perm),
+            buckets: three(buckets),
+            classes,
+        })
+    }
+
+    /// A card table set as `rivermind-poker tables build` writes it: the same
+    /// arrays as a bundle's, in `.npy` files (`CardTables`).
+    pub fn open_table_set(dir: &Path) -> Result<BundleTables, BundleError> {
+        let open = |name: &str, dtype: &str| -> Result<(Mapped, Vec<usize>), BundleError> {
+            let (mapped, descr, shape) = Mapped::open_npy(&dir.join(format!("{name}.npy")))?;
+            if descr != dtype {
+                return Err(error(format!("{name}.npy is {descr}, not {dtype}")));
+            }
+            Ok((mapped, shape))
+        };
+        let (preflop, shape) = open("preflop", "<u2")?;
+        if shape != [PAIRS] {
+            return Err(error("preflop.npy is not 1,326 values"));
+        }
+        let mut class = Vec::new();
+        let mut perm = Vec::new();
+        let mut buckets = Vec::new();
+        let mut classes = [0usize; 3];
+        for (i, street) in STREETS.iter().enumerate() {
+            let boards = crate::iso::comb(52, BOARD_SIZES[i + 1] as u64) as usize;
+            let (c, shape) = open(&format!("{street}_board_class"), "<i4")?;
+            if shape != [boards] {
+                return Err(error(format!("{street}_board_class.npy does not cover every board")));
+            }
+            let (p, shape) = open(&format!("{street}_board_perm"), "|u1")?;
+            if shape != [boards] {
+                return Err(error(format!("{street}_board_perm.npy does not cover every board")));
+            }
+            let (b, shape) = open(street, "<u2")?;
+            if shape.len() != 2 || shape[1] != PAIRS {
+                return Err(error(format!("{street}.npy is not classes × 1,326")));
             }
             classes[i] = shape[0];
             class.push(c);

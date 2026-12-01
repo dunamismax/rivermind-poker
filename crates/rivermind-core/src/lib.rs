@@ -14,6 +14,9 @@
 //! blueprint's ranges, `turn` solves the turn to a depth limit with the
 //! blueprint's continuations at its leaves, and `cargo run --release --bin search-match -- <bundle>`
 //! plays it against the blueprint.
+//! The heads-up MCCFR trainer (`mccfr`, `train`, with NumPy's generator in
+//! `nprandom`) computes the Python trainer's run byte for byte, much faster
+//! (`chunk-parity`, `train-parity`, `mccfr-train`; P9.3b).
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
 
@@ -23,6 +26,8 @@ pub mod cards;
 pub mod evaluator;
 pub mod history;
 pub mod iso;
+pub mod mccfr;
+pub mod nprandom;
 pub mod parity;
 pub mod policy;
 pub mod pots;
@@ -30,5 +35,6 @@ pub mod pyrandom;
 pub mod search;
 pub mod seating;
 pub mod state;
+pub mod train;
 pub mod turn;
 pub mod view;

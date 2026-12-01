@@ -120,6 +120,25 @@ def tree_command(abstraction: str) -> None:
     click.echo(json.dumps([compile_tree(d, chosen).summary() for d in chosen.depths], indent=2))
 
 
+@blueprint.command("game")
+@click.argument("out")
+@click.option("--tables", "tables_path", default="artifacts/tables/hu-m1", show_default=True, help="Card table set.")
+@click.option("--abstraction", default="hu-m1", show_default=True, help="A heads-up abstraction.")
+def game_command(out: str, tables_path: str, abstraction: str) -> None:
+    """Write the heads-up game for the Rust trainer to OUT (P9.3b): its compiled trees and array layout.
+
+    Train with it from crates/: cargo run --release --bin mccfr-train -- RUN
+    --game OUT --tables TABLES --until N. Its checkpoints are this trainer's
+    format, so `blueprint train --resume` continues them, and the other way round.
+    """
+    from rivermind.bots.blueprint import CardDealer, Settings
+    from rivermind.bots.blueprint.train import training_game
+
+    document = training_game(Settings(abstraction=abstraction), CardDealer(tables_path))
+    Path(out).write_text(json.dumps(document, separators=(",", ":")) + "\n")
+    click.echo(json.dumps({"out": out, "size": document["size"], "trees": [t["sha256"] for t in document["trees"]]}, indent=2))
+
+
 @blueprint.command("train")
 @click.argument("run")
 @click.option("--tables", "tables_path", default="artifacts/tables/hu-m1", show_default=True, help="Card table set.")
