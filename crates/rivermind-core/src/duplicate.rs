@@ -177,6 +177,19 @@ impl Models {
         Ok(())
     }
 
+    /// The bundle a served `spec` plays from, which `load` has opened, and a nine-seat model's early table.
+    pub fn opened(&self, spec: &Spec) -> Result<(&ServingBundle, Option<EarlyTable>), String> {
+        let bundle = |p: &Path| self.bundles.get(p).ok_or(format!("{} is not loaded", p.display()));
+        match spec {
+            Spec::Bundle(p) => Ok((bundle(p)?, None)),
+            Spec::Nine(p) => {
+                let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
+                Ok((bundle(six)?, Some(early.clone())))
+            }
+            _ => Err(format!("{} is not a served model", spec.text())),
+        }
+    }
+
     /// A fresh bot for `spec`, which `load` has opened.
     pub fn bot(&self, spec: &Spec) -> Result<Box<dyn Bot + '_>, String> {
         let opened = |p: &Path| self.bundles.get(p).ok_or(format!("{} is not loaded", p.display()));

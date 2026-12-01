@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3b's Kuhn poker and DCFR, P9.3c's bundle export in Rust.**
+- **Built:** `kuhn.rs` (Kuhn poker for any number of players, `KuhnDealer`, an exact NashConv), a `Dealer` trait so the trainer takes any dealer, and `export.rs` with `blueprint export CHECKPOINT --out DIR` (NumPy's `reduceat` sums, Python's JSON bytes, the table set's arrays; a nine-seat checkpoint's `early.u8` too).
+- **Measured:** two-player Kuhn 0.01093 at 300,000 iterations (Python's recorded 0.011); three-player NashConv 0.013 at a million, 0.0054 at ten; DCFR (`--scheme dcfr`) 28–47% below linear CFR on Kuhn at two and three players, kept as an option; `hu-m1-s0-128m`, `-1024m` and `6max-s1-s0-100m`, `-1000m`, `-3600m`, `9max-o1-s0` and `9max-o1-e50-s0` re-export with their bundles' file hashes (4 s heads-up, 27 s six-seat).
+- **Gate:** `cargo fmt`, clippy, `cargo test` (debug, and release with `RIVERMIND_TEST_TABLES`), chunk and train parity on synthetic tables and chunk parity on `hu-m1`, the new CI export step locally, `test_ci_changes.py` 56, actionlint. **Changes what is deployed:** no.
+- **Next:** P9.3c's `nine-train` (with the six-seat, nine-seat and Easy policies in Rust), then the evaluation tools (match, LBR, AIVAT, gate, registry), after which Python's export goes; P5.8's turn search beside them.
+
 **2026-12-01 · P9.3c first part and P9.3b's multiway walk: trees and six-seat training in Rust, byte for byte.**
 - **Built:** `tree.rs` (the `hu-m1` trees and `6max-s1` merged graphs from the Rust engine), `game.rs` (layout, training document, engine identity), `blueprint tree [--against BUNDLE]` and `blueprint game`; `mccfr-train` compiles its own game (`--abstraction`); `run_chunk_multiway` and `CardDealer::deal_seats`. Deleted Python's `blueprint tree` and `blueprint game`.
 - **Measured:** pinned hashes held; both champions' `trees.json` identical field for field; a `6max-s1` run on `c200` the same bytes as Python's `blueprint train`, cross-resumed both ways; `6max-s1` at ~494,000 iterations a second against Python's ~17,900 (~28×, ten cores, same load); the 100 big blind graph compiles in ~2 s.

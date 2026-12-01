@@ -22,11 +22,11 @@ from: a new champion has no Medium until its own is evaluated and recorded
 (``blueprint level``).
 
 An **LBR** entry records a published local best response report (P9.1,
-``blueprint lbr``) against a model the registry names, checkpoint or served
+``crates/target/release/blueprint lbr``) against a model the registry names, checkpoint or served
 bundle: a lower bound on how exploitable it is. The gate reads it: when the
 format's champion has an LBR entry for its served bundle, a replacement's
 served bundle must be measured the same way, and its result may not lie
-above the champion's 95% interval (``lbr.check``). This adds to the gate
+above the champion's 95% interval (``check``). This adds to the gate
 and lowers nothing; a format whose champion has no LBR entry is gated as
 before.
 
@@ -296,9 +296,59 @@ def lbr_of(registry: dict[str, Any], name: str, candidate: str = "bundle") -> di
     return None
 
 
-def read_lbr(path: Path) -> dict[str, Any]:
-    from .blueprint.lbr import KIND as LBR_KIND
+LBR_KIND = "rivermind-lbr"
+"""An LBR report's kind, as ``crates/target/release/blueprint lbr`` writes it (P9.1; in Rust since P9.3c)."""
 
+
+def seats_of(report: dict[str, Any]) -> int:
+    """The table size an LBR report measured (heads-up reports do not say)."""
+    return int(report.get("settings", {}).get("seats", 2))
+
+
+def comparable(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+    """What makes two LBR reports measure differently, apart from their deals and seeds; empty when they can be compared."""
+    differ = []
+    if a.get("kind") != LBR_KIND or b.get("kind") != LBR_KIND:
+        return ["not both LBR reports"]
+    if seats_of(a) != seats_of(b):
+        differ.append("seats")
+    if a["method"] != b["method"]:
+        differ.append("method")
+    for key in ("blinds", "stack_bb"):
+        if a["game"].get(key) != b["game"].get(key):
+            differ.append(key)
+    for key in ("sizes", "samples"):
+        if a["settings"].get(key) != b["settings"].get(key):
+            differ.append(key)
+    return differ
+
+
+def check(candidate: dict[str, Any], incumbent: dict[str, Any]) -> dict[str, Any]:
+    """The promotion gate's LBR rule (P9.1): a replacement may not be more exploitable than the incumbent's interval allows.
+
+    ``passed`` when the candidate's LBR result is at most the upper end of
+    the incumbent's 95% interval, ``failed`` when the candidate's whole
+    interval lies above it, and ``inconclusive`` otherwise. The two reports
+    must measure the same way (``comparable``).
+    """
+    differ = comparable(candidate, incumbent)
+    if differ:
+        raise ValueError(f"the LBR reports were not measured alike: {', '.join(differ)} differ")
+    value = candidate["result"]["lbr_bb_per_100"]
+    lo, hi = candidate["result"]["ci95_bb_per_100"]
+    ceiling = incumbent["result"]["ci95_bb_per_100"][1]
+    outcome = "passed" if value <= ceiling else "failed" if lo > ceiling else "inconclusive"
+    return {
+        "lbr_bb_per_100": value,
+        "ci95_bb_per_100": [lo, hi],
+        "incumbent_lbr_bb_per_100": incumbent["result"]["lbr_bb_per_100"],
+        "incumbent_ci95_bb_per_100": incumbent["result"]["ci95_bb_per_100"],
+        "passed": outcome == "passed",
+        "outcome": outcome,
+    }
+
+
+def read_lbr(path: Path) -> dict[str, Any]:
     try:
         report: dict[str, Any] = json.loads(path.read_text())
     except (OSError, ValueError) as e:
@@ -310,8 +360,6 @@ def read_lbr(path: Path) -> dict[str, Any]:
 
 def _measured(registry: dict[str, Any], report: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """The decision whose checkpoint or bundle an LBR report measured, and which of the two."""
-    from .blueprint.lbr import seats_of
-
     files = report.get("policy", {}).get("files")
     for decision in registry["decisions"]:
         for candidate in ("checkpoint", "bundle"):
@@ -332,8 +380,6 @@ def record_lbr(
     report_sha256: str,
 ) -> dict[str, Any]:
     """Record an LBR report against the model it measured, appended to ``registry``. Raises when it does not belong."""
-    from .blueprint.lbr import seats_of
-
     decision, candidate = _measured(registry, report)
     if any(e["sha256"] == report_sha256 for e in lbr_entries(registry)):
         raise RegistryError("this report has already been recorded")
@@ -366,8 +412,6 @@ def lbr_gate(
     Without a report it raises, unless not ``required``: a run that already
     misses the gate is recorded without one.
     """
-    from .blueprint.lbr import check
-
     entry = lbr_of(registry, incumbent["name"]) if incumbent is not None else None
     if entry is None:
         return None
@@ -376,7 +420,7 @@ def lbr_gate(
     if report is None:
         raise RegistryError(
             f"the champion, {incumbent['name']}, has a published LBR ({entry['report']}): a replacement's served bundle must be measured the same way"  # type: ignore[index]
-            f" (blueprint lbr <bundle> with the champion's settings) and passed as --lbr"
+            f" (crates/target/release/blueprint lbr <bundle> with the champion's settings) and passed as --lbr"
         )
     path = Path(docs) / entry["report"]
     if _sha256(path) != entry["sha256"]:

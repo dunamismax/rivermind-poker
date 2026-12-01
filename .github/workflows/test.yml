@@ -345,7 +345,8 @@ jobs:
   # synthetic bundle. Last, the MCCFR trainer (P9.3b) on a synthetic card
   # table set: chunks from zero regrets byte for byte with Python's, and a
   # short run checkpoint for checkpoint, straight and resumed; then the Rust
-  # bundle export against Python's (P9.3c), file for file.
+  # bundle export against Python's (P9.3c), file for file, the duplicate
+  # match against Python's, and LBR (now Rust only) at every table size.
   # cargo comes with the runner; crates/rust-toolchain.toml pins Rust.
   rust:
     needs: changes
@@ -385,7 +386,7 @@ jobs:
           target/release/bots-parity nine "$RUNNER_TEMP/nine-run-bundle" --decisions 1000
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"
-          RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" cargo test --locked --release --lib -- turn aivat
+          RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib -- turn aivat lbr
           target/release/search-match "$RUNNER_TEMP/hu" --deals 100 --iterations 50 --turn --turn-iterations 20 --threads 2 --out "$RUNNER_TEMP/turn.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["turn_searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/turn.json"
           uv run --locked python -m rivermind.bots.differential synthetic-tables "$RUNNER_TEMP/tables" --seed 0
@@ -415,4 +416,11 @@ jobs:
             # shellcheck disable=SC2086
             uv run --locked rivermind-poker blueprint evaluate "$RUNNER_TEMP/$model" --name "$model" --out "$RUNNER_TEMP/eval-py" --deals 60 --against heuristic@100 --against random@40 $extra --workers 2 || [ "$model" = nine ]
             python3 -c 'import json, sys; a, b = (json.load(open(p))["results"] for p in sys.argv[1:]); assert a == b, (a, b)' "$RUNNER_TEMP/eval-rs/$model.json" "$RUNNER_TEMP/eval-py/$model.json"
+          done
+          # LBR in Rust (P9.3c; Python's is gone): a short run at every table size, heads-up, six and seven seats.
+          for args in "hu" "six" "nine --seats 7"; do
+            read -r model extra <<< "$args"
+            # shellcheck disable=SC2086
+            target/release/blueprint lbr "$RUNNER_TEMP/$model" --name "$model" --out "$RUNNER_TEMP/lbr" --deals 50 --threads 2 $extra
+            python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))["result"]; assert r["deals"] == 50 and r["lbr_actions"] and r["policy_decisions"]["decisions"] > 0, r' "$RUNNER_TEMP/lbr/$model.json"
           done

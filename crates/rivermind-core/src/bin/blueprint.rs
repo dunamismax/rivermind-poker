@@ -24,6 +24,18 @@
 //!     Duplicate matches of a serving bundle or a nine-seat model against each
 //!     opponent of a plan (the P5.4 plan by default), written to OUT/NAME.json
 //!     and OUT/NAME.md: Python's `blueprint evaluate`, deal for deal.
+//!   blueprint lbr <model> --name NAME [--out docs/evaluations] [--deals 10000]
+//!     [--seed 0] [--stack 100] [--size 1/2]... [--samples 1000] [--seats N]
+//!     [--threads N]
+//!     Local best response against a serving bundle or a nine-seat model
+//!     (P9.1): a lower bound on its exploitability, written to OUT/NAME.json
+//!     and OUT/NAME.md. Heads-up LBR plays every decision; at a table it sits
+//!     in one seat beside copies of the model and plays its local best
+//!     response once one opponent is left. Python's `blueprint lbr`, deal for deal.
+//!   blueprint gate <report.json> [--incumbent SPEC] [--lbr <report> --incumbent-lbr <report>]
+//!     The P5.5 promotion gate on an evaluation report, and with both LBR
+//!     reports the gate's LBR rule (P9.1); prints the verdict and exits 1
+//!     when it fails.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,6 +44,7 @@ use rivermind_core::abstraction::{Abstraction, abstraction_named};
 use rivermind_core::duplicate::{self, DEFAULT_PLAN, Spec, candidate_for, evaluate, render_markdown, shell_join};
 use rivermind_core::export::export_any;
 use rivermind_core::game::{Game, table_set};
+use rivermind_core::lbr;
 use rivermind_core::nine::{Settings, train_checkpoint};
 use serde_json::{Value, json};
 
@@ -287,6 +300,127 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn lbr_command(args: &[String]) -> Result<(), String> {
+    let mut model: Option<PathBuf> = None;
+    let mut name: Option<String> = None;
+    let mut out = PathBuf::from("docs/evaluations");
+    let mut settings = lbr::LbrSettings { deals: 10_000, ..lbr::LbrSettings::default() };
+    let mut sizes: Vec<(i64, i64)> = Vec::new();
+    let mut seats: Option<usize> = None;
+    let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
+        let number = |v: String| v.parse::<u64>().map_err(|e| format!("{arg}: {e}"));
+        match arg.as_str() {
+            "--name" => name = Some(value()?),
+            "--out" => out = PathBuf::from(value()?),
+            "--deals" => settings.deals = number(value()?)?,
+            "--seed" => settings.seed = number(value()?)?,
+            "--stack" => settings.stack_bb = number(value()?)? as i64,
+            "--size" => sizes.push(lbr::parse_fraction(&value()?)?),
+            "--samples" => settings.samples = number(value()?)? as usize,
+            "--seats" => seats = Some(number(value()?)? as usize),
+            "--threads" => threads = number(value()?)? as usize,
+            other if !other.starts_with("--") && model.is_none() => model = Some(PathBuf::from(other)),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let usage = "usage: blueprint lbr <model> --name NAME [--deals N] [--size 1/2]... [--seats N]";
+    let (model, name) = (model.ok_or(usage)?, name.ok_or(usage)?);
+    if settings.deals == 0 {
+        return Err("--deals must be positive".into());
+    }
+    if sizes.iter().any(|&(p, _)| p <= 0) {
+        return Err("--size takes a positive fraction of the pot".into());
+    }
+    if !sizes.is_empty() {
+        settings.sizes = sizes;
+    }
+    let spec = candidate_for(&model, None)?;
+    let own = spec.seats()?;
+    settings.seats = seats.unwrap_or(own);
+    if settings.seats < 2 || settings.seats > own || (settings.seats == 2) != (own == 2) {
+        let plays = if own == 2 { "heads-up".to_string() } else { format!("three to {own} seats") };
+        return Err(format!("this model plays {plays}, not {}", settings.seats));
+    }
+    let described = duplicate::describe(&spec)?; // checks the files' hashes before anything is played
+    let mut models = duplicate::Models::default();
+    models.load(&spec)?;
+    let started = std::time::Instant::now();
+    let mut shown = 0u64;
+    let result = lbr::run_lbr(&spec, &models, &settings, threads, |r| {
+        if r.deals >= shown + 1_000.min(settings.deals) || r.deals == settings.deals {
+            shown = r.deals;
+            let s = r.summary(&settings);
+            let (lo, hi) =
+                (s["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0), s["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0));
+            eprintln!(
+                "{} deals: LBR {:+.2} bb/100 ({lo:+.2} to {hi:+.2})",
+                r.deals,
+                s["lbr_bb_per_100"].as_f64().unwrap_or(0.0)
+            );
+        }
+    })?;
+    let mut report = lbr::lbr_report(described, &settings, &result)?;
+    let mut argv: Vec<String> = ["crates/target/release/blueprint", "lbr"].map(String::from).to_vec();
+    argv.extend([
+        model.display().to_string(),
+        "--name".into(),
+        name.clone(),
+        "--out".into(),
+        out.display().to_string(),
+    ]);
+    argv.extend(["--deals".into(), settings.deals.to_string(), "--seed".into(), settings.seed.to_string()]);
+    argv.extend(["--stack".into(), settings.stack_bb.to_string(), "--samples".into(), settings.samples.to_string()]);
+    for &size in &settings.sizes {
+        argv.extend(["--size".into(), lbr::fraction_text(size)]);
+    }
+    if settings.seats != own {
+        argv.extend(["--seats".into(), settings.seats.to_string()]);
+    }
+    let command = shell_join(&argv);
+    report["command"] = json!(command);
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let json_path = out.join(format!("{name}.json"));
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(&json_path, text).map_err(|e| format!("{}: {e}", json_path.display()))?;
+    let md_path = out.join(format!("{name}.md"));
+    std::fs::write(&md_path, lbr::render_markdown(&report, &name, &command))
+        .map_err(|e| format!("{}: {e}", md_path.display()))?;
+    let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({"report": md_path.display().to_string(), "seconds": seconds})).unwrap()
+    );
+    Ok(())
+}
+
+fn gate_command(args: &[String]) -> Result<bool, String> {
+    let (mut report, mut incumbent, mut lbr, mut incumbent_lbr) = (None, None, None, None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--incumbent" => incumbent = Some(value()?),
+            "--lbr" => lbr = Some(PathBuf::from(value()?)),
+            "--incumbent-lbr" => incumbent_lbr = Some(PathBuf::from(value()?)),
+            other if !other.starts_with("--") && report.is_none() => report = Some(PathBuf::from(other)),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let report = report.ok_or("usage: blueprint gate <report.json> [--incumbent SPEC] [--lbr R --incumbent-lbr R]")?;
+    let pair = match (lbr, incumbent_lbr) {
+        (None, None) => None,
+        (Some(a), Some(b)) => Some((read_json(&a)?, read_json(&b)?)),
+        _ => return Err("the LBR rule needs both --lbr and --incumbent-lbr".into()),
+    };
+    let data = read_json(&report).map_err(|_| format!("{} is not a readable report", report.display()))?;
+    let result = lbr::gate_with_lbr(&data, incumbent.as_deref(), pair.as_ref().map(|(a, b)| (a, b)))?;
+    println!("{}", serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?);
+    Ok(result["passed"] == true)
+}
+
 fn read_json(path: &Path) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
@@ -300,10 +434,18 @@ fn main() -> ExitCode {
         Some("export") => export(&args[1..]),
         Some("nine-train") => nine_train(&args[1..]),
         Some("evaluate") => evaluate_command(&args[1..]),
+        Some("lbr") => lbr_command(&args[1..]),
+        Some("gate") => match gate_command(&args[1..]) {
+            Ok(true) => Ok(()),
+            Ok(false) => return ExitCode::FAILURE,
+            Err(e) => Err(e),
+        },
         _ => Err("usage: blueprint tree [--abstraction NAME] [--against BUNDLE] | blueprint game OUT --tables DIR \
                       | blueprint export CHECKPOINT --out DIR [--tables DIR] \
                       | blueprint nine-train OUT --bundle DIR --batches N \
-                      | blueprint evaluate MODEL --name NAME [--against OPPONENT@STACK_BB]..."
+                      | blueprint evaluate MODEL --name NAME [--against OPPONENT@STACK_BB]... \
+                      | blueprint lbr MODEL --name NAME [--deals N] [--seats N] \
+                      | blueprint gate REPORT [--incumbent SPEC] [--lbr R --incumbent-lbr R]"
             .into()),
     };
     match result {

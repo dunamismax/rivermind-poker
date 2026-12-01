@@ -602,6 +602,25 @@ impl<'a> MultiwayPolicy<'a> {
         Ok(())
     }
 
+    /// The depth class and node the mapping puts `view` at, leaving the
+    /// tokens it remembers for the hand and its statistics as they were
+    /// (`lbr.PolicyModel.node`), as `BlueprintPolicy::probe`.
+    pub fn probe(&mut self, view: &SeatView, rng: &mut PythonRandom) -> (usize, Option<usize>) {
+        let i = self.hand_index(view);
+        let (tokens, seen, stats) = (self.hands[i].1.tokens.clone(), self.hands[i].1.seen.clone(), self.stats.clone());
+        let node = self.position(view, i, rng);
+        let hand = &mut self.hands[i].1;
+        hand.tokens = tokens;
+        hand.seen = seen;
+        self.stats = stats;
+        (hand.d, node)
+    }
+
+    /// The real action for `token` at node `node` of depth class `d`, counted in the statistics as `act` counts it.
+    pub fn real_action_at(&mut self, view: &SeatView, d: usize, node: usize, token: &str) -> Action {
+        real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, token)
+    }
+
     /// Choose an action for the seat to act.
     pub fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
         let legal = view.legal.ok_or_else(|| PolicyError(format!("S{} is not the seat to act", view.seat)))?;

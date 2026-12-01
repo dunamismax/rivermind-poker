@@ -25,6 +25,9 @@
 //! six-seat policy and the nine-seat model (`multiway`) and Medium (`levels`) play as Python's do,
 //! hand for hand (`bots-parity`), and the nine-seat early table trains here
 //! (`nine`, `blueprint nine-train`), Python's run byte for byte.
+//! The evaluation tools are here too: the duplicate match with AIVAT
+//! (`duplicate`, `aivat`) and local best response (`lbr`), behind
+//! `blueprint evaluate` and `blueprint lbr`, reproducing Python's reports.
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
 
@@ -39,6 +42,7 @@ pub mod game;
 pub mod history;
 pub mod iso;
 pub mod kuhn;
+pub mod lbr;
 pub mod levels;
 pub mod mccfr;
 pub mod multiway;

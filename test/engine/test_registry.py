@@ -529,18 +529,6 @@ def test_the_owner_may_waive_the_lbr_rule_too(site: Site, candidates: tuple[Cand
     assert model["override"]["lbr_waived"] is True
 
 
-def test_the_gate_command_reads_lbr(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
-    first, second = candidates
-    report = site.report(f"blueprint:{second.checkpoint}", GOOD)
-    mine, theirs = site.lbr(f"bundle:{second.bundle}", 130.0), site.lbr(f"bundle:{first.bundle}", 120.0)
-    result = CliRunner().invoke(cli, ["blueprint", "gate", str(report), "--lbr", str(mine), "--incumbent-lbr", str(theirs)])
-    assert result.exit_code == 1 and json.loads(result.output)["outcome"] == "inconclusive"
-    result = CliRunner().invoke(cli, ["blueprint", "gate", str(report), "--lbr", str(theirs), "--incumbent-lbr", str(mine)])
-    assert result.exit_code == 0 and json.loads(result.output)["lbr"]["passed"]
-    half = CliRunner().invoke(cli, ["blueprint", "gate", str(report), "--lbr", str(mine)])
-    assert half.exit_code != 0 and "both" in half.output
-
-
 # The published registry
 
 
@@ -623,3 +611,24 @@ def test_the_published_lbr_entries_follow_from_their_reports() -> None:
         replayed = {**reg.empty(), "decisions": registry["decisions"][: entry["after_decisions"]], "lbr": reg.lbr_entries(registry)[:index]}
         found = reg.record_lbr(replayed, date=entry["date"], report=report, report_path=entry["report"], report_sha256=entry["sha256"])
         assert found == entry
+
+
+def test_the_lbr_check() -> None:
+    def report(value: float, lo: float, hi: float, **settings: object) -> dict[str, object]:
+        return {
+            "kind": "rivermind-lbr",
+            "method": {"name": "x"},
+            "game": {"blinds": [50, 100], "stack_bb": 100},
+            "settings": {"sizes": ["1/2", "1"], "samples": 1000, **settings},
+            "result": {"lbr_bb_per_100": value, "ci95_bb_per_100": [lo, hi]},
+        }
+
+    incumbent = report(120.0, 110.0, 130.0)
+    assert reg.check(report(129.0, 100.0, 158.0), incumbent)["outcome"] == "passed"
+    assert reg.check(report(80.0, 70.0, 90.0), incumbent)["passed"]
+    assert reg.check(report(135.0, 125.0, 145.0), incumbent)["outcome"] == "inconclusive"
+    assert reg.check(report(150.0, 140.0, 160.0), incumbent)["outcome"] == "failed"
+    assert reg.comparable(report(1, 0, 2, samples=10), incumbent) == ["samples"]
+    assert reg.comparable(report(1, 0, 2, seats=6), incumbent) == ["seats"]
+    with pytest.raises(ValueError, match="sizes"):
+        reg.check(report(1, 0, 2, sizes=["1"]), incumbent)

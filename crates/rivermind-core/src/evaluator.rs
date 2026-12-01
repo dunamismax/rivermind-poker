@@ -188,6 +188,105 @@ pub fn evaluate(cards: &[Card]) -> u16 {
     best_of(&primes, &t.unsuited)
 }
 
+/// Seven-card ranks in one table lookup, for loops that rank millions of
+/// showdowns (LBR's equity, `lbr.rs`): the same values as `evaluate`, built
+/// from it. A hand with five or more cards of a suit is that suit's flush (no
+/// seven cards hold a flush and a full house), looked up by the suit's rank
+/// mask; any other is looked up by its rank counts, as the sum of `5^rank`.
+pub struct Ranker {
+    flush: Vec<u16>,
+    keys: Vec<u32>,
+    values: Vec<u16>,
+}
+
+const SLOTS: usize = 1 << 17;
+const EMPTY: u32 = u32::MAX;
+
+fn slot(key: u32) -> usize {
+    (key.wrapping_mul(0x9E37_79B1) >> 15) as usize
+}
+
+/// `5^rank` for each rank.
+const FIVES: [u32; 13] = {
+    let mut out = [1u32; 13];
+    let mut i = 1;
+    while i < 13 {
+        out[i] = out[i - 1] * 5;
+        i += 1;
+    }
+    out
+};
+
+impl Ranker {
+    pub fn get() -> &'static Ranker {
+        static RANKER: OnceLock<Ranker> = OnceLock::new();
+        RANKER.get_or_init(Ranker::build)
+    }
+
+    fn build() -> Ranker {
+        let t = tables();
+        let mut flush = vec![0u16; 1 << 13];
+        for (mask, value) in flush.iter_mut().enumerate() {
+            if mask.count_ones() >= 5 {
+                let primes: Vec<u64> = (0..13).filter(|r| mask & (1 << r) != 0).map(|r| PRIMES[r]).collect();
+                *value = best_of(&primes, &t.flush);
+            }
+        }
+        let mut keys = vec![EMPTY; SLOTS];
+        let mut values = vec![0u16; SLOTS];
+        // Every multiset of seven ranks with at most four of each.
+        let mut counts = [0u32; 13];
+        fn fill(r: usize, left: u32, counts: &mut [u32; 13], t: &Tables, keys: &mut [u32], values: &mut [u16]) {
+            if r == 13 {
+                if left == 0 {
+                    let primes: Vec<u64> =
+                        (0..13).flat_map(|r| std::iter::repeat_n(PRIMES[r], counts[r] as usize)).collect();
+                    let key: u32 = (0..13).map(|r| counts[r] * FIVES[r]).sum();
+                    let mut i = slot(key);
+                    while keys[i] != EMPTY {
+                        i = (i + 1) & (SLOTS - 1);
+                    }
+                    keys[i] = key;
+                    values[i] = best_of(&primes, &t.unsuited);
+                }
+                return;
+            }
+            for c in 0..=left.min(4) {
+                counts[r] = c;
+                fill(r + 1, left - c, counts, t, keys, values);
+            }
+            counts[r] = 0;
+        }
+        fill(0, 7, &mut counts, t, &mut keys, &mut values);
+        Ranker { flush, keys, values }
+    }
+
+    /// The rank of seven distinct cards, as `evaluate` gives it.
+    #[inline]
+    pub fn rank7(&self, cards: &[Card; 7]) -> u16 {
+        let mut masks = [0u16; 4];
+        let mut key = 0u32;
+        for &c in cards {
+            masks[(c & 3) as usize] |= 1 << (c >> 2);
+            key += FIVES[(c >> 2) as usize];
+        }
+        for m in masks {
+            if m.count_ones() >= 5 {
+                return self.flush[m as usize];
+            }
+        }
+        let mut i = slot(key);
+        loop {
+            let k = self.keys[i];
+            if k == key {
+                return self.values[i];
+            }
+            debug_assert_ne!(k, EMPTY, "seven cards with five of a rank");
+            i = (i + 1) & (SLOTS - 1);
+        }
+    }
+}
+
 /// Hand class from 1 (straight flush) to 9 (high card).
 pub fn rank_class(value: u16) -> usize {
     CLASS_LIMITS.iter().position(|&limit| value <= limit).map(|i| i + 1).expect("not a hand rank")
@@ -205,6 +304,18 @@ mod tests {
 
     fn ev(text: &str) -> u16 {
         evaluate(&cards(text).unwrap())
+    }
+
+    #[test]
+    fn the_ranker_agrees_with_evaluate() {
+        let ranker = Ranker::get();
+        let mut rng = crate::pyrandom::PythonRandom::new(7);
+        let mut deck: Vec<Card> = (0..52).collect();
+        for _ in 0..200_000 {
+            rng.shuffle(&mut deck);
+            let hand: [Card; 7] = deck[..7].try_into().unwrap();
+            assert_eq!(ranker.rank7(&hand), evaluate(&hand), "{hand:?}");
+        }
     }
 
     #[test]
