@@ -15,6 +15,15 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### 2026-11-30 · Handoff: P7.5 voice review, P7.2 backups and restart
+
+**2026-11-30 · P7.5: table voice reviewed (no code finding); P7.2 done: backups verified by a restore drill, live mid-hand restart back in 7 s.**
+- **Review** (`docs/security-review.md`, voice pass): read the voice service, tokens, seat lists, origins, limits, MLS delivery rules, SFrame and the worker, and the pages' consumers; P4C.8's fixes confirmed on ubuntu-vm (nft cap on 3478, voice sandbox 1.3, signalling on loopback only, `/voice` from another origin 403). No open advisories for mediasoup 3.32.2, mediasoup-client 3.26.0, ts-mls 1.6.4 or ws 8.23.0 (8.23.1 is hardening only; left for the next refresh). Inherent limits written down: a member can seal as another member (SFrame group keys), a split table is caught only by the voice code, the token ledger is in memory.
+- **Verified:** authorization and voice specs (`view`, `tables`, `races`, `tables.db`, `api`, `auth`, `server/voice/*`) 14 files / 221 tests passed with the database. P7.5's first criterion ticked; the second waits only on the owner's OK for the dev-only `esbuild` advisory (D-16 already accepted it at P4C.8).
+- **Found on the host:** `/var/lib/rivermind-poker/tables.sqlite3` (+WAL, ~800 KB, root-only) is the retired Python table server's store, unread since P4B.8; left in place for the owner to keep or remove.
+- **P7.2:** the owner's ubuntu-vm-backup already backs up `rivermind_poker` nightly (restic to B2, restore-verified each run) and `media-backup` the models; new `deploy/restore-drill.sh` restores the latest off-site dump (or a given dump) onto a scratch database, checks migrations and every ledger, has the release read it, and drops it (passed: off-site 16 s, local 2 s). Live mid-hand restart: server listening 4.3 s after start, page back on the same hand 7.05 s after the restart. `site.live.ts`'s restart test had an ambiguous status locator (two lamps since the header got one); fixed, and it now prints the timing. Documented in CONTRIBUTING.md; P7.2 moved to the history.
+- **Changes what is deployed:** no behaviour: `deploy/restore-drill.sh` is a by-hand script (it rides along in the next release's `deploy/`), and `site.live.ts` runs only against the live site. **Next:** `P7.3` (load test), `P6A.12`, `P7.7` prep.
+
 ### 2026-11-30 · Handoff moved out of BUILD.md (P6A.13 CI split, P6A.11, P7.5 audits)
 
 **2026-11-30 · P6A.13: the app's CI failures traced to a request timeout, and CI split into `ios-package`, `ios-ui` and `ios-mls`; P6A.11 closed; P7.5 audits.**

@@ -138,13 +138,17 @@
 		{#each step.lines as line, i (i)}<p>{line}</p>{/each}
 	</div>
 	<!-- Where the board's places overlap, each empty slot's edge is cut out of the
-	     card before it (as far as they overlap), so the row reads as single edges, not crossed ones. -->
+	     card before it (as far as they overlap), so the row reads as single edges, not crossed ones.
+	     They overlap by --lap: 24px (14px on a page of its own), and by more where five cards would
+	     not fit the board's width (100cqw). A card's unit snaps to whole device pixels, so at 1.5
+	     device pixels per CSS pixel a card is a third wider than at 1 or 2, and the row was wider
+	     than a table's side column or a phone. 355 is five cards' width in card units. -->
 	<div
 		class={[
-			'board flex',
+			'board flex [container-type:inline-size]',
 			roomy
-				? 'gap-2 lt-600:[&>.card+.card]:-ml-7 lt-600:[&>.card+.slot]:[clip-path:inset(0_0_0_14px)]'
-				: '[&>.card+.card]:-ml-12 [&>.card+.slot]:[clip-path:inset(0_0_0_24px)]'
+				? 'gap-2 lt-600:[&>.card]:[--lap:max(14px,(355_*_var(--card-a)_+_16px_-_100cqw)_/_4)] lt-600:[&>.card+.card]:ml-[calc(-1*var(--lap))] lt-600:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]'
+				: '[&>.card]:[--lap:max(24px,(355_*_var(--card-a)_-_100cqw)_/_4)] [&>.card+.card]:ml-[calc(-1*var(--lap))] [&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]'
 		]}
 		role="group"
 		aria-label="Board"

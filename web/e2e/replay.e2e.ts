@@ -95,3 +95,67 @@ test('a player reviews a hand at a wallet-backed table and plays on', async ({
 	expect(await tableIdOf(page)).toBe(tableId);
 	expect(cspViolations).toEqual([]);
 });
+
+// A card's unit snaps to whole device pixels, so at 1.5 device pixels per CSS pixel (a
+// Windows laptop at 150%) a card is a third wider than at 1 or 2. Five of them were wider
+// than the table's side column and than a phone, and the page scrolled sideways.
+test('the review’s board fits where cards are drawn larger', async ({ browser, baseURL }) => {
+	test.setTimeout(120_000);
+	const context = await browser.newContext({
+		baseURL,
+		viewport: { width: 1280, height: 800 },
+		deviceScaleFactor: 1.5
+	});
+	const page = await context.newPage();
+	await sitDown(page, 2);
+	// Sitting out keeps the settled hand on the table, with its “Review hand”.
+	await ourTurn(page);
+	await page.getByRole('button', { name: 'Sit out next hand' }).click();
+	const reviewHand = page.getByRole('button', { name: 'Review hand', exact: true });
+	await playUntil(page, () => reviewHand.isVisible());
+
+	/** The board's five places stand inside the board, at the result and back at the blinds. */
+	const fits = async (replay: Locator) => {
+		for (const step of ['Last', 'First']) {
+			const button = replay.getByRole('button', { name: step });
+			if (await button.isEnabled()) await button.click();
+			const board = replay.locator('.board');
+			await expect(board.locator('img')).toHaveCount(5);
+			const [left, right] = await board.evaluate((el) => {
+				const box = el.getBoundingClientRect();
+				// Laid out, not as drawn: a winning card is drawn a little larger than its place.
+				const last = el.lastElementChild as HTMLElement;
+				return [box.left, box.right - (last.offsetLeft + last.offsetWidth)];
+			});
+			expect(left).toBeGreaterThanOrEqual(0);
+			expect(right).toBeGreaterThanOrEqual(-0.5);
+			await noOverflow(page);
+		}
+	};
+
+	// At the table, in the wide side column and the laptop's narrower one. (A phone is left
+	// out: there the table's own board is wider than the screen at this density, P6A.19.)
+	for (const size of [
+		{ width: 1280, height: 800 },
+		{ width: 1024, height: 768 }
+	]) {
+		await page.setViewportSize(size);
+		if (!(await review(page).isVisible())) await reviewHand.click();
+		await expect(review(page).locator('.replay')).toBeVisible();
+		await fits(review(page).locator('.replay'));
+	}
+
+	// On “Your hands”, on a phone and on a desktop.
+	for (const size of [
+		{ width: 390, height: 844 },
+		{ width: 1280, height: 800 }
+	]) {
+		await page.setViewportSize(size);
+		await page.goto('/hands');
+		await page.getByRole('region', { name: 'Hands' }).getByRole('button').first().click();
+		const replay = page.getByRole('region', { name: /^Hand \d+ at / }).locator('.replay');
+		await expect(replay).toBeVisible();
+		await fits(replay);
+	}
+	await context.close();
+});
