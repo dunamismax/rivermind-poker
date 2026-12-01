@@ -85,7 +85,7 @@ Approval for one of these does not carry over to the next.
   - **While working on a step:** run only the tests the edit touches (affected pytest files, `cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
   - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.py`, D-28):
     - **Python** (`rivermind/`, `test/`, `docs/models*`, `champions.json`, `rules.json`): `uv run --locked pytest` (plus `pnpm engine:parity` or `pnpm bots:parity` when engine or bot code changed).
-    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-parity` when engine code changed, `chunk-parity` and `train-parity` on a table set when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, or Python's `mccfr.py`, `train.py`, `game.py`, `deals.py`) changed (P9.3b), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes) or `target/release/policy-parity <bundle>` when the policy or abstraction changed (P5.8), `target/release/bots-parity` (its modes) when the simple bots, a blueprint policy, Medium or the nine-seat trainer changed (P9.3c), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
+    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-reference fuzz` and `pnpm engine:parity` (from `web/`) when engine code changed (P9.3c), `chunk-parity` and `train-parity` on a table set when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, or Python's `mccfr.py`, `train.py`, `game.py`, `deals.py`) changed (P9.3b), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes) or `target/release/policy-parity <bundle>` when the policy or abstraction changed (P5.8), `target/release/bots-parity` (its modes) when the simple bots, a blueprint policy, Medium or the nine-seat trainer changed (P9.3c), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
     - **Web** (`web/`): `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL`, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set (plus `pnpm voice:check` when voice changed, `pnpm visual` when styles/markup changed, `pnpm voice:mls` when the MLS group or `ios/mls/` changed).
     - **iOS** (`ios/`, API, protocol v2, voice signalling or ported files): Simulator build + `ios/test.sh package` with the database.
     - **Deploy / ops only** (`deploy/`): run affected deploy/CI checks (e.g. `test_ci_changes.py`, `actionlint`, host smoke checks); no web Playwright run needed unless `web/` changed.
@@ -204,7 +204,9 @@ crates/                          the Rust core of Phase 9 (P9.3), a cargo worksp
                                  policy.rs, abstraction.rs and pyrandom.rs play a heads-up bundle as Python does (P5.8);
                                  search.rs re-solves heads-up river decisions and turn.rs solves turn decisions to a depth
                                  limit with the blueprint's continuations at its leaves (P5.8), played by src/bin/search-match.rs;
-                                 src/bin/engine-parity.rs, bundle-parity.rs and policy-parity.rs check them against Python
+                                 fuzz.rs, parity.rs and src/bin/engine-reference.rs are the engine's reference (P9.3c):
+                                 the fuzzed hands and evaluator digests pnpm engine:parity holds TypeScript to;
+                                 bundle-parity.rs and policy-parity.rs check the bundle reader and policy against Python
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
                                  RiverMindUITests/ (XCUITest), RiverMindKit/ (a Swift package with
@@ -244,14 +246,14 @@ For focused checks, name the affected test file under `test/engine`.
 
 ### Engine
 
-Engine tests live in `test/engine`. Rule tests are hands in `test/engine/fixtures.py`, with expected stacks worked out by hand from [the rules](docs/rules.md), never copied from engine output. After an engine change, also run the long fuzz and the benchmark and record their results.
+The engine's reference is the Rust core since P9.3c (D-32): `crates/target/release/engine-reference` writes the fuzzed hands and evaluator digests the TypeScript engine is held to, the bytes Python's deleted differential writer wrote. Rule tests are hands in `test/engine/fixtures.py`, exported to `rules.json`, which the Rust and TypeScript suites both run, with expected stacks worked out by hand from [the rules](docs/rules.md), never copied from engine output. After an engine change, also run the long fuzz and the benchmark and record their results.
 
 ```sh
-uv run --locked python -m rivermind.engine.fuzz --hands 100000 --seats 2-9
+crates/target/release/engine-reference fuzz --hands 100000 --seats 2-9
 uv run --locked python -m rivermind.engine.bench
 ```
 
-From `web/`, after a change to either engine run `pnpm engine:parity` (CI runs it), and for an engine change also the long run and the benchmark. After changing `test/engine/fixtures.py`, rewrite `rules.json` from the root (pytest fails while it is stale).
+From `web/`, after a change to either engine run `pnpm engine:parity` (CI's `web` job runs it; it builds `engine-reference` with cargo, or runs the binary `RIVERMIND_ENGINE_REFERENCE` names), and for an engine change also the long run and the benchmark. After changing `test/engine/fixtures.py`, rewrite `rules.json` from the root (pytest fails while it is stale).
 
 ```sh
 pnpm engine:parity -- --hands 100000 --evaluator-hands 10000000 --all-five
@@ -266,7 +268,8 @@ From `crates/`, with Rust 1.99.1 from `crates/rust-toolchain.toml` and every cra
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo build --release
-target/release/engine-parity                 # add --hands 100000 --evaluator-hands 10000000 --all-five for the long run
+target/release/engine-reference fuzz         # the engine's invariants; --hands 100000 for the long run (P9.3c)
+target/release/engine-reference hands|evaluator   # the reference pnpm engine:parity replays
 target/release/bundle-parity <bundle>        # buckets and strategy lookups against Python; a synthetic bundle in CI
 target/release/policy-parity <bundle>        # the heads-up policy, decision for decision (P5.8); --decisions 100000 on a real bundle
 target/release/bots-parity policies|blueprint <bundle>|multiway <bundle>|nine <model>|medium <bundle or model>   # every bot, hand for hand (P9.3c)
@@ -307,7 +310,7 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 | Local best response against a model (P9.1) | `crates/target/release/blueprint lbr <bundle or nine-seat model> --name <name>` (Rust since P9.3c) | A lower bound on how exploitable it is, heads-up or from heads-up at a table; `docs/bots.md` has the method |
 | AIVAT beside a heads-up match's result (P9.1) | add `--aivat` to `crates/target/release/blueprint evaluate` (Rust since P9.3c) | Same hands, usually a narrower interval; heads-up only |
 | Put a run to the gate and record it (P5.5) | `crates/target/release/blueprint promote <report.json> --served <bundle report.json>` (Rust since P9.3c; also `level`, `record-lbr`, `override`) | Writes `docs/models.json`, `docs/models.md` and `champions.json` whatever the outcome, and keeps a promoted run in `artifacts/models/<name>/`; exits 1 unless promoted |
-| List the champions and check their kept files | `crates/target/release/blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file; Python's `blueprint champions` is kept for the deploy, on a host with no Rust |
+| List the champions and check their kept files | `crates/target/release/blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file; on a host with no Rust, `node web/scripts/champions-verify.ts <dir>` (`pnpm champions:verify`) is the same check, the one the deploy runs |
 
 ### Web
 

@@ -47,8 +47,9 @@ jobs:
 
   # The SvelteKit app and the TypeScript table server, the quick job a deploy
   # relies on (P6A.17): types, lint, unit and database tests, the parity checks
-  # against the Python references and the production build, which is what
-  # deploy/update.sh would otherwise run again on the host. Its browsers, voice
+  # against the Rust engine's reference (P9.3c) and the Python bots, and the
+  # production build, which is what deploy/update.sh would otherwise run again
+  # on the host (all but engine:parity, which needs Rust). Its browsers, voice
   # and the app are the jobs after it.
   web:
     needs: changes
@@ -56,8 +57,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # PostgreSQL for the Vitest database tests (*.db.spec.ts), which fail
-    # rather than skip in CI. The parity checks run the Python references, so
-    # the job needs uv as well.
+    # rather than skip in CI. engine:parity builds the Rust core's
+    # engine-reference with cargo (the runner's rustup takes Rust from
+    # crates/rust-toolchain.toml), and bots:parity runs the Python bots, so the
+    # job needs uv as well.
     services:
       postgres:
         image: postgres:18
@@ -94,8 +97,8 @@ jobs:
       - run: pnpm check
       - run: pnpm lint
       - run: pnpm test
-      # The TypeScript engine against the Python reference: 5,000 fuzzed hands
-      # (625 at each of 2 to 9 seats) byte for byte, and evaluator samples.
+      # The TypeScript engine against the Rust reference (P9.3c): 5,000 fuzzed
+      # hands (625 at each of 2 to 9 seats) byte for byte, and evaluator samples.
       - run: pnpm engine:parity
       # The TypeScript bots against the Python ones: 2,000 hands of the simple
       # bots on fuzz deals, 2,000 blueprint decisions and bucket lookups on a
@@ -365,7 +368,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --release
-      - run: target/release/engine-parity
+      # The engine's invariants on the reference fuzz, nearby illegal actions refused (P9.3c).
+      - run: target/release/engine-reference fuzz --hands 1000
       - run: |
           uv run --locked python -m rivermind.bots.differential synthetic "$RUNNER_TEMP/hu" --seed 0
           uv run --locked python -m rivermind.bots.differential synthetic "$RUNNER_TEMP/six" --seed 0 --abstraction 6max-s1 --depths 50

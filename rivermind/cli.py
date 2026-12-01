@@ -10,7 +10,7 @@ from rivermind.bots.cli import blueprint
 @click.group()
 @click.version_option(package_name="rivermind-poker")
 def cli() -> None:
-    """Train RiverMind Poker's bots and check the champions (the rest is Rust's, in crates/)."""
+    """Train RiverMind Poker's bots (the rest is Rust's, in crates/)."""
 
 
 cli.add_command(blueprint, name="blueprint")

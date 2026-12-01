@@ -1,6 +1,7 @@
 // The hand evaluator (rule 10), ported from test/engine/test_evaluator.py, with
-// digests pinned from the Python reference (rivermind/engine/differential.py).
-// scripts/engine-parity.ts compares larger samples against Python directly.
+// digests pinned from the engine's reference (the Rust core's
+// `engine-reference`, which writes what Python's deleted differential.py did).
+// scripts/engine-parity.ts compares larger samples against it directly.
 
 import { describe as group, expect, it } from 'vitest';
 import {
@@ -69,8 +70,8 @@ group('evaluator', () => {
 		expect(seen.size).toBe(MAX_HIGH_CARD);
 	}, 60_000);
 
-	// Digests of the ranks the Python evaluator gives the same seeded samples:
-	// `python -m rivermind.engine.differential evaluator --size N --hands 50000`.
+	// Digests of the ranks the reference evaluator gives the same seeded samples:
+	// `crates/target/release/engine-reference evaluator --size N --hands 50000`.
 	it.each([
 		[5, '27101dbe21b9c95b24dc06c454f5736d0f3b7b7ef720995171400fab8154e5e4'],
 		[6, 'dee2357219ae639274628510a5fc074c7b571ca14d9baa1dec72cc955e6415b7'],

@@ -1,7 +1,8 @@
-//! The Rust side of the differential tests against the Python reference
-//! (`rivermind/engine/differential.py`). Each function here mirrors one there
-//! and must produce the same bytes, as `web/src/lib/server/engine/parity.ts`
-//! does for the TypeScript engine.
+//! The engine's differential reference (P9.3c, ported from Python's deleted
+//! `rivermind/engine/differential.py`, whose bytes it writes): fuzzed hands
+//! with a digest of every state, legal-action set and text history, and
+//! evaluator digests. `web/src/lib/server/engine/parity.ts` computes the same
+//! for the TypeScript engine, which `pnpm engine:parity` holds to this.
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -64,6 +65,29 @@ pub fn hex(bytes: &[u8]) -> String {
 /// The three tab-separated fields of a line of `differential hands`.
 pub fn hand_line(final_state: &HandState) -> [String; 3] {
     [dumps(&hand_record(final_state)), dumps(&state_to_dict(final_state)), hand_digest(final_state)]
+}
+
+/// Write `hands` fuzzed hands per seat count, one line each (`hand_line`'s
+/// fields, tab-separated); each count's generator is
+/// `random.Random(f"differential:{seed}:{num_seats}")`. Returns the number
+/// written.
+pub fn write_hands(
+    out: &mut impl std::io::Write,
+    hands: usize,
+    seat_counts: &[usize],
+    seed: i64,
+) -> std::io::Result<usize> {
+    let mut written = 0;
+    for &num_seats in seat_counts {
+        let mut rng = crate::pyrandom::PythonRandom::from_text(&format!("differential:{seed}:{num_seats}"));
+        for _ in 0..hands {
+            let state = crate::fuzz::play_random_hand(num_seats, &mut rng, false).map_err(std::io::Error::other)?;
+            let [record, final_state, digest] = hand_line(&state);
+            writeln!(out, "{record}\t{final_state}\t{digest}")?;
+            written += 1;
+        }
+    }
+    Ok(written)
 }
 
 /// SplitMix32, the sampler both evaluator digests use (not for dealing).

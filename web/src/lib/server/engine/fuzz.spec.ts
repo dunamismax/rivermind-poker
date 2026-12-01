@@ -1,7 +1,7 @@
 // A short self-play fuzz run of the TypeScript engine, checking every
-// invariant of rivermind/engine/fuzz.py after every action and that nearby
-// illegal actions are rejected. Parity with the Python engine is checked by
-// scripts/engine-parity.ts.
+// invariant of the reference fuzz (crates/rivermind-core/src/fuzz.rs) after
+// every action and that nearby illegal actions are rejected. Parity with the
+// reference engine is checked by scripts/engine-parity.ts.
 
 import { describe, expect, it } from 'vitest';
 import { checkState, playRandomHand } from './fuzz.ts';

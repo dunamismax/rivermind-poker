@@ -1,6 +1,7 @@
-// The TypeScript side of the differential tests against the Python reference
-// (rivermind/engine/differential.py). Each function here mirrors one there and
-// must produce the same bytes.
+// The TypeScript side of the differential tests against the engine's
+// reference, the Rust core's crates/rivermind-core/src/parity.rs (P9.3c; once
+// Python's differential.py). Each function here mirrors one there and must
+// produce the same bytes.
 
 import { createHash } from 'node:crypto';
 import { combinations, evaluate, rankClass } from '../../engine/evaluator.ts';

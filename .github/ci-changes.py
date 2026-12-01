@@ -37,9 +37,10 @@ TEXT = r"^[^/]+\.md$|(^|/)AGENTS\.md$|^docs/(?!models\.md$)[^/]+\.md$|^licenses/
 EVERYTHING = r"^\.github/(workflows/test\.yml|ci-changes\.py)$"
 
 # The scripts in web/ that neither the build nor a test server runs: the parity
-# checks, the benchmarks and measurements, the voice tools.
+# checks, the benchmarks and measurements, the voice tools, the deploy's
+# champion check (whose logic, src/lib/server/bots/registry.ts, Vitest holds).
 TOOLS = (
-    r"^web/scripts/(mls-native\.ts|voice-(load\.ts|check-linux\.sh|measure-linux\.sh)"
+    r"^web/scripts/(mls-native\.ts|champions-verify\.ts|voice-(load\.ts|check-linux\.sh|measure-linux\.sh)"
     r"|[a-z]+-(parity|bench|measure)\.ts|visual-compare\.ts|sframe-vectors\.ts)$"
 )
 
@@ -53,12 +54,17 @@ RULES: dict[str, tuple[str, str]] = {
         r".",
         r"^crates/|^ios/|^licenses/|^web/(?!src/lib/champions\.json$|src/lib/server/engine/rules\.json$)",
     ),
-    # check, lint, Vitest, the parity checks (which run the Python references)
-    # and the build: everything but the app, except the files Vitest reads from
-    # it (the fixtures, the generated look and protocol, the asset catalogue).
+    # check, lint, Vitest, the parity checks and the build: everything but the
+    # app and the Rust core, except the files Vitest reads from the app (the
+    # fixtures, the generated look and protocol, the asset catalogue) and the
+    # Rust engine that writes engine:parity's reference (P9.3c). bots:parity
+    # still runs the Python references.
     "web": (
         r".",
-        r"^crates/|^ios/(?!RiverMindKit/Fixtures/|RiverMindKit/Sources/RiverMindKit/(Look|Protocol)/"
+        r"^crates/(?!Cargo\.(toml|lock)$|rust-toolchain\.toml$|rivermind-core/(Cargo\.toml$"
+        r"|src/(cards|evaluator|history|pots|seating|state|view|parity|fuzz|pyrandom)\.rs$"
+        r"|src/bin/engine-reference\.rs$))"
+        r"|^ios/(?!RiverMindKit/Fixtures/|RiverMindKit/Sources/RiverMindKit/(Look|Protocol)/"
         r"|RiverMind/Assets\.xcassets/)",
     ),
     # Playwright against the built site: the site, but not unit tests, the voice

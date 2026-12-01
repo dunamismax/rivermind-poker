@@ -82,7 +82,6 @@ from typing import Any, TextIO
 
 import numpy as np
 
-from rivermind.engine.differential import SplitMix32, parse_seats
 from rivermind.engine.fuzz import random_config, random_stacks
 from rivermind.engine.history import dumps, hand_record
 from rivermind.engine.state import HandConfig, HandState, apply, start_hand
@@ -98,6 +97,31 @@ from .policies import (
     RandomPolicy,
     ShovePolicy,
 )
+
+def parse_seats(text: str) -> list[int]:
+    if "-" in text:
+        lo, hi = (int(x) for x in text.split("-"))
+        return list(range(lo, hi + 1))
+    return [int(x) for x in text.split(",")]
+
+
+class SplitMix32:
+    """SplitMix32, the sampler the board and lookup digests use (not for dealing).
+
+    Moved here from the deleted ``rivermind/engine/differential.py`` (P9.3c),
+    whose engine reference the Rust core writes now.
+    """
+
+    def __init__(self, seed: int) -> None:
+        self.state = seed & 0xFFFFFFFF
+
+    def next(self) -> int:
+        self.state = (self.state + 0x9E3779B9) & 0xFFFFFFFF
+        z = self.state
+        z = ((z ^ (z >> 16)) * 0x21F0AAAD) & 0xFFFFFFFF
+        z = ((z ^ (z >> 15)) * 0x735A2D97) & 0xFFFFFFFF
+        return z ^ (z >> 15)
+
 
 SIMPLE = ("random", "calling_station", "heuristic", "min_bettor", "shover")
 MAX_ACTIONS = 4_000
@@ -387,7 +411,7 @@ def write_nine(out: TextIO, model: Path, decisions: int, seed: int, *, medium: b
 
 
 def boards(size: int, count: int, seed: int) -> Iterator[list[int]]:
-    """``count`` boards of ``size`` distinct cards, drawn as ``engine.differential.sample_hands`` draws."""
+    """``count`` boards of ``size`` distinct cards, drawn as the engine reference's ``sample_hands`` draws (``crates/rivermind-core/src/parity.rs``)."""
     gen = SplitMix32(seed)
     for _ in range(count):
         board: list[int] = []

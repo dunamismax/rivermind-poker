@@ -1,14 +1,16 @@
-// Differential test of the TypeScript engine against the Python reference
-// (P4B.4). Runs `python -m rivermind.engine.differential` through uv from the
-// repository root, replays every hand it writes and checks that the hand
-// record, the final state document and the digest of every intermediate
-// state, legal-action set and text history are byte-identical, then compares
-// evaluator digests. Exits non-zero on the first difference.
+// Differential test of the TypeScript engine against the engine's reference,
+// the Rust core's `engine-reference` (P9.3c; before it Python's
+// `rivermind.engine.differential`, whose bytes it writes). Builds it with cargo
+// in crates/ (or runs the binary RIVERMIND_ENGINE_REFERENCE names), replays
+// every hand it writes and checks that the hand record, the final state
+// document and the digest of every intermediate state, legal-action set and
+// text history are byte-identical, then compares evaluator digests. Exits
+// non-zero on the first difference.
 //
 //   node scripts/engine-parity.ts [--hands 625] [--seats 2-9] [--seed 0]
 //     [--evaluator-hands 100000] [--all-five] [--skip-hands]
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -37,16 +39,31 @@ const { values } = parseArgs({
 	}
 });
 
-function python(args: string[]) {
-	const child = spawn(
-		'uv',
-		['run', '--locked', 'python', '-m', 'rivermind.engine.differential', ...args],
-		{ cwd: root, stdio: ['ignore', 'pipe', 'inherit'] }
+function referenceBinary(): string {
+	const named = process.env.RIVERMIND_ENGINE_REFERENCE;
+	if (named) return named;
+	const crates = resolve(root, 'crates');
+	const build = spawnSync(
+		'cargo',
+		['build', '--locked', '--release', '--quiet', '--bin', 'engine-reference'],
+		{ cwd: crates, stdio: ['ignore', 'inherit', 'inherit'] }
 	);
+	if (build.error || build.status !== 0) {
+		fail(`cargo could not build engine-reference in ${crates}: ${build.error ?? build.status}`);
+	}
+	return resolve(crates, 'target', 'release', 'engine-reference');
+}
+
+const binary = referenceBinary();
+
+function reference(args: string[]) {
+	const child = spawn(binary, args, { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
 	const exited = new Promise<void>((resolveExit, reject) => {
 		child.on('error', reject);
 		child.on('close', (code) =>
-			code === 0 ? resolveExit() : reject(new Error(`differential ${args[0]} exited with ${code}`))
+			code === 0
+				? resolveExit()
+				: reject(new Error(`engine-reference ${args[0]} exited with ${code}`))
 		);
 	});
 	return { child, exited };
@@ -60,11 +77,11 @@ function fail(message: string): never {
 function firstDifference(a: string, b: string): string {
 	let i = 0;
 	while (i < a.length && a[i] === b[i]) i++;
-	return `at character ${i}:\n  python: ${b.slice(Math.max(0, i - 60), i + 60)}\n  ts:     ${a.slice(Math.max(0, i - 60), i + 60)}`;
+	return `at character ${i}:\n  rust:   ${b.slice(Math.max(0, i - 60), i + 60)}\n  ts:     ${a.slice(Math.max(0, i - 60), i + 60)}`;
 }
 
 async function checkHands(): Promise<number> {
-	const { child, exited } = python([
+	const { child, exited } = reference([
 		'hands',
 		'--hands',
 		values.hands,
@@ -97,8 +114,8 @@ async function checkHands(): Promise<number> {
 	return count;
 }
 
-async function pythonReport(args: string[]): Promise<EvaluatorReport> {
-	const { child, exited } = python(['evaluator', ...args]);
+async function referenceReport(args: string[]): Promise<EvaluatorReport> {
+	const { child, exited } = reference(['evaluator', ...args]);
 	let text = '';
 	for await (const chunk of child.stdout) text += chunk;
 	await exited;
@@ -109,10 +126,13 @@ async function checkEvaluator(
 	args: string[],
 	ours: () => EvaluatorReport
 ): Promise<EvaluatorReport> {
-	const [expected, actual] = await Promise.all([pythonReport(args), Promise.resolve().then(ours)]);
+	const [expected, actual] = await Promise.all([
+		referenceReport(args),
+		Promise.resolve().then(ours)
+	]);
 	if (dumps(actual) !== dumps(expected)) {
 		fail(
-			`evaluator ${args.join(' ')} differs:\n  python: ${dumps(expected)}\n  ts:     ${dumps(actual)}`
+			`evaluator ${args.join(' ')} differs:\n  rust:   ${dumps(expected)}\n  ts:     ${dumps(actual)}`
 		);
 	}
 	return actual;

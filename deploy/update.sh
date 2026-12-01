@@ -14,9 +14,11 @@
 #              then the Python suite (uv.lock, Python from .python-version), the
 #              champions on this host against the registry, and the web suite
 #              (frozen pnpm-lock.yaml on the pinned Node 26 and pnpm: check, lint,
-#              Vitest with the database tests on the test database, the engine,
-#              bot and table parity checks against the Python references) and
-#              the build. Playwright's browsers are not on this host: CI runs them.
+#              Vitest with the database tests on the test database, the bot
+#              parity check against the Python bots) and the build. The engine's
+#              parity check needs the Rust core's reference (P9.3c) and this host
+#              has no Rust: CI's web job runs it, as it runs Playwright's
+#              browsers, which are not on this host either.
 #              When GitHub's CI has passed the commit's `test` and `web` jobs
 #              (deploy/ci-status.py, P6A.14; a job the push left out counts as
 #              the earlier push's, P6A.17), the Python suite, Vitest and the
@@ -262,7 +264,8 @@ build)
     if [[ $suites == run ]]; then
         "$UV" run --locked pytest -q
     fi
-    "$UV" run --locked rivermind-poker blueprint champions --verify "$MODELS" ||
+    # The champions kept on this host against the registry, in Node (P9.3c: no Rust here).
+    /usr/local/bin/node-26 node web/scripts/champions-verify.ts "$MODELS" ||
         die "a champion in docs/models.json is not in $MODELS as registered; copy it there first (docs/bots.md)"
     cd web
     pnpm install --frozen-lockfile
@@ -270,7 +273,7 @@ build)
     pnpm run lint
     if [[ $suites == run ]]; then
         pnpm run test
-        pnpm run engine:parity
+        # engine:parity reads the Rust core's reference (P9.3c): CI's web job runs it.
         pnpm run bots:parity
     else
         echo "pytest, Vitest and the parity checks: passed in CI for $commit, not run again"

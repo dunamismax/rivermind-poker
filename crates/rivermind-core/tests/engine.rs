@@ -1,17 +1,18 @@
-//! The Rust engine against the hand-worked rule hands and a fuzz of its
-//! invariants. The byte-for-byte check against the Python reference over
-//! many random hands is `cargo run --release --bin engine-parity`.
+//! The Rust engine, the engine's reference since P9.3c, against the
+//! hand-worked rule hands and a fuzz of its invariants. The TypeScript engine
+//! is held to it byte for byte over many random hands by `pnpm engine:parity`,
+//! which replays `engine-reference hands`.
 
 use std::path::PathBuf;
 
+use rivermind_core::fuzz::play_random_hand;
 use rivermind_core::history::{
     dumps, format_text, hand_record, history_from_dict, history_to_dict, replay, replay_record, state_to_dict,
 };
-use rivermind_core::parity::SplitMix32;
+use rivermind_core::parity::write_hands;
 use rivermind_core::pots::{build_pots, split, uncalled_bet};
-use rivermind_core::state::{
-    Action, ActionKind, HandConfig, HandState, LegalActions, apply, legal_actions, start_hand, timeout_action,
-};
+use rivermind_core::pyrandom::PythonRandom;
+use rivermind_core::state::{Action, HandConfig, apply, start_hand, timeout_action};
 use serde_json::Value;
 
 fn rules() -> Vec<Value> {
@@ -93,155 +94,68 @@ fn refuses_bad_starts_and_actions() {
     assert!(state.actions.is_empty());
 }
 
-struct Rng(SplitMix32);
-
-impl Rng {
-    fn below(&mut self, n: u64) -> i64 {
-        let wide = (u64::from(self.0.next()) << 32) | u64::from(self.0.next());
-        (wide % n) as i64
-    }
-
-    fn range(&mut self, lo: i64, hi: i64) -> i64 {
-        lo + self.below((hi - lo + 1) as u64)
-    }
-
-    fn unit(&mut self) -> f64 {
-        f64::from(self.0.next()) / 4_294_967_296.0
-    }
-}
-
-fn shuffled(rng: &mut Rng) -> Vec<u8> {
-    let mut deck: Vec<u8> = (0..52).collect();
-    for i in (1..52).rev() {
-        deck.swap(i, rng.below(i as u64 + 1) as usize);
-    }
-    deck
-}
-
-fn random_action(state: &HandState, legal: &LegalActions, rng: &mut Rng) -> Action {
-    let roll = rng.unit();
-    let passive = if legal.can_check { Action::CHECK } else { Action::CALL };
-    if legal.can_fold && roll < 0.2 {
-        return Action::FOLD;
-    }
-    let Some(kind) = legal.raise_kind.filter(|_| roll >= 0.8) else { return passive };
-    let (lo, hi) = (legal.min_to, legal.max_to);
-    let pot_to = state.current_bet + state.pot() + (state.current_bet - state.street_bets[legal.seat]);
-    let size = match rng.unit() {
-        r if r < 0.4 => lo,
-        r if r < 0.6 => pot_to / 2,
-        r if r < 0.8 => pot_to,
-        r if r < 0.95 => rng.range(lo, hi),
-        _ => hi,
-    };
-    Action { kind, amount: Some(size.clamp(lo, hi)) }
-}
-
-fn illegal_near(state: &HandState, legal: &LegalActions) -> Vec<Action> {
-    let mut bad = Vec::new();
-    if !legal.can_fold {
-        bad.push(Action::FOLD);
-    }
-    if !legal.can_check {
-        bad.push(Action::CHECK);
-    }
-    if legal.call == 0 {
-        bad.push(Action::CALL);
-    }
-    match legal.raise_kind {
-        None => {
-            bad.push(Action::bet(state.current_bet + state.config.big_blind));
-            bad.push(Action::raise_to(state.current_bet + state.config.big_blind));
-        }
-        Some(kind) => {
-            let other = if kind == ActionKind::Bet { ActionKind::Raise } else { ActionKind::Bet };
-            bad.push(Action { kind: other, amount: Some(legal.min_to) });
-            bad.push(Action { kind, amount: Some(legal.min_to - 1) });
-            bad.push(Action { kind, amount: Some(legal.max_to + 1) });
-            bad.push(Action { kind, amount: None });
-        }
-    }
-    bad.push(Action { kind: ActionKind::Call, amount: Some(legal.call) });
-    bad
-}
-
-fn check_state(state: &HandState, total: i64) {
-    assert!(state.stacks.iter().chain(&state.contributions).chain(&state.street_bets).all(|&x| x >= 0));
-    let in_play = if state.is_over() { 0 } else { state.pot() };
-    assert_eq!(state.stacks.iter().sum::<i64>() + in_play, total, "chips were not conserved");
-    let Some(result) = &state.result else {
-        let seat = state.to_act.expect("a player to act");
-        assert!(state.dealt_in[seat] && !state.folded[seat] && state.stacks[seat] > 0);
-        return;
-    };
-    let put_in: i64 = state.contributions.iter().sum();
-    assert_eq!(result.pots.iter().map(|p| p.amount).sum::<i64>(), put_in);
-    assert_eq!(result.winnings.iter().sum::<i64>(), put_in);
-    for (seat, start) in state.starting_stacks.iter().enumerate() {
-        if state.dealt_in[seat] {
-            assert_eq!(state.stacks[seat], start.unwrap() - state.contributions[seat] + result.winnings[seat]);
-        }
-    }
-    let live = (0..state.num_seats()).filter(|&s| state.dealt_in[s] && !state.folded[s]).count();
-    if result.showdown {
-        assert_eq!(state.board.len(), 5);
-        assert_eq!(result.shown.len() + result.mucked.len(), live);
-    } else {
-        assert_eq!(live, 1);
-    }
-}
-
-/// Random legal play at 2 to 9 seats with the fuzz's stakes and stacks:
-/// invariants after every action, nearby illegal actions refused, and every
-/// finished hand's history replaying to the same state.
+/// Random legal play at 2 to 9 seats with the fuzz's stakes and stacks
+/// (`fuzz::play_random_hand`): invariants after every action, nearby illegal
+/// actions refused, every legal option applying, and every finished hand's
+/// history replaying to the same state.
 #[test]
 fn fuzz_invariants() {
-    let mut rng = Rng(SplitMix32::new(20261201));
     for num_seats in 2..=9usize {
+        let mut rng = PythonRandom::from_text(&format!("engine-test:{num_seats}"));
         for _ in 0..400 {
-            let config = if rng.unit() < 0.5 {
-                HandConfig::new(50, 100, [0, 0, 10, 25][rng.below(4) as usize]).unwrap()
-            } else {
-                let small = rng.range(1, 50);
-                let big = rng.range(small, 2 * small);
-                let ante = if rng.below(4) == 3 { rng.range(1, big) } else { 0 };
-                HandConfig::new(small, big, ante).unwrap()
-            };
-            let stacks: Vec<Option<i64>> = loop {
-                let stacks: Vec<Option<i64>> = (0..num_seats)
-                    .map(|_| match rng.unit() {
-                        r if r < 0.15 => None,
-                        r if r < 0.35 => Some(rng.range(1, 3 * config.big_blind)),
-                        _ => Some(rng.range(config.big_blind, 300 * config.big_blind)),
-                    })
-                    .collect();
-                if stacks.iter().flatten().count() >= 2 {
-                    break stacks;
-                }
-            };
-            let dealt: Vec<usize> = (0..num_seats).filter(|&s| stacks[s].is_some()).collect();
-            let button = dealt[rng.below(dealt.len() as u64) as usize];
-            let total: i64 = stacks.iter().flatten().sum();
-            let mut state = start_hand(config, &stacks, button, &shuffled(&mut rng)).unwrap();
-            check_state(&state, total);
-            let mut steps = 0;
-            while !state.is_over() {
-                let legal = legal_actions(&state).unwrap();
-                for bad in illegal_near(&state, &legal) {
-                    assert!(apply(&state, bad).is_err(), "illegal action accepted: {bad:?}");
-                }
-                for option in legal.options() {
-                    assert!(apply(&state, option).is_ok());
-                }
-                let action = random_action(&state, &legal, &mut rng);
-                state = apply(&state, action).unwrap();
-                check_state(&state, total);
-                steps += 1;
-                assert!(steps < 4000, "the hand did not end");
-            }
+            let state = play_random_hand(num_seats, &mut rng, true).unwrap();
             let history = history_from_dict(&history_to_dict(&rivermind_core::history::history_of(&state))).unwrap();
             assert_eq!(replay(&history).unwrap(), state);
             assert_eq!(replay_record(&hand_record(&state)).unwrap(), state);
         }
+    }
+}
+
+/// The differential hands are a function of their seed (`engine-reference
+/// hands`), and the first of them is pinned: its digest is the one Python's
+/// deleted `differential.py` wrote, so the TypeScript engine is held to the
+/// same hands as before.
+#[test]
+fn differential_hands_repeat() {
+    let mut first = Vec::new();
+    assert_eq!(write_hands(&mut first, 20, &[2, 6, 9], 3).unwrap(), 60);
+    let mut again = Vec::new();
+    write_hands(&mut again, 20, &[2, 6, 9], 3).unwrap();
+    assert_eq!(first, again);
+    for line in String::from_utf8(first).unwrap().lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let state = replay_record(&serde_json::from_str(fields[0]).unwrap()).unwrap();
+        assert_eq!(dumps(&hand_record(&state)), fields[0]);
+        assert_eq!(dumps(&state_to_dict(&state)), fields[1]);
+        assert_eq!(fields[2].len(), 64);
+    }
+    let mut pinned = Vec::new();
+    write_hands(&mut pinned, 1, &[2], 0).unwrap();
+    let pinned = String::from_utf8(pinned).unwrap();
+    assert!(pinned.trim_end().ends_with(PINNED_DIGEST), "{pinned}");
+}
+
+/// The digest of the first hand of `differential hands --seed 0 --seats 2`, as
+/// Python wrote it.
+const PINNED_DIGEST: &str = "a83bf750595ddad6ac0b8f514eb1f9965aec8d84f0fdaa3c81473886d7e87b11";
+
+/// The evaluator's ranks on seeded samples, pinned as Python pinned them
+/// (`web/src/lib/engine/evaluator.spec.ts` pins the same), with SplitMix32's
+/// first draws.
+#[test]
+fn evaluator_digests_are_pinned() {
+    let mut generator = rivermind_core::parity::SplitMix32::new(0);
+    assert_eq!([generator.next(), generator.next(), generator.next()], [1_684_164_658, 3_653_269_916, 2_939_563_536]);
+    for (size, sha256) in [
+        (5, "27101dbe21b9c95b24dc06c454f5736d0f3b7b7ef720995171400fab8154e5e4"),
+        (6, "dee2357219ae639274628510a5fc074c7b571ca14d9baa1dec72cc955e6415b7"),
+        (7, "e90ab8e3284b0da1adbdbba801df36544f70480bd337980abb956529b96a860a"),
+    ] {
+        let report = rivermind_core::parity::evaluator_report(
+            rivermind_core::parity::sample_hands(size, 50_000, 0),
+            serde_json::Map::new(),
+        );
+        assert_eq!(report["sha256"], sha256);
+        assert_eq!(report["hands"], 50_000);
     }
 }

@@ -29,6 +29,24 @@ impl PythonRandom {
         generator
     }
 
+    /// Seeded as `random.Random(text)` with a string (CPython's version 2
+    /// seeding): the whole number whose big-endian bytes are the text's UTF-8
+    /// followed by their SHA-512, split into 32-bit words as a whole number is.
+    pub fn from_text(text: &str) -> PythonRandom {
+        use sha2::{Digest, Sha512};
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.extend_from_slice(&Sha512::digest(text.as_bytes()));
+        // Least significant word first, high zero words dropped.
+        let mut key: Vec<u32> =
+            bytes.rchunks(4).map(|chunk| chunk.iter().fold(0u32, |word, &b| (word << 8) | u32::from(b))).collect();
+        while key.len() > 1 && *key.last().unwrap() == 0 {
+            key.pop();
+        }
+        let mut generator = PythonRandom { mt: [0; N], index: N + 1 };
+        generator.init_by_array(&key);
+        generator
+    }
+
     fn init_genrand(&mut self, s: u32) {
         self.mt[0] = s;
         for i in 1..N {
@@ -165,6 +183,16 @@ mod tests {
         let mut mid = PythonRandom::new(12_345_678_901);
         assert_eq!(mid.getrandbits32(32), 4_063_089_813);
         assert_eq!(mid.random(), 0.596_584_970_712_661_4);
+    }
+
+    // `random.Random(text)` in CPython 3.12.
+    #[test]
+    fn string_seeds_match_cpython() {
+        let mut r = PythonRandom::from_text("differential:0:2");
+        assert_eq!(r.random(), 0.119_442_658_283_609);
+        assert_eq!(r.getrandbits32(32), 4_162_123_056);
+        assert_eq!(PythonRandom::from_text("0:9").random(), 0.363_167_115_750_219_54);
+        assert_eq!(PythonRandom::from_text("").random(), 0.960_225_652_564_187_5);
     }
 
     // `r = random.Random(7); [r.randint(1, 100), r.randrange(9), r.choice("abcdefghij"),

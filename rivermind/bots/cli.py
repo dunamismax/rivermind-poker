@@ -1,4 +1,4 @@
-"""``rivermind-poker blueprint``: training and the champions' check (P5.3); card tables are Rust's ``tables`` (P9.3c)."""
+"""``rivermind-poker blueprint``: training (P5.3); card tables, the registry and the champions' check are Rust's and Node's (P9.3c)."""
 
 from __future__ import annotations
 
@@ -221,46 +221,6 @@ def strategy_command(checkpoint: str, hole: str, board: str, history: str, depth
     except (CheckpointError, TableError, KeyError, ValueError) as e:
         raise click.ClickException(str(e)) from e
     click.echo(json.dumps(shown, indent=2))
-
-
-@blueprint.command("champions")
-@click.option("--registry", "registry_path", default="docs/models.json", show_default=True)
-@click.option("--verify", default=None, help="Check the champions' files kept in this directory, such as artifacts/models.")
-def champions_command(registry_path: str, verify: str | None) -> None:
-    """List each format's champion from the registry; with --verify, check its kept files' hashes. Exits 1 on a mismatch.
-
-    The registry is written in Rust (crates/target/release/blueprint promote, level,
-    record-lbr, override and champions, P9.3c); this listing stays for the deploy's
-    champion check on a host with no Rust toolchain.
-    """
-    from rivermind.bots import registry as reg
-
-    try:
-        registry = reg.load(registry_path)
-    except reg.RegistryError as e:
-        raise click.ClickException(str(e)) from e
-    shown = []
-    bad = False
-    for fmt, d in reg.champions(registry).items():
-        entry = {
-            "format": fmt,
-            "name": d["name"],
-            "promoted": d["date"],
-            "iteration": d["checkpoint"]["iteration"],
-            "strategy.npy": d["checkpoint"]["files"].get("strategy.npy"),
-            "strategy.u8": d["bundle"]["files"].get("strategy.u8") or d["bundle"]["files"].get("early.u8"),
-            "table_set": d["checkpoint"]["cards"]["table_set"],
-            "evaluations": [e["report"] for e in d["evaluations"]],
-        }
-        if verify is not None:
-            problems = reg.verify_kept(d, Path(verify) / d["name"])
-            entry["kept"] = str(Path(verify) / d["name"])
-            entry["problems"] = problems
-            bad = bad or bool(problems)
-        shown.append(entry)
-    click.echo(json.dumps(shown, indent=2))
-    if bad:
-        raise SystemExit(1)
 
 
 class MemorySampler:

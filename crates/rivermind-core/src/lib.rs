@@ -1,8 +1,10 @@
 //! RiverMind Poker's Rust core (P9.3).
 //!
-//! The no-limit hold'em engine, ported from the Python reference in
-//! `rivermind/engine` and held to it byte for byte by the differential check
-//! (`cargo run --release --bin engine-parity`), as the TypeScript engine is.
+//! The no-limit hold'em engine, ported from Python's `rivermind/engine` and
+//! since P9.3c the engine's reference: `engine-reference` writes the fuzzed
+//! hands and evaluator digests (`fuzz`, `parity`) that the TypeScript engine
+//! replays byte for byte (`pnpm engine:parity`), the hands Python's
+//! differential writer wrote.
 //! The serving-bundle reader (`bundle`) maps a bundle's files read-only and
 //! looks up card buckets and served probabilities exactly as Python does
 //! (`cargo run --release --bin bundle-parity -- <bundle>`).
@@ -33,8 +35,8 @@
 //! the model registry (`registry`, written byte for byte as Python wrote it
 //! through `pyjson`) behind `blueprint promote`, `level`, `record-lbr`,
 //! `override` and `champions`.
-//! Python stays the reference: a rule changes there first, with a hand-worked
-//! fixture, and lands here in the same commit.
+//! A rule change lands here, in TypeScript and, while it exists, in Python in
+//! the same commit, with a hand-worked rule hand in `rules.json`.
 
 pub mod abstraction;
 pub mod aivat;
@@ -43,6 +45,7 @@ pub mod cards;
 pub mod duplicate;
 pub mod evaluator;
 pub mod export;
+pub mod fuzz;
 pub mod game;
 pub mod history;
 pub mod iso;

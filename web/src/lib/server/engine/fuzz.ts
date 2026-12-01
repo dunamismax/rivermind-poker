@@ -1,7 +1,8 @@
 // Self-play fuzzing, random legal play with random stacks, checking
-// invariants: a port of rivermind/engine/fuzz.py. The TypeScript generator is
-// not Python's, so these hands differ from the Python ones; parity with the
-// reference comes from replaying Python's hands (scripts/engine-parity.ts).
+// invariants: a port of rivermind/engine/fuzz.py (now crates/rivermind-core/src/fuzz.rs).
+// The TypeScript generator is not Python's, so these hands differ from the
+// reference's; parity with the reference comes from replaying the Rust core's
+// hands (scripts/engine-parity.ts).
 
 import type { Random } from './random.ts';
 import {

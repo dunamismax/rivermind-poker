@@ -57,9 +57,12 @@ def test_the_workflow_and_this_script_run_everything():
         ("rivermind/engine/state.py", {"test", "web", "rust"}),
         ("test/engine/fixtures.py", {"test", "web"}),
         ("uv.lock", {"test", "web", "rust"}),
-        # The Rust core (P9.3) and the Python it is held to.
-        ("crates/rivermind-core/src/state.rs", {"rust"}),
-        ("crates/Cargo.lock", {"rust"}),
+        # The Rust core (P9.3) and the Python it is held to; its engine is
+        # engine:parity's reference (P9.3c).
+        ("crates/rivermind-core/src/state.rs", {"web", "rust"}),
+        ("crates/rivermind-core/src/bin/engine-reference.rs", {"web", "rust"}),
+        ("crates/rivermind-core/src/mccfr.rs", {"rust"}),
+        ("crates/Cargo.lock", {"web", "rust"}),
         ("crates/rivermind-core/AGENTS.md", set()),
         ("rivermind/bots/differential.py", {"test", "web", "rust"}),
         ("rivermind/bots/blueprint/bundle.py", {"test", "web", "rust"}),
@@ -74,6 +77,7 @@ def test_the_workflow_and_this_script_run_everything():
         ("web/src/lib/nl/table.spec.ts", {"web"}),
         ("web/e2e/table.e2e.ts", {"web", "e2e"}),
         ("web/scripts/engine-parity.ts", {"web"}),
+        ("web/scripts/champions-verify.ts", {"web"}),
         ("web/scripts/voice-files.js", {"web", "e2e", "ios_package"}),
         # The client builds check the bundled packages' notices, and Vitest reads them (P7.7).
         ("licenses/browser-packages.txt", {"web"}),
