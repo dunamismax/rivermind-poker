@@ -491,6 +491,65 @@ def evaluate_command(
     click.echo(json.dumps({"report": str(out_dir / f"{name}.md"), "seconds": round(time.time() - started, 1)}, indent=2))
 
 
+@blueprint.command("lbr")
+@click.argument("model")
+@click.option("--name", required=True, help="Report name: writes OUT/NAME.json and OUT/NAME.md.")
+@click.option("--out", default="docs/evaluations", show_default=True)
+@click.option("--deals", default=10_000, show_default=True, help="Deals (each played twice, LBR in both seats).")
+@click.option("--seed", default=0, show_default=True)
+@click.option("--stack", "stack_bb", default=100, show_default=True, help="Stacks in big blinds.")
+@click.option("--size", "sizes", multiple=True, help="A raise as a fraction of the called pot, such as 1/2; repeatable (default: 1/2 and 1). All-in is always one.")
+@click.option("--samples", default=1_000, show_default=True, help="Random boards for the equity before the flop.")
+@click.option("--workers", default=None, type=int, help="Processes to use (default: every CPU).")
+def lbr_command(model: str, name: str, out: str, deals: int, seed: int, stack_bb: int, sizes: tuple[str, ...], samples: int, workers: int | None) -> None:
+    """Local best response against a heads-up MODEL, a checkpoint or a serving bundle (P9.1): a lower bound on its exploitability."""
+    import os
+    import shlex
+    import time
+    from fractions import Fraction
+    from typing import Any
+
+    from rivermind.bots.blueprint.bundle import KIND as BUNDLE_KIND
+    from rivermind.bots.blueprint.lbr import SIZES, LbrSettings, lbr_report, render_markdown, run_lbr
+
+    target = Path(model)
+    try:
+        kind = json.loads((target / "manifest.json").read_text()).get("kind")
+    except (OSError, ValueError) as e:
+        raise click.ClickException(f"{target} has no readable manifest.json") from e
+    spec = f"bundle:{target}" if kind == BUNDLE_KIND else f"blueprint:{target}"
+    try:
+        fractions = [Fraction(s) for s in sizes] if sizes else list(SIZES)
+    except (ValueError, ZeroDivisionError) as e:
+        raise click.ClickException(f"--size takes a fraction such as 1/2: {e}") from e
+    if any(f <= 0 for f in fractions):
+        raise click.ClickException("--size takes a positive fraction of the pot")
+    settings = LbrSettings(deals=deals, seed=seed, stack_bb=stack_bb, sizes=tuple(str(f) for f in fractions), samples=samples)
+    started = time.time()
+
+    def progress(r: Any) -> None:
+        s = r.summary()
+        lo, hi = s["ci95_bb_per_100"]
+        click.echo(f"{s['deals']:,} deals: LBR {s['lbr_bb_per_100']:+.2f} bb/100 ({lo:+.2f} to {hi:+.2f})", err=True)
+
+    try:
+        result = run_lbr(spec, settings, workers or os.cpu_count() or 1, progress)
+        report = lbr_report(spec, settings, result)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    argv = ["uv", "run", "--locked", "rivermind-poker", "blueprint", "lbr", str(target), "--name", name]
+    argv += ["--out", out, "--deals", str(deals), "--seed", str(seed), "--stack", str(stack_bb), "--samples", str(samples)]
+    for f in settings.sizes:
+        argv += ["--size", f]
+    command = shlex.join(argv)
+    report["command"] = command
+    out_dir = Path(out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")
+    (out_dir / f"{name}.md").write_text(render_markdown(report, name=name, command=command))
+    click.echo(json.dumps({"report": str(out_dir / f"{name}.md"), "seconds": round(time.time() - started, 1)}, indent=2))
+
+
 @blueprint.command("gate")
 @click.argument("report")
 @click.option("--incumbent", default=None, help="blueprint:<checkpoint> (or bundle:<directory>) of the champion a replacement must also beat.")
