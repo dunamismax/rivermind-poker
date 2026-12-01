@@ -150,7 +150,7 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
   src/lib/server/bots/           TypeScript bots and BlueprintPolicy (P4B.6), with PythonRandom;
                                  champions.ts loads a registered champion's bundle (P5.7a);
                                  multiway.ts plays a six-seat bundle's graph (P5.7)
-  src/lib/champions.json         the site's extract of the model registry, written by blueprint promote
+  src/lib/champions.json         the site's extract of the model registry, written by blueprint promote (Rust)
   src/lib/server/db/             Drizzle schema, pool, migrator and test-database guard (P4B.3)
   src/lib/server/table/          table, clock, snapshot, runner and Drizzle table store (P4B.5b)
   src/lib/server/api/            sessions, players, wallets, safety, hands, the HTTP API (P4B.5a),
@@ -304,8 +304,8 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 | Evaluate what the site serves (P5.5) | `blueprint evaluate <bundle> --name <name>-served` | A bundle plays its rounded strategy on its own card tables |
 | Local best response against a model (P9.1) | `crates/target/release/blueprint lbr <bundle or nine-seat model> --name <name>` (Rust since P9.3c) | A lower bound on how exploitable it is, heads-up or from heads-up at a table; `docs/bots.md` has the method |
 | AIVAT beside a heads-up match's result (P9.1) | add `--aivat` to `crates/target/release/blueprint evaluate` (Rust since P9.3c) | Same hands, usually a narrower interval; heads-up only |
-| Put a run to the gate and record it (P5.5) | `blueprint promote <report.json> --served <bundle report.json>` | Writes `docs/models.json` and `docs/models.md` whatever the outcome, and keeps a promoted run in `artifacts/models/<name>/`; exits 1 unless promoted |
-| List the champions and check their kept files | `blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file |
+| Put a run to the gate and record it (P5.5) | `crates/target/release/blueprint promote <report.json> --served <bundle report.json>` (Rust since P9.3c; also `level`, `record-lbr`, `override`) | Writes `docs/models.json`, `docs/models.md` and `champions.json` whatever the outcome, and keeps a promoted run in `artifacts/models/<name>/`; exits 1 unless promoted |
+| List the champions and check their kept files | `crates/target/release/blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file; Python's `blueprint champions` is kept for the deploy, on a host with no Rust |
 
 ### Web
 

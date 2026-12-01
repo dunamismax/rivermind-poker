@@ -413,6 +413,56 @@ pub fn export_bundle(checkpoint: &Path, out: &Path, tables: Option<&Path>) -> Re
     }
 }
 
+/// What a checkpoint's bundle serves (`strategy.u8`'s bytes), without its
+/// card tables: the game compiled from the checkpoint's own record of its
+/// abstraction, depths and bucket counts, checked against its trees' hashes,
+/// and its strategy sums rounded (`quantize`). The registry checks a bundle
+/// against it (`registry::describe_bundle`).
+pub fn served_strategy(checkpoint: &Path) -> Result<Vec<u8>, String> {
+    let manifest = read_manifest(checkpoint, false)?;
+    let settings = &manifest["settings"];
+    let name = settings["abstraction"].as_str().unwrap_or("hu-m1");
+    let abstraction =
+        abstraction_named(name).ok_or(format!("the checkpoint's abstraction {name:?} is not compiled here"))?;
+    let depths: Vec<i64> = settings["depths"]
+        .as_array()
+        .map(|d| d.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_else(|| abstraction.depths.to_vec());
+    let recorded: Vec<usize> = manifest["game"]["buckets"]
+        .as_array()
+        .map(|b| b.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect())
+        .unwrap_or_default();
+    let buckets: [usize; 4] =
+        recorded.try_into().map_err(|_| "the checkpoint records no bucket counts for its four streets")?;
+    let game = Game::compile(abstraction, &depths, buckets);
+    let ours: Vec<Value> = game.trees.iter().map(|t| json!(t.sha256())).collect();
+    let theirs: Vec<Value> = manifest["game"]["trees"]
+        .as_array()
+        .map(|t| t.iter().map(|t| t["sha256"].clone()).collect())
+        .unwrap_or_default();
+    if ours != theirs || manifest["game"]["size"] != json!(game.size()) {
+        return Err("the checkpoint was trained on different betting trees".into());
+    }
+    let (mapped, descr, shape) = Mapped::open_npy(&checkpoint.join("strategy.npy")).map_err(|e| e.0)?;
+    if descr != "<f8" || shape != [game.size()] || mapped.bytes().len() < 8 * game.size() {
+        return Err("strategy.npy is not the game's float64 sums".into());
+    }
+    let sums: Vec<f64> =
+        mapped.bytes()[..8 * game.size()].as_chunks::<8>().0.iter().map(|&b| f64::from_le_bytes(b)).collect();
+    Ok(quantize(&game, &sums))
+}
+
+/// A nine-seat checkpoint's early table as served (`early.u8`'s bytes).
+pub fn served_nine(checkpoint: &Path) -> Result<Vec<u8>, String> {
+    let (mapped, descr, shape) = Mapped::open_npy(&checkpoint.join("strategy.npy")).map_err(|e| e.0)?;
+    let len: usize = NINE_SHAPE.iter().product();
+    if descr != "<f8" || shape != NINE_SHAPE || mapped.bytes().len() < 8 * len {
+        return Err(format!("strategy.npy is not a {NINE_SHAPE:?} float64 table"));
+    }
+    let sums: Vec<f64> = mapped.bytes()[..8 * len].as_chunks::<8>().0.iter().map(|&b| f64::from_le_bytes(b)).collect();
+    Ok(nine_quantize(&sums))
+}
+
 /// A nine-seat checkpoint's kind (`nine.CHECKPOINT_KIND`) and its bundle's.
 pub const NINE_CHECKPOINT_KIND: &str = "rivermind-nine-checkpoint";
 pub const NINE_BUNDLE_KIND: &str = "rivermind-nine-bundle";

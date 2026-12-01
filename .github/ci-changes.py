@@ -26,8 +26,9 @@ import sys
 
 JOBS = ("test", "web", "e2e", "voice_check", "voice_mls", "ios_package", "ios_ui", "ios_mls", "rust")
 
-# Prose no check reads. docs/models.md is generated and checked by pytest, and
-# docs/evaluations/ holds the reports the registry pins by hash, so neither is here.
+# Prose no check reads. docs/models.md is generated and checked by the Rust
+# core's registry tests (P9.3c), and docs/evaluations/ holds the reports the
+# registry pins by hash, so neither is here.
 # The scoped manuals (web/AGENTS.md, ios/AGENTS.md, rivermind/AGENTS.md) are prose too (D-28).
 # licenses/browser-packages.txt is not: every client build checks it (P7.7).
 TEXT = r"^[^/]+\.md$|(^|/)AGENTS\.md$|^docs/(?!models\.md$)[^/]+\.md$|^licenses/(?!browser-packages\.txt$)|^LICENSE$"
@@ -105,11 +106,14 @@ RULES: dict[str, tuple[str, str]] = {
     # heads-up policy against the Python references, which it runs (the engine,
     # the bots' differential commands and the bots they play, Medium among
     # them, the card tables, bundles and policy, the blueprint command and the
-    # duplicate match it runs, the rule hands and uv's lock).
+    # duplicate match it runs, the rule hands and uv's lock), and the model
+    # registry, its page, its reports and the site's extract, which the
+    # registry's tests re-render and replay (P9.3c).
     "rust": (
         r"^crates/|^rivermind/(engine/|bots/(differential\.py$|policies\.py$|levels\.py$|match\.py$|cli\.py$|cards/|blueprint/))"
-        r"|^web/src/lib/server/engine/rules\.json$|^(pyproject\.toml|uv\.lock|\.python-version)$",
-        r"\.md$",
+        r"|^web/src/lib/server/engine/rules\.json$|^(pyproject\.toml|uv\.lock|\.python-version)$"
+        r"|^docs/(models\.(json|md)$|evaluations/)|^web/src/lib/champions\.json$",
+        r"^(?!docs/(models\.md$|evaluations/)).*\.md$",
     ),
 }
 

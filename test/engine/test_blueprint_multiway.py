@@ -453,7 +453,6 @@ def test_a_full_table_match_is_reproducible_and_rotates_every_seat() -> None:
 
 
 def test_a_six_seat_bundle_is_evaluated_at_a_smaller_table(six: Tree, tmp_path: Path) -> None:
-    from rivermind.bots import registry
     from rivermind.bots.match import evaluate
 
     synthetic_bundle(tmp_path / "bundle", seed=5, abstraction=SIX.name, depths=(50,))
@@ -464,9 +463,6 @@ def test_a_six_seat_bundle_is_evaluated_at_a_smaller_table(six: Tree, tmp_path: 
     assert result["hands"] == 24 and set(result["position_bb_per_100"]) == set(position_names(4))
     # Medium plays a smaller table the same way.
     assert evaluate(f"medium:{spec}", [("heuristic", 50)], deals=3, seed=1, seats=3)["game"]["seats"] == 3
-    # Such a report has no format, so it can never be put to the gate or recorded.
-    with pytest.raises(registry.RegistryError, match="no format is defined for 4 seats"):
-        registry._format_of(report)
     for seats in (2, 7):
         with pytest.raises(ValueError, match=f"plays tables of 6, or of 3 to 6, not {seats}"):
             evaluate(spec, [("heuristic", 50)], deals=1, seed=1, seats=seats)

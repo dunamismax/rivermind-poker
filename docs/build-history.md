@@ -15,6 +15,13 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3c: the bots and the nine-seat trainer in Rust; training and export criterion done.**
+- **Built:** `simple.rs` (random, calling station, min-bet and shove probes, RiverMind Easy; a `Bot` trait every bot implements), `multiway.rs` (`MultiwayPolicy`: the six-seat policy and the nine-seat model), `levels.rs` (Medium), `nine.rs` and `blueprint nine-train`, `bots-parity` (replays `differential policies`, `blueprint`, `multiway`, `nine`, `medium`); `PythonRandom` gained `getrandbits` to 64 bits, `randint`, `randrange`, `choice`, `shuffle`; `SeatView` gained the blind seats. Python's `blueprint nine-train` deleted.
+- **Measured:** bots identical hand for hand (2,400 simple-bot hands; 20,006 six-seat and 20,003 nine-seat decisions; Medium at all three formats); nine-train the same bytes as Python's on short runs and on the whole `9max-o1-e50-s0` run (30 million deals, its three files' recorded hashes); ~22,500 deals a second against Python's ~3,000 at load 30 (~7×).
+- **Found:** NumPy's `.sum()` of four values adds in order, unlike `reduceat`, and `s @ values` goes through Accelerate's `ddot`, (0 + 2) + (1 + 3): both matter to the last bit. `kuhn.rs`'s resume test now retries a held lock for up to 10 s: under load near 190 another test's forked `git` child held the lock's descriptor until it exec'd.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (and `nine` with a six-seat bundle), policy and bots parity, pytest 415, actionlint. **Changes what is deployed:** no.
+- **Next:** P9.3c's evaluation tools in Rust (the duplicate match, AIVAT, LBR, the gate, the registry), then P5.8's search measured through them.
+
 **2026-12-01 · P9.3b's Kuhn poker and DCFR, P9.3c's bundle export in Rust.**
 - **Built:** `kuhn.rs` (Kuhn poker for any number of players, `KuhnDealer`, an exact NashConv), a `Dealer` trait so the trainer takes any dealer, and `export.rs` with `blueprint export CHECKPOINT --out DIR` (NumPy's `reduceat` sums, Python's JSON bytes, the table set's arrays; a nine-seat checkpoint's `early.u8` too).
 - **Measured:** two-player Kuhn 0.01093 at 300,000 iterations (Python's recorded 0.011); three-player NashConv 0.013 at a million, 0.0054 at ten; DCFR (`--scheme dcfr`) 28–47% below linear CFR on Kuhn at two and three players, kept as an option; `hu-m1-s0-128m`, `-1024m` and `6max-s1-s0-100m`, `-1000m`, `-3600m`, `9max-o1-s0` and `9max-o1-e50-s0` re-export with their bundles' file hashes (4 s heads-up, 27 s six-seat).

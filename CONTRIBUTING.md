@@ -200,7 +200,7 @@ Seeded tests deal the same cards in both servers: `seededDealer(seed)` draws as 
 
 ### RiverMind Hard: serving a champion (P5.7a)
 
-With `RIVERMIND_MODELS` set, the Node server plays the registry's heads-up champion ([docs/models.md](docs/models.md)) as **RiverMind Hard**, at two-seat tables and in practice. [`champions.ts`](web/src/lib/server/bots/champions.ts) loads `<models>/<name>/bundle` and refuses it unless every file's SHA-256 is the one in [`web/src/lib/champions.json`](web/src/lib/champions.json), the extract of the registry that `rivermind-poker blueprint promote` writes and the release is built with. It also checks the card table set and the checkpoint the bundle names. So the strategy at a table is the one whose evaluation its label links to (D-7). Without the variable, or when the check fails, the server logs why and runs without that bot.
+With `RIVERMIND_MODELS` set, the Node server plays the registry's heads-up champion ([docs/models.md](docs/models.md)) as **RiverMind Hard**, at two-seat tables and in practice. [`champions.ts`](web/src/lib/server/bots/champions.ts) loads `<models>/<name>/bundle` and refuses it unless every file's SHA-256 is the one in [`web/src/lib/champions.json`](web/src/lib/champions.json), the extract of the registry that `crates/target/release/blueprint promote` writes and the release is built with. It also checks the card table set and the checkpoint the bundle names. So the strategy at a table is the one whose evaluation its label links to (D-7). Without the variable, or when the check fails, the server logs why and runs without that bot.
 
 ```sh
 PORT=3000 RIVERMIND_API=1 RIVERMIND_MODELS=../artifacts/models ORIGIN=http://127.0.0.1:3000 pnpm start
@@ -234,7 +234,7 @@ crates/target/release/blueprint nine-train artifacts/nine/<run> --bundle artifac
 crates/target/release/blueprint export artifacts/nine/<run> --out artifacts/bundles/<run>   # Rust (P9.3c); Python's blueprint nine-export writes the same early.u8
 uv run --locked rivermind-poker blueprint evaluate artifacts/nine/<run> --name <run>
 uv run --locked rivermind-poker blueprint evaluate artifacts/bundles/<run> --name <run>-served
-uv run --locked rivermind-poker blueprint promote docs/evaluations/<run>.json --served docs/evaluations/<run>-served.json
+crates/target/release/blueprint promote docs/evaluations/<run>.json --served docs/evaluations/<run>-served.json   # Rust (P9.3c)
 ```
 
 Training gives the same files whatever `--threads` is, and the same bytes as Python's retired `nine-train` on this Mac (it reproduces both promoted runs). `bots-parity nine <model>` holds the Rust nine-seat policy to Python's, hand for hand. `--easy SHARE` plays that share of deals against a table of RiverMind Easy instead of the six-seat field (P6A.12), from a draw of its own, so a run without it is unchanged. In TypeScript, [`nine.ts`](web/src/lib/server/bots/nine.ts) ports the policy, `TablePolicy` gives it the hands of seven to nine dealt in, and `pnpm bots:parity` checks it against Python on a synthetic nine-seat model (`--nine-model` for a real one, which must build on `--multiway-bundle`). [`nine-seat.spec.ts`](web/src/lib/server/api/nine-seat.spec.ts) serves a synthetic one, and the browser tests' server has one too.
@@ -246,7 +246,7 @@ Training gives the same files whatever `--threads` is, and the same bytes as Pyt
 ```sh
 uv run --locked rivermind-poker blueprint evaluate artifacts/models/<champion>/bundle --level medium --name <champion>-medium \
   --against heuristic@100 --against calling_station@100 --against random@100 --against bundle:artifacts/models/<champion>/bundle@100
-uv run --locked rivermind-poker blueprint level docs/evaluations/<champion>-medium.json
+crates/target/release/blueprint level docs/evaluations/<champion>-medium.json   # Rust (P9.3c)
 ```
 
 `blueprint level` checks that the report's Medium is made from the champion's registered bundle and has played RiverMind Easy, the calling station and the champion itself at 100 big blinds, then records it in `docs/models.json` and writes `docs/models.md` and `champions.json`. `GET /api/config` lists `medium` before `hard`, with `champion` describing Medium's own results; the lobby shows each trained bot with its result against RiverMind Easy, and `/bots` shows Medium's evaluation under its champion.

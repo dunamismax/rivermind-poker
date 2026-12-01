@@ -36,16 +36,42 @@
 //!     The P5.5 promotion gate on an evaluation report, and with both LBR
 //!     reports the gate's LBR rule (P9.1); prints the verdict and exits 1
 //!     when it fails.
+//!   blueprint promote <report.json> [--served <report.json>] [--name NAME]
+//!     [--checkpoint DIR] [--bundle DIR] [--lbr <report.json>] [--note TEXT]
+//!     [--date YYYY-MM-DD] [--registry docs/models.json] [--page docs/models.md]
+//!     [--site web/src/lib/champions.json] [--store artifacts/models]
+//!     Put a report's candidate to the promotion gate (P5.5) and record the
+//!     decision in the registry, its page and the site's extract, whatever
+//!     the outcome; a promoted run's checkpoint and bundle are kept under
+//!     STORE. Exits 1 unless the run was promoted.
+//!   blueprint level <report.json> [--date D] [--registry R] [--page P] [--site S]
+//!     Record an evaluation made with `--level medium` as RiverMind Medium
+//!     for the champion it was made from (P5.7).
+//!   blueprint record-lbr <report.json> [--date D] [--registry R] [--page P]
+//!     Record an LBR report against the registered model it measured (P9.1).
+//!   blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR
+//!     [--lbr <report.json>] [--waive-lbr] [--date D] [--registry R] [--page P]
+//!     [--site S] [--store DIR]
+//!     Promote a run the gate found inconclusive against the champion alone,
+//!     by the owner's settled decision (D-30).
+//!   blueprint champions [--registry R] [--verify artifacts/models]
+//!     List each format's champion; with `--verify`, check its kept files'
+//!     hashes. Exits 1 on a mismatch.
+//!
+//! An empty `--site` skips the site's extract.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
+use rivermind_core::dict;
 use rivermind_core::duplicate::{self, DEFAULT_PLAN, Spec, candidate_for, evaluate, render_markdown, shell_join};
 use rivermind_core::export::export_any;
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::lbr;
 use rivermind_core::nine::{Settings, train_checkpoint};
+use rivermind_core::pyjson::Py;
+use rivermind_core::registry::{self, Candidate, Override, Published};
 use serde_json::{Value, json};
 
 fn abstraction(name: &str) -> Result<&'static Abstraction, String> {
@@ -426,6 +452,254 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Options of the registry's commands: `--key value` pairs, flags, and positional arguments.
+struct Options {
+    positional: Vec<String>,
+    values: Vec<(String, String)>,
+    flags: Vec<String>,
+}
+
+impl Options {
+    fn parse(args: &[String], takes: &[&str], flags: &[&str]) -> Result<Options, String> {
+        let mut o = Options { positional: Vec::new(), values: Vec::new(), flags: Vec::new() };
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            if flags.contains(&arg.as_str()) {
+                o.flags.push(arg.clone());
+            } else if takes.contains(&arg.as_str()) {
+                let value = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                o.values.push((arg.clone(), value.clone()));
+            } else if arg.starts_with("--") {
+                return Err(format!("unknown option {arg}"));
+            } else {
+                o.positional.push(arg.clone());
+            }
+        }
+        Ok(o)
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.values.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    fn path(&self, key: &str, default: &str) -> PathBuf {
+        PathBuf::from(self.get(key).unwrap_or(default))
+    }
+
+    /// `--site`, where an empty value skips the extract.
+    fn site(&self) -> Option<PathBuf> {
+        Some(self.path("--site", registry::SITE)).filter(|p| !p.as_os_str().is_empty())
+    }
+
+    fn date(&self) -> String {
+        self.get("--date").map_or_else(today, str::to_string)
+    }
+
+    fn one(&self, usage: &str) -> Result<&str, String> {
+        match self.positional.as_slice() {
+            [one] => Ok(one),
+            _ => Err(format!("usage: {usage}")),
+        }
+    }
+}
+
+/// Today's date where this runs, as `time.strftime("%Y-%m-%d")` gave it.
+fn today() -> String {
+    std::process::Command::new("date")
+        .arg("+%Y-%m-%d")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+const STORE_OPTIONS: [&str; 4] = ["--registry", "--page", "--site", "--store"];
+
+fn promote_command(args: &[String]) -> Result<bool, String> {
+    let takes = ["--served", "--name", "--checkpoint", "--bundle", "--date", "--note", "--lbr"];
+    let o = Options::parse(args, &[&takes[..], &STORE_OPTIONS[..]].concat(), &[])?;
+    let report_path = PathBuf::from(o.one("blueprint promote REPORT [--served REPORT] [--lbr REPORT] ...")?);
+    let registry_path = o.path("--registry", registry::REGISTRY);
+    let report = Published::evaluation(&report_path, &registry_path)?;
+    let served = o.get("--served").map(|p| Published::evaluation(Path::new(p), &registry_path)).transpose()?;
+    let named = |described: &Py, key: &str| -> PathBuf {
+        PathBuf::from(described[key].as_str().or(described["model"].as_str()).unwrap_or(""))
+    };
+    let checkpoint =
+        o.get("--checkpoint").map_or_else(|| named(&report.report["candidate"], "checkpoint"), PathBuf::from);
+    let described = registry::describe_checkpoint(&checkpoint)?;
+    let mut bundle_path = None;
+    let mut bundle = None;
+    if let Some(served) = &served {
+        let path = o.get("--bundle").map_or_else(|| named(&served.report["candidate"], "bundle"), PathBuf::from);
+        bundle = Some(registry::describe_bundle(&path, &checkpoint)?);
+        bundle_path = Some(path);
+    }
+    let mut reg = registry::load(&registry_path)?;
+    let lbr = o.get("--lbr").map(|p| Published::lbr(Path::new(p), &registry_path)).transpose()?;
+    let default_name = report_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let date = o.date();
+    let docs = registry_path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let decision = registry::decide(
+        &mut reg,
+        &Candidate {
+            name: o.get("--name").unwrap_or(&default_name),
+            date: &date,
+            report: &report,
+            checkpoint: &described,
+            served: served.as_ref().zip(bundle.as_ref()),
+            note: o.get("--note"),
+            lbr: lbr.as_ref(),
+            docs: &docs,
+        },
+    )?;
+    let mut kept = Py::Null;
+    if decision["outcome"].str() == "promoted" {
+        let bundle_path = bundle_path.ok_or("a promoted run has a bundle")?;
+        let home = registry::keep(&decision, &checkpoint, &bundle_path, &o.path("--store", registry::STORE))?;
+        kept = Py::Str(home.display().to_string());
+    }
+    registry::write(&reg, &registry_path, &o.path("--page", registry::PAGE), o.site().as_deref())?;
+    let evaluations: Vec<Py> = decision["evaluations"]
+        .list()
+        .iter()
+        .map(|e| {
+            dict![
+                ("candidate", e["candidate"].clone()),
+                ("report", e["report"].clone()),
+                ("outcome", e["outcome"].clone()),
+                ("checks", e["checks"].clone()),
+            ]
+        })
+        .collect();
+    let shown = dict![
+        ("name", decision["name"].clone()),
+        ("format", decision["format"].clone()),
+        ("outcome", decision["outcome"].clone()),
+        ("incumbent", decision["incumbent"].clone()),
+        ("evaluations", Py::List(evaluations)),
+        ("lbr", decision["lbr"].clone()),
+        ("kept", kept),
+        ("registry", registry_path.display().to_string()),
+        ("page", o.path("--page", registry::PAGE).display().to_string()),
+    ];
+    println!("{}", shown.dumps_indented());
+    Ok(decision["outcome"].str() == "promoted")
+}
+
+fn level_command(args: &[String]) -> Result<(), String> {
+    let o = Options::parse(args, &["--registry", "--page", "--site", "--date"], &[])?;
+    let report_path = PathBuf::from(o.one("blueprint level REPORT [--registry R] [--page P] [--site S] [--date D]")?);
+    let registry_path = o.path("--registry", registry::REGISTRY);
+    let report = Published::evaluation(&report_path, &registry_path)?;
+    let mut reg = registry::load(&registry_path)?;
+    let entry = registry::record_level(&mut reg, &o.date(), &report)?;
+    registry::write(&reg, &registry_path, &o.path("--page", registry::PAGE), o.site().as_deref())?;
+    let mut shown = Py::Dict(vec![]);
+    for key in ["format", "level", "champion", "share", "report", "results"] {
+        shown.set(key, entry[key].clone());
+    }
+    println!("{}", shown.dumps_indented());
+    Ok(())
+}
+
+fn record_lbr_command(args: &[String]) -> Result<(), String> {
+    let o = Options::parse(args, &["--registry", "--page", "--date"], &[])?;
+    let report_path = PathBuf::from(o.one("blueprint record-lbr REPORT [--registry R] [--page P] [--date D]")?);
+    let registry_path = o.path("--registry", registry::REGISTRY);
+    let report = Published::lbr(&report_path, &registry_path)?;
+    let mut reg = registry::load(&registry_path)?;
+    let entry = registry::record_lbr(&mut reg, &o.date(), &report)?;
+    // The site's extract does not carry LBR, so it does not change.
+    registry::write(&reg, &registry_path, &o.path("--page", registry::PAGE), None)?;
+    println!("{}", entry.dumps_indented());
+    Ok(())
+}
+
+fn override_command(args: &[String]) -> Result<(), String> {
+    let takes = ["--by", "--note", "--checkpoint", "--bundle", "--lbr", "--date"];
+    let o = Options::parse(args, &[&takes[..], &STORE_OPTIONS[..]].concat(), &["--waive-lbr"])?;
+    let usage =
+        "blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR [--lbr REPORT] [--waive-lbr]";
+    let name = o.one(usage)?;
+    let need = |key: &str| o.get(key).ok_or_else(|| format!("{key} is required: {usage}"));
+    let (by, note, checkpoint, bundle) = (need("--by")?, need("--note")?, need("--checkpoint")?, need("--bundle")?);
+    let registry_path = o.path("--registry", registry::REGISTRY);
+    let mut reg = registry::load(&registry_path)?;
+    let lbr = o.get("--lbr").map(|p| Published::lbr(Path::new(p), &registry_path)).transpose()?;
+    let date = o.date();
+    let docs = registry_path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let decision = registry::override_gate(
+        &mut reg,
+        &Override {
+            name,
+            by,
+            date: &date,
+            note,
+            lbr: lbr.as_ref(),
+            waive_lbr: o.flags.iter().any(|f| f == "--waive-lbr"),
+            docs: &docs,
+        },
+    )?;
+    let kept =
+        registry::keep(&decision, Path::new(checkpoint), Path::new(bundle), &o.path("--store", registry::STORE))?;
+    registry::write(&reg, &registry_path, &o.path("--page", registry::PAGE), o.site().as_deref())?;
+    let mut shown = Py::Dict(vec![]);
+    for key in ["name", "format", "outcome", "incumbent", "override", "lbr"] {
+        shown.set(key, decision[key].clone());
+    }
+    shown.set("kept", kept.display().to_string());
+    shown.set("registry", registry_path.display().to_string());
+    shown.set("page", o.path("--page", registry::PAGE).display().to_string());
+    println!("{}", shown.dumps_indented());
+    Ok(())
+}
+
+fn champions_command(args: &[String]) -> Result<bool, String> {
+    let o = Options::parse(args, &["--registry", "--verify"], &[])?;
+    if !o.positional.is_empty() {
+        return Err("usage: blueprint champions [--registry R] [--verify DIR]".into());
+    }
+    let reg = registry::load(&o.path("--registry", registry::REGISTRY))?;
+    let mut shown = Vec::new();
+    let mut bad = false;
+    for (fmt, d) in registry::champions(&reg) {
+        let files = &d["bundle"]["files"];
+        let served =
+            if files.contains("strategy.u8") { files["strategy.u8"].clone() } else { files["early.u8"].clone() };
+        let mut entry = dict![
+            ("format", fmt),
+            ("name", d["name"].clone()),
+            ("promoted", d["date"].clone()),
+            ("iteration", d["checkpoint"]["iteration"].clone()),
+            ("strategy.npy", d["checkpoint"]["files"]["strategy.npy"].clone()),
+            ("strategy.u8", served),
+            ("table_set", d["checkpoint"]["cards"]["table_set"].clone()),
+            ("evaluations", Py::List(d["evaluations"].list().iter().map(|e| e["report"].clone()).collect())),
+        ];
+        if let Some(store) = o.get("--verify") {
+            let home = Path::new(store).join(d["name"].str());
+            let problems = registry::verify_kept(d, &home);
+            bad |= !problems.is_empty();
+            entry.set("kept", home.display().to_string());
+            entry.set("problems", Py::List(problems.into_iter().map(Py::Str).collect()));
+        }
+        shown.push(entry);
+    }
+    println!("{}", Py::List(shown).dumps_indented());
+    Ok(!bad)
+}
+
+thread_local! {
+    /// A command that ran and printed its verdict, but whose verdict fails (the gate, a promotion, a kept file).
+    static FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A command's verdict: printed either way, and the exit status 1 when it did not pass.
+fn passed(result: Result<bool, String>) -> Result<(), String> {
+    result.map(|ok| FAILED.with(|f| f.set(!ok)))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -435,20 +709,26 @@ fn main() -> ExitCode {
         Some("nine-train") => nine_train(&args[1..]),
         Some("evaluate") => evaluate_command(&args[1..]),
         Some("lbr") => lbr_command(&args[1..]),
-        Some("gate") => match gate_command(&args[1..]) {
-            Ok(true) => Ok(()),
-            Ok(false) => return ExitCode::FAILURE,
-            Err(e) => Err(e),
-        },
+        Some("gate") => passed(gate_command(&args[1..])),
+        Some("promote") => passed(promote_command(&args[1..])),
+        Some("champions") => passed(champions_command(&args[1..])),
+        Some("level") => level_command(&args[1..]),
+        Some("record-lbr") => record_lbr_command(&args[1..]),
+        Some("override") => override_command(&args[1..]),
         _ => Err("usage: blueprint tree [--abstraction NAME] [--against BUNDLE] | blueprint game OUT --tables DIR \
                       | blueprint export CHECKPOINT --out DIR [--tables DIR] \
                       | blueprint nine-train OUT --bundle DIR --batches N \
                       | blueprint evaluate MODEL --name NAME [--against OPPONENT@STACK_BB]... \
                       | blueprint lbr MODEL --name NAME [--deals N] [--seats N] \
-                      | blueprint gate REPORT [--incumbent SPEC] [--lbr R --incumbent-lbr R]"
+                      | blueprint gate REPORT [--incumbent SPEC] [--lbr R --incumbent-lbr R] \
+                      | blueprint promote REPORT [--served REPORT] [--lbr REPORT] \
+                      | blueprint level REPORT | blueprint record-lbr REPORT \
+                      | blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR \
+                      | blueprint champions [--verify DIR]"
             .into()),
     };
     match result {
+        Ok(()) if FAILED.with(std::cell::Cell::get) => ExitCode::FAILURE,
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("blueprint: {e}");

@@ -27,7 +27,10 @@
 //! (`nine`, `blueprint nine-train`), Python's run byte for byte.
 //! The evaluation tools are here too: the duplicate match with AIVAT
 //! (`duplicate`, `aivat`) and local best response (`lbr`), behind
-//! `blueprint evaluate` and `blueprint lbr`, reproducing Python's reports.
+//! `blueprint evaluate` and `blueprint lbr`, reproducing Python's reports, and
+//! the model registry (`registry`, written byte for byte as Python wrote it
+//! through `pyjson`) behind `blueprint promote`, `level`, `record-lbr`,
+//! `override` and `champions`.
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
 
@@ -51,7 +54,9 @@ pub mod nprandom;
 pub mod parity;
 pub mod policy;
 pub mod pots;
+pub mod pyjson;
 pub mod pyrandom;
+pub mod registry;
 pub mod search;
 pub mod seating;
 pub mod simple;

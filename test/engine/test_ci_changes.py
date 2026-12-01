@@ -47,12 +47,12 @@ def test_the_workflow_and_this_script_run_everything():
 @pytest.mark.parametrize(
     ("path", "jobs"),
     [
-        # pytest holds the registry, its page and the reports to each other, and
-        # the two files in web/ written from the Python.
-        ("docs/models.md", {"test", "web"}),
-        ("docs/models.json", {"test", "web"}),
-        ("docs/evaluations/hu-m1-s0-128m.md", {"test", "web"}),
-        ("web/src/lib/champions.json", {"test", "web", "e2e", "ios_package"}),
+        # The Rust core's registry tests hold the registry, its page, the reports
+        # and the site's extract to each other (P9.3c); pytest still reads them.
+        ("docs/models.md", {"test", "web", "rust"}),
+        ("docs/models.json", {"test", "web", "rust"}),
+        ("docs/evaluations/hu-m1-s0-128m.md", {"test", "web", "rust"}),
+        ("web/src/lib/champions.json", {"test", "web", "e2e", "ios_package", "rust"}),
         ("web/src/lib/server/engine/rules.json", {"test", "web", "e2e", "ios_package", "rust"}),
         ("rivermind/engine/state.py", {"test", "web", "rust"}),
         ("test/engine/fixtures.py", {"test", "web"}),
