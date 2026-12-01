@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-11-30 · P6A.13: the first split `ios-ui` run's two failures fixed in the tests; P7.7's light fold-ins (web app manifest, two `counts` lines).**
+- **`ios-ui` run 46527423658** (from its result bundle and recordings): `TablePlayUITests` tapped “Your hands” while it rested at 862–915 pt of an 874-pt screen; XCUITest calls a sliver hittable and tapped the home-indicator strip, so the list never opened. `SettingsUITests` waited 10 s for the voice page (in WebKit's process) to answer a push-to-talk flip on the starved runner. Both pass unchanged on this Mac: not app bugs.
+- **Fix:** `XCUIApplication.reveal` in `UITestSupport.swift` scrolls until an element stands whole between the navigation bar and the strip (a slow drag when near); TablePlay's `scrollTo`, LobbyPlay's `reveal` and Settings use it, and voice flips wait 30 s and tap once more (the same value). Settings, TablePlay and LobbyPlay 10 of 10 twice on an iOS 27.2 Simulator; `ios/test.sh package` 157 (DB).
+- **P7.7 fold-ins:** `manifest.webmanifest` (existing icons, no service worker) linked in `app.html`; `counts` prints guests who played a hand and those who played on two days or more (from `hand_players`, numbers only, Q-6). Vitest 1,394 (DB), Chromium desktop and phone 107 passed / 9 skipped; `build/moderation.js counts` checked on a local server. CONTRIBUTING.md and `docs/design.md` say so.
+- **Changes what is deployed:** yes (`web/`: the manifest, `app.html`, `counts`); no champion change. **App:** UI tests only, no app change; nothing for TestFlight. **Next:** the next three `ios-ui` runs, `P7.3`, `P6A.12`.
+
 ### 2026-12-01 · P6A.19 · The table's board fits a phone-width window at every pixel density
 
 - [x] **P6A.19 · The table's board fits a phone-width window at every pixel density** · Depends on: none · Small; may ship after 1.0 if the owner prefers

@@ -1,0 +1,545 @@
+{
+  "format": 1,
+  "kind": "rivermind-evaluation",
+  "game": {
+    "rules": "no-limit Texas hold'em, 52-card deck, 9 seats, no ante (docs/rules.md)",
+    "seats": 9,
+    "blinds": [
+      50,
+      100
+    ],
+    "format": "duplicate: each deal played 9 times, the candidate once in every seat against 8 copies of the opponent, fresh stacks each hand",
+    "interval": "95%, normal approximation over deals, all 9 rotations of a deal together"
+  },
+  "seed": 0,
+  "deals_per_matchup": 20000,
+  "candidate": {
+    "spec": "nine",
+    "model": "artifacts/bundles/9max-o1-e50-s0",
+    "kind": "bundle",
+    "abstraction": "9max-o1",
+    "iteration": 30000000,
+    "files": {
+      "early.u8": "e78b1858eab56725412bb2d18c188afc84785b4a4e81aec6c2e3ef864ee84f6a"
+    },
+    "builds_on": {
+      "spec": "bundle",
+      "bundle": "artifacts/models/6max-s1-s0-3600m/bundle",
+      "iteration": 3600000000,
+      "levels": 255,
+      "files": {
+        "flop.u16": "ebdd11e183fe7c2a6e2e7b21874d9b47cf25caf12933f4143b33eab210c8c8da",
+        "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+        "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+        "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+        "river.u16": "4657aca8032b2829dcbab327cd408a4d5bca090f948813cff2606ffbddd9d4fb",
+        "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+        "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+        "strategy.u8": "32fdd163adb8ca9625d3d4524bfefefe1a8f0d540b32524867f78bb566d73154",
+        "trees.json": "cdbb54512525b3b73d30fe9473c3cbf9b253e35c4ea4bfa54033f949b9c47859",
+        "turn.u16": "594fae66c1fda940b528e70c75b30c63ef32f6a196bfa077640dbe7ef872f29e",
+        "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+        "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+      },
+      "trees": [
+        "cc952203fb974367c81d7a97ce840458e279c1edb10ac75318b8a015c7383f59",
+        "2da67fafbe203a63044e0aa754c02ffdd3c6cf54a106e33449de8e344392b4e3"
+      ],
+      "cards": {
+        "flop.npy": "b245fe1e208d80fc27b8aa3b0dad7259d060969a3838f95d02ca0205916929ee",
+        "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+        "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+        "flop_centroids.npy": "2fad31d6ab632d56704f9a38912a7f18f19c9e31830bca56aae53a3c2098bf13",
+        "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+        "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+        "river.npy": "2c89cf9411af82885c48ebc27ccde1526fddfd6d39aa08272c3664534f16ae3a",
+        "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+        "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+        "river_centroids.npy": "85b4ddd8ef97d0ebc6e762e0417ae5f34a55737446d284f03ed51561b1d96417",
+        "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+        "turn.npy": "2765327cc21b4e56fb2a4b160b98de37fb2ef1165bb60a4978a1a296f2bfacee",
+        "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+        "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+        "turn_centroids.npy": "dd6d004bb3b0633229e0e0ba5801e2dc9679d64ae9e43daec62ab4752912427a",
+        "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+      },
+      "table_set": "085cfca5ce89a7363be57d1bcf04cd89d599cc55faba669a0bd2b2606279e3e9",
+      "exported_from": {
+        "manifest_sha256": "38c69109d70c2f58fa0b1563870671cf47fa172c1fdc7ac7c983b04940616d84",
+        "strategy_sha256": "8eec4e434766dc3806b6d0dc7463620a746eb39b8aa6498440edc734b413ff7a"
+      },
+      "exported_by": "e9562af106cfdf0670ab113277a69d219ee443e4"
+    }
+  },
+  "opponents": {
+    "calling_station": {
+      "spec": "calling_station",
+      "source": "rivermind/bots/policies.py",
+      "source_sha256": "5817e3a4015670ef0ae8813c3be8e14c4470d04d1796295f459a07a6668e6e75"
+    },
+    "heuristic": {
+      "spec": "heuristic",
+      "source": "rivermind/bots/policies.py",
+      "source_sha256": "5817e3a4015670ef0ae8813c3be8e14c4470d04d1796295f459a07a6668e6e75"
+    },
+    "min_bettor": {
+      "spec": "min_bettor",
+      "source": "rivermind/bots/policies.py",
+      "source_sha256": "5817e3a4015670ef0ae8813c3be8e14c4470d04d1796295f459a07a6668e6e75"
+    },
+    "nine:artifacts/models/9max-o1-s0/checkpoint": {
+      "spec": "nine",
+      "model": "artifacts/models/9max-o1-s0/checkpoint",
+      "kind": "checkpoint",
+      "abstraction": "9max-o1",
+      "iteration": 30000000,
+      "files": {
+        "regrets.npy": "a9af3142403bb905a735404c94bc24949f2bec05b112af62327e571922bb8211",
+        "strategy.npy": "e12605696bc00b2411229858e5600495c8df33e1a16b3b7c95c116d27222d106",
+        "visits.npy": "4e34d1a6d649a140a5939df3e6f8afb2fcb364c9d69f376e61b872c29f154ea2"
+      },
+      "builds_on": {
+        "spec": "bundle",
+        "bundle": "artifacts/models/6max-s1-s0-3600m/bundle",
+        "iteration": 3600000000,
+        "levels": 255,
+        "files": {
+          "flop.u16": "ebdd11e183fe7c2a6e2e7b21874d9b47cf25caf12933f4143b33eab210c8c8da",
+          "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+          "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+          "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+          "river.u16": "4657aca8032b2829dcbab327cd408a4d5bca090f948813cff2606ffbddd9d4fb",
+          "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+          "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+          "strategy.u8": "32fdd163adb8ca9625d3d4524bfefefe1a8f0d540b32524867f78bb566d73154",
+          "trees.json": "cdbb54512525b3b73d30fe9473c3cbf9b253e35c4ea4bfa54033f949b9c47859",
+          "turn.u16": "594fae66c1fda940b528e70c75b30c63ef32f6a196bfa077640dbe7ef872f29e",
+          "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+          "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+        },
+        "trees": [
+          "cc952203fb974367c81d7a97ce840458e279c1edb10ac75318b8a015c7383f59",
+          "2da67fafbe203a63044e0aa754c02ffdd3c6cf54a106e33449de8e344392b4e3"
+        ],
+        "cards": {
+          "flop.npy": "b245fe1e208d80fc27b8aa3b0dad7259d060969a3838f95d02ca0205916929ee",
+          "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+          "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+          "flop_centroids.npy": "2fad31d6ab632d56704f9a38912a7f18f19c9e31830bca56aae53a3c2098bf13",
+          "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+          "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+          "river.npy": "2c89cf9411af82885c48ebc27ccde1526fddfd6d39aa08272c3664534f16ae3a",
+          "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+          "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+          "river_centroids.npy": "85b4ddd8ef97d0ebc6e762e0417ae5f34a55737446d284f03ed51561b1d96417",
+          "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+          "turn.npy": "2765327cc21b4e56fb2a4b160b98de37fb2ef1165bb60a4978a1a296f2bfacee",
+          "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+          "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+          "turn_centroids.npy": "dd6d004bb3b0633229e0e0ba5801e2dc9679d64ae9e43daec62ab4752912427a",
+          "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+        },
+        "table_set": "085cfca5ce89a7363be57d1bcf04cd89d599cc55faba669a0bd2b2606279e3e9",
+        "exported_from": {
+          "manifest_sha256": "38c69109d70c2f58fa0b1563870671cf47fa172c1fdc7ac7c983b04940616d84",
+          "strategy_sha256": "8eec4e434766dc3806b6d0dc7463620a746eb39b8aa6498440edc734b413ff7a"
+        },
+        "exported_by": "e9562af106cfdf0670ab113277a69d219ee443e4"
+      }
+    },
+    "random": {
+      "spec": "random",
+      "source": "rivermind/bots/policies.py",
+      "source_sha256": "5817e3a4015670ef0ae8813c3be8e14c4470d04d1796295f459a07a6668e6e75"
+    },
+    "shover": {
+      "spec": "shover",
+      "source": "rivermind/bots/policies.py",
+      "source_sha256": "5817e3a4015670ef0ae8813c3be8e14c4470d04d1796295f459a07a6668e6e75"
+    }
+  },
+  "engine": {
+    "package": "0.1.0.dev0",
+    "source_sha256": "20a4dc21165b66f2f0a574c5cd6fa30039a47215ee7f13e42aca94cb6bdc912c"
+  },
+  "software": {
+    "python": "3.12.15",
+    "numpy": "2.5.5",
+    "commit": "a68e30e29a928dd97924978420ac993bfd82301b",
+    "dirty": false
+  },
+  "results": [
+    {
+      "opponent": "heuristic",
+      "stack_bb": 100,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 9.13,
+      "ci95_bb_per_100": [
+        4.61,
+        13.64
+      ],
+      "button_bb_per_100": 35.58,
+      "big_blind_bb_per_100": -36.59,
+      "showdown_share": 0.0646,
+      "position_bb_per_100": {
+        "button": 35.58,
+        "small_blind": -9.87,
+        "big_blind": -36.59,
+        "utg": 17.58,
+        "utg+1": 13.59,
+        "utg+2": 13.93,
+        "lojack": 16.72,
+        "hijack": 13.34,
+        "cutoff": 17.86
+      },
+      "candidate_decisions": {
+        "below_smallest": 9970,
+        "borrowed": 133,
+        "capped": 47,
+        "decisions": 232985,
+        "dropped": 40253,
+        "early": 60000,
+        "easy": 16,
+        "lost": 16,
+        "off_tree": 15797,
+        "reentries": 657,
+        "resized": 159,
+        "trained": 232753,
+        "untrained_node": 83
+      },
+      "trained_share": 0.999
+    },
+    {
+      "opponent": "calling_station",
+      "stack_bb": 100,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 1219.28,
+      "ci95_bb_per_100": [
+        1174.99,
+        1263.57
+      ],
+      "button_bb_per_100": 1048.89,
+      "big_blind_bb_per_100": 2741.63,
+      "showdown_share": 1.0,
+      "position_bb_per_100": {
+        "button": 1048.89,
+        "small_blind": 933.53,
+        "big_blind": 2741.63,
+        "utg": 1026.77,
+        "utg+1": 1240.9,
+        "utg+2": 1350.41,
+        "lojack": 766.47,
+        "hijack": 822.59,
+        "cutoff": 1042.33
+      },
+      "candidate_decisions": {
+        "decisions": 312361,
+        "dropped": 20000,
+        "early": 60000,
+        "easy": 232361,
+        "lost": 232361,
+        "trained": 80000
+      },
+      "trained_share": 0.2561
+    },
+    {
+      "opponent": "random",
+      "stack_bb": 100,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 186.53,
+      "ci95_bb_per_100": [
+        157.09,
+        215.97
+      ],
+      "button_bb_per_100": 253.6,
+      "big_blind_bb_per_100": 294.63,
+      "showdown_share": 0.888,
+      "position_bb_per_100": {
+        "button": 253.6,
+        "small_blind": 221.83,
+        "big_blind": 294.63,
+        "utg": 382.48,
+        "utg+1": 306.12,
+        "utg+2": 21.54,
+        "lojack": -17.37,
+        "hijack": 50.92,
+        "cutoff": 165.0
+      },
+      "candidate_decisions": {
+        "below_smallest": 2417,
+        "borrowed": 1205,
+        "capped": 40990,
+        "decisions": 202215,
+        "dropped": 81781,
+        "early": 60000,
+        "early_untrained": 27,
+        "easy": 59000,
+        "lost": 59000,
+        "off_tree": 68906,
+        "reentries": 2830,
+        "resized": 155,
+        "trained": 141735,
+        "untrained_node": 248
+      },
+      "trained_share": 0.7009
+    },
+    {
+      "opponent": "min_bettor",
+      "stack_bb": 100,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 375.67,
+      "ci95_bb_per_100": [
+        342.37,
+        408.97
+      ],
+      "button_bb_per_100": 271.75,
+      "big_blind_bb_per_100": 100.2,
+      "showdown_share": 1.0,
+      "position_bb_per_100": {
+        "button": 271.75,
+        "small_blind": 315.83,
+        "big_blind": 100.2,
+        "utg": 407.32,
+        "utg+1": 612.65,
+        "utg+2": 652.91,
+        "lojack": 595.66,
+        "hijack": 189.59,
+        "cutoff": 235.12
+      },
+      "candidate_decisions": {
+        "below_smallest": 20000,
+        "decisions": 214517,
+        "dropped": 20000,
+        "early": 60000,
+        "easy": 134517,
+        "lost": 134517,
+        "trained": 80000
+      },
+      "trained_share": 0.3729
+    },
+    {
+      "opponent": "shover",
+      "stack_bb": 100,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 352.15,
+      "ci95_bb_per_100": [
+        309.66,
+        394.64
+      ],
+      "button_bb_per_100": 393.75,
+      "big_blind_bb_per_100": 234.14,
+      "showdown_share": 1.0,
+      "position_bb_per_100": {
+        "button": 393.75,
+        "small_blind": 278.11,
+        "big_blind": 234.14,
+        "utg": 332.25,
+        "utg+1": 597.5,
+        "utg+2": 379.62,
+        "lojack": 315.75,
+        "hijack": 254.0,
+        "cutoff": 384.25
+      },
+      "candidate_decisions": {
+        "decisions": 182895,
+        "dropped": 20000,
+        "early": 60000,
+        "easy": 102895,
+        "lost": 102895,
+        "trained": 80000
+      },
+      "trained_share": 0.4374
+    },
+    {
+      "opponent": "heuristic",
+      "stack_bb": 40,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 6.73,
+      "ci95_bb_per_100": [
+        4.16,
+        9.3
+      ],
+      "button_bb_per_100": 26.69,
+      "big_blind_bb_per_100": -34.71,
+      "showdown_share": 0.072,
+      "position_bb_per_100": {
+        "button": 26.69,
+        "small_blind": -14.21,
+        "big_blind": -34.71,
+        "utg": 13.18,
+        "utg+1": 11.69,
+        "utg+2": 8.67,
+        "lojack": 11.2,
+        "hijack": 15.83,
+        "cutoff": 22.25
+      },
+      "candidate_decisions": {
+        "below_smallest": 9678,
+        "borrowed": 146,
+        "capped": 53,
+        "decisions": 235500,
+        "dropped": 40261,
+        "early": 60000,
+        "easy": 18,
+        "lost": 18,
+        "off_tree": 15998,
+        "reentries": 854,
+        "resized": 211,
+        "trained": 235292,
+        "untrained_node": 44
+      },
+      "trained_share": 0.9991
+    },
+    {
+      "opponent": "calling_station",
+      "stack_bb": 40,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 564.27,
+      "ci95_bb_per_100": [
+        544.88,
+        583.67
+      ],
+      "button_bb_per_100": 468.27,
+      "big_blind_bb_per_100": 1344.02,
+      "showdown_share": 1.0,
+      "position_bb_per_100": {
+        "button": 468.27,
+        "small_blind": 374.31,
+        "big_blind": 1344.02,
+        "utg": 460.34,
+        "utg+1": 512.52,
+        "utg+2": 665.52,
+        "lojack": 385.66,
+        "hijack": 388.06,
+        "cutoff": 479.77
+      },
+      "candidate_decisions": {
+        "decisions": 305152,
+        "dropped": 20000,
+        "early": 60000,
+        "easy": 225152,
+        "lost": 225152,
+        "trained": 80000
+      },
+      "trained_share": 0.2622
+    },
+    {
+      "opponent": "heuristic",
+      "stack_bb": 150,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 16.14,
+      "ci95_bb_per_100": [
+        10.09,
+        22.19
+      ],
+      "button_bb_per_100": 48.98,
+      "big_blind_bb_per_100": -28.32,
+      "showdown_share": 0.0642,
+      "position_bb_per_100": {
+        "button": 48.98,
+        "small_blind": -1.27,
+        "big_blind": -28.32,
+        "utg": 22.99,
+        "utg+1": 19.46,
+        "utg+2": 18.99,
+        "lojack": 24.1,
+        "hijack": 16.26,
+        "cutoff": 24.05
+      },
+      "candidate_decisions": {
+        "below_smallest": 10084,
+        "borrowed": 180,
+        "capped": 47,
+        "decisions": 233257,
+        "dropped": 40425,
+        "early": 60000,
+        "easy": 18,
+        "lost": 18,
+        "off_tree": 15954,
+        "reentries": 803,
+        "resized": 14,
+        "trained": 233023,
+        "untrained_node": 36
+      },
+      "trained_share": 0.999
+    },
+    {
+      "opponent": "calling_station",
+      "stack_bb": 150,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 1647.78,
+      "ci95_bb_per_100": [
+        1584.76,
+        1710.81
+      ],
+      "button_bb_per_100": 1421.64,
+      "big_blind_bb_per_100": 3503.62,
+      "showdown_share": 1.0,
+      "position_bb_per_100": {
+        "button": 1421.64,
+        "small_blind": 1277.65,
+        "big_blind": 3503.62,
+        "utg": 1399.22,
+        "utg+1": 1734.04,
+        "utg+2": 1832.96,
+        "lojack": 1073.87,
+        "hijack": 1146.59,
+        "cutoff": 1440.45
+      },
+      "candidate_decisions": {
+        "decisions": 312910,
+        "dropped": 20000,
+        "early": 60000,
+        "easy": 232910,
+        "lost": 232910,
+        "trained": 80000
+      },
+      "trained_share": 0.2557
+    },
+    {
+      "opponent": "nine:artifacts/models/9max-o1-s0/checkpoint",
+      "stack_bb": 100,
+      "deals": 20000,
+      "hands": 180000,
+      "bb_per_100": 0.22,
+      "ci95_bb_per_100": [
+        -7.38,
+        7.81
+      ],
+      "button_bb_per_100": 44.4,
+      "big_blind_bb_per_100": -73.86,
+      "showdown_share": 0.252,
+      "position_bb_per_100": {
+        "button": 44.4,
+        "small_blind": -33.67,
+        "big_blind": -73.86,
+        "utg": 42.15,
+        "utg+1": 4.13,
+        "utg+2": -43.63,
+        "lojack": 20.83,
+        "hijack": 11.87,
+        "cutoff": 29.72
+      },
+      "candidate_decisions": {
+        "borrowed": 118,
+        "decisions": 264817,
+        "dropped": 84781,
+        "early": 60000,
+        "easy": 513,
+        "lost": 513,
+        "trained": 264186
+      },
+      "trained_share": 0.9976
+    }
+  ],
+  "command": "uv run --locked rivermind-poker blueprint evaluate artifacts/bundles/9max-o1-e50-s0 --name 9max-o1-e50-s0-served --out docs/evaluations --deals 20000 --seed 0 --against heuristic@100 --against calling_station@100 --against random@100 --against min_bettor@100 --against shover@100 --against heuristic@40 --against calling_station@40 --against heuristic@150 --against calling_station@150 --against nine:artifacts/models/9max-o1-s0/checkpoint@100"
+}
