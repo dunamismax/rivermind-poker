@@ -577,15 +577,37 @@ def lbr_command(model: str, name: str, out: str, deals: int, seed: int, stack_bb
 @blueprint.command("gate")
 @click.argument("report")
 @click.option("--incumbent", default=None, help="blueprint:<checkpoint> (or bundle:<directory>) of the champion a replacement must also beat.")
-def gate_command(report: str, incumbent: str | None) -> None:
-    """Check an evaluation REPORT (JSON) against the P5.5 promotion gate; exits 1 when it fails."""
+@click.option("--lbr", "lbr_report", default=None, help="The candidate's LBR report (JSON, blueprint lbr); with --incumbent-lbr, the gate's LBR rule (P9.1).")
+@click.option("--incumbent-lbr", default=None, help="The champion's LBR report, measured the same way.")
+def gate_command(report: str, incumbent: str | None, lbr_report: str | None, incumbent_lbr: str | None) -> None:
+    """Check an evaluation REPORT (JSON) against the promotion gate; exits 1 when it fails.
+
+    The gate (P5.5) asks for a 95% interval above zero against RiverMind Easy
+    and the calling station, and against the champion for a replacement. Where
+    the champion has a published LBR report, a replacement's LBR may also not
+    lie above the champion's interval (P9.1): pass both reports.
+    """
+    from rivermind.bots.blueprint.lbr import check
     from rivermind.bots.match import gate
 
+    if (lbr_report is None) != (incumbent_lbr is None):
+        raise click.ClickException("the LBR rule needs both --lbr and --incumbent-lbr")
     try:
         data = json.loads(Path(report).read_text())
     except (OSError, ValueError) as e:
         raise click.ClickException(f"{report} is not a readable report") from e
     result = gate(data, incumbent)
+    if lbr_report is not None and incumbent_lbr is not None:
+        from rivermind.bots import registry as reg
+
+        try:
+            lbr = check(reg.read_lbr(Path(lbr_report)), reg.read_lbr(Path(incumbent_lbr)))
+        except (reg.RegistryError, ValueError) as e:
+            raise click.ClickException(str(e)) from e
+        result["lbr"] = lbr
+        result["passed"] = result["passed"] and lbr["passed"]
+        order = ("missing", "failed", "inconclusive", "passed")
+        result["outcome"] = order[min(order.index(result["outcome"]), order.index(lbr["outcome"]))]
     click.echo(json.dumps(result, indent=2))
     if not result["passed"]:
         raise SystemExit(1)
@@ -603,6 +625,7 @@ def gate_command(report: str, incumbent: str | None) -> None:
 @click.option("--store", default="artifacts/models", show_default=True, help="Where a promoted run's checkpoint and bundle are kept.")
 @click.option("--date", default=None, help="The decision's date (default: today).")
 @click.option("--note", default=None, help="A sentence recorded with the decision.")
+@click.option("--lbr", "lbr_report", default=None, help="An LBR report (blueprint lbr) of the served bundle; needed when the champion has one (P9.1).")
 def promote_command(
     report: str,
     served: str | None,
@@ -615,6 +638,7 @@ def promote_command(
     store: str,
     date: str | None,
     note: str | None,
+    lbr_report: str | None,
 ) -> None:
     """Put the candidate of REPORT (JSON) to the promotion gate and record the decision (P5.5).
 
@@ -624,6 +648,10 @@ def promote_command(
     registry, its page and the site's extract whatever the outcome; a promoted
     run's checkpoint and bundle are also kept under --store. Exits 1 unless the
     run was promoted.
+
+    Where the champion has a recorded LBR report, the served bundle's LBR
+    report (--lbr, measured the same way) may not lie above its interval
+    (P9.1). An --lbr report is recorded with the decision whatever it shows.
     """
     import time
 
@@ -641,6 +669,7 @@ def promote_command(
             bundle_path = Path(bundle or served_data["candidate"].get("bundle") or served_data["candidate"].get("model") or "")
             described_bundle = reg.describe_bundle(bundle_path, checkpoint_path)
         registry = reg.load(registry_path)
+        lbr_path = Path(lbr_report) if lbr_report else None
         decision = reg.decide(
             registry,
             name=name or report_path.stem,
@@ -654,6 +683,10 @@ def promote_command(
             served_sha256=reg._sha256(Path(served)) if served else None,
             bundle=described_bundle,
             note=note,
+            lbr=reg.read_lbr(lbr_path) if lbr_path else None,
+            lbr_path=reg._published(lbr_path, Path(registry_path)) if lbr_path else None,
+            lbr_sha256=reg._sha256(lbr_path) if lbr_path else None,
+            docs=Path(registry_path).parent,
         )
         kept = None
         if decision["outcome"] == "promoted":
@@ -668,6 +701,7 @@ def promote_command(
         "outcome": decision["outcome"],
         "incumbent": decision["incumbent"],
         "evaluations": [{k: e[k] for k in ("candidate", "report", "outcome", "checks")} for e in decision["evaluations"]],
+        "lbr": decision.get("lbr"),
         "kept": str(kept) if kept else None,
         "registry": registry_path,
         "page": page,
@@ -710,6 +744,39 @@ def level_command(report: str, registry_path: str, page: str, site: str, date: s
     except (reg.RegistryError, OSError) as e:
         raise click.ClickException(str(e)) from e
     click.echo(json.dumps({**{k: entry[k] for k in ("format", "level", "champion", "share", "report")}, "results": entry["results"]}, indent=2))
+
+
+@blueprint.command("record-lbr")
+@click.argument("report")
+@click.option("--registry", "registry_path", default="docs/models.json", show_default=True)
+@click.option("--page", default="docs/models.md", show_default=True)
+@click.option("--date", default=None, help="The record's date (default: today).")
+def record_lbr_command(report: str, registry_path: str, page: str, date: str | None) -> None:
+    """Record REPORT (JSON), a blueprint lbr report, against the registered model it measured (P9.1).
+
+    The model is found by its files, checkpoint or served bundle. A champion's
+    recorded LBR of its served bundle is what the gate holds a replacement to.
+    The site's extract does not change.
+    """
+    import time
+
+    from rivermind.bots import registry as reg
+
+    report_path = Path(report)
+    try:
+        data = reg.read_lbr(report_path)
+        registry = reg.load(registry_path)
+        entry = reg.record_lbr(
+            registry,
+            date=date or time.strftime("%Y-%m-%d"),
+            report=data,
+            report_path=reg._published(report_path, Path(registry_path)),
+            report_sha256=reg._sha256(report_path),
+        )
+        reg.write(registry, registry_path, page)
+    except (reg.RegistryError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(json.dumps(entry, indent=2))
 
 
 @blueprint.command("champions")

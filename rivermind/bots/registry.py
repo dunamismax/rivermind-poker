@@ -16,6 +16,15 @@ only what its report measured, and it belongs to the champion it was made
 from: a new champion has no Medium until its own is evaluated and recorded
 (``blueprint level``).
 
+An **LBR** entry records a published local best response report (P9.1,
+``blueprint lbr``) against a model the registry names, checkpoint or served
+bundle: a lower bound on how exploitable it is. The gate reads it: when the
+format's champion has an LBR entry for its served bundle, a replacement's
+served bundle must be measured the same way, and its result may not lie
+above the champion's 95% interval (``lbr.check``). This adds to the gate
+and lowers nothing; a format whose champion has no LBR entry is gated as
+before.
+
 ``docs/models.json`` is the registry and ``docs/models.md`` shows it; the
 part of the page between the two markers is generated from the JSON. A
 promoted run's checkpoint and bundle are also kept under
@@ -269,6 +278,110 @@ def _describe_nine_bundle(bundle: Path, checkpoint: Path) -> dict[str, Any]:
     }
 
 
+def lbr_entries(registry: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(registry.get("lbr", []))
+
+
+def lbr_of(registry: dict[str, Any], name: str, candidate: str = "bundle") -> dict[str, Any] | None:
+    """The newest LBR entry for the model named ``name``, of its served bundle or its checkpoint."""
+    for entry in reversed(lbr_entries(registry)):
+        if entry["model"] == name and entry["candidate"] == candidate:
+            return entry
+    return None
+
+
+def read_lbr(path: Path) -> dict[str, Any]:
+    from .blueprint.lbr import KIND as LBR_KIND
+
+    try:
+        report: dict[str, Any] = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise RegistryError(f"{path} is not a readable report") from e
+    if report.get("kind") != LBR_KIND:
+        raise RegistryError(f"{path} is not an LBR report (blueprint lbr)")
+    return report
+
+
+def _measured(registry: dict[str, Any], report: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The decision whose checkpoint or bundle an LBR report measured, and which of the two."""
+    from .blueprint.lbr import seats_of
+
+    files = report.get("policy", {}).get("files")
+    for decision in registry["decisions"]:
+        for candidate in ("checkpoint", "bundle"):
+            if files is not None and files == (decision.get(candidate) or {}).get("files"):
+                seats = {v: k for k, v in FORMATS.items()}[decision["format"]]
+                if seats_of(report) != seats:
+                    raise RegistryError(f"the report measured {seats_of(report)} seats; the {decision['format']} format plays {seats}")
+                return decision, candidate
+    raise RegistryError("the report did not measure a model the registry names: record a model by blueprint promote first")
+
+
+def record_lbr(
+    registry: dict[str, Any],
+    *,
+    date: str,
+    report: dict[str, Any],
+    report_path: str,
+    report_sha256: str,
+) -> dict[str, Any]:
+    """Record an LBR report against the model it measured, appended to ``registry``. Raises when it does not belong."""
+    from .blueprint.lbr import seats_of
+
+    decision, candidate = _measured(registry, report)
+    if any(e["sha256"] == report_sha256 for e in lbr_entries(registry)):
+        raise RegistryError("this report has already been recorded")
+    r = report["result"]
+    entry = {
+        "date": date,
+        "format": decision["format"],
+        "model": decision["name"],
+        "candidate": candidate,
+        "report": report_path,
+        "sha256": report_sha256,
+        "seats": seats_of(report),
+        "deals": r["deals"],
+        "seed": report["seed"],
+        "method": report["method"]["name"],
+        "lbr_bb_per_100": r["lbr_bb_per_100"],
+        "ci95_bb_per_100": r["ci95_bb_per_100"],
+        "after_decisions": len(registry["decisions"]),
+    }
+    registry.setdefault("lbr", []).append(entry)
+    return entry
+
+
+def lbr_gate(
+    registry: dict[str, Any], incumbent: dict[str, Any] | None, report: dict[str, Any] | None, docs: str | Path, *, required: bool = True
+) -> dict[str, Any] | None:
+    """The gate's LBR check of a candidate's served bundle against the incumbent's recorded LBR, or ``None`` when the incumbent has none.
+
+    ``docs`` is the registry's directory, where the incumbent's report is.
+    Without a report it raises, unless not ``required``: a run that already
+    misses the gate is recorded without one.
+    """
+    from .blueprint.lbr import check
+
+    entry = lbr_of(registry, incumbent["name"]) if incumbent is not None else None
+    if entry is None:
+        return None
+    if report is None and not required:
+        return None
+    if report is None:
+        raise RegistryError(
+            f"the champion, {incumbent['name']}, has a published LBR ({entry['report']}): a replacement's served bundle must be measured the same way"  # type: ignore[index]
+            f" (blueprint lbr <bundle> with the champion's settings) and passed as --lbr"
+        )
+    path = Path(docs) / entry["report"]
+    if _sha256(path) != entry["sha256"]:
+        raise RegistryError(f"{path} changed after it was recorded")
+    try:
+        found = check(report, read_lbr(path))
+    except ValueError as e:
+        raise RegistryError(str(e)) from e
+    return {**found, "incumbent": incumbent["name"], "incumbent_report": entry["report"]}  # type: ignore[index]
+
+
 def decide(
     registry: dict[str, Any],
     *,
@@ -283,8 +396,17 @@ def decide(
     served_sha256: str | None = None,
     bundle: dict[str, Any] | None = None,
     note: str | None = None,
+    lbr: dict[str, Any] | None = None,
+    lbr_path: str | None = None,
+    lbr_sha256: str | None = None,
+    docs: str | Path = "docs",
 ) -> dict[str, Any]:
-    """The decision on one candidate, appended to ``registry``. Raises when the inputs do not belong together."""
+    """The decision on one candidate, appended to ``registry``. Raises when the inputs do not belong together.
+
+    ``lbr`` is an LBR report of the candidate's served bundle; the gate needs
+    it when the champion has one (``lbr_gate``), and it is recorded with the
+    decision either way.
+    """
     fmt = _format_of(report)
     c = report["candidate"]
     model = c.get("spec") == "blueprint" or (c.get("spec") == "nine" and c.get("kind") == "checkpoint")
@@ -310,7 +432,16 @@ def decide(
         if _format_of(served) != fmt or not served_model or s.get("files") != bundle["files"]:
             raise RegistryError("the served report did not evaluate this bundle")
         evaluations.append({"candidate": "bundle", "report": served_path, "sha256": served_sha256, **assess(served, incumbent)})
-    outcomes = [e["outcome"] for e in evaluations]
+    if lbr is not None:
+        if bundle is None or lbr.get("kind") != "rivermind-lbr" or lbr.get("policy", {}).get("files") != bundle["files"]:
+            raise RegistryError("the LBR report did not measure this run's served bundle")
+        if lbr_path is None or lbr_sha256 is None:
+            raise RegistryError("an LBR report needs its path and hash")
+        if any(e["sha256"] == lbr_sha256 for e in lbr_entries(registry)):
+            raise RegistryError("this LBR report has already been recorded")
+    passing = served is not None and all(e["outcome"] == "passed" for e in evaluations)
+    lbr_check = lbr_gate(registry, incumbent, lbr, docs, required=passing)
+    outcomes = [e["outcome"] for e in evaluations] + ([lbr_check["outcome"]] if lbr_check else [])
     if "failed" in outcomes:
         outcome = "failed"
     elif "inconclusive" in outcomes:
@@ -335,7 +466,12 @@ def decide(
     }
     if builds_on is not None:
         decision["builds_on"] = builds_on
+    if lbr_check is not None:
+        decision["lbr"] = {"report": lbr_path, "sha256": lbr_sha256, **lbr_check}
     registry["decisions"].append(decision)
+    if lbr is not None:
+        assert lbr_path is not None and lbr_sha256 is not None
+        record_lbr(registry, date=date, report=lbr, report_path=lbr_path, report_sha256=lbr_sha256)
     return decision
 
 
@@ -456,6 +592,25 @@ def _link(evaluation: dict[str, Any], text: str) -> str:
     return f"[{text}]({evaluation['report'].removesuffix('.json')}.md)"
 
 
+def _lbr_line(entry: dict[str, Any]) -> str:
+    lo, hi = entry["ci95_bb_per_100"]
+    what = "served bundle" if entry["candidate"] == "bundle" else "checkpoint"
+    how = "LBR" if entry["seats"] == 2 else f"LBR from heads-up at {entry['seats']} seats"
+    return (
+        f"- **Exploitability ({how}, {what}):** at least {_bb(entry['lbr_bb_per_100'])} ({_bb(lo)} to {_bb(hi)}) big blinds per 100 hands,"
+        f" over {entry['deals']:,} deals, seed {entry['seed']} ({_link(entry, 'report')}; recorded {entry['date']})."
+    )
+
+
+def _lbr_cell(check: dict[str, Any]) -> str:
+    lo, hi = check["ci95_bb_per_100"]
+    ilo, ihi = check["incumbent_ci95_bb_per_100"]
+    return (
+        f"LBR {_bb(check['lbr_bb_per_100'])} ({_bb(lo)} to {_bb(hi)}) against `{check['incumbent']}`'s {_bb(check['incumbent_lbr_bb_per_100'])}"
+        f" ({_bb(ilo)} to {_bb(ihi)}): {check['outcome']} ({_link(check, 'report')})"
+    )
+
+
 def _what(evaluation: dict[str, Any]) -> str:
     return "the checkpoint" if evaluation["candidate"] == "checkpoint" else "the served bundle"
 
@@ -514,6 +669,10 @@ def render(registry: dict[str, Any]) -> str:
                     f" `models.json` has all {len(b['files'])} files."
                 )
                 lines.append(f"- **Kept in:** `{STORE}/{d['name']}/` (`checkpoint/` and `bundle/`).")
+                for candidate in ("bundle", "checkpoint"):
+                    exploit = lbr_of(registry, d["name"], candidate)
+                    if exploit is not None:
+                        lines.append(_lbr_line(exploit))
                 medium = level_of(registry, d["name"])
                 if medium is not None:
                     lines.append(
@@ -534,6 +693,10 @@ def render(registry: dict[str, Any]) -> str:
                 f" `models.json` has all {len(b['files'])} files."
             )
             lines.append(f"- **Kept in:** `{STORE}/{d['name']}/` (`checkpoint/` and `bundle/`).")
+            for candidate in ("bundle", "checkpoint"):
+                exploit = lbr_of(registry, d["name"], candidate)
+                if exploit is not None:
+                    lines.append(_lbr_line(exploit))
             medium = level_of(registry, d["name"])
             if medium is not None:
                 lines.append(
@@ -553,6 +716,8 @@ def render(registry: dict[str, Any]) -> str:
     ]
     for d in reversed(registry["decisions"]):
         cells = {e["candidate"]: f"{_checks(e)} ({_link(e, 'report')})" for e in d["evaluations"]}
+        if d.get("lbr"):
+            cells["bundle"] = f"{cells.get('bundle', '')}; {_lbr_cell(d['lbr'])}"
         outcome = d["outcome"].capitalize() + (f", replacing `{d['incumbent']}`" if d["outcome"] == "promoted" and d["incumbent"] else "")
         candidate = f"`{d['name']}`, {d['checkpoint']['iteration']:,} iterations"
         lines.append(f"| {d['date']} | {d['format'].capitalize()} | {candidate} | {outcome} | {cells.get('checkpoint', '—')} | {cells.get('bundle', 'not evaluated')} |")
@@ -779,9 +944,14 @@ __all__ = [
     "describe_checkpoint",
     "dumps",
     "keep",
+    "lbr_entries",
+    "lbr_gate",
+    "lbr_of",
     "level_of",
     "levels",
     "load",
+    "read_lbr",
+    "record_lbr",
     "page_text",
     "record_level",
     "render",

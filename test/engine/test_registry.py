@@ -99,6 +99,27 @@ class Site:
         served_report = self.report(f"bundle:{c.bundle}", served or results)
         return self.promote(report, "--served", str(served_report), "--name", c.name)
 
+    def lbr(self, candidate: str, value: float, half: float = 5.0, **settings: Any) -> Path:
+        """Write an LBR report against ``candidate`` (a policy spec) with a 95% interval of ``value`` ± ``half``."""
+        self.count += 1
+        report = {
+            "format": 1,
+            "kind": "rivermind-lbr",
+            "method": {"name": "local best response (Lisý and Bowling, 2017)"},
+            "game": {"blinds": [50, 100], "stack_bb": 100},
+            "seed": self.count,
+            "settings": {"deals": 1000, "seed": self.count, "sizes": ["1/2", "1"], "samples": 1000, **settings},
+            "policy": describe_policy(candidate),
+            "result": {"deals": 1000, "lbr_bb_per_100": value, "ci95_bb_per_100": [value - half, value + half]},
+        }
+        path = self.reports / f"lbr-{self.count}.json"
+        path.write_text(json.dumps(report, indent=2) + "\n")
+        return path
+
+    def record_lbr(self, report: Path) -> Any:
+        args = ["blueprint", "record-lbr", str(report), "--registry", str(self.registry), "--page", str(self.page), "--date", "2026-12-01"]
+        return CliRunner().invoke(cli, args)
+
     def decisions(self) -> list[dict[str, Any]]:
         return list(reg.load(self.registry)["decisions"])
 
@@ -354,6 +375,84 @@ def test_a_medium_report_describes_both_bots(candidates: tuple[Candidate, Candid
     assert "RiverMind Medium" in (tmp_path / "medium.md").read_text()
 
 
+def test_lbr_is_recorded_against_the_model_it_measured(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
+    first, second = candidates
+    unknown = site.record_lbr(site.lbr(f"bundle:{first.bundle}", 120.0))
+    assert unknown.exit_code != 0 and "a model the registry names" in unknown.output
+    assert site.promote_both(first, GOOD).exit_code == 0
+    report = site.lbr(f"bundle:{first.bundle}", 120.0)
+    recorded = site.record_lbr(report)
+    assert recorded.exit_code == 0, recorded.output
+    (entry,) = reg.lbr_entries(reg.load(site.registry))
+    assert (entry["model"], entry["candidate"], entry["seats"], entry["lbr_bb_per_100"]) == ("first", "bundle", 2, 120.0)
+    assert entry["report"] == f"evaluations/{report.name}" and entry["after_decisions"] == 1
+    again = site.record_lbr(report)
+    assert again.exit_code != 0 and "already been recorded" in again.output
+    six = site.record_lbr(site.lbr(f"bundle:{first.bundle}", 50.0, seats=6))
+    assert six.exit_code != 0 and "plays 2" in six.output
+    assert site.record_lbr(site.lbr(f"blueprint:{first.checkpoint}", 110.0)).exit_code == 0
+    page = site.page.read_text()
+    assert "**Exploitability (LBR, served bundle):** at least +120.00 (+115.00 to +125.00)" in page
+    assert "**Exploitability (LBR, checkpoint):** at least +110.00" in page
+    assert reg.page_text(page, reg.load(site.registry)) == page
+    # The site's extract does not carry it.
+    assert "lbr" not in site.site.read_text()
+
+
+def test_a_replacement_may_not_be_more_exploitable_than_the_champion(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
+    first, second = candidates
+    assert site.promote_both(first, GOOD).exit_code == 0
+    assert site.record_lbr(site.lbr(f"bundle:{first.bundle}", 120.0)).exit_code == 0
+    beats = {**GOOD, f"blueprint:{first.checkpoint}": (2.0, 12.0)}
+    served = {**GOOD, f"bundle:{first.bundle}": (1.0, 11.0)}
+
+    def promote(*args: str) -> Any:
+        report = site.report(f"blueprint:{second.checkpoint}", beats)
+        return site.promote(report, "--served", str(site.report(f"bundle:{second.bundle}", served)), "--name", "second", *args)
+
+    missing = promote()
+    assert missing.exit_code == 1 and "must be measured the same way" in missing.output
+    unlike = promote("--lbr", str(site.lbr(f"bundle:{second.bundle}", 100.0, samples=10)))
+    assert unlike.exit_code == 1 and "samples" in unlike.output
+    wrong = promote("--lbr", str(site.lbr(f"bundle:{first.bundle}", 100.0)))
+    assert wrong.exit_code == 1 and "did not measure this run's served bundle" in wrong.output
+    assert len(site.decisions()) == 1
+
+    worse = promote("--lbr", str(site.lbr(f"bundle:{second.bundle}", 140.0)))
+    assert worse.exit_code == 1 and json.loads(worse.output)["outcome"] == "failed"
+    above = promote("--lbr", str(site.lbr(f"bundle:{second.bundle}", 126.0, half=10.0)))
+    assert above.exit_code == 1 and json.loads(above.output)["outcome"] == "inconclusive"  # above the champion's +125.00
+    close = promote("--lbr", str(site.lbr(f"bundle:{second.bundle}", 124.0, half=10.0)))
+    assert close.exit_code == 0 and json.loads(close.output)["lbr"]["outcome"] == "passed"  # within the champion's interval
+    decision = site.decisions()[-1]
+    assert decision["outcome"] == "promoted" and decision["lbr"]["incumbent"] == "first"
+    assert decision["lbr"]["incumbent_ci95_bb_per_100"] == [115.0, 125.0]
+    # The new champion's LBR is recorded with it, for the next replacement; the failed run's too.
+    registry = reg.load(site.registry)
+    assert [(e["model"], e["lbr_bb_per_100"]) for e in reg.lbr_entries(registry)] == [("first", 120.0), ("second", 140.0), ("second", 126.0), ("second", 124.0)]
+    assert reg.lbr_of(registry, "second")["lbr_bb_per_100"] == 124.0  # type: ignore[index]
+    page = site.page.read_text()
+    assert "LBR +124.00 (+114.00 to +134.00) against `first`'s +120.00 (+115.00 to +125.00): passed" in page
+    assert "LBR +140.00" in page and ": failed (" in page
+
+    # A run that misses the rest of the gate is recorded without an LBR report.
+    old = {**GOOD, f"blueprint:{second.checkpoint}": (-9.0, -1.0)}
+    lost = site.promote(site.report(f"blueprint:{first.checkpoint}", old), "--name", "first-again")
+    assert lost.exit_code == 1 and json.loads(lost.output)["outcome"] == "failed" and json.loads(lost.output)["lbr"] is None
+
+
+def test_the_gate_command_reads_lbr(site: Site, candidates: tuple[Candidate, Candidate]) -> None:
+    first, second = candidates
+    report = site.report(f"blueprint:{second.checkpoint}", GOOD)
+    mine, theirs = site.lbr(f"bundle:{second.bundle}", 130.0), site.lbr(f"bundle:{first.bundle}", 120.0)
+    result = CliRunner().invoke(cli, ["blueprint", "gate", str(report), "--lbr", str(mine), "--incumbent-lbr", str(theirs)])
+    assert result.exit_code == 1 and json.loads(result.output)["outcome"] == "inconclusive"
+    result = CliRunner().invoke(cli, ["blueprint", "gate", str(report), "--lbr", str(theirs), "--incumbent-lbr", str(mine)])
+    assert result.exit_code == 0 and json.loads(result.output)["lbr"]["passed"]
+    half = CliRunner().invoke(cli, ["blueprint", "gate", str(report), "--lbr", str(mine)])
+    assert half.exit_code != 0 and "both" in half.output
+
+
 # The published registry
 
 
@@ -373,7 +472,9 @@ def test_the_published_page_is_the_registry_rendered() -> None:
 def test_the_published_decisions_follow_from_their_reports() -> None:
     registry = reg.load(ROOT / reg.REGISTRY)
     replayed = reg.empty()
-    for decision in registry["decisions"]:
+    for index, decision in enumerate(registry["decisions"]):
+        # The LBR entries recorded by then, which the gate read.
+        replayed["lbr"] = [e for e in reg.lbr_entries(registry) if e["after_decisions"] <= index]
         assert decision["outcome"] in reg.OUTCOMES and decision["format"] in reg.FORMATS.values()
         incumbent = reg.champion(replayed, decision["format"])
         assert decision["incumbent"] == (incumbent["name"] if incumbent else None)
@@ -386,7 +487,14 @@ def test_the_published_decisions_follow_from_their_reports() -> None:
             assert {k: evaluation[k] for k in found} == found
             expected = decision["checkpoint"]["files"] if evaluation["candidate"] == "checkpoint" else decision["bundle"]["files"]
             assert report["candidate"]["files"] == expected
-        outcomes = {e["outcome"] for e in decision["evaluations"]}
+        if decision.get("lbr"):
+            lbr = reg.read_lbr(ROOT / "docs" / decision["lbr"]["report"])
+            assert reg._sha256(ROOT / "docs" / decision["lbr"]["report"]) == decision["lbr"]["sha256"]
+            found = reg.lbr_gate(replayed, incumbent, lbr, ROOT / "docs")
+            assert found is not None and {**found, "report": decision["lbr"]["report"], "sha256": decision["lbr"]["sha256"]} == decision["lbr"]
+        else:
+            assert reg.lbr_gate(replayed, incumbent, None, ROOT / "docs", required=False) is None
+        outcomes = {e["outcome"] for e in decision["evaluations"]} | ({decision["lbr"]["outcome"]} if decision.get("lbr") else set())
         if decision["outcome"] == "promoted":
             assert outcomes == {"passed"} and [e["candidate"] for e in decision["evaluations"]] == ["checkpoint", "bundle"]
         else:
@@ -408,3 +516,15 @@ def test_the_published_levels_follow_from_their_reports() -> None:
         assert found == entry
     for fmt, current in reg.champions(registry).items():
         assert current["format"] == fmt and current["bundle"]["table_set"] == current["checkpoint"]["cards"]["table_set"]
+
+
+def test_the_published_lbr_entries_follow_from_their_reports() -> None:
+    registry = reg.load(ROOT / reg.REGISTRY)
+    for index, entry in enumerate(reg.lbr_entries(registry)):
+        path = ROOT / "docs" / entry["report"]
+        assert reg._sha256(path) == entry["sha256"], f"{path} changed after it was recorded"
+        assert path.with_suffix(".md").exists()
+        report = reg.read_lbr(path)
+        replayed = {**reg.empty(), "decisions": registry["decisions"][: entry["after_decisions"]], "lbr": reg.lbr_entries(registry)[:index]}
+        found = reg.record_lbr(replayed, date=entry["date"], report=report, report_path=entry["report"], report_sha256=entry["sha256"])
+        assert found == entry

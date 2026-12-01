@@ -6,6 +6,8 @@ The registry of RiverMind’s trained bots: which evaluated blueprint is the **c
 
 **The gate.** A run is promoted when the lower bound of its 95% interval is above zero against **each** of RiverMind Easy and the calling station at 100 big blinds, and against the format’s champion when there is one. The gate must hold twice: for the checkpoint, and for the serving bundle exported from it, whose rounded strategy is what the site plays. A run **failed** when some interval lies wholly below zero. It is **inconclusive** when an interval spans zero, and it can be put to the gate again with more deals. Either way the format keeps the champion it had.
 
+**Exploitability (P9.1).** A model's local best response report (`blueprint lbr`, a lower bound on how much a best response wins from it) is recorded against it with `blueprint record-lbr`, and shown with its champion below. Where the format's champion has a recorded LBR of its served bundle, the gate also asks a replacement's served bundle for an LBR report measured the same way (`blueprint promote --lbr`): its result may not lie above the upper end of the champion's 95% interval. It **failed** when its whole interval lies above that, and is **inconclusive** otherwise. This adds to the gate and lowers nothing. At six and nine seats the measure is LBR from heads-up ([docs/bots.md](bots.md#six-and-nine-seats-lbr-from-heads-up)), whose reports compare only with each other.
+
 <!-- registry:start · generated from models.json by `rivermind-poker blueprint promote`; do not edit by hand -->
 
 ## Champions

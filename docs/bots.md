@@ -236,7 +236,7 @@ The P5.4 reports evaluate the `float64` checkpoint; the bundle serves its roundi
 
 A **champion** is the bot the site serves for a format (heads-up now; 6-max and 9-max at P5.6). [docs/models.md](models.md) lists the champions and every run put to the gate, and [`models.json`](models.json) beside it is the registry that page is generated from ([`registry.py`](../rivermind/bots/registry.py)).
 
-**The gate.** At 100 big blinds, the lower bound of the 95% interval must be above zero against each of RiverMind Easy and the calling station. A replacement must clear the same bound against the format’s champion, in the same report. The gate is applied twice, to the checkpoint and to the serving bundle exported from it, because the bundle’s rounded strategy is what people play. A run whose interval lies wholly below zero in any of those matches has **failed**; one whose interval spans zero is **inconclusive** and can be put to the gate again with more deals. Both are recorded and leave the champion as it was.
+**The gate.** At 100 big blinds, the lower bound of the 95% interval must be above zero against each of RiverMind Easy and the calling station. A replacement must clear the same bound against the format’s champion, in the same report. The gate is applied twice, to the checkpoint and to the serving bundle exported from it, because the bundle’s rounded strategy is what people play. A run whose interval lies wholly below zero in any of those matches has **failed**; one whose interval spans zero is **inconclusive** and can be put to the gate again with more deals. Both are recorded and leave the champion as it was. Since P9.1 the gate also reads exploitability: where the champion has a recorded LBR of its served bundle, a replacement's served bundle must be measured the same way (same raises, samples, stacks and seats; any deals and seed), and its LBR may not lie above the upper end of the champion's 95% interval ([below](#local-best-response)).
 
 ```sh
 # 1. Evaluate the checkpoint. A replacement adds every default matchup and the champion, by its kept path:
@@ -246,7 +246,9 @@ uv run --locked rivermind-poker blueprint evaluate CHECKPOINT --name NAME \
 uv run --locked rivermind-poker blueprint export CHECKPOINT --out artifacts/bundles/NAME
 uv run --locked rivermind-poker blueprint evaluate artifacts/bundles/NAME --name NAME-served [--against …]
 # 3. Put both reports to the gate and record the decision:
-uv run --locked rivermind-poker blueprint promote docs/evaluations/NAME.json --served docs/evaluations/NAME-served.json
+#    Where the champion has a recorded LBR, measure the served bundle as it was measured and pass the report:
+uv run --locked rivermind-poker blueprint lbr artifacts/bundles/NAME --name NAME-lbr --deals N
+uv run --locked rivermind-poker blueprint promote docs/evaluations/NAME.json --served docs/evaluations/NAME-served.json [--lbr docs/evaluations/NAME-lbr.json]
 uv run --locked rivermind-poker blueprint champions --verify artifacts/models
 ```
 
