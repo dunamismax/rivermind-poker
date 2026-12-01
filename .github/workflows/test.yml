@@ -406,3 +406,13 @@ jobs:
             uv run --locked rivermind-poker blueprint export "$checkpoint" --out "$RUNNER_TEMP/$run-bundle-py"
             python3 -c 'import json, sys; a, b = (json.load(open(p + "/manifest.json"))["files"] for p in sys.argv[1:]); assert a == b, (a, b)' "$RUNNER_TEMP/$run-bundle-rs" "$RUNNER_TEMP/$run-bundle-py"
           done
+          # The duplicate match against Python's, through the existing CLI (P9.3c): the same results. Python's
+          # Markdown needs an iteration count, which the synthetic nine-seat model lacks; it writes the JSON first.
+          for args in "hu --against bundle:$RUNNER_TEMP/hu@100" "six --against bundle:$RUNNER_TEMP/six@100" "nine --seats 7"; do
+            read -r model extra <<< "$args"
+            # shellcheck disable=SC2086
+            target/release/blueprint evaluate "$RUNNER_TEMP/$model" --name "$model" --out "$RUNNER_TEMP/eval-rs" --deals 60 --against heuristic@100 --against random@40 $extra --threads 2
+            # shellcheck disable=SC2086
+            uv run --locked rivermind-poker blueprint evaluate "$RUNNER_TEMP/$model" --name "$model" --out "$RUNNER_TEMP/eval-py" --deals 60 --against heuristic@100 --against random@40 $extra --workers 2 || [ "$model" = nine ]
+            python3 -c 'import json, sys; a, b = (json.load(open(p))["results"] for p in sys.argv[1:]); assert a == b, (a, b)' "$RUNNER_TEMP/eval-rs/$model.json" "$RUNNER_TEMP/eval-py/$model.json"
+          done

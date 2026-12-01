@@ -31,6 +31,7 @@
 pub mod abstraction;
 pub mod bundle;
 pub mod cards;
+pub mod duplicate;
 pub mod evaluator;
 pub mod export;
 pub mod game;

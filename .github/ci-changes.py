@@ -103,11 +103,11 @@ RULES: dict[str, tuple[str, str]] = {
     "ios_mls": (r"^ios/mls/", r"\.md$"),
     # The Rust core (P9.3, P5.8): its tests, and its engine, bundle reader and
     # heads-up policy against the Python references, which it runs (the engine,
-    # the bots' differential commands and the simple bots they play, the card
-    # tables, bundles and policy, the blueprint command, the rule hands and
-    # uv's lock).
+    # the bots' differential commands and the bots they play, Medium among
+    # them, the card tables, bundles and policy, the blueprint command and the
+    # duplicate match it runs, the rule hands and uv's lock).
     "rust": (
-        r"^crates/|^rivermind/(engine/|bots/(differential\.py$|policies\.py$|cli\.py$|cards/|blueprint/))"
+        r"^crates/|^rivermind/(engine/|bots/(differential\.py$|policies\.py$|levels\.py$|match\.py$|cli\.py$|cards/|blueprint/))"
         r"|^web/src/lib/server/engine/rules\.json$|^(pyproject\.toml|uv\.lock|\.python-version)$",
         r"\.md$",
     ),

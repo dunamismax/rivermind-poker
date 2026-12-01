@@ -18,11 +18,18 @@
 //!     [--chunks 16] [--per-chunk 125] [--seed 0] [--easy 0] [--threads N]
 //!     Train the nine-seat model's early table on a six-seat bundle and write
 //!     a checkpoint (P5.6, option 1): Python's `nine-train` run, byte for byte.
+//!   blueprint evaluate <model> --name NAME [--out docs/evaluations] [--deals 20000]
+//!     [--seed 0] [--against OPPONENT@STACK_BB]... [--level medium] [--seats N]
+//!     [--threads N]
+//!     Duplicate matches of a serving bundle or a nine-seat model against each
+//!     opponent of a plan (the P5.4 plan by default), written to OUT/NAME.json
+//!     and OUT/NAME.md: Python's `blueprint evaluate`, deal for deal.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
+use rivermind_core::duplicate::{DEFAULT_PLAN, Spec, candidate_for, evaluate, render_markdown, shell_join};
 use rivermind_core::export::export_any;
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::nine::{Settings, train_checkpoint};
@@ -187,6 +194,94 @@ fn nine_train(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn evaluate_command(args: &[String]) -> Result<(), String> {
+    let mut model: Option<PathBuf> = None;
+    let mut name: Option<String> = None;
+    let mut out = PathBuf::from("docs/evaluations");
+    let (mut deals, mut seed) = (20_000u64, 0u64);
+    let mut against: Vec<String> = Vec::new();
+    let mut level: Option<String> = None;
+    let mut seats: Option<usize> = None;
+    let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
+        let number = |v: String| v.parse::<u64>().map_err(|e| format!("{arg}: {e}"));
+        match arg.as_str() {
+            "--name" => name = Some(value()?),
+            "--out" => out = PathBuf::from(value()?),
+            "--deals" => deals = number(value()?)?,
+            "--seed" => seed = number(value()?)?,
+            "--against" => against.push(value()?),
+            "--level" => level = Some(value()?),
+            "--seats" => seats = Some(number(value()?)? as usize),
+            "--threads" => threads = number(value()?)? as usize,
+            other if !other.starts_with("--") && model.is_none() => model = Some(PathBuf::from(other)),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let usage = "usage: blueprint evaluate <model> --name NAME [--against OPPONENT@STACK_BB]...";
+    let (model, name) = (model.ok_or(usage)?, name.ok_or(usage)?);
+    if deals == 0 {
+        return Err("--deals must be positive".into());
+    }
+    let candidate = candidate_for(&model, level.as_deref())?;
+    let mut plan = Vec::new();
+    for item in &against {
+        let (opponent, stack) =
+            item.rsplit_once('@').ok_or(format!("--against takes OPPONENT@STACK_BB, not {item:?}"))?;
+        let stack: i64 = stack.parse().map_err(|_| format!("--against takes OPPONENT@STACK_BB, not {item:?}"))?;
+        plan.push((Spec::parse(opponent)?, stack));
+    }
+    if plan.is_empty() {
+        plan = DEFAULT_PLAN.iter().map(|&(o, s)| (Spec::parse(o).expect("a simple bot"), s)).collect();
+    }
+    let started = std::time::Instant::now();
+    let mut report = evaluate(&candidate, &plan, deals, seed, seats, threads, |r| {
+        let (lo, hi) =
+            (r["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0), r["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0));
+        eprintln!(
+            "{} at {} bb: {:+.2} bb/100 ({lo:+.2} to {hi:+.2})",
+            r["opponent"].as_str().unwrap_or(""),
+            r["stack_bb"],
+            r["bb_per_100"].as_f64().unwrap_or(0.0)
+        );
+    })?;
+    let mut argv: Vec<String> = ["crates/target/release/blueprint", "evaluate"].map(String::from).to_vec();
+    argv.extend([
+        model.display().to_string(),
+        "--name".into(),
+        name.clone(),
+        "--out".into(),
+        out.display().to_string(),
+    ]);
+    argv.extend(["--deals".into(), deals.to_string(), "--seed".into(), seed.to_string()]);
+    for item in &against {
+        argv.extend(["--against".into(), item.clone()]);
+    }
+    if let Some(level) = &level {
+        argv.extend(["--level".into(), level.clone()]);
+    }
+    if let Some(seats) = seats {
+        argv.extend(["--seats".into(), seats.to_string()]);
+    }
+    let command = shell_join(&argv);
+    report["command"] = json!(command);
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let json_path = out.join(format!("{name}.json"));
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(&json_path, text).map_err(|e| format!("{}: {e}", json_path.display()))?;
+    let md_path = out.join(format!("{name}.md"));
+    std::fs::write(&md_path, render_markdown(&report, &name, &command))
+        .map_err(|e| format!("{}: {e}", md_path.display()))?;
+    let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({"report": md_path.display().to_string(), "seconds": seconds})).unwrap()
+    );
+    Ok(())
+}
+
 fn read_json(path: &Path) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
@@ -199,9 +294,11 @@ fn main() -> ExitCode {
         Some("game") => game(&args[1..]),
         Some("export") => export(&args[1..]),
         Some("nine-train") => nine_train(&args[1..]),
+        Some("evaluate") => evaluate_command(&args[1..]),
         _ => Err("usage: blueprint tree [--abstraction NAME] [--against BUNDLE] | blueprint game OUT --tables DIR \
                       | blueprint export CHECKPOINT --out DIR [--tables DIR] \
-                      | blueprint nine-train OUT --bundle DIR --batches N"
+                      | blueprint nine-train OUT --bundle DIR --batches N \
+                      | blueprint evaluate MODEL --name NAME [--against OPPONENT@STACK_BB]..."
             .into()),
     };
     match result {

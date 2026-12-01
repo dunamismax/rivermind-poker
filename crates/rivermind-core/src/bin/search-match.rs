@@ -37,41 +37,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use rivermind_core::bundle::ServingBundle;
-use rivermind_core::cards::Card;
+use rivermind_core::duplicate::{deck_for, seed_int};
 use rivermind_core::policy::{BlueprintPolicy, PolicyError};
 use rivermind_core::pyrandom::PythonRandom;
 use rivermind_core::search::{SearchPolicy, SearchSettings};
 use rivermind_core::state::{Action, HandConfig, apply, start_hand};
 use rivermind_core::view::{SeatView, seat_view};
 use serde_json::json;
-use sha2::{Digest, Sha256};
-
-/// `int.from_bytes(sha256(repr(("name", *numbers))).digest()[:8], "big")`.
-fn seed_int(name: &str, numbers: &[u64]) -> u64 {
-    let mut text = format!("('{name}'");
-    for n in numbers {
-        text.push_str(&format!(", {n}"));
-    }
-    text.push(')');
-    let digest = Sha256::digest(text.as_bytes());
-    u64::from_be_bytes(digest[..8].try_into().expect("eight bytes"))
-}
-
-/// `random.Random(seed).shuffle(list(range(52)))`.
-fn deck_for(seed: u64, deal: u64) -> Vec<Card> {
-    let mut rng = PythonRandom::new(seed_int("deck", &[seed, deal]));
-    let mut deck: Vec<Card> = (0..52).collect();
-    for i in (1..deck.len()).rev() {
-        let n = (i + 1) as u32;
-        let k = 32 - n.leading_zeros();
-        let mut r = rng.getrandbits32(k);
-        while r >= n {
-            r = rng.getrandbits32(k);
-        }
-        deck.swap(i, r as usize);
-    }
-    deck
-}
 
 enum Bot<'a> {
     Blueprint(BlueprintPolicy<'a>),
@@ -363,19 +335,5 @@ fn main() -> ExitCode {
             eprintln!("search-match: {e}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // From Python: `deck_for(0, 0)`, `deck_for(7, 123)` and `_seed_int("seat", 0, 5, 1, 0)`.
-    #[test]
-    fn deals_as_python_does() {
-        assert_eq!(seed_int("seat", &[0, 5, 1, 0]), 12_990_377_943_531_474_785);
-        assert_eq!(&deck_for(0, 0)[..8], &[35, 26, 27, 32, 25, 45, 31, 41]);
-        assert_eq!(&deck_for(7, 123)[..8], &[26, 35, 43, 42, 46, 36, 10, 4]);
-        assert_eq!(deck_for(7, 123)[51], 15);
     }
 }

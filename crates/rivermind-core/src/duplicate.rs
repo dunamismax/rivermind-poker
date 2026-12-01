@@ -1,0 +1,921 @@
+//! Duplicate, seat-rotated matches (P9.3c): a port of `rivermind/bots/match.py`
+//! (P5.4; full tables at P5.6), which `blueprint evaluate` runs.
+//!
+//! Each **deal** is one shuffled deck played twice heads-up: once with the
+//! candidate on the button and once with the opponent there, so both players
+//! hold each pair of hole cards and the board is the same. Both hands start
+//! from the same stacks. A deal's value is the candidate's mean winnings over
+//! its hands, and the 95% interval is computed over deals, which are
+//! independent, with every rotation of a deal kept together.
+//!
+//! At a table of more than two, each deal is played once for every seat: the
+//! candidate sits in each seat in turn against a copy of the opponent in
+//! every other seat, the button staying where it is.
+//!
+//! Everything random comes from the seed, as Python draws it: deal *i*
+//! shuffles its deck with `Random(seed_int("deck", seed, i))` and each seat's
+//! bot draws from a generator seeded by the seed, the deal, the rotation and
+//! the seat. Deals are shared out among threads in fixed blocks of fifty, each
+//! with fresh bots, and summed in deal order, so a match gives the same report
+//! whatever the number of threads, and the report Python's `match.py` gave.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::abstraction::abstraction_named;
+use crate::bundle::ServingBundle;
+use crate::cards::Card;
+use crate::export::{KIND as BUNDLE_KIND, NINE_BUNDLE_KIND, NINE_CHECKPOINT_KIND};
+use crate::levels::{MEDIUM_SHARE, medium};
+use crate::multiway::{EarlyTable, MultiwayPolicy, SEATS as NINE_SEATS, load_table};
+use crate::parity::hex;
+use crate::policy::BlueprintPolicy;
+use crate::pyrandom::PythonRandom;
+use crate::simple::{Bot, SIMPLE, simple_bot};
+use crate::state::{HandConfig, apply, start_hand};
+use crate::view::seat_view;
+
+/// Deals per block: one block's bots are fresh, and blocks are summed in order.
+pub const BLOCK: u64 = 50;
+/// A report's format and kind, as Python's (`match.FORMAT`, `match.KIND`).
+pub const FORMAT: i64 = 1;
+pub const KIND: &str = "rivermind-evaluation";
+/// The P5.4 plan: every opponent at 100 big blinds, and the promotion gate's two at 40 and 150.
+pub const DEFAULT_PLAN: [(&str, i64); 8] = [
+    ("heuristic", 100),
+    ("calling_station", 100),
+    ("random", 100),
+    ("min_bettor", 100),
+    ("heuristic", 40),
+    ("heuristic", 150),
+    ("calling_station", 40),
+    ("calling_station", 150),
+];
+/// The promotion gate (P5.5): its opponents and their stacks.
+pub const GATE_OPPONENTS: [&str; 2] = ["heuristic", "calling_station"];
+pub const GATE_STACK_BB: i64 = 100;
+
+const SIMPLE_SOURCE: (&str, &[u8]) = ("crates/rivermind-core/src/simple.rs", include_bytes!("simple.rs"));
+const LEVELS_SOURCE: (&str, &[u8]) = ("crates/rivermind-core/src/levels.rs", include_bytes!("levels.rs"));
+
+/// `int.from_bytes(sha256(repr(("name", *numbers))).digest()[:8], "big")`, Python's `_seed_int`.
+pub fn seed_int(name: &str, numbers: &[u64]) -> u64 {
+    let mut text = format!("('{name}'");
+    for n in numbers {
+        text.push_str(&format!(", {n}"));
+    }
+    text.push(')');
+    let digest = Sha256::digest(text.as_bytes());
+    u64::from_be_bytes(digest[..8].try_into().expect("eight bytes"))
+}
+
+/// Deal `deal`'s deck: `random.Random(seed_int("deck", seed, deal)).shuffle(list(range(52)))`.
+pub fn deck_for(seed: u64, deal: u64) -> Vec<Card> {
+    let mut rng = PythonRandom::new(seed_int("deck", &[seed, deal]));
+    let mut deck: Vec<Card> = (0..52).collect();
+    rng.shuffle(&mut deck);
+    deck
+}
+
+/// A bot as a report names it: a simple bot, `bundle:<directory>`,
+/// `nine:<directory>` (a nine-seat model, checkpoint or bundle, on the
+/// six-seat bundle it builds on) or `medium:` before either of the last two.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Spec {
+    Simple(String),
+    Bundle(PathBuf),
+    Nine(PathBuf),
+    Medium(Box<Spec>),
+}
+
+impl Spec {
+    pub fn parse(text: &str) -> Result<Spec, String> {
+        if SIMPLE.contains(&text) {
+            return Ok(Spec::Simple(text.to_string()));
+        }
+        let (kind, rest) = text.split_once(':').unwrap_or((text, ""));
+        match kind {
+            "bundle" if !rest.is_empty() => Ok(Spec::Bundle(PathBuf::from(rest))),
+            "nine" if !rest.is_empty() => Ok(Spec::Nine(PathBuf::from(rest))),
+            "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
+            "blueprint" => Err(format!(
+                "{text}: a checkpoint's float strategy is not played in Rust yet; export it (blueprint export) and evaluate the bundle"
+            )),
+            _ => Err(format!(
+                "unknown bot {text:?}; use one of {}, bundle:<directory>, nine:<directory> or medium:<either>",
+                SIMPLE.join(", ")
+            )),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        match self {
+            Spec::Simple(name) => name.clone(),
+            Spec::Bundle(p) => format!("bundle:{}", p.display()),
+            Spec::Nine(p) => format!("nine:{}", p.display()),
+            Spec::Medium(inner) => format!("medium:{}", inner.text()),
+        }
+    }
+
+    /// The table size it plays: a bundle's abstraction says; a nine-seat model plays nine; the simple bots any, so 2.
+    pub fn seats(&self) -> Result<usize, String> {
+        match self {
+            Spec::Simple(_) => Ok(2),
+            Spec::Nine(_) => Ok(NINE_SEATS),
+            Spec::Medium(inner) => inner.seats(),
+            Spec::Bundle(p) => {
+                let manifest = read_json(&p.join("manifest.json"))?;
+                let name = manifest["abstraction"].as_str().unwrap_or("hu-m1");
+                Ok(abstraction_named(name).ok_or(format!("unknown abstraction {name:?}"))?.seats)
+            }
+        }
+    }
+
+    fn served(&self) -> bool {
+        matches!(self, Spec::Bundle(_) | Spec::Nine(_))
+    }
+}
+
+/// The bundles and early tables a match's bots play from, each opened once.
+#[derive(Default)]
+pub struct Models {
+    bundles: HashMap<PathBuf, ServingBundle>,
+    /// A nine-seat model's six-seat bundle and early table.
+    nine: HashMap<PathBuf, (PathBuf, EarlyTable)>,
+}
+
+impl Models {
+    /// Open everything `spec` plays from (`describe` checks the files' hashes; this does not repeat it).
+    pub fn load(&mut self, spec: &Spec) -> Result<(), String> {
+        match spec {
+            Spec::Simple(_) => Ok(()),
+            Spec::Medium(inner) => self.load(inner),
+            Spec::Bundle(p) => self.bundle(p),
+            Spec::Nine(p) => {
+                if !self.nine.contains_key(p) {
+                    let six = six_seat_bundle(p)?;
+                    self.bundle(&six)?;
+                    self.nine.insert(p.clone(), (six, load_table(p)?));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn bundle(&mut self, path: &Path) -> Result<(), String> {
+        if !self.bundles.contains_key(path) {
+            let bundle = ServingBundle::open(path, false).map_err(|e| e.to_string())?;
+            self.bundles.insert(path.to_path_buf(), bundle);
+        }
+        Ok(())
+    }
+
+    /// A fresh bot for `spec`, which `load` has opened.
+    pub fn bot(&self, spec: &Spec) -> Result<Box<dyn Bot + '_>, String> {
+        let opened = |p: &Path| self.bundles.get(p).ok_or(format!("{} is not loaded", p.display()));
+        Ok(match spec {
+            Spec::Simple(name) => simple_bot(name).ok_or(format!("unknown bot {name:?}"))?,
+            Spec::Medium(inner) => Box::new(medium(self.bot(inner)?)),
+            Spec::Bundle(p) => {
+                let bundle = opened(p)?;
+                if abstraction_named(bundle.manifest["abstraction"].as_str().unwrap_or("hu-m1")).map(|a| a.seats)
+                    == Some(2)
+                {
+                    Box::new(BlueprintPolicy::new(bundle).map_err(|e| e.0)?)
+                } else {
+                    Box::new(MultiwayPolicy::new(bundle, None).map_err(|e| e.0)?)
+                }
+            }
+            Spec::Nine(p) => {
+                let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
+                Box::new(MultiwayPolicy::new(opened(six)?, Some(early.clone())).map_err(|e| e.0)?)
+            }
+        })
+    }
+}
+
+/// The six-seat bundle a nine-seat model builds on, checked against the hashes it names.
+fn six_seat_bundle(directory: &Path) -> Result<PathBuf, String> {
+    let manifest = nine_manifest(directory, false)?;
+    let path = PathBuf::from(manifest["builds_on"]["bundle"].as_str().ok_or("no six-seat bundle named")?);
+    let six = read_json(&path.join("manifest.json"))?;
+    if file_hashes(&six)? != manifest["builds_on"]["files"] {
+        return Err(format!("{} is not the six-seat bundle {} was trained on", path.display(), directory.display()));
+    }
+    Ok(path)
+}
+
+fn nine_manifest(directory: &Path, verify: bool) -> Result<Value, String> {
+    let manifest = read_json(&directory.join("manifest.json"))?;
+    if !matches!(manifest["kind"].as_str(), Some(NINE_CHECKPOINT_KIND | NINE_BUNDLE_KIND)) {
+        return Err(format!("{} is not a nine-seat checkpoint or bundle", directory.display()));
+    }
+    if verify {
+        verify_files(directory, &manifest)?;
+    }
+    Ok(manifest)
+}
+
+fn verify_files(directory: &Path, manifest: &Value) -> Result<(), String> {
+    for (name, entry) in manifest["files"].as_object().ok_or("a manifest without files")? {
+        let path = directory.join(name);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if Some(hex(&Sha256::digest(&bytes)).as_str()) != entry["sha256"].as_str() {
+            return Err(format!("{} does not match its manifest", path.display()));
+        }
+    }
+    Ok(())
+}
+
+fn file_hashes(manifest: &Value) -> Result<Value, String> {
+    let files = manifest["files"].as_object().ok_or("a manifest without files")?;
+    Ok(Value::Object(files.iter().map(|(k, v)| (k.clone(), v["sha256"].clone())).collect()))
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What a report records about a bot: its source's hash, or a model's identity (`match.describe_policy`).
+pub fn describe(spec: &Spec) -> Result<Value, String> {
+    let source = |(path, bytes): (&'static str, &[u8])| (path, hex(&Sha256::digest(bytes)));
+    Ok(match spec {
+        Spec::Simple(name) => {
+            let (path, sha) = source(SIMPLE_SOURCE);
+            json!({"spec": name, "source": path, "source_sha256": sha})
+        }
+        Spec::Medium(inner) => {
+            let (path, sha) = source(LEVELS_SOURCE);
+            json!({
+                "spec": "medium",
+                "share": MEDIUM_SHARE,
+                "strong": describe(inner)?,
+                "weak": describe(&Spec::Simple("heuristic".into()))?,
+                "source": path,
+                "source_sha256": sha,
+            })
+        }
+        Spec::Nine(p) => {
+            let m = nine_manifest(p, true)?;
+            let kind = if m["kind"] == NINE_CHECKPOINT_KIND { "checkpoint" } else { "bundle" };
+            let iteration = if m.get("iteration").is_some() {
+                m["iteration"].clone()
+            } else {
+                m["checkpoint"]["iteration"].clone()
+            };
+            let six = m["builds_on"]["bundle"].as_str().ok_or("no six-seat bundle named")?;
+            json!({
+                "spec": "nine",
+                "model": p.display().to_string(),
+                "kind": kind,
+                "abstraction": m["abstraction"],
+                "iteration": iteration,
+                "files": file_hashes(&m)?,
+                "builds_on": describe(&Spec::Bundle(PathBuf::from(six)))?,
+            })
+        }
+        Spec::Bundle(p) => {
+            let b = ServingBundle::open(p, true).map_err(|e| e.to_string())?.manifest;
+            if b["kind"] != BUNDLE_KIND {
+                return Err(format!("{} is not a serving bundle", p.display()));
+            }
+            let trees: Vec<Value> = b["game"]["trees"]
+                .as_array()
+                .ok_or("a bundle without trees")?
+                .iter()
+                .map(|t| t["sha256"].clone())
+                .collect();
+            json!({
+                "spec": "bundle",
+                "bundle": p.display().to_string(),
+                "iteration": b["checkpoint"]["iteration"],
+                "levels": b["strategy"]["levels"],
+                "files": file_hashes(&b)?,
+                "trees": trees,
+                "cards": b["cards"]["sha256"],
+                "table_set": b["cards"]["table_set"],
+                "exported_from": {
+                    "manifest_sha256": b["checkpoint"]["manifest_sha256"],
+                    "strategy_sha256": b["checkpoint"]["strategy_sha256"],
+                },
+                "exported_by": b["software"]["git_commit"],
+            })
+        }
+    })
+}
+
+/// One matchup of a plan.
+#[derive(Clone, Debug)]
+pub struct Matchup {
+    pub candidate: Spec,
+    pub opponent: Spec,
+    pub stack_bb: i64,
+    pub deals: u64,
+    pub seed: u64,
+    pub seats: usize,
+}
+
+impl Matchup {
+    pub const SMALL_BLIND: i64 = 50;
+    pub const BIG_BLIND: i64 = 100;
+
+    fn stack(&self) -> i64 {
+        self.stack_bb * Self::BIG_BLIND
+    }
+}
+
+/// What a block of deals added up to; blocks are added in deal order (`match.Result`).
+#[derive(Clone, Debug, Default)]
+pub struct Tally {
+    pub deals: u64,
+    /// Sum over deals of the candidate's mean winnings a hand, in chips.
+    pub total: f64,
+    pub total_squares: f64,
+    /// The candidate's winnings on the button, summed over deals.
+    pub button: f64,
+    pub big_blind: f64,
+    pub showdowns: u64,
+    pub stats: BTreeMap<String, u64>,
+    /// At a table of more than two: the candidate's winnings in each seat (the button is seat 0), summed over deals.
+    pub positions: Vec<f64>,
+}
+
+impl Tally {
+    pub fn add(&mut self, other: &Tally) {
+        self.deals += other.deals;
+        self.total += other.total;
+        self.total_squares += other.total_squares;
+        self.button += other.button;
+        self.big_blind += other.big_blind;
+        self.showdowns += other.showdowns;
+        for (k, v) in &other.stats {
+            *self.stats.entry(k.clone()).or_insert(0) += v;
+        }
+        if !other.positions.is_empty() {
+            if self.positions.is_empty() {
+                self.positions = vec![0.0; other.positions.len()];
+            }
+            for (mine, x) in self.positions.iter_mut().zip(&other.positions) {
+                *mine += x;
+            }
+        }
+    }
+
+    /// The matchup's result, as Python's `Result.summary` writes it.
+    pub fn summary(&self, seats: usize) -> Map<String, Value> {
+        let n = self.deals;
+        let nf = n as f64;
+        let bb = Matchup::BIG_BLIND as f64;
+        let mean = if n > 0 { self.total / nf } else { 0.0 };
+        let variance = if n > 1 { (self.total_squares - nf * mean * mean) / (n - 1) as f64 } else { 0.0 };
+        let half = if n > 0 { 1.96 * (variance.max(0.0) / nf).sqrt() } else { 0.0 };
+        let per = |x: f64| if n > 0 { py_round(100.0 * x / nf / bb, 2) } else { 0.0 };
+        let mut out = Map::new();
+        out.insert("deals".into(), json!(n));
+        out.insert("hands".into(), json!(seats as u64 * n));
+        out.insert("bb_per_100".into(), json!(py_round(100.0 * mean / bb, 2)));
+        out.insert(
+            "ci95_bb_per_100".into(),
+            json!([py_round(100.0 * (mean - half) / bb, 2), py_round(100.0 * (mean + half) / bb, 2)]),
+        );
+        out.insert("button_bb_per_100".into(), json!(per(self.button)));
+        out.insert("big_blind_bb_per_100".into(), json!(per(self.big_blind)));
+        let share = if n > 0 { py_round(self.showdowns as f64 / (seats as u64 * n) as f64, 4) } else { 0.0 };
+        out.insert("showdown_share".into(), json!(share));
+        if seats != 2 {
+            let zeros = vec![0.0; seats];
+            let positions = if self.positions.is_empty() { &zeros } else { &self.positions };
+            let by_seat: Map<String, Value> =
+                position_names(seats).into_iter().zip(positions).map(|(name, &x)| (name, json!(per(x)))).collect();
+            out.insert("position_bb_per_100".into(), Value::Object(by_seat));
+        }
+        if let Some(&decisions) = self.stats.get("decisions").filter(|&&d| d > 0) {
+            out.insert("candidate_decisions".into(), json!(self.stats));
+            let trained = self.stats.get("trained").copied().unwrap_or(0);
+            out.insert("trained_share".into(), json!(py_round(trained as f64 / decisions as f64, 4)));
+        }
+        out
+    }
+}
+
+/// Python's `round(x, digits)`: the nearest decimal of that many places to x's exact value, ties to even.
+pub fn py_round(x: f64, digits: usize) -> f64 {
+    format!("{x:.digits$}").parse().expect("a formatted float parses")
+}
+
+/// Each seat's position by its number, the button being seat 0 (`docs/bots.md`).
+pub fn position_names(seats: usize) -> Vec<String> {
+    if seats == 2 {
+        return vec!["button".into(), "big_blind".into()];
+    }
+    let middle = seats - 3; // the seats between the big blind and the button
+    let all = ["lojack", "hijack", "cutoff"];
+    let late: &[&str] = if middle == 0 { &[] } else { &all[3 - if middle >= 4 { 3 } else { middle.min(2) }..] };
+    let mut names: Vec<String> = ["button", "small_blind", "big_blind"].map(String::from).to_vec();
+    names.extend((0..middle - late.len()).map(|i| if i == 0 { "utg".to_string() } else { format!("utg+{i}") }));
+    names.extend(late.iter().map(|s| s.to_string()));
+    names
+}
+
+/// Play one hand with seat 0 on the button; return each seat's winnings and whether it reached showdown.
+fn play_table(
+    bots: &mut [&mut (dyn Bot + '_)],
+    rngs: &mut [PythonRandom],
+    deck: &[Card],
+    stack: i64,
+    config: HandConfig,
+) -> Result<(Vec<i64>, bool), String> {
+    for bot in bots.iter_mut() {
+        bot.new_hand();
+    }
+    let stacks = vec![Some(stack); bots.len()];
+    let mut state = start_hand(config, &stacks, 0, deck).map_err(|e| e.0)?;
+    while let Some(seat) = state.to_act {
+        let action = bots[seat].act(&seat_view(&state, seat), &mut rngs[seat]).map_err(|e| e.0)?;
+        state = apply(&state, action).map_err(|e| e.0)?;
+    }
+    let showdown = state.result.as_ref().ok_or("a finished hand without a result")?.showdown;
+    Ok((state.final_stacks().iter().map(|f| f.unwrap_or(0) - stack).collect(), showdown))
+}
+
+/// Deals `first` to `last - 1` of a matchup, with fresh bots (`match.play_block`).
+pub fn play_block(matchup: &Matchup, models: &Models, first: u64, last: u64) -> Result<Tally, String> {
+    let seats = matchup.seats;
+    let mut candidate = models.bot(&matchup.candidate)?;
+    let mut opponents = (0..seats - 1).map(|_| models.bot(&matchup.opponent)).collect::<Result<Vec<_>, _>>()?;
+    let config = HandConfig::new(Matchup::SMALL_BLIND, Matchup::BIG_BLIND, 0).map_err(|e| e.0)?;
+    let mut tally = Tally { positions: if seats == 2 { Vec::new() } else { vec![0.0; seats] }, ..Tally::default() };
+    for deal in first..last {
+        let deck = deck_for(matchup.seed, deal);
+        let mut won = Vec::with_capacity(seats);
+        for rotation in 0..seats {
+            let mut table: Vec<&mut (dyn Bot + '_)> = opponents.iter_mut().map(|b| b.as_mut()).collect();
+            table.insert(rotation, candidate.as_mut());
+            let mut rngs: Vec<PythonRandom> = (0..seats as u64)
+                .map(|s| PythonRandom::new(seed_int("seat", &[matchup.seed, deal, rotation as u64, s])))
+                .collect();
+            let (winnings, showdown) = play_table(&mut table, &mut rngs, &deck, matchup.stack(), config)
+                .map_err(|e| format!("deal {deal}: {e}"))?;
+            won.push(winnings[rotation]);
+            tally.showdowns += showdown as u64;
+        }
+        let value = won.iter().sum::<i64>() as f64 / seats as f64;
+        tally.deals += 1;
+        tally.total += value;
+        tally.total_squares += value * value;
+        tally.button += won[0] as f64;
+        // Heads-up the candidate's second hand is in the big blind; at a table, seat 2 is.
+        tally.big_blind += won[if seats == 2 { 1 } else { 2 }] as f64;
+        for (p, &w) in tally.positions.iter_mut().zip(&won) {
+            *p += w as f64;
+        }
+    }
+    if let Some(stats) = candidate.stats() {
+        for (k, v) in stats {
+            *tally.stats.entry(k).or_insert(0) += v;
+        }
+    }
+    Ok(tally)
+}
+
+/// A whole matchup on `threads` threads, its blocks summed in deal order.
+pub fn run_matchup(matchup: &Matchup, models: &Models, threads: usize) -> Result<Tally, String> {
+    let blocks: Vec<(u64, u64)> =
+        (0..matchup.deals).step_by(BLOCK as usize).map(|lo| (lo, matchup.deals.min(lo + BLOCK))).collect();
+    let parts: Vec<Mutex<Option<Result<Tally, String>>>> = blocks.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads.clamp(1, blocks.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(lo, hi)) = blocks.get(i) else { break };
+                    let part = play_block(matchup, models, lo, hi);
+                    let failed = part.is_err();
+                    *parts[i].lock().unwrap() = Some(part);
+                    if failed {
+                        next.store(blocks.len(), Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let mut total = Tally::default();
+    for part in parts {
+        match part.into_inner().unwrap() {
+            Some(Ok(t)) => total.add(&t),
+            Some(Err(e)) => return Err(e),
+            None => return Err("a block was not played".into()),
+        }
+    }
+    Ok(total)
+}
+
+/// Run every matchup of a plan and return the report, without timings, so a rerun matches it exactly.
+///
+/// `seats` plays a multiway candidate at a smaller table than its own, of
+/// three seats or more (P5.7); such a report is never put to the gate.
+pub fn evaluate(
+    candidate: &Spec,
+    plan: &[(Spec, i64)],
+    deals: u64,
+    seed: u64,
+    seats: Option<usize>,
+    threads: usize,
+    mut progress: impl FnMut(&Map<String, Value>),
+) -> Result<Value, String> {
+    let own = candidate.seats()?;
+    let seats = seats.unwrap_or(own);
+    if seats != own && !(own > 2 && (3..=own).contains(&seats)) {
+        let more = if own > 2 { format!(", or of 3 to {own}") } else { String::new() };
+        return Err(format!("{} plays tables of {own}{more}, not {seats}", candidate.text()));
+    }
+    for (opponent, _) in plan {
+        if opponent.served() && opponent.seats()? != own {
+            return Err(format!("{} does not play at a table of {own}", opponent.text()));
+        }
+    }
+    let mut models = Models::default();
+    models.load(candidate)?;
+    for (opponent, _) in plan {
+        models.load(opponent)?;
+    }
+    let described = describe(candidate)?;
+    let mut opponents = Map::new();
+    for name in plan.iter().map(|(o, _)| o.text()).collect::<BTreeSet<_>>() {
+        opponents.insert(name.clone(), describe(&Spec::parse(&name)?)?);
+    }
+    let mut results = Vec::new();
+    for (opponent, stack_bb) in plan {
+        let matchup = Matchup {
+            candidate: candidate.clone(),
+            opponent: opponent.clone(),
+            stack_bb: *stack_bb,
+            deals,
+            seed,
+            seats,
+        };
+        let mut row = Map::new();
+        row.insert("opponent".into(), json!(opponent.text()));
+        row.insert("stack_bb".into(), json!(stack_bb));
+        row.extend(run_matchup(&matchup, &models, threads)?.summary(seats));
+        progress(&row);
+        results.push(Value::Object(row));
+    }
+    let game = if seats == 2 {
+        json!({
+            "rules": "no-limit Texas hold'em, 52-card deck, heads-up, no ante (docs/rules.md)",
+            "seats": 2,
+            "blinds": [50, 100],
+            "format": "duplicate: each deal played twice with the seats swapped, fresh stacks each hand",
+            "interval": "95%, normal approximation over deals, both rotations of a deal together",
+        })
+    } else {
+        json!({
+            "rules": format!("no-limit Texas hold'em, 52-card deck, {seats} seats, no ante (docs/rules.md)"),
+            "seats": seats,
+            "blinds": [50, 100],
+            "format": format!(
+                "duplicate: each deal played {seats} times, the candidate once in every seat against {} copies of the opponent, fresh stacks each hand",
+                seats - 1
+            ),
+            "interval": format!("95%, normal approximation over deals, all {seats} rotations of a deal together"),
+        })
+    };
+    let (commit, dirty) = commit();
+    Ok(json!({
+        "format": FORMAT,
+        "kind": KIND,
+        "game": game,
+        "seed": seed,
+        "deals_per_matchup": deals,
+        "candidate": described,
+        "opponents": opponents,
+        "engine": crate::game::engine_identity(),
+        "software": {"program": format!("rivermind-core {}", env!("CARGO_PKG_VERSION")), "commit": commit, "dirty": dirty},
+        "results": results,
+    }))
+}
+
+/// The commit this crate was run from, and whether the tree had changes.
+pub fn commit() -> (Option<String>, bool) {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let head = git(&["rev-parse", "HEAD"]);
+    let dirty = git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
+    (head, dirty)
+}
+
+/// `1234567` as `1,234,567`.
+fn commas(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Python's `str.capitalize`: the first character upper case, the rest lower.
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()).unwrap_or_default()
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+/// The report as Markdown (`match.render_markdown`).
+pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
+    let c = &report["candidate"];
+    let spec = s(&c["spec"]);
+    let iterations = |v: &Value| commas(v.as_u64().unwrap_or(0));
+    let strategy = |v: &Value| s(&v["files"]["strategy.u8"]).chars().take(8).collect::<String>();
+    let candidate = if spec == "nine" || (spec == "medium" && c["strong"]["spec"] == "nine") {
+        let nine = if spec == "nine" { c } else { &c["strong"] };
+        let six = &nine["builds_on"];
+        let what = if nine["kind"] == "checkpoint" {
+            "its average strategy"
+        } else {
+            "its strategy rounded to multiples of 1/255, as the site serves it"
+        };
+        let text = format!(
+            "Candidate: the nine-seat model `{}` ({}, {}, {} deals of training): its early-seat table, {what}, on the six-seat serving bundle `{}` ({} iterations, `strategy.u8` `{}…`).",
+            s(&nine["model"]),
+            s(&nine["abstraction"]),
+            s(&nine["kind"]),
+            iterations(&nine["iteration"]),
+            s(&six["bundle"]),
+            iterations(&six["iteration"]),
+            strategy(six),
+        );
+        if spec == "medium" {
+            format!(
+                "Candidate: RiverMind Medium, which plays each hand as the model below with probability {} and as RiverMind Easy (the heuristic) otherwise, drawn once a hand (`crates/rivermind-core/src/levels.rs`). {}",
+                c["share"],
+                capitalize(text.strip_prefix("Candidate: ").unwrap_or(&text))
+            )
+        } else {
+            text
+        }
+    } else if spec == "medium" {
+        let strong = &c["strong"];
+        let bundle = strong["spec"] == "bundle";
+        let model = if bundle {
+            format!("the serving bundle `{}`", s(&strong["bundle"]))
+        } else {
+            format!("`{}`", s(&strong["spec"]))
+        };
+        let detail = if bundle {
+            format!(" ({} iterations, `strategy.u8` `{}…`)", iterations(&strong["iteration"]), strategy(strong))
+        } else {
+            String::new()
+        };
+        format!(
+            "Candidate: RiverMind Medium, which plays each hand as {model}{detail} with probability {} and as RiverMind Easy (the heuristic) otherwise, drawn once a hand (`crates/rivermind-core/src/levels.rs`). “Trained data” counts the model’s decisions only.",
+            c["share"]
+        )
+    } else if spec == "bundle" {
+        let it = if c["iteration"].as_u64().is_some_and(|i| i > 0) {
+            format!(", {} iterations", iterations(&c["iteration"]))
+        } else {
+            String::new()
+        };
+        format!(
+            "Candidate: the serving bundle `{}`{it}: the strategy the site serves, rounded to multiples of 1/{} (`strategy.u8` `{}…`), on the bundle’s own card tables (table set `{}…`).",
+            s(&c["bundle"]),
+            c["levels"],
+            strategy(c),
+            s(&c["table_set"]).chars().take(8).collect::<String>(),
+        )
+    } else {
+        format!("Candidate: `{spec}`.")
+    };
+    let seats = report["game"]["seats"].as_u64().unwrap_or(2) as usize;
+    let deals = report["deals_per_matchup"].as_u64().unwrap_or(0);
+    let commit = report["software"]["commit"].as_str().unwrap_or("unknown");
+    let mut lines = vec![
+        format!("# Evaluation: {name}"),
+        String::new(),
+        candidate,
+        format!("Game: {}; blinds 50/100; {}.", s(&report["game"]["rules"]), s(&report["game"]["format"])),
+        format!(
+            "Seed {}, {} deals ({} hands) per matchup; evaluated at `{}`{}.",
+            report["seed"],
+            commas(deals),
+            commas(seats as u64 * deals),
+            &commit[..commit.len().min(7)],
+            if report["software"]["dirty"] == true { " with local changes" } else { "" }
+        ),
+        String::new(),
+        "| Opponent | Stacks (bb) | bb/100 | 95% interval | On the button | In the big blind | Trained data |".into(),
+        "| --- | --- | --- | --- | --- | --- | --- |".into(),
+    ];
+    let f = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let results = report["results"].as_array().cloned().unwrap_or_default();
+    for r in &results {
+        let share = r.get("trained_share").map(|t| format!("{:.1}%", 100.0 * f(t))).unwrap_or("—".into());
+        lines.push(format!(
+            "| {} | {} | {:+.2} | {:+.2} to {:+.2} | {:+.2} | {:+.2} | {share} |",
+            s(&r["opponent"]),
+            r["stack_bb"],
+            f(&r["bb_per_100"]),
+            f(&r["ci95_bb_per_100"][0]),
+            f(&r["ci95_bb_per_100"][1]),
+            f(&r["button_bb_per_100"]),
+            f(&r["big_blind_bb_per_100"]),
+        ));
+    }
+    lines.push(String::new());
+    lines.push("“Trained data” is the share of the candidate’s decisions whose own info set had average-strategy data; the rest borrowed the nearest bucket, or checked or called (docs/bots.md). The JSON beside this file has every count, the checkpoint’s and opponents’ hashes and the decision statistics.".into());
+    lines.push(String::new());
+    if seats != 2 {
+        let names = position_names(seats);
+        lines.push("The candidate’s result in each seat, in big blinds per 100 hands:".into());
+        lines.push(String::new());
+        lines.push(format!(
+            "| Opponent | Stacks (bb) | {} |",
+            names.iter().map(|n| n.replace('_', " ")).collect::<Vec<_>>().join(" | ")
+        ));
+        lines.push(format!("| --- | --- | {} |", vec!["---"; names.len()].join(" | ")));
+        for r in &results {
+            let by_seat: Vec<String> =
+                names.iter().map(|n| format!("{:+.2}", f(&r["position_bb_per_100"][n.as_str()]))).collect();
+            lines.push(format!("| {} | {} | {} |", s(&r["opponent"]), r["stack_bb"], by_seat.join(" | ")));
+        }
+        lines.push(String::new());
+    }
+    lines.extend([
+        "Reproduce with:".into(),
+        String::new(),
+        "```sh".into(),
+        command.into(),
+        "```".into(),
+        String::new(),
+    ]);
+    lines.join("\n")
+}
+
+/// The P5.5 promotion gate on a report: the 95% interval's lower bound above
+/// zero against each gate opponent, and against the incumbent for a
+/// replacement (which the report must have played). Each check's `outcome` is
+/// `passed`, `failed` when the whole interval is below zero, `inconclusive`
+/// when it spans zero, or `missing`; the report's is the worst of them.
+pub fn gate(report: &Value, incumbent: Option<&str>, stack_bb: i64) -> Value {
+    let mut wanted: Vec<&str> = GATE_OPPONENTS.to_vec();
+    wanted.extend(incumbent);
+    let results = report["results"].as_array().cloned().unwrap_or_default();
+    let mut checks = Vec::new();
+    for opponent in wanted {
+        let found = results.iter().find(|r| r["opponent"] == opponent && r["stack_bb"] == stack_bb);
+        let Some(r) = found else {
+            checks.push(json!({"opponent": opponent, "stack_bb": stack_bb, "passed": false, "outcome": "missing", "reason": "not in the report"}));
+            continue;
+        };
+        let (lower, upper) =
+            (r["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0), r["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0));
+        let outcome = if lower > 0.0 {
+            "passed"
+        } else if upper < 0.0 {
+            "failed"
+        } else {
+            "inconclusive"
+        };
+        checks.push(json!({
+            "opponent": opponent,
+            "stack_bb": stack_bb,
+            "bb_per_100": r["bb_per_100"],
+            "ci95_bb_per_100": r["ci95_bb_per_100"],
+            "passed": lower > 0.0,
+            "outcome": outcome,
+        }));
+    }
+    let outcome = ["missing", "failed", "inconclusive", "passed"]
+        .into_iter()
+        .find(|o| checks.iter().any(|c| c["outcome"] == *o))
+        .unwrap_or("passed");
+    json!({"passed": checks.iter().all(|c| c["passed"] == true), "outcome": outcome, "checks": checks})
+}
+
+/// A model directory as the candidate it is: a nine-seat model or a serving bundle; `level` names a difficulty level of it.
+pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, String> {
+    let manifest = read_json(&directory.join("manifest.json"))
+        .map_err(|_| format!("{} has no readable manifest.json", directory.display()))?;
+    let spec = match manifest["kind"].as_str() {
+        Some(NINE_BUNDLE_KIND | NINE_CHECKPOINT_KIND) => Spec::Nine(directory.to_path_buf()),
+        Some(BUNDLE_KIND) => Spec::Bundle(directory.to_path_buf()),
+        _ => {
+            return Err(format!(
+                "{} is not a serving bundle or a nine-seat model; export a checkpoint first (blueprint export)",
+                directory.display()
+            ));
+        }
+    };
+    match level {
+        None => Ok(spec),
+        Some("medium") => Ok(Spec::Medium(Box::new(spec))),
+        Some(other) => Err(format!("unknown level {other:?}; use medium")),
+    }
+}
+
+/// A command line as a shell reads it back (Python's `shlex.join`).
+pub fn shell_join(argv: &[String]) -> String {
+    let safe = |a: &str| !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c));
+    argv.iter()
+        .map(|a| if safe(a) { a.clone() } else { format!("'{}'", a.replace('\'', "'\"'\"'")) })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // From Python: `deck_for(0, 0)`, `deck_for(7, 123)` and `_seed_int("seat", 0, 5, 1, 0)`.
+    #[test]
+    fn deals_as_python_does() {
+        assert_eq!(seed_int("seat", &[0, 5, 1, 0]), 12_990_377_943_531_474_785);
+        assert_eq!(&deck_for(0, 0)[..8], &[35, 26, 27, 32, 25, 45, 31, 41]);
+        assert_eq!(&deck_for(7, 123)[..8], &[26, 35, 43, 42, 46, 36, 10, 4]);
+        assert_eq!(deck_for(7, 123)[51], 15);
+    }
+
+    #[test]
+    fn rounds_as_python_does() {
+        // round(0.125, 2), round(0.375, 2), round(2.675, 2), round(-0.125, 2), round(1.005, 2)
+        assert_eq!(py_round(0.125, 2), 0.12);
+        assert_eq!(py_round(0.375, 2), 0.38);
+        assert_eq!(py_round(2.675, 2), 2.67);
+        assert_eq!(py_round(-0.125, 2), -0.12);
+        assert_eq!(py_round(1.005, 2), 1.0);
+        assert!(py_round(-0.001, 2).is_sign_negative());
+    }
+
+    #[test]
+    fn names_positions_as_python_does() {
+        assert_eq!(position_names(2), ["button", "big_blind"]);
+        assert_eq!(position_names(3), ["button", "small_blind", "big_blind"]);
+        assert_eq!(position_names(4), ["button", "small_blind", "big_blind", "cutoff"]);
+        assert_eq!(position_names(6), ["button", "small_blind", "big_blind", "utg", "hijack", "cutoff"]);
+        assert_eq!(
+            position_names(9),
+            ["button", "small_blind", "big_blind", "utg", "utg+1", "utg+2", "lojack", "hijack", "cutoff"]
+        );
+    }
+
+    #[test]
+    fn writes_python_strings() {
+        assert_eq!(commas(1_024_000_000), "1,024,000,000");
+        assert_eq!(commas(999), "999");
+        assert_eq!(capitalize("the Nine-seat `A`"), "The nine-seat `a`");
+        assert_eq!(shell_join(&["a".into(), "b c".into(), "x@100".into()]), "a 'b c' x@100");
+    }
+
+    /// The same matchup played on one thread and on three, blocks summed in deal order, gives the same tally.
+    #[test]
+    fn threads_change_nothing() {
+        let matchup = Matchup {
+            candidate: Spec::parse("heuristic").unwrap(),
+            opponent: Spec::parse("random").unwrap(),
+            stack_bb: 100,
+            deals: 130,
+            seed: 3,
+            seats: 3,
+        };
+        let models = Models::default();
+        let one = run_matchup(&matchup, &models, 1).unwrap();
+        let three = run_matchup(&matchup, &models, 3).unwrap();
+        assert_eq!(one.deals, 130);
+        assert_eq!(one.summary(3), three.summary(3));
+        assert_eq!(one.total.to_bits(), three.total.to_bits());
+    }
+
+    #[test]
+    fn gates_as_python_does() {
+        let report = json!({"results": [
+            {"opponent": "heuristic", "stack_bb": 100, "bb_per_100": 5.0, "ci95_bb_per_100": [1.0, 9.0]},
+            {"opponent": "calling_station", "stack_bb": 100, "bb_per_100": 0.5, "ci95_bb_per_100": [-1.0, 2.0]},
+        ]});
+        let g = gate(&report, None, GATE_STACK_BB);
+        assert_eq!(g["outcome"], "inconclusive");
+        assert_eq!(g["passed"], false);
+        assert_eq!(gate(&report, Some("bundle:x"), GATE_STACK_BB)["outcome"], "missing");
+    }
+}
