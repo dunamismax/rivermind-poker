@@ -368,6 +368,8 @@ jobs:
           uv run --locked python -m rivermind.bots.differential synthetic "$RUNNER_TEMP/six" --seed 0 --abstraction 6max-s1 --depths 50
           target/release/bundle-parity "$RUNNER_TEMP/hu"
           target/release/bundle-parity "$RUNNER_TEMP/six"
+          target/release/blueprint tree --against "$RUNNER_TEMP/hu"
+          target/release/blueprint tree --abstraction 6max-s1 --depths 50 --against "$RUNNER_TEMP/six"
           target/release/policy-parity "$RUNNER_TEMP/hu"
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"
@@ -377,3 +379,11 @@ jobs:
           uv run --locked python -m rivermind.bots.differential synthetic-tables "$RUNNER_TEMP/tables" --seed 0
           target/release/chunk-parity "$RUNNER_TEMP/tables" --chunks 3 --size 500
           target/release/train-parity "$RUNNER_TEMP/tables" --workers 2
+          target/release/mccfr-train "$RUNNER_TEMP/run" --tables "$RUNNER_TEMP/tables" --until 128000 --workers 2
+          RIVERMIND_TEST_TABLES="$RUNNER_TEMP/tables" cargo test --locked --release --lib mccfr
+          # The multiway walk against Python's trainer, through the existing CLI (D-32): the same bytes.
+          six=(--abstraction 6max-s1 --tables "$RUNNER_TEMP/tables")
+          target/release/mccfr-train "$RUNNER_TEMP/six-rs" "${six[@]}" --until 32000 --workers 2 --chunk-size 250 --chunks-per-batch 16 --discount-every 8000 --discount-until 24000 --prune-after 16000 --prune-threshold -500 --regret-floor -100000
+          uv run --locked rivermind-poker blueprint train "$RUNNER_TEMP/six-py" "${six[@]}" --iterations 32000 --workers 2 --chunk_size 250 --chunks_per_batch 16 --discount_every 8000 --discount_until 24000 --prune_after 16000 --prune_threshold -500 --regret_floor -100000
+          cmp "$RUNNER_TEMP/six-rs/checkpoints/000000032000/regrets.npy" "$RUNNER_TEMP/six-py/checkpoints/000000032000/regrets.npy"
+          cmp "$RUNNER_TEMP/six-rs/checkpoints/000000032000/strategy.npy" "$RUNNER_TEMP/six-py/checkpoints/000000032000/strategy.npy"

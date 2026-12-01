@@ -1,11 +1,12 @@
 //! Train a heads-up blueprint with the Rust MCCFR trainer (P9.3b).
 //!
-//! The game comes from `rivermind-poker blueprint game`, which compiles the
-//! trees in Python; the cards from a card table set. Checkpoints are the
-//! Python trainer's format, so `blueprint export`, `evaluate` and Python's
-//! `blueprint train --resume` read them, and either trainer resumes the other's.
+//! The trees are compiled in Rust from `--abstraction` (P9.3c), or read from a
+//! game file (`blueprint game`, `--game`); the cards come from a card table
+//! set. Checkpoints are the Python trainer's format, so `blueprint export`,
+//! `evaluate` and Python's `blueprint train --resume` read them, and either
+//! trainer resumes the other's.
 //!
-//!   cargo run --release --bin mccfr-train -- <run> --game <game.json> --tables <dir>
+//!   cargo run --release --bin mccfr-train -- <run> --tables <dir> [--abstraction hu-m1 | --game <game.json>]
 //!     --until <iterations> [--resume] [--workers N] [--checkpoint-every N] [--keep 2]
 //!     [--seed 0] [--chunk-size 1000] [--chunks-per-batch 64] [--discount-every 1000000]
 //!     [--discount-until 40000000] [--prune-after 20000000] [--prune-probability 0.95]
@@ -14,6 +15,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use rivermind_core::abstraction::abstraction_named;
+use rivermind_core::game::{Game, table_set};
 use rivermind_core::mccfr::{CardDealer, TrainingGame};
 use rivermind_core::train::{Settings, Trainer, latest_checkpoint};
 use serde_json::json;
@@ -21,6 +24,7 @@ use serde_json::json;
 fn run(args: &[String]) -> Result<(), String> {
     let mut run = None;
     let (mut game, mut tables, mut until) = (None, None, None);
+    let mut abstraction: Option<String> = None;
     let mut resume = false;
     let mut workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut checkpoint_every = Some(10_000_000u64);
@@ -34,6 +38,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         match arg.as_str() {
             "--game" => game = Some(PathBuf::from(value()?)),
+            "--abstraction" => abstraction = Some(value()?),
             "--tables" => tables = Some(PathBuf::from(value()?)),
             "--until" => until = Some(num::<u64>(arg, value()?)?),
             "--resume" => resume = true,
@@ -54,10 +59,18 @@ fn run(args: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let usage = "usage: mccfr-train <run> --game <game.json> --tables <dir> --until <iterations> [--resume] [options]";
-    let (run, game_path, tables, until) =
-        (run.ok_or(usage)?, game.ok_or(usage)?, tables.ok_or(usage)?, until.ok_or(usage)?);
-    let game = TrainingGame::read(&game_path)?;
+    let usage = "usage: mccfr-train <run> --tables <dir> --until <iterations> [--abstraction hu-m1 | --game <game.json>] [--resume] [options]";
+    let (run, tables, until) = (run.ok_or(usage)?, tables.ok_or(usage)?, until.ok_or(usage)?);
+    let game = match (game, abstraction) {
+        (Some(_), Some(_)) => return Err("pass --game or --abstraction, not both".into()),
+        (Some(path), None) => TrainingGame::read(&path)?,
+        (None, name) => {
+            let name = name.unwrap_or_else(|| "hu-m1".into());
+            let chosen = abstraction_named(&name).ok_or(format!("unknown abstraction {name:?}"))?;
+            let (buckets, cards) = table_set(&tables)?;
+            TrainingGame::from_value(Game::compile(chosen, &[], buckets).training_document(cards)?)?
+        }
+    };
     let dealer = CardDealer::open(&tables).map_err(|e| e.0)?;
     if game.cards.get("sha256").is_some() && dealer_sha(&tables)? != game.cards["sha256"] {
         return Err("the card tables are not the set the game was written with".into());

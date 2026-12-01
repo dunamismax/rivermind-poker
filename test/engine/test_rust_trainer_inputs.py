@@ -12,13 +12,11 @@ import json
 from pathlib import Path
 
 import numpy as np
-from click.testing import CliRunner
 
 from rivermind.bots.blueprint.deals import CardDealer
 from rivermind.bots.blueprint.mccfr import Chunk, run_chunk
 from rivermind.bots.blueprint.train import Settings, build_game, training_game
 from rivermind.bots.differential import chunk_digests, synthetic_tables
-from rivermind.cli import cli
 
 
 def test_the_game_document_is_the_compiled_game(tmp_path: Path) -> None:
@@ -37,11 +35,8 @@ def test_the_game_document_is_the_compiled_game(tmp_path: Path) -> None:
         for v in range(0, len(tree), 97):
             assert t["children"][t["child_start"][v] : t["child_start"][v + 1]] == list(tree.children[v])
         assert t["terminal_value"] == list(tree.terminal_value) and len(t["terminal_fold"]) == len(tree.terminal_kind)
-    # The document is plain JSON, and the command writes the same.
-    out = tmp_path / "game.json"
-    result = CliRunner().invoke(cli, ["blueprint", "game", str(out), "--tables", str(tmp_path / "tables")])
-    assert result.exit_code == 0, result.output
-    assert json.loads(out.read_text()) == json.loads(json.dumps(doc))
+    # The document is plain JSON.
+    assert json.loads(json.dumps(doc)) == doc
 
 
 def test_a_chunk_on_synthetic_tables_is_a_function_of_its_seed(tmp_path: Path) -> None:

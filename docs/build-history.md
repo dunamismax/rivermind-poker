@@ -15,6 +15,13 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P6A.12: `9max-o1-e50-s0` promoted by the owner's decision, LBR rule waived; D-31's App Store advertising taken down.**
+- **Built:** `8da287e`, then the promotion: `blueprint override NAME --by D-n --note … [--waive-lbr]` records an owner's promotion of a run inconclusive against the champion alone, shown on `docs/models.md`, in `champions.json` and on the bots page. `0c2bfaa` (D-31): no Smart App Banner, README says TestFlight, the update screen opens TestFlight (`UpdateLink`, next build).
+- **Measured:** LBR against `9max-o1-e50-s0` +56.53 (+54.31 to +58.76) against the old champion's +50.68 (+48.46 to +52.90): it fails the LBR rule; told both figures, the owner chose to promote anyway (D-30 extended). Its Medium: Easy +4.38, its own Hard +0.06. Model copied to ubuntu-vm, hashes match.
+- **Gate:** pytest 413, Vitest 1,389 (DB), `pnpm check`, `lint`, `build`, `champion`, `content` and `site` e2e in Chromium desktop and phone (28 passed; the full run left to CI while another repository's Playwright crossplay looped here), `ios/test.sh package` 157, Simulator build. **Changes what is deployed:** yes (`champions.json`, bots page, caveat, `app.html`). Nothing submitted to App Review (D-31).
+- **Deployed** by the coordinator as `20261201T183631Z-3fba1b66c06c` (`pnpm e2e:live` 25 passed / 3 skipped; Hard plays `9max-o1-e50-s0` at seven seats or more); P6A.12 and Phase 6A moved to the history. **Next:** Phase 9 in Rust (`P9.3b`).
+
+
 **Handoff moved from BUILD.md (2026-12-01):**
 
 **2026-12-01 · P5.8 third part: depth-limited turn search in Rust, inconclusive; the owner's decisions recorded.**

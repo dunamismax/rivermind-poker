@@ -17,6 +17,8 @@
 //! The heads-up MCCFR trainer (`mccfr`, `train`, with NumPy's generator in
 //! `nprandom`) computes the Python trainer's run byte for byte, much faster
 //! (`chunk-parity`, `train-parity`, `mccfr-train`; P9.3b).
+//! The betting trees and merged graphs compile here too (`tree`, `game`;
+//! P9.3c), with the hashes Python pinned (`blueprint tree`).
 //! Python stays the reference: a rule changes there first, with a hand-worked
 //! fixture, and lands here in the same commit.
 
@@ -24,6 +26,7 @@ pub mod abstraction;
 pub mod bundle;
 pub mod cards;
 pub mod evaluator;
+pub mod game;
 pub mod history;
 pub mod iso;
 pub mod mccfr;
@@ -36,5 +39,6 @@ pub mod search;
 pub mod seating;
 pub mod state;
 pub mod train;
+pub mod tree;
 pub mod turn;
 pub mod view;
