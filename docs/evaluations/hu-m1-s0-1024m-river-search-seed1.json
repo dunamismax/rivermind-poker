@@ -1,0 +1,36 @@
+{
+  "bb_per_100": 13.29,
+  "big_blind_bb_per_100": 5.16,
+  "bundle": "../artifacts/models/hu-m1-s0-1024m/bundle",
+  "button_bb_per_100": 21.41,
+  "candidate": "search",
+  "commit": "06fd03b8036345e1fc98f8d1e4e30d3bb8ad715b",
+  "deals": 40000,
+  "fallbacks": 0,
+  "interval_bb_per_100": [
+    6.63,
+    19.94
+  ],
+  "opponent": "blueprint",
+  "paired_bb_per_100": 10.68,
+  "paired_interval_bb_per_100": [
+    5.59,
+    15.78
+  ],
+  "search_ms": {
+    "max": 3731.2,
+    "mean": 792.0,
+    "p50": 835.9,
+    "p95": 1264.5
+  },
+  "searches": 28433,
+  "seconds": 2256.2,
+  "seed": 1,
+  "settings": {
+    "floor": 0.002,
+    "iterations": 400,
+    "river_sizes": "search-river"
+  },
+  "stack_bb": 100,
+  "threads": 10
+}

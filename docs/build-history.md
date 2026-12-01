@@ -17,6 +17,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 **Handoff moved from BUILD.md (2026-12-01):**
 
+**2026-12-01 · P9.1 closed: LBR measures six and nine seats, the registry records it and the gate holds a replacement to it.**
+- **Built:** `f4e9c08`: `blueprint lbr` at a table: LBR plays the model's strategy in one seat until one opponent is left, then the local best response against that opponent's range (kept per opponent from the deal, the nine-seat early table by class), valued against the same hand played by the model in every seat with the same draws. Heads-up results and reports are byte-for-byte unchanged.
+- **Built:** `aa0bdd1`: `blueprint record-lbr` and the registry's `lbr` entries; where a champion has a recorded LBR, `blueprint promote --lbr` must show the replacement's served bundle no more exploitable than the champion's interval allows (`blueprint gate --lbr --incumbent-lbr` too). The site's `champions.json` is unchanged.
+- **Measured:** LBR from heads-up wins +77.14 bb/100 (+73.92 to +80.35) from `6max-s1-s0-3600m` and +50.68 (+48.46 to +52.90) from `9max-o1-s0` (100,000 deals each, ~6 min on nine workers), most of it from the big blind; all four champions' reports are recorded. Six- and nine-seat numbers compare only with the same measure, never with heads-up LBR.
+- **Gate:** pytest 402 passed; no engine, bot or web code changed, so no parity or web suite. **Changes what is deployed:** no (offline Python, docs, reports and registry; `champions.json` untouched). **Next:** Track B `P9.3` (Rust engine, card tables, bundle reader); Track A waits on the owner and the next `ios-ui` runs.
+
+**Handoff moved from BUILD.md (2026-12-01):**
+
 **2026-12-01 · P9.1: local best response and AIVAT built; the heads-up champion is at least +126.52 bb/100 exploitable.**
 - **Built:** `blueprint lbr` (`c9f6635`, `8571c36`): LBR against a heads-up checkpoint or bundle, range tracked from the served probabilities, raises valued against the part of the range that stays; `cards/ranks.py` ranks a range against every runout exactly, about 15 ms a hand. On Leduc, LBR never beats the exact best response (24 policy-seats). `blueprint evaluate --aivat` (`1ffd5ad`, `63cd75c`): board-card corrections with a check-down value, unbiased (enumeration, mirror match), no hand changed.
 - **Measured:** LBR wins +126.52 bb/100 (+120.41 to +132.63, 400,000 hands) from `hu-m1-s0-1024m` and +111.89 from `hu-m1-s0-128m`, more than folding every hand loses; LBR raises before the flop in nearly every hand, partly through the off-tree 2 bb open. AIVAT kept 64–80% of the variance in the champion's matches; decision corrections, off, kept 95% between two blueprints with this value function.
