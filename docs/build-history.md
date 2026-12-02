@@ -15,6 +15,43 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-02 · P9.11 closed by build run 18: how the bots bet (2026-12-02 playtest), raising/re-raising audit, shove-calling audit, and `MultiwayPolicy::depth_index` fix.**
+
+- [x] **P9.11 · How the bots bet: the 2026-12-02 playtest** · Track B (any serving fix is Track A's, in the same commit) · Depends on: none · Owner, 2026-12-02: next up, beside P7.9. A playtester's notes are in [docs/playtest-2026-12-02.md](docs/playtest-2026-12-02.md). In his words and the owner's:
+  - bots go "nuclear": one raise, then all in, with little three- or four-betting;
+  - bots call shoves too willingly: Easy and Medium with any pair, a full-table bot with 96 suited, and heads-up Hard calling down with two pair;
+  - and yet they folded to nine shoves in a row.
+
+  Investigate first. Fix what is a bug. Measure what is strategy, and hand it, with its numbers, to the step that owns it.
+  - [x] **His hands replayed.** On the host only, find his hands in the live database. For each bot decision, record:
+    - which level and model played the seat, and its stack in big blinds;
+    - the depth class used, the abstract history, and where each off-tree raise mapped;
+    - for his Q8 hand on Q-8-8-A-K, what the searching heads-up bot would have done.
+
+    Hand numbers and actions go in the notes, never his identity.
+  - Evidence (2026-12-02, build run 18): all 139 hands (1,627 bot decisions) replayed on ubuntu-vm and anonymized in [docs/playtest-2026-12-02.md](docs/playtest-2026-12-02.md#findings-p911-2026-12-02). `#43546` (Q8 on Q-8-8-A-K) was 9-seat Hard folding `AdAc` (Aces full) on an under-trained river re-entry (`node 231280`, bucket 199 `(128,128)`); `bet-audit q8` showed HU river and turn+river search both call 100% with Aces full and fold 100% of every two-pair hand (`hu-m1` blueprint called 26–65%).
+  - [x] **Raising and re-raising** (the owner asked for this especially). For each level at 2, 6 and 9 seats, and at 40, 100 and 200 or more big blinds, measure how often it opens, three-bets, four-bets and shoves preflop; how often it bets, raises and re-raises after the flop; and how often it calls a shove. Measure in self-play and against the simple bots, and record the results in `docs/evaluations/` or docs/bots.md. Say how much of the shoving comes from:
+    - the trees: `6max-s1` has one size per raise level, all in is the only raise from the four-bet, and every raise after the flop is all in;
+    - the trained strategy;
+    - deeper stacks played on the 100-big-blind tree.
+  - Evidence (2026-12-02, build run 18): `crates/target/release/bet-audit measure --deals 2000 --search-deals 200 --seed 0` recorded in [docs/evaluations/betting-audit-2026-12-02.md](docs/evaluations/betting-audit-2026-12-02.md). At 100 bb self-play, tree-only all-ins are 56.9% (2p), 39.8% (6p) and 22.6% (9p) of shoves (`6max-s1` has `rr: 0.0%` vs `rrshv: 5.8%`/`8.4%`); `9max-o1-e50-s0`'s early table causes 37.4% of 9p shoves; 200–300 bb tables replay the exact 100 bb tree (182–295 bb shoves).
+  - [x] **Calling and folding to shoves.** For each level and format, measure against the shove probe (`shover`), with LBR beside it, how often it calls an open shove, and with what. Do the same against a player who shoves every hand.
+  - Evidence (2026-12-02, build run 18): `bet-audit static` and `measure` vs `shover` at 40/100/200 bb plus 150 bb vs 35 bb `shover`, with published LBR beside each champion ([report](docs/evaluations/betting-audit-2026-12-02.md#2-calling-and-folding-to-shoves-shover-probe-and-static-strategies)). Easy calls only 2.11% (`AA–JJ, AKs`, losing −66.0/−39.0 bb/100 HU); 6-max Hard BB calls only 0.65% (`KK` 17%) vs 100 bb UTG open-shoves yet 21.7% (`96s` 46%, `32o` 35%) on 3-limp+SB shoves.
+  - [x] **Each finding ends one of two ways:**
+    - fixed here, if it is a bug in mapping, the depth class or serving, with a test;
+    - or added, as a measured criterion with its numbers, to the step that owns it: P5.8 (search), P9.4 (more raise sizes, a deeper depth class), P9.8 (Easy and Medium) or P9.9 (adapting to a player).
+
+    The notes list where each finding went.
+  - Evidence (2026-12-02, build run 18): fixed `MultiwayPolicy::depth_index` (`!view.folded[s]`) in Rust and TypeScript with unit tests (`depth_index_ignores_folded_stacks`, `multiway.spec.ts`), `pnpm bots:parity` (short + 20k real 6-max & 9-max) and full Rust/web gates; all remaining strategy/tree/adaptation findings added as measured criteria to P5.8, P9.4, P9.5, P9.8 and P9.9 and listed in [docs/playtest-2026-12-02.md](docs/playtest-2026-12-02.md#where-each-finding-went).
+
+**2026-12-02 · Build run 16: P5.8's turn pass with its leaves valued together; turn search with carry measured against river alone.**
+- **Built:** `TurnSolve::run` does a pass in three steps, as the river's does: strategies, reaches and the other's continuation choices down (`down`), every (leaf, river card) pair valued on threads started once a pass, each taking the next pair (`value_leaves`), then values and updates up in the walk's order (`up`). Held by `the_turn_passes_are_the_walk_to_the_bit` (the old walk kept, test-only); `bots-reference search` and `search-match` wrote `ed0c7aa`'s bytes (synthetic and the champion, here and on ubuntu-vm).
+- **Measured on ubuntu-vm** (2 s limit, against build run 14): one table on three turn threads 1,110 ms mean, 1,488 ms p95 (was 1,363, 1,781); one thread unchanged; four tables at two threads each still out of time on 78 of 127 turn decisions (was 86). Raw reports in `artifacts/search/ubuntu-vm-pool/`; the host's bench builds are in `/home/sawyer/rm-search-bench/` (delete when done).
+- **Recorded:** turn search with carried ranges against river search alone, 20,000 deals: −2.76 bb/100 paired (−11.66 to +6.14), no gain. The other carry match (both arms turn search) and the gate's evaluation of river search are still running.
+- **Gate:** `cargo fmt`, clippy, `cargo test --release` (core 138 passed, 3 ignored; node 2; benchmark 7); turn tests on the champion's bundle; `pnpm bots:parity` with the addon (search 171 hands, 70 searches, three turn threads).
+- **Deploy:** `2a093ab` live (release `20261202T190332Z-2a093abcccb8`; host suites 1,396 passed, smokes passed, restart 4 s). Hard still plays the blueprint: no search level is recorded.
+- **Next:** when the gate's evaluation finishes, `blueprint level` it with the LBR and deploy; record the last carry match; several tables searching the turn need fewer iterations or rivers, or a cheaper leaf.
+
 **2026-12-02 · P7.9 closed by build run 17: the shuffle proved fair, and a deal anyone can verify.**
 
 - [x] **P7.9 · The shuffle proved fair, and a deal anyone can verify** · Track A · Depends on: none · Owner, 2026-12-02: next up. A playtester saw quad aces twice in a session and asked whether the shuffle is broken ([notes](docs/playtest-2026-12-02.md)). The owner wants the shuffle "improved and perfected", and chose a full audit plus a provably fair deal. Reading the code found no bug: live tables deal a full Fisher–Yates shuffle from `crypto.randomInt` (`cryptoDealer`, `engine/random.ts`). So this step proves the shuffle rather than assuming it, and lets players check it themselves. D-8 is unchanged.

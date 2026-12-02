@@ -278,4 +278,24 @@ describe('the multiway policy', () => {
 		expect(stats.capped).toBeGreaterThan(0);
 		expect((stats.lost ?? 0) / stats.decisions).toBeLessThan(0.03);
 	});
+
+	it('depthIndex ignores folded stacks when choosing the depth class (P9.11)', () => {
+		const twoDepths: Bundle = {
+			...bundle,
+			graphs: [bundle.graphs[0], { ...bundle.graphs[0], depth: 100 }],
+			base: [bundle.base[0], bundle.base[0]]
+		};
+		const bot = new MultiwayBlueprintPolicy(twoDepths);
+		// Seat 0=BTN(142bb), 1=SB(88bb), 2=BB(164bb), 3=UTG(771bb), 4=HJ(110bb), 5=CO(38bb).
+		let state = table([28_400, 17_600, 32_800, 154_200, 22_000, 7_600], 0, DECK, [100, 200]);
+		expect(bot.depthIndex(seatView(state, 3))).toBe(1);
+		state = apply(state, Action.fold()); // UTG folds
+		state = apply(state, Action.fold()); // HJ folds
+		state = apply(state, Action.raiseTo(7_600)); // CO shoves 38 bb
+		expect(bot.depthIndex(seatView(state, 0))).toBe(1); // BTN still has SB/BB behind
+		state = apply(state, Action.fold()); // BTN folds
+		state = apply(state, Action.fold()); // SB folds
+		// BB (164 bb) faces only CO (38 bb) -> 50 bb class (index 0).
+		expect(bot.depthIndex(seatView(state, 2))).toBe(0);
+	});
 });

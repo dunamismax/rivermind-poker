@@ -205,8 +205,10 @@ export class MultiwayBlueprintPolicy implements Policy {
 	depthIndex(view: SeatView): number {
 		const big = view.config.bigBlind;
 		const startOf = (s: number) => (view.stacks[s] ?? 0) + view.contributions[s];
-		let others = -Infinity;
-		for (const s of view.seatOrder) if (s !== view.seat) others = Math.max(others, startOf(s));
+		let others = 0;
+		for (const s of view.seatOrder) {
+			if (s !== view.seat && !view.folded[s]) others = Math.max(others, startOf(s));
+		}
 		const effective = Math.min(startOf(view.seat), others) / big;
 		const depths = this.graphs.map((g) => g.depth);
 		if (depths.length === 1) return 0;

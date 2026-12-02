@@ -302,13 +302,10 @@ impl<'a> MultiwayPolicy<'a> {
         self.hands.clear();
     }
 
-    /// The depth class for a hand: this seat's stack or the biggest against it, if smaller.
+    /// The depth class for a hand: this seat's stack or the biggest opponent stack still in, if smaller.
     pub fn depth_index(&self, view: &SeatView) -> usize {
-        let start = |s: usize| view.stacks[s].unwrap_or(0) + view.contributions[s];
-        let others = view.seat_order.iter().filter(|&&s| s != view.seat).map(|&s| start(s)).max().unwrap_or(0);
-        let effective = start(view.seat).min(others) as f64 / view.config.big_blind as f64;
         let depths: Vec<i64> = self.bundle.trees.iter().map(|t| t.depth).collect();
-        depth_class(&depths, effective)
+        depth_class(&depths, effective_stack_bb(view))
     }
 
     fn hand_index(&mut self, view: &SeatView) -> usize {
@@ -788,6 +785,15 @@ pub fn load_nine(directory: &Path, six: Option<&Path>) -> Result<(ServingBundle,
     Ok((bundle, load_table(directory)?))
 }
 
+/// Effective starting stack for a multiway decision: this seat's starting stack
+/// or the largest opponent starting stack still in the hand, in big blinds.
+pub fn effective_stack_bb(view: &SeatView) -> f64 {
+    let start = |s: usize| view.stacks[s].unwrap_or(0) + view.contributions[s];
+    let others =
+        view.seat_order.iter().filter(|&&s| s != view.seat && !view.folded[s]).map(|&s| start(s)).max().unwrap_or(0);
+    start(view.seat).min(others) as f64 / view.config.big_blind as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,5 +816,31 @@ mod tests {
         assert_eq!(early_seats(&[4, 5, 6, 7, 8, 0, 1, 2, 3]), &[6, 7, 8]);
         assert_eq!(early_seats(&[1, 2, 3, 4, 5, 6, 0]), &[3]);
         assert!(early_seats(&[1, 2, 3, 4, 5, 0]).is_empty());
+    }
+
+    #[test]
+    fn depth_index_ignores_folded_stacks() {
+        // Reproduces #45658 (P9.11): a 771 bb UTG folds, a 38 bb CO shoves, and a 164 bb BB faces only 38 bb.
+        use crate::cards::DECK_SIZE;
+        use crate::state::{HandConfig, apply, start_hand};
+        use crate::view::seat_view;
+
+        let deck: Vec<u8> = (0..DECK_SIZE as u8).collect();
+        let cfg = HandConfig::new(100, 200, 0).unwrap();
+        // Seat 0=BTN(142bb), 1=SB(88bb), 2=BB(164bb), 3=UTG(771bb), 4=HJ(110bb), 5=CO(38bb).
+        let stacks = [Some(28_400), Some(17_600), Some(32_800), Some(154_200), Some(22_000), Some(7_600)];
+        let mut state = start_hand(cfg, &stacks, 0, &deck).unwrap();
+        assert_eq!(depth_class(&[50, 100], effective_stack_bb(&seat_view(&state, 3))), 1);
+        state = apply(&state, Action::FOLD).unwrap(); // UTG(771bb) folds
+        state = apply(&state, Action::FOLD).unwrap(); // HJ(110bb) folds
+        state = apply(&state, Action::raise_to(7_600)).unwrap(); // CO(38bb) shoves
+        // BTN still has SB(88bb) and BB(164bb) behind -> 100 bb class.
+        assert_eq!(depth_class(&[50, 100], effective_stack_bb(&seat_view(&state, 0))), 1);
+        state = apply(&state, Action::FOLD).unwrap(); // BTN folds
+        state = apply(&state, Action::FOLD).unwrap(); // SB folds
+        // Now BB(164bb) faces only CO(38bb): effective stack is 38 bb -> 50 bb class (index 0).
+        let bb_eff = effective_stack_bb(&seat_view(&state, 2));
+        assert!((bb_eff - 38.0).abs() < 1e-9);
+        assert_eq!(depth_class(&[50, 100], bb_eff), 0);
     }
 }
