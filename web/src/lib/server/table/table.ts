@@ -39,6 +39,7 @@
 // offers each free seat to the first player waiting.
 
 import { cardStr } from '../../engine/cards.ts';
+import { dealCommitment } from './deal.ts';
 import type { Random } from '../engine/random.ts';
 import { initialButton, nextButton } from '../engine/seating.ts';
 import {
@@ -230,6 +231,8 @@ export interface Finished {
 	readonly handNo: number;
 	readonly state: HandState;
 	readonly seats: readonly (HandSeat | null)[];
+	/** The deal's salts, when it was dealt with a commitment (P7.9, deal.ts). */
+	readonly salts?: readonly string[];
 }
 
 export type EventData = Record<string, unknown>;
@@ -326,6 +329,11 @@ export class Table {
 	finished: Finished[] = [];
 	/** Players who left, not yet taken with `drainDepartures`. */
 	departures: Departure[] = [];
+	/**
+	 * The current hand's secret salts and its commitment, when it was dealt with
+	 * them (P7.9, deal.ts); null for a hand dealt without, as the tests' are.
+	 */
+	deal: { readonly salts: readonly string[]; readonly commitment: string } | null = null;
 	/** Held seats by seat number (rule 2.4). */
 	reservations = new Map<number, Reservation>();
 	/** Players waiting for a seat, first come first served. */
@@ -709,8 +717,11 @@ export class Table {
 
 	// Hands
 
-	/** Deal the next hand. `rng` picks the button for the first hand, then shuffles. */
-	startHand(rng: Random): HandState {
+	/**
+	 * Deal the next hand. `rng` picks the button for the first hand, then shuffles.
+	 * With `salts`, 52 secret salts, the deal is committed to (P7.9).
+	 */
+	startHand(rng: Random, salts: readonly string[] | null = null): HandState {
 		if (this.handInProgress) {
 			throw new TableError('hand_in_progress', 'a hand is already in progress');
 		}
@@ -736,6 +747,7 @@ export class Table {
 			);
 		}
 		this.hand = state;
+		this.deal = salts === null ? null : { salts, commitment: dealCommitment(state.deck, salts) };
 		this.handPlayers = this.seats.map((p) => p?.playerId ?? null);
 		this.handNo += 1;
 		this.button = button;
@@ -930,7 +942,11 @@ export class Table {
 				player === null ? null : { playerId: player.playerId, name: player.name, bot: player.bot }
 			);
 		}
-		this.finished.push({ handNo: this.handNo, state: final, seats });
+		this.finished.push(
+			this.deal === null
+				? { handNo: this.handNo, state: final, seats }
+				: { handNo: this.handNo, state: final, seats, salts: this.deal.salts }
+		);
 		const orbit = final.dealtIn.filter(Boolean).length;
 		for (const [seat, player] of this.players()) {
 			if (!final.dealtIn[seat] || player.bot !== null) continue;

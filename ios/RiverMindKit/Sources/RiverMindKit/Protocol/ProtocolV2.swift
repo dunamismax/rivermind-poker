@@ -520,6 +520,84 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
     }
 }
 
+/// A hand's deal, committed and opened (P7.9, `src/lib/deal.ts`): each leaf is the
+/// SHA-256 of `rivermind-deal-v1:{place}:{card}:{salt}` for one of the deck's 52
+/// places, and the commitment the SHA-256 of the 52 leaves joined by `:`, all hex.
+public struct DealProof: Codable, Sendable, Hashable {
+    /// What the table showed while the hand was played.
+    public var commitment: String
+    public var leaves: [String]
+    /// The places the viewer may see: their cards, the board dealt and the hands shown.
+    public var opened: [DealOpening]
+
+    public init(
+        commitment: String,
+        leaves: [String],
+        opened: [DealOpening]
+    ) {
+        self.commitment = commitment
+        self.leaves = leaves
+        self.opened = opened
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case commitment
+        case leaves
+        case opened
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        commitment = try container.decode(String.self, forKey: .commitment)
+        leaves = try container.decode([String].self, forKey: .leaves)
+        opened = try container.decode([DealOpening].self, forKey: .opened)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(commitment, forKey: .commitment)
+        try container.encode(leaves, forKey: .leaves)
+        try container.encode(opened, forKey: .opened)
+    }
+}
+
+/// One place of the deck, opened: its card, such as `As`, and its salt.
+public struct DealOpening: Codable, Sendable, Hashable {
+    public var place: Int
+    public var card: String
+    public var salt: String
+
+    public init(
+        place: Int,
+        card: String,
+        salt: String
+    ) {
+        self.place = place
+        self.card = card
+        self.salt = salt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case place
+        case card
+        case salt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        place = try container.decode(Int.self, forKey: .place)
+        card = try container.decode(String.self, forKey: .card)
+        salt = try container.decode(String.self, forKey: .salt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(place, forKey: .place)
+        try container.encode(card, forKey: .card)
+        try container.encode(salt, forKey: .salt)
+    }
+}
+
 /// Stable codes clients branch on.
 ///
 /// A value this build does not know decodes as itself.
@@ -700,6 +778,16 @@ public struct HandDetail: Codable, Sendable, Hashable {
     public var uncalled: Uncalled?
     /// The readable hand history, as the viewer may see it.
     public var text: String
+    /// The deal's proof (P7.9), for a hand dealt with a commitment.
+    public var deal: DealProof?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case deal
+    }
 
     public init(
         hand: HandSummary,
@@ -709,7 +797,9 @@ public struct HandDetail: Codable, Sendable, Hashable {
         actions: [ActionRecord],
         pots: [PotResult],
         uncalled: Uncalled? = nil,
-        text: String
+        text: String,
+        deal: DealProof? = nil,
+        nulls: Set<Null> = []
     ) {
         self.hand = hand
         self.button = button
@@ -719,6 +809,8 @@ public struct HandDetail: Codable, Sendable, Hashable {
         self.pots = pots
         self.uncalled = uncalled
         self.text = text
+        self.deal = deal
+        self.nulls = nulls
     }
 
     enum CodingKeys: String, CodingKey {
@@ -730,6 +822,7 @@ public struct HandDetail: Codable, Sendable, Hashable {
         case pots
         case uncalled
         case text
+        case deal
     }
 
     public init(from decoder: any Decoder) throws {
@@ -742,6 +835,8 @@ public struct HandDetail: Codable, Sendable, Hashable {
         pots = try container.decode([PotResult].self, forKey: .pots)
         uncalled = try container.decodeIfPresent(Uncalled.self, forKey: .uncalled)
         text = try container.decode(String.self, forKey: .text)
+        deal = try container.decodeIfPresent(DealProof.self, forKey: .deal)
+        if container.contains(.deal), try container.decodeNil(forKey: .deal) { nulls.insert(.deal) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -754,6 +849,7 @@ public struct HandDetail: Codable, Sendable, Hashable {
         try container.encode(pots, forKey: .pots)
         if let uncalled { try container.encode(uncalled, forKey: .uncalled) } else { try container.encodeNil(forKey: .uncalled) }
         try container.encode(text, forKey: .text)
+        if let deal { try container.encode(deal, forKey: .deal) } else if nulls.contains(.deal) { try container.encodeNil(forKey: .deal) }
     }
 }
 
@@ -773,6 +869,16 @@ public struct HandInfo: Codable, Sendable, Hashable {
     public var actions: [ActionRecord]
     /// Set once the hand is over.
     public var result: HandResult?
+    /// The deal's commitment (P7.9), for a hand dealt with one: see `DealProof`.
+    public var commitment: String?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case commitment
+    }
 
     public init(
         handNo: Int,
@@ -786,7 +892,9 @@ public struct HandInfo: Codable, Sendable, Hashable {
         toAct: Int? = nil,
         posts: [Post],
         actions: [ActionRecord],
-        result: HandResult? = nil
+        result: HandResult? = nil,
+        commitment: String? = nil,
+        nulls: Set<Null> = []
     ) {
         self.handNo = handNo
         self.button = button
@@ -800,6 +908,8 @@ public struct HandInfo: Codable, Sendable, Hashable {
         self.posts = posts
         self.actions = actions
         self.result = result
+        self.commitment = commitment
+        self.nulls = nulls
     }
 
     enum CodingKeys: String, CodingKey {
@@ -815,6 +925,7 @@ public struct HandInfo: Codable, Sendable, Hashable {
         case posts
         case actions
         case result
+        case commitment
     }
 
     public init(from decoder: any Decoder) throws {
@@ -831,6 +942,8 @@ public struct HandInfo: Codable, Sendable, Hashable {
         posts = try container.decode([Post].self, forKey: .posts)
         actions = try container.decode([ActionRecord].self, forKey: .actions)
         result = try container.decodeIfPresent(HandResult.self, forKey: .result)
+        commitment = try container.decodeIfPresent(String.self, forKey: .commitment)
+        if container.contains(.commitment), try container.decodeNil(forKey: .commitment) { nulls.insert(.commitment) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -847,6 +960,7 @@ public struct HandInfo: Codable, Sendable, Hashable {
         try container.encode(posts, forKey: .posts)
         try container.encode(actions, forKey: .actions)
         if let result { try container.encode(result, forKey: .result) } else { try container.encodeNil(forKey: .result) }
+        if let commitment { try container.encode(commitment, forKey: .commitment) } else if nulls.contains(.commitment) { try container.encodeNil(forKey: .commitment) }
     }
 }
 

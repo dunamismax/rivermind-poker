@@ -14,6 +14,7 @@ import { desc, eq, inArray, lt, and, asc, gt, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.ts';
 import { handHistories, handPlayers, hands, pokerTables } from '../db/schema.ts';
 import { handRecord, replayRecord, type JsonObject } from '../engine/history.ts';
+import { withDeal } from '../table/deal.ts';
 import type { HandState } from '../engine/state.ts';
 import type { StatsResponse } from '../../protocol-v2.ts';
 import { playerStats, seatStats, statsFromGroups, STATS_HANDS, type SeatStats } from './stats.ts';
@@ -73,6 +74,8 @@ export interface FinishedHand {
 	handNo: number;
 	state: HandState;
 	seats: readonly (SeatedPlayer | null)[];
+	/** The deal's salts, when it was dealt with a commitment (P7.9). */
+	salts?: readonly string[];
 }
 
 /** Who played each seat dealt into the hand, and what they won or lost. */
@@ -142,7 +145,7 @@ export class MemoryHands implements HandArchive {
 			tableName,
 			handNo: finished.handNo,
 			at,
-			record: handRecord(finished.state),
+			record: withDeal(handRecord(finished.state), finished.salts),
 			seats,
 			practice
 		};

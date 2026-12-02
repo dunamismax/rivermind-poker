@@ -211,6 +211,8 @@ node scripts/fairness.ts dealer --generator off-by-one --hands 20000   # a gener
 
 The audit runs on ubuntu-vm from a release (`build/fairness.js audit`, as root with the web service's environment) and prints counts and p-values only. The seeded generators live in `*.testing.ts` files, which no production module may import (`fairness/guard.spec.ts`).
 
+Every live hand is also dealt with a commitment (commit and reveal): `table/deal.ts` draws the salts and makes the proofs, `src/lib/deal.ts` checks them in the browser (`DealCheck.svelte`, under every replay), and [docs/fairness.md](docs/fairness.md#a-deal-anyone-can-verify-commit-and-reveal) has the scheme. A test server that must match a recording deals without one (`dealSalts: null`, as `table-contract.testing.ts` does); the visual server uses fixed salts.
+
 ### RiverMind Hard: serving a champion (P5.7a)
 
 With `RIVERMIND_MODELS` set, the Node server plays the registry's heads-up champion ([docs/models.md](docs/models.md)) as **RiverMind Hard**, at two-seat tables and in practice. [`champions.ts`](web/src/lib/server/bots/champions.ts) loads `<models>/<name>/bundle` and refuses it unless every file's SHA-256 is the one in [`web/src/lib/champions.json`](web/src/lib/champions.json), the extract of the registry that `crates/target/release/blueprint promote` writes and the release is built with. It also checks the card table set and the checkpoint the bundle names. So the strategy at a table is the one whose evaluation its label links to (D-7). Without the variable, or when the check fails, the server logs why and runs without that bot.

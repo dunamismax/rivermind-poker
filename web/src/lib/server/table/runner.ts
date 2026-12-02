@@ -46,6 +46,7 @@ import type { Random } from '../engine/random.ts';
 import type { Action } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
 import { Signal, SystemClock, type Clock } from './clock.ts';
+import { cryptoSalts } from './deal.ts';
 import {
 	botWaitFor,
 	handPauseFor,
@@ -118,6 +119,11 @@ export interface RunnerOptions {
 	clock: Clock;
 	/** Makes each table's dealing generator (D-8). */
 	dealer: () => Dealer;
+	/**
+	 * Draws each hand's 52 secret salts, so the deal is committed to (P7.9, deal.ts);
+	 * null deals without a commitment, as the recorded fixtures were.
+	 */
+	dealSalts: (() => readonly string[]) | null;
 	/** Where failures are reported. */
 	log: Log;
 }
@@ -148,6 +154,7 @@ export function runnerOptions(options: Partial<RunnerOptions> = {}): RunnerOptio
 		sleep: systemSleep,
 		clock: new SystemClock(),
 		dealer: () => cryptoDealer,
+		dealSalts: cryptoSalts,
 		log: consoleLog,
 		...options
 	};
@@ -283,6 +290,11 @@ export class TableRunner {
 
 	get running(): boolean {
 		return this.task !== null && !this.isClosed;
+	}
+
+	/** The current hand's deal commitment, if it was dealt with one (P7.9). */
+	get commitment(): string | null {
+		return this.table.deal?.commitment ?? null;
 	}
 
 	lobbyState(): LobbyState {
@@ -589,7 +601,7 @@ export class TableRunner {
 			if (wait) await this.pause(wait);
 			await this.lock.run(async () => {
 				if (this.isClosed || !this.mayDeal()) return;
-				table.startHand(this.rng);
+				table.startHand(this.rng, this.options.dealSalts?.() ?? null);
 				await this.changed();
 			});
 			return;

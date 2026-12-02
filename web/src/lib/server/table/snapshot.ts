@@ -17,6 +17,7 @@
 // before them, still load, with neither.
 
 import { FormatError, stateFromDict, stateToDict, type JsonObject } from '../engine/history.ts';
+import { dealCommitment, parseSalts } from './deal.ts';
 import { numSeats } from '../engine/state.ts';
 import {
 	Table,
@@ -154,7 +155,9 @@ export function tableToDict(table: Table): JsonObject {
 			until: hold.until,
 			bot: hold.bot
 		})),
-		waitlist: table.waitlist.map((w) => ({ player_id: w.playerId, name: w.name }))
+		waitlist: table.waitlist.map((w) => ({ player_id: w.playerId, name: w.name })),
+		// A hand in progress keeps its deal's salts (P7.9), so a restart keeps its commitment.
+		...(table.deal !== null && table.handInProgress ? { deal_salts: [...table.deal.salts] } : {})
 	};
 }
 
@@ -210,6 +213,9 @@ export function tableFromDict(data: unknown, clock?: () => number): Table {
 		table.seats = seats.map((s) => (s === null ? null : player(s)));
 		const hand = field(data, 'hand');
 		table.hand = hand === null ? null : stateFromDict(hand);
+		const salts = parseSalts(data.deal_salts);
+		if (table.hand !== null && salts !== null)
+			table.deal = { salts, commitment: dealCommitment(table.hand.deck, salts) };
 		if (table.hand !== null && numSeats(table.hand) !== config.seatCount) {
 			throw new Bad('the hand does not match the seat count');
 		}

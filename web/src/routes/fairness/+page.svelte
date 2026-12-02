@@ -10,6 +10,16 @@
 	import { BOT_RULES, CONDUCT, TABLE_RULES } from '#lib/nl/content.ts';
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
+	// Checks a downloaded proof with jq and shasum alone (P7.9, src/lib/deal.ts).
+	const VERIFY_ROOT = `jq -j '.leaves | join(":")' proof.json | shasum -a 256`;
+	const VERIFY_CARDS = [
+		`jq -r '.opened[] | "\\(.place) \\(.card) rivermind-deal-v1:\\(.place):\\(.card):\\(.salt)"' proof.json |`,
+		'while read -r place card text; do',
+		'  leaf=$(jq -r ".leaves[$place]" proof.json)',
+		'  hash=$(printf %s "$text" | shasum -a 256 | cut -c1-64)',
+		'  [ "$hash" = "$leaf" ] && echo "$card matches" || echo "$card DOES NOT MATCH"',
+		'done'
+	].join('\n');
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
 </script>
 
@@ -58,7 +68,8 @@
 			<p>
 				Big hands feel more common than they are, because at a full table someone is always dealt
 				something. These are the exact odds, counted over every possible deal rather than estimated,
-				and the live dealer is tested against them over millions of hands.
+				and the live dealer is tested against them over millions of hands, as is every hand the site
+				has stored.
 			</p>
 			<ul class={list}>
 				<li>
@@ -76,6 +87,48 @@
 					Heads-up it is once in {QUOTED.quadsAtTwo}.
 				</li>
 			</ul>
+		</section>
+
+		<section aria-labelledby="verify">
+			<h3 id="verify" class={heading}>Check a deal yourself</h3>
+			<p>
+				Every hand is sealed before it is played. When the cards are shuffled, the server gives each
+				of the deck’s 52 places a secret random salt and computes, for each place, a SHA-256 hash of
+				the place, its card and its salt. The hash of those 52 hashes together is the hand’s
+				<em>commitment</em>, which the table shows while the hand is played. Changing any card after
+				that would change the commitment.
+			</p>
+			<p class="mt-3">
+				After the hand, its page in <a class="text-gold-light" href={resolve('/hands')}>
+					your hand history
+				</a>
+				gives the 52 hashes and opens only the places you were allowed to see: your own cards, the board
+				and any hand shown at showdown, each with its salt. Nobody else’s folded cards are opened, and
+				an unopened hash reveals nothing. <strong class="text-paper">Check the deal</strong> there
+				checks it in your browser, and says whether your browser saw the same commitment when the
+				hand was dealt. To check without this site, download the proof and run, with
+				<code class="text-green-light">jq</code> and <code class="text-green-light">shasum</code>:
+			</p>
+			<!-- It may scroll, so the keyboard can reach it (as on Your hands). -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<pre
+				role="region"
+				aria-label="Command that prints the commitment"
+				tabindex="0"
+				class="ui-inset my-4 overflow-auto p-4 text-s whitespace-pre text-paper">{VERIFY_ROOT}</pre>
+			<p>prints the commitment, and</p>
+			<!-- It may scroll, so the keyboard can reach it (as on Your hands). -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<pre
+				role="region"
+				aria-label="Command that checks each card"
+				tabindex="0"
+				class="ui-inset my-4 overflow-auto p-4 text-s whitespace-pre text-paper">{VERIFY_CARDS}</pre>
+			<p>
+				checks each card you saw against its sealed place. The commitment shows that the deck was
+				fixed when the hand was dealt and never changed while it was played; that the shuffle itself
+				is fair is what the tests above show.
+			</p>
 		</section>
 
 		<section aria-labelledby="bots">

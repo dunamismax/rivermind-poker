@@ -38,6 +38,7 @@ import type {
 	TableEvent,
 	TableView
 } from '../protocol-v2.ts';
+import { rememberDeal } from '../deal.ts';
 import {
 	createTable,
 	fetchRelations,
@@ -171,6 +172,8 @@ export class NlConnection {
 	#socket: SocketLike | null = null;
 	#timer: unknown = null;
 	#notices = 0;
+	/** The last deal commitment remembered (P7.9). */
+	#remembered = '';
 	#reactionIds = 0;
 	#connect: () => SocketLike;
 	#storage: Storage | null;
@@ -489,6 +492,12 @@ export class NlConnection {
 				this.pending = false;
 				const before = this.view?.table_id === message.table_id ? this.view : null;
 				this.view = message.view;
+				// The deal's commitment, kept so the hand's history can say this browser saw it (P7.9).
+				const hand = message.view.hand;
+				if (hand?.commitment && this.#remembered !== hand.commitment) {
+					this.#remembered = hand.commitment;
+					rememberDeal(message.table_id, hand.hand_no, hand.commitment);
+				}
 				this.clockOffset = this.#now() - message.view.server_time;
 				this.#sitWhenReady(message.view);
 				if (message.events.length) {

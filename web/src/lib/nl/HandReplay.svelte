@@ -6,6 +6,7 @@
 	// backwards. `replay.ts` builds the steps from the hand the viewer was sent,
 	// which holds only the cards they may see.
 	import PlayingCard from '../components/PlayingCard.svelte';
+	import DealCheck from './DealCheck.svelte';
 	import type { HandDetail } from '../protocol-v2.ts';
 	import { buildReplay, stageOf, stepForKey } from './replay.ts';
 
@@ -226,3 +227,5 @@
 		{/each}
 	</ul>
 </div>
+<!-- The deal's check (P7.9) sits below the replay, outside it: its result is a status of its own. -->
+{#if detail.deal}<DealCheck {detail} />{/if}

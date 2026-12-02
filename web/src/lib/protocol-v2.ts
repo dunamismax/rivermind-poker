@@ -101,6 +101,26 @@ export interface ConfigResponse {
 	oldest_app_build?: number;
 }
 
+/**
+ * A hand's deal, committed and opened (P7.9, `src/lib/deal.ts`): each leaf is the
+ * SHA-256 of `rivermind-deal-v1:{place}:{card}:{salt}` for one of the deck's 52
+ * places, and the commitment the SHA-256 of the 52 leaves joined by `:`, all hex.
+ */
+export interface DealProof {
+	/** What the table showed while the hand was played. */
+	commitment: string;
+	leaves: string[];
+	/** The places the viewer may see: their cards, the board dealt and the hands shown. */
+	opened: DealOpening[];
+}
+
+/** One place of the deck, opened: its card, such as `As`, and its salt. */
+export interface DealOpening {
+	place: number;
+	card: string;
+	salt: string;
+}
+
 /** Stable codes clients branch on. */
 export type ErrorCode = 'bad_request' | 'unauthorized' | 'stale' | 'illegal_action' | 'not_your_turn' | 'hand_over' | 'hand_in_progress' | 'unknown_table' | 'unknown_seat' | 'seat_taken' | 'already_seated' | 'not_seated' | 'bad_buy_in' | 'not_subscribed' | 'insufficient_chips' | 'rate_limited';
 
@@ -126,6 +146,8 @@ export interface HandDetail {
 	uncalled: Uncalled | null;
 	/** The readable hand history, as the viewer may see it. */
 	text: string;
+	/** The deal's proof (P7.9), for a hand dealt with a commitment. */
+	deal?: DealProof | null;
 }
 
 /** The current hand, or the last one until the next starts. */
@@ -144,6 +166,8 @@ export interface HandInfo {
 	actions: ActionRecord[];
 	/** Set once the hand is over. */
 	result: HandResult | null;
+	/** The deal's commitment (P7.9), for a hand dealt with one: see `DealProof`. */
+	commitment?: string | null;
 }
 
 /** `GET /api/hands`, with optional `limit` (1 to 50) and `before` (a hand id, for the next page). */

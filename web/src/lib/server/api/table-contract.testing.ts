@@ -99,7 +99,8 @@ export async function contractServer(options: ContractOptions = {}): Promise<Tes
 	const server = new TestServer({
 		seed: contract.seed / 1000,
 		now: () => contract.now,
-		runner: { clock: new ManualClock(contract.now) },
+		// The session was recorded before deals were committed to (P7.9).
+		runner: { clock: new ManualClock(contract.now), dealSalts: null },
 		site: { secret: Buffer.from(contract.secret), ...options.site },
 		tables: { tableIds: numbered('t'), inviteCodes: numbered('invite') },
 		store: options.store ?? null

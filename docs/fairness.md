@@ -109,4 +109,21 @@ Seeded generators exist for tests, training and evaluation only (D-8). Since P7.
 
 ## A deal anyone can verify (commit and reveal)
 
-Planned (P7.9's last criteria): before a card is dealt, the server publishes a commitment to the hand's shuffle, and after the hand a player checks every card they saw against it, without learning anyone's unshown cards.
+Every live hand is sealed when it is dealt, and each player can check afterwards that the cards they saw are the cards that were sealed, in the browser or with two standard tools.
+
+**The commitment.** When `Table.startHand` deals a hand with salts (the live runner always passes them: `runnerOptions().dealSalts` is `cryptoSalts`), each of the deck's 52 places gets a secret salt of 16 bytes from `crypto.randomBytes`. Then (`web/src/lib/deal.ts`, `table/deal.ts`):
+
+```text
+leaf[k]    = SHA-256("rivermind-deal-v1:" + k + ":" + card[k] + ":" + salt[k])     k = 0 … 51, card as "As"
+commitment = SHA-256(leaf[0] + ":" + leaf[1] + ":" + … + ":" + leaf[51])            hex digests
+```
+
+The commitment is in every seat's view of the hand from its first message to its last (`HandInfo.commitment`, protocol v2, optional), so it is fixed before anyone acts. The browser keeps the commitments it saw (`localStorage`, the newest 500).
+
+**The opening.** A finished hand's history (`GET /api/hands/{id}`, `HandDetail.deal`) gives all 52 leaves and opens, with card and salt, only the places the viewer may see: their own hole cards, the board dealt and the hole cards shown at showdown (AGENTS.md section 11). A folded or mucked hand, the burns and an undealt runout stay sealed, and a sealed leaf reveals nothing: guessing its card means guessing a 128-bit salt. Checking a deal means three things: the leaves hash to the commitment; each opened card and salt hash to its leaf; and the opened cards are the cards the history shows. "Check the deal", under the replay on the hand's page and in the table's review, does all three with Web Crypto, and says whether this browser saw the same commitment at the deal. "Download the proof" saves the JSON, and `/fairness` gives the command that checks it with `jq` and `shasum` alone.
+
+**Why this design.** One salted hash per place, under a single hash of all 52, is the simplest scheme that opens some cards and keeps the rest sealed: each place opens on its own, and anyone can recompute every hash with `shasum`. A Merkle tree would make a proof shorter (six hashes a card instead of 52 leaves, about 3 KB), which does not matter for one hand's page. Salting each place, rather than hashing the deck once, is what keeps unopened cards secret: without salts a leaf could be matched against the 52 possible cards.
+
+**What it proves, and what it does not.** The commitment shows that the deck was fixed when the hand was dealt and never changed while it was played: no card could be swapped for another after anyone acted. It does not on its own show that the shuffle was random; the tests and the audit above show that. A scheme where players add their own randomness to the shuffle would show both, at the cost of trusting each client's part; it is not in 1.0.
+
+**Stored and saved.** The salts are saved with a table's snapshot while its hand is in progress (`deal_salts`, read only when present), so a restart keeps the commitment, and go into the hand's stored record (`deal: {format: 1, salts}`). Hands dealt before P7.9, and the recorded test sessions, which deal without salts (`dealSalts: null`), have no proof and show none.

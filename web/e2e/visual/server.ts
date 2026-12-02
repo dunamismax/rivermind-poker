@@ -94,6 +94,8 @@ const tables = new Tables(site, {
 		sleep: () => new Promise<void>(() => {}),
 		clock: new ManualClock(FIXED_TIME),
 		dealer: () => seededDealer(seed++),
+		// Fixed salts, so each scene's deal commitment is the same every run (P7.9).
+		dealSalts: () => Array.from({ length: 52 }, (_, place) => place.toString(16).padStart(32, '0')),
 		log: quiet
 	}
 });

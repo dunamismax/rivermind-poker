@@ -31,6 +31,7 @@ import {
 import type { Database } from '../db/index.ts';
 import { handHistories, handPlayers, hands, pokerTables, seats } from '../db/schema.ts';
 import { FORMAT as HISTORY_FORMAT, handRecord, type JsonObject } from '../engine/history.ts';
+import { withDeal } from './deal.ts';
 import type { Log, TableRunner } from './runner.ts';
 import { consoleLog } from './runner.ts';
 import { FORMAT as SNAPSHOT_FORMAT, READABLE, tableToDict } from './snapshot.ts';
@@ -311,7 +312,7 @@ export class TableSaver {
 			this.pending.push({
 				handNo: finished.handNo,
 				button: finished.state.button,
-				record: handRecord(finished.state),
+				record: withDeal(handRecord(finished.state), finished.salts),
 				seats: seatRecords(finished)
 			});
 		}

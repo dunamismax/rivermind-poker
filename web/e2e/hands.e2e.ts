@@ -40,6 +40,19 @@ test('a player reviews the hands they played', async ({ page, cspViolations }) =
 	await expect(detail.locator('pre')).toContainText('*** Result ***');
 	await noOverflow(page);
 
+	// The deal checks in the browser (P7.9): the commitment the table showed makes the sealed
+	// places, and every card seen matches its place. The newest hand may have been dealt after
+	// the page left the table, so this browser saw its commitment or did not; never another.
+	const deal = detail.getByRole('region', { name: "The deal's check" });
+	await expect(deal.locator('.commitment')).toHaveText(/^\s*[0-9a-f]{64}\s*$/);
+	await deal.getByRole('button', { name: 'Check the deal' }).click();
+	const checked = deal.getByRole('status');
+	await expect(checked).toContainText('The 52 sealed places make this commitment.');
+	await expect(checked).toContainText(/All \d+ cards you saw match their sealed places\./);
+	await expect(checked).toContainText(
+		/This browser (saw the same commitment|did not see this hand dealt)/
+	);
+
 	// The hand opens on its result and steps back to the blinds and forward again (P6.1).
 	const replay = detail.locator('.replay');
 	const steps = await replay.getAttribute('data-steps');

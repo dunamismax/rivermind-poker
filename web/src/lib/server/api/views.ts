@@ -12,6 +12,7 @@ import { legalActions, potTotal, STREET_LABELS, type HandState } from '../engine
 import type { TableRunner } from '../table/runner.ts';
 import type { Reservation, Table, TableEvent } from '../table/table.ts';
 import { publicRef } from './auth.ts';
+import { dealProof, recordSalts } from '../table/deal.ts';
 import type { PlayedHand } from './hands.ts';
 
 const SUITS: readonly p.Suit[] = ['clubs', 'diamonds', 'hearts', 'spades'];
@@ -76,7 +77,15 @@ export function handDetail(played: PlayedHand, seat: number): p.HandDetail {
 		/\bS([0-8])\b/g,
 		(found, n: string) => names.get(Number(n)) ?? found
 	);
-	return {
+	// The deal's proof (P7.9) opens only what this viewer saw: their cards, the board
+	// dealt and the hands shown.
+	const salts = recordSalts(played.record);
+	const visible = [
+		...(state.holeCards[seat] ?? []),
+		...state.board,
+		...result.shown.flatMap((s) => state.holeCards[s] ?? [])
+	];
+	const detail: p.HandDetail = {
 		hand: summary(played, state, seat),
 		button: state.button,
 		seats,
@@ -104,6 +113,8 @@ export function handDetail(played: PlayedHand, seat: number): p.HandDetail {
 			result.uncalled === null ? null : { seat: result.uncalled[0], amount: result.uncalled[1] },
 		text
 	};
+	if (salts !== null) detail.deal = dealProof(state.deck, salts, visible);
+	return detail;
 }
 
 // Tables (P4B.5b): ported from `table_summary`, `table_view` and
@@ -246,6 +257,8 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 			actions: actions(hand),
 			result: handResult
 		};
+		const commitment = runner.commitment;
+		if (commitment !== null) handInfo.commitment = commitment;
 	}
 	const turn = inProgress ? table.turn : null;
 	let legal: p.Legal | null = null;
