@@ -22,6 +22,11 @@
 //      table, against those bots, the blueprint and itself;
 //   7. a nine-seat model on that multiway bundle (P5.6, option 1) does as in
 //      5 at a table of nine, and RiverMind Medium made from it as in 6.
+//   8. with RIVERMIND_NATIVE naming the Rust addon (P5.8), the searching
+//      heads-up bot it plays (`search.ts`) makes the same decisions, draws,
+//      probabilities and statistics as `bots-reference search` on the
+//      heads-up bundle, with the same settings (`--search-settings`, JSON;
+//      by default few iterations and the turn searched too, so it is quick).
 //
 // Without --bundle it checks a synthetic bundle (the real trees with random
 // strategies and card tables), which the reference writes in a second.
@@ -34,6 +39,7 @@
 //     [--bundle <dir>] [--tables <dir>] [--decisions 2000] [--boards 200]
 //     [--multiway-bundle <dir>] [--multiway-decisions 2000]
 //     [--nine-model <dir>] [--nine-decisions 2000]
+//     [--search-decisions 300] [--search-settings '{"iterations":100,...}']
 
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -47,11 +53,14 @@ import { loadBundle } from '../src/lib/server/bots/bundle.ts';
 import { medium } from '../src/lib/server/bots/levels.ts';
 import { MultiwayBlueprintPolicy } from '../src/lib/server/bots/multiway.ts';
 import { loadNineBundle, NineSeatPolicy } from '../src/lib/server/bots/nine.ts';
+import { nativeSearch } from '../src/lib/server/bots/native.ts';
+import { SearchPolicy } from '../src/lib/server/bots/search.ts';
 import {
 	bucketReport,
 	largestDifference,
 	replayLine,
 	replayMediumLine,
+	replaySearchLine,
 	simpleBots,
 	type TrainedPolicy
 } from '../src/lib/server/bots/parity.ts';
@@ -71,7 +80,12 @@ const { values } = parseArgs({
 		'multiway-bundle': { type: 'string' },
 		'multiway-decisions': { type: 'string', default: '2000' },
 		'nine-model': { type: 'string' },
-		'nine-decisions': { type: 'string', default: '2000' }
+		'nine-decisions': { type: 'string', default: '2000' },
+		'search-decisions': { type: 'string', default: '300' },
+		'search-settings': {
+			type: 'string',
+			default: '{"iterations":100,"turn":true,"turnIterations":20}'
+		}
 	}
 });
 const TOLERANCE = 1e-9;
@@ -265,6 +279,48 @@ try {
 		new BlueprintPolicy(bundle)
 	);
 	report.medium = mediumReport;
+
+	// 8. The searching bot the Rust addon plays (P5.8), on the same bundle.
+	if (nativeSearch() === null) {
+		report.search = 'skipped: set RIVERMIND_NATIVE (pnpm native) to check the searching bot';
+	} else {
+		const settings = JSON.parse(values['search-settings']);
+		const search = new SearchPolicy(bundlePath, settings);
+		const opponent = new BlueprintPolicy(bundle);
+		let decisions = 0;
+		const args = [
+			'search',
+			bundlePath,
+			'--settings',
+			values['search-settings'],
+			'--decisions',
+			values['search-decisions'],
+			'--seed',
+			seed
+		];
+		const pending: [string, string][] = [];
+		report.search_hands = await lines(args, (fields) => void pending.push([fields[0], fields[1]]));
+		for (const [n, [metaText, record]] of pending.entries()) {
+			const meta = JSON.parse(metaText);
+			const result = await replaySearchLine(meta, JSON.parse(record), bots, search, opponent);
+			if (JSON.stringify(result.probabilities) !== JSON.stringify(meta.probabilities)) {
+				fail(
+					`search line ${n + 1}: probabilities differ:\n  reference: ${JSON.stringify(meta.probabilities)}\n  ts:     ${JSON.stringify(result.probabilities)}`
+				);
+			}
+			if (JSON.stringify(result.stats) !== JSON.stringify(meta.stats)) {
+				fail(
+					`search line ${n + 1}: statistics differ:\n  reference: ${JSON.stringify(meta.stats)}\n  ts:     ${JSON.stringify(result.stats)}`
+				);
+			}
+			if (result.record !== record) {
+				fail(`search line ${n + 1} differs:\n  reference: ${record}\n  ts:     ${result.record}`);
+			}
+			decisions += result.probabilities.length;
+		}
+		const searched = (search.stats.searched ?? 0) + (search.stats.turn_searched ?? 0);
+		report.search = { decisions, searched, settings: search.describe(), stats: search.stats };
+	}
 
 	// 3. Card buckets.
 	const boards = Number(values.boards);

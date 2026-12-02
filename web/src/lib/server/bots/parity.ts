@@ -3,7 +3,7 @@
 // difference. scripts/bots-parity.ts drives it.
 
 import { dumps, handRecord, historyFromDict, type Json } from '../engine/history.ts';
-import { apply, isOver, startHand, type HandState } from '../engine/state.ts';
+import { apply, isOver, startHand, type Action, type HandState } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';
 import type { Stats } from './blueprint.ts';
 import { STREETS, type CardTables } from './bundle.ts';
@@ -142,6 +142,54 @@ export function replayMediumLine(
 		strong,
 		stats: sortedStats(mixed.stats)
 	};
+}
+
+/** A searching bot as the replay reads it (`search.ts`, played by the Rust addon). */
+export interface AsyncTrainedPolicy {
+	readonly stats: Stats;
+	lastProbabilities: number[] | null;
+	newHand(): void;
+	act(view: ReturnType<typeof seatView>, rng: PythonRandom): Promise<Action>;
+}
+
+/**
+ * Play the deal of one `bots-reference search` line (P5.8): the searching
+ * bot, `search`, against the line's other bot, the blueprint (`blueprint`) or
+ * a simple one, every seat drawing from the line's one generator.
+ */
+export async function replaySearchLine(
+	meta: LineMeta,
+	record: Json,
+	bots: Record<string, Policy>,
+	search: AsyncTrainedPolicy,
+	blueprint: TrainedPolicy
+): Promise<LineResult> {
+	const history = historyFromDict(record);
+	const probabilities: (number[] | null)[] = [];
+	search.newHand();
+	blueprint.newHand();
+	const rng = new PythonRandom(BigInt(meta.seed));
+	let state = startHand(history.config, history.startingStacks, history.button, {
+		deck: history.deck
+	});
+	let steps = 0;
+	while (!isOver(state)) {
+		const seat = state.toAct as number;
+		const name = meta.bots[seat];
+		const view = seatView(state, seat);
+		let action: Action;
+		if (name === 'search') {
+			action = await search.act(view, rng);
+			probabilities.push(search.lastProbabilities);
+		} else {
+			const policy = name === 'blueprint' ? blueprint : bots[name];
+			if (!policy) throw new Error(`no bot named ${name}`);
+			action = policy.act(view, rng);
+		}
+		state = apply(state, action);
+		if (++steps > MAX_ACTIONS) throw new Error('the hand did not end');
+	}
+	return { record: dumps(handRecord(state)), probabilities, stats: sortedStats(search.stats) };
 }
 
 /** The largest difference between two lists of probability vectors, or null if their shapes differ. */

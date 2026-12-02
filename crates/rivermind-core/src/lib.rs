@@ -70,6 +70,7 @@ pub mod registry;
 pub mod rules;
 pub mod search;
 pub mod seating;
+pub mod serve;
 pub mod simple;
 pub mod state;
 pub mod tables;

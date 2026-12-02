@@ -1,4 +1,5 @@
-// The Rust addon that maps serving-bundle files (P9.3a, `crates/rivermind-node`).
+// The Rust addon (P9.3a, `crates/rivermind-node`): serving-bundle files mapped,
+// and (P5.8) the Rust core's searching heads-up bot.
 //
 // With RIVERMIND_NATIVE naming the built addon (`pnpm native` writes
 // build/native/rivermind.node), `loadBundle` maps every bundle file
@@ -8,17 +9,33 @@
 // typed arrays. Without it (tests, `pnpm dev`) files are read as before. When
 // it is set the addon must load: a server that was told to map never quietly
 // reads instead.
+//
+// The same addon carries the searching bot (`search.ts`): `searchOpen` makes
+// one table's bot, `searchAct` decides on a thread of the addon's own and
+// settles a promise with its answer, and `searchNewHand` starts a hand. The
+// requests and answers are JSON (`crates/rivermind-core/src/serve.rs`).
 
 export type MapFile = (path: string) => ArrayBuffer;
 
-let loaded: { path: string; map: MapFile } | null = null;
+/** A table's searching bot, held by the addon. */
+export type SearchHandle = object & { readonly __searchHandle: unique symbol };
 
-/** The addon's `map`, or null when RIVERMIND_NATIVE is unset. */
-export function nativeMap(env: NodeJS.ProcessEnv = process.env): MapFile | null {
-	const path = env.RIVERMIND_NATIVE;
-	if (!path) return null;
-	if (loaded?.path === path) return loaded.map;
-	const module = { exports: {} as { map?: unknown } };
+export interface NativeSearch {
+	searchOpen(bundle: string, settings: string): SearchHandle;
+	searchDescribe(bot: SearchHandle): string;
+	searchNewHand(bot: SearchHandle): void;
+	searchAct(bot: SearchHandle, request: string): Promise<string>;
+}
+
+export interface NativeAddon extends NativeSearch {
+	map: MapFile;
+}
+
+let loaded: { path: string; addon: Partial<NativeAddon> } | null = null;
+
+function load(path: string): Partial<NativeAddon> {
+	if (loaded?.path === path) return loaded.addon;
+	const module = { exports: {} as Partial<NativeAddon> };
 	try {
 		process.dlopen(module, path);
 	} catch (error) {
@@ -29,6 +46,26 @@ export function nativeMap(env: NodeJS.ProcessEnv = process.env): MapFile | null 
 	if (typeof module.exports.map !== 'function') {
 		throw new Error(`${path} is not RiverMind's addon: it has no map()`);
 	}
-	loaded = { path, map: module.exports.map as MapFile };
-	return loaded.map;
+	loaded = { path, addon: module.exports };
+	return module.exports;
+}
+
+/** The addon's `map`, or null when RIVERMIND_NATIVE is unset. */
+export function nativeMap(env: NodeJS.ProcessEnv = process.env): MapFile | null {
+	const path = env.RIVERMIND_NATIVE;
+	if (!path) return null;
+	return load(path).map as MapFile;
+}
+
+/** The addon's searching bot, or null when RIVERMIND_NATIVE is unset. */
+export function nativeSearch(env: NodeJS.ProcessEnv = process.env): NativeSearch | null {
+	const path = env.RIVERMIND_NATIVE;
+	if (!path) return null;
+	const addon = load(path);
+	for (const name of ['searchOpen', 'searchDescribe', 'searchNewHand', 'searchAct'] as const) {
+		if (typeof addon[name] !== 'function') {
+			throw new Error(`${path} is an addon without the searching bot: it has no ${name}()`);
+		}
+	}
+	return addon as NativeSearch;
 }

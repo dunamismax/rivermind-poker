@@ -6,11 +6,14 @@
 //!   bots-reference multiway <six-seat bundle> [--decisions 2000] [--seed 0]
 //!   bots-reference nine <nine-seat model> [--medium] [--six <bundle>] [--decisions 2000] [--seed 0]
 //!   bots-reference medium <bundle or nine-seat model> [--six <bundle>] [--decisions 2000] [--seed 0]
+//!   bots-reference search <heads-up bundle> [--settings '{"iterations": 400}'] [--decisions 2000] [--seed 0]
 //!   bots-reference buckets <bundle> [--tables <dir>] [--boards 200] [--seed 0]
 //!   bots-reference synthetic <out> [--seed 0] [--abstraction hu-m1] [--depths 50,100]
 //!   bots-reference synthetic-nine <out> <six-seat bundle> [--seed 0]
 //!
-//! The hands go to standard output, one a line (`reference.rs`). A nine-seat
+//! The hands go to standard output, one a line (`reference.rs`). `search`
+//! records the searching heads-up bot (P5.8) with its settings as the server
+//! passes them (`serve.rs`), against the simple bots and the blueprint. A nine-seat
 //! model names its six-seat bundle by the path it was made with, so run `nine`
 //! from where that path holds, or give `--six`.
 
@@ -25,6 +28,8 @@ use rivermind_core::levels::medium;
 use rivermind_core::multiway::{MultiwayPolicy, SEATS, load_nine};
 use rivermind_core::policy::BlueprintPolicy;
 use rivermind_core::reference::{Players, Table, synthetic_bundle, synthetic_nine, write_main, write_policies};
+use rivermind_core::search::SearchPolicy;
+use rivermind_core::serve::{settings_from, shared_bundle};
 use rivermind_core::simple::Bot;
 
 fn leak<T>(value: T) -> &'static T {
@@ -84,9 +89,9 @@ fn number<T: std::str::FromStr>(options: &Options, name: &str, default: T) -> Re
 }
 
 fn run(args: &[String]) -> Result<(), String> {
-    let mode = args
-        .first()
-        .ok_or("name a mode: policies, blueprint, multiway, nine, medium, buckets, synthetic or synthetic-nine")?;
+    let mode = args.first().ok_or(
+        "name a mode: policies, blueprint, multiway, nine, medium, search, buckets, synthetic or synthetic-nine",
+    )?;
     let options = parse(&args[1..])?;
     let seed: u64 = number(&options, "seed", 0)?;
     let decisions: usize = number(&options, "decisions", 2_000)?;
@@ -120,6 +125,14 @@ fn run(args: &[String]) -> Result<(), String> {
                 "blueprint"
             };
             write_main(&mut out, &mut Players { kept, main: Some(main) }, table, decisions, seed)?;
+        }
+        "search" => {
+            let bundle = shared_bundle(&target()?)?;
+            let settings = settings_from(options.named.get("settings").map_or("{}", String::as_str))?;
+            let mut kept: BTreeMap<&'static str, Box<dyn Bot>> = BTreeMap::new();
+            kept.insert("blueprint", Box::new(BlueprintPolicy::new(bundle).map_err(|e| e.to_string())?));
+            kept.insert("search", Box::new(SearchPolicy::new(bundle, settings).map_err(|e| e.to_string())?));
+            write_main(&mut out, &mut Players { kept, main: Some("search") }, Table::HeadsUp, decisions, seed)?;
         }
         "buckets" => {
             let path = target()?;

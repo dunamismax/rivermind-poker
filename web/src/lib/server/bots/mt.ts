@@ -76,6 +76,33 @@ export class PythonRandom {
 		this.index = N;
 	}
 
+	/**
+	 * The generator's whole state: the 624 words, then the position in them, as
+	 * the Rust core's `PythonRandom::state` writes it. The searching bot in the
+	 * Rust addon (P5.8, `search.ts`) draws from a table's generator by taking
+	 * its state and handing it back.
+	 */
+	getState(): number[] {
+		return [...this.mt, this.index];
+	}
+
+	/** Put the generator in the state `getState` (or Rust's `state`) wrote. */
+	setState(state: readonly number[]): void {
+		if (state.length !== N + 1) throw new RangeError(`a state is ${N + 1} words`);
+		const index = state[N];
+		if (!Number.isInteger(index) || index < 0 || index > N + 1) {
+			throw new RangeError('a state ends with a position from 0 to 625');
+		}
+		for (let i = 0; i < N; i++) {
+			const word = state[i];
+			if (!Number.isInteger(word) || word < 0 || word > 0xffffffff) {
+				throw new RangeError('a state holds 32-bit words');
+			}
+		}
+		this.mt.set(state.slice(0, N));
+		this.index = index;
+	}
+
 	/** The next 32-bit output, as CPython's `genrand_uint32`. */
 	uint32(): number {
 		const mt = this.mt;

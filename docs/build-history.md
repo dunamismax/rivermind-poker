@@ -15,6 +15,13 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-02 · Build run 10: P5.8 carries the turn's ranges; P7.8's crossplay race.**
+- **P7.8:** `CrossPlayUITests` read a hand's number and result in separate queries, so the coordinator's run stored hand #11's result as "" (fixed: one accessibility snapshot; the log wait is 30 s). Simulator build and `ios/test.sh package` 157 passed; the coordinator reruns `crossplay.sh` (`9f95ee6`).
+- **P5.8 built:** the river search starts from the turn solve's ranges (`--carry`, default both); `blueprint evaluate` plays `search:`/`turn-search:`; `search-match --control turn`; threaded leaves (same bits); `--turn-sizes search-turn-wide`. CI's `rust` job runs the new tests and checks a turn match carries.
+- **Measured on ubuntu-vm:** a turn search 3.62 s on one thread (p95 5.29 s), 1.69 s on three (p95 2.25 s), 5.77 s with eight tables at once; a river search 1.06 s (0.80 s with AVX2). Two 20,000-deal matches are still running here (**Background run**).
+- **Gate:** `cargo fmt`, clippy, `cargo test` (core 128, engine 7, benchmark 7); turn tests on the champion and the synthetic bundle; actionlint. CI's `rust` job failed once on an unused `mut` (fixed in `60976fb`). **Deploy:** none needed (crates, iOS tests and CI only).
+- **Next:** record the background matches as a report, settle `--carry`, measure `--turn-sizes search-turn-wide`; then the serving budget and the gate.
+
 **2026-12-02 · P9.3a: the champions' bundles mapped from the page cache (deployed `bad27f5`).**
 - **Built:** `crates/rivermind-node`, a hand-written Node-API addon with one function, `map(path)` (memmap2, copy-on-write; never `MAP_POPULATE`, which breaks copy-on-write on Linux); `pnpm native` builds it into `build/native/rivermind.node`; with `RIVERMIND_NATIVE` (set in the unit and in CI's `web` job) `loadBundle` maps and still hashes every file. A native addon rather than a local service, so lookups stay array reads and P5.8's search can be a call.
 - **Host:** Ubuntu's `rustup` package and Rust 1.99.1 for sawyer on ubuntu-vm, so the deploy builds the addon; `update.sh` now logs the candidate's memory peak and the restart time. Notices for memmap2 and libc in `licenses/rust-crates.txt`.

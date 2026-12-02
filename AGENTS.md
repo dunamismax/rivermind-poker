@@ -149,6 +149,7 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
   src/lib/server/bots/           TypeScript bots and BlueprintPolicy (P4B.6), with PythonRandom;
                                  champions.ts loads a registered champion's bundle (P5.7a);
                                  multiway.ts plays a six-seat bundle's graph (P5.7)
+                                 search.ts plays the Rust core's searching heads-up bot through the addon (P5.8)
   src/lib/champions.json         the site's extract of the model registry, written by blueprint promote (Rust)
   src/lib/server/db/             Drizzle schema, pool, migrator and test-database guard (P4B.3)
   src/lib/server/table/          table, clock, snapshot, runner and Drizzle table store (P4B.5b)
@@ -266,7 +267,7 @@ cargo build --release
 target/release/engine-reference fuzz         # the engine's invariants; --hands 100000 for the long run (P9.3c)
 target/release/engine-reference hands|evaluator   # the reference pnpm engine:parity replays
 target/release/bundle-parity <bundle>        # buckets and strategy lookups against Python's recorded reports (a kept champion, or a synthetic bundle at seed 0 in CI)
-target/release/bots-reference policies|blueprint <bundle>|multiway <bundle>|nine <model> [--medium]|medium <bundle or model>   # the bots' differential hands pnpm bots:parity replays (P9.3c)
+target/release/bots-reference policies|blueprint <bundle>|multiway <bundle>|nine <model> [--medium]|medium <bundle or model>|search <bundle> [--settings JSON]   # the bots' differential hands pnpm bots:parity replays (P9.3c); search, the searching bot through the addon (P5.8)
 target/release/bots-reference synthetic <out> [--abstraction 6max-s1 --depths 50] | synthetic-nine <out> <six-seat bundle> | buckets <bundle>   # synthetic models, bucket digests
 target/release/blueprint nine-train <out> --bundle <six-seat bundle> --batches N [--easy SHARE]   # the nine-seat early table (P9.3c)
 target/release/tables synthetic <out> --seed 0   # the synthetic table set the trainer's checks use (P9.3c)
@@ -339,7 +340,7 @@ The journey tests (`journey.e2e.ts`) share one database-backed server and empty 
 
 `pnpm voice:proto` runs the voice prototype's checks (P4C.1) against a mediasoup service it starts itself; it is not part of `pnpm e2e` or CI, has its own `test-results-voice`, and is for changes under `web/voice/` ([CONTRIBUTING.md](CONTRIBUTING.md#table-voice)).
 
-`pnpm native [out]` (P9.3a) builds the Rust addon that maps serving-bundle files (`crates/rivermind-node`) with cargo and copies it to `build/native/rivermind.node` (run it after `pnpm build`, which empties `build/`). With `RIVERMIND_NATIVE` naming it, `loadBundle` maps every bundle file from the page cache instead of reading it into the server's memory; the live unit sets it, and so does CI's `web` job for Vitest and `bots:parity`. Without it, files are read as before.
+`pnpm native [out]` (P9.3a) builds the Rust addon that maps serving-bundle files and plays the searching heads-up bot (P5.8, `search.ts`) (`crates/rivermind-node`) with cargo and copies it to `build/native/rivermind.node` (run it after `pnpm build`, which empties `build/`). With `RIVERMIND_NATIVE` naming it, `loadBundle` maps every bundle file from the page cache instead of reading it into the server's memory; the live unit sets it, and so does CI's `web` job for Vitest and `bots:parity` (whose step 8 replays `bots-reference search` through the addon). Without it, files are read as before and the searching bot is unavailable.
 
 `pnpm format` is the quickest way to satisfy the Prettier half of `pnpm lint`. Pass `--project chromium` (and `--project chromium-phone`) to `pnpm e2e` for a quick run, and name the files to run; that is the normal local run ([section 4](#4-git)), and CI runs the other browsers.
 

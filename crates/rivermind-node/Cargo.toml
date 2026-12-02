@@ -1,17 +1,19 @@
 [package]
 name = "rivermind-node"
 version = "0.1.0"
-description = "RiverMind Poker's Node addon (P9.3a): serving-bundle files mapped read-only into the web server"
+description = "RiverMind Poker's Node addon (P9.3a, P5.8): serving-bundle files mapped read-only into the web server, and the searching heads-up bot"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 # A Node-API module, loaded by the web server with process.dlopen. It is the
-# one crate the site ships (licenses/rust-crates.txt), so its dependencies stay
-# few: memmap2 (and its libc), already in the core's lock.
+# one crate the site ships (licenses/rust-crates.txt): memmap2 (and its libc)
+# for the mapped files, and since P5.8 the Rust core for the searching bot,
+# whose dependencies are in the same notices.
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
 memmap2 = "=0.9.12"
+rivermind-core = { path = "../rivermind-core" }

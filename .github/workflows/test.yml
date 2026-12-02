@@ -92,7 +92,8 @@ jobs:
       # The TypeScript bots against the Rust reference (P9.3c): 2,000 hands of
       # the simple bots on fuzz deals, then 2,000 decisions of each blueprint and
       # of Medium, and bucket lookups, on synthetic heads-up, six-seat and
-      # nine-seat models (the real trees, random strategies and tables).
+      # nine-seat models (the real trees, random strategies and tables), and 300
+      # decisions of the searching heads-up bot through the addon (P5.8).
       - run: pnpm bots:parity
         env:
           RIVERMIND_NATIVE: ${{ runner.temp }}/native/rivermind.node

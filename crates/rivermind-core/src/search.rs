@@ -1153,6 +1153,11 @@ impl crate::simple::Bot for SearchPolicy<'_> {
         out.extend(self.stats.iter().map(|(k, &v)| (k.clone(), v)));
         Some(out)
     }
+
+    /// A searched decision's probabilities for the real hand, else the blueprint's.
+    fn last_probabilities(&self) -> Option<Vec<f64>> {
+        self.last_probabilities.clone().or_else(|| self.blueprint.last_probabilities.clone())
+    }
 }
 
 #[cfg(test)]

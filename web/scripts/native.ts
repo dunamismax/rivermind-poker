@@ -1,5 +1,6 @@
 // `pnpm native [out]` (P9.3a): build the Rust addon that maps serving-bundle
-// files (`crates/rivermind-node`) and copy it to `out`, by default
+// files and plays the searching heads-up bot (P5.8, `crates/rivermind-node`)
+// and copy it to `out`, by default
 // build/native/rivermind.node, where the live server's RIVERMIND_NATIVE finds
 // it. Run it after `pnpm build`, which empties build/. It needs cargo (Rust from
 // crates/rust-toolchain.toml, every crate from Cargo.lock): CARGO names it, or

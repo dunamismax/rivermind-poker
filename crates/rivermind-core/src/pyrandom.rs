@@ -47,6 +47,30 @@ impl PythonRandom {
         generator
     }
 
+    /// The generator's whole state: the 624 words, then the position in them,
+    /// as `mt.ts`'s `getState` writes it. A bot served from the Node addon
+    /// (`serve.rs`) draws from the table's generator by taking its state and
+    /// handing it back, so it draws exactly as a bot in TypeScript would.
+    pub fn state(&self) -> Vec<u32> {
+        let mut out = self.mt.to_vec();
+        out.push(self.index as u32);
+        out
+    }
+
+    /// A generator in the state `state` wrote.
+    pub fn from_state(state: &[u32]) -> Result<PythonRandom, String> {
+        if state.len() != N + 1 {
+            return Err(format!("a generator's state is {} words, not {}", N + 1, state.len()));
+        }
+        let index = state[N] as usize;
+        if index > N + 1 {
+            return Err(format!("a generator's position is at most {}, not {index}", N + 1));
+        }
+        let mut mt = [0u32; N];
+        mt.copy_from_slice(&state[..N]);
+        Ok(PythonRandom { mt, index })
+    }
+
     fn init_genrand(&mut self, s: u32) {
         self.mt[0] = s;
         for i in 1..N {
@@ -207,5 +231,24 @@ mod tests {
         let mut x: Vec<u32> = (0..10).collect();
         r.shuffle(&mut x);
         assert_eq!(x, vec![3, 6, 5, 7, 0, 4, 2, 9, 8, 1]);
+    }
+
+    #[test]
+    fn a_state_hands_the_generator_on_where_it_was() {
+        let fresh = PythonRandom::new(3);
+        assert_eq!(fresh.state().len(), 625);
+        assert_eq!(fresh.state()[624], 624);
+        let mut a = PythonRandom::new(11);
+        for _ in 0..700 {
+            a.random();
+        }
+        let mut b = PythonRandom::from_state(&a.state()).unwrap();
+        for _ in 0..1_000 {
+            assert_eq!(a.next_u32(), b.next_u32());
+        }
+        assert!(PythonRandom::from_state(&[0; 624]).is_err());
+        let mut bad = a.state();
+        bad[624] = 626;
+        assert!(PythonRandom::from_state(&bad).is_err());
     }
 }

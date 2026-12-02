@@ -1,5 +1,6 @@
 //! RiverMind Poker's Node addon (P9.3a): serving-bundle files mapped into the
-//! web server instead of read into memory of its own.
+//! web server instead of read into memory of its own, and (P5.8) the
+//! searching heads-up bot, the Rust core's own, for the server to play.
 //!
 //! `map(path)` returns an `ArrayBuffer` over the file, mapped copy-on-write
 //! (`MAP_PRIVATE`). Its pages are the page cache's, so the live server, a
@@ -9,14 +10,24 @@
 //! touches and never reach the file; the bots never write. The caller hashes
 //! every byte before trusting it (`loadBundle` in `web/src/lib/server/bots/bundle.ts`).
 //!
-//! The binding is Node-API's C interface, written out by hand: one function
-//! needs no framework, and Node-API's ABI is stable across Node versions.
+//! `searchOpen(bundle, settings)` makes one table's searching bot
+//! (`rivermind_core::serve`), `searchAct(bot, request)` decides on a thread
+//! of its own and settles a promise with the answer, so a search of a second
+//! or more never holds up the server's event loop, and `searchNewHand(bot)`
+//! starts a hand. Requests and answers are JSON (`serve.rs`); a panic in the
+//! core rejects the promise and never reaches Node.
+//!
+//! The binding is Node-API's C interface, written out by hand: a few functions
+//! need no framework, and Node-API's ABI is stable across Node versions.
 
 use std::fs::File;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::Mutex;
 
 use memmap2::{MmapMut, MmapOptions};
+use rivermind_core::serve::ServedSearch;
 
 /// Map a whole file copy-on-write. An empty file has no mapping (`None`).
 pub fn map_file(path: &Path) -> io::Result<Option<MmapMut>> {
@@ -33,23 +44,48 @@ pub fn map_file(path: &Path) -> io::Result<Option<MmapMut>> {
     Ok(Some(map))
 }
 
+/// One decision of a table's bot: its answer, or why there is none. A bot
+/// decides one request at a time; a panic is an error, and the bot it left
+/// behind starts afresh at its next hand.
+pub fn decide(bot: &Mutex<ServedSearch>, request: &str) -> Result<String, String> {
+    let mut bot = bot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match catch_unwind(AssertUnwindSafe(|| bot.act_json(request))) {
+        Ok(answer) => answer,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".into());
+            Err(format!("the search failed: {what}"))
+        }
+    }
+}
+
 // The Node-API binding. Left out of the test build, which has no Node to link against.
 #[cfg(not(test))]
 mod node {
-    use super::map_file;
+    use super::{ServedSearch, decide, map_file};
     use memmap2::MmapMut;
     use std::ffi::{CString, c_char, c_void};
     use std::path::Path;
     use std::ptr;
+    use std::sync::{Arc, Mutex};
 
     type Env = *mut c_void;
     type Value = *mut c_void;
     type CallbackInfo = *mut c_void;
+    type Deferred = *mut c_void;
+    type ThreadsafeFunction = *mut c_void;
     type Status = i32;
     type Finalize = unsafe extern "C" fn(env: Env, data: *mut c_void, hint: *mut c_void);
     type Callback = unsafe extern "C" fn(env: Env, info: CallbackInfo) -> Value;
+    type CallJs = unsafe extern "C" fn(env: Env, js_callback: Value, context: *mut c_void, data: *mut c_void);
 
     const OK: Status = 0;
+    /// `napi_tsfn_blocking`, and `napi_tsfn_release`.
+    const TSFN_BLOCKING: i32 = 1;
+    const TSFN_RELEASE: i32 = 0;
 
     // Node's own symbols (node_api.h), resolved when Node loads the addon.
     unsafe extern "C" {
@@ -68,6 +104,7 @@ mod node {
             size: usize,
             result: *mut usize,
         ) -> Status;
+        fn napi_create_string_utf8(env: Env, string: *const c_char, length: usize, result: *mut Value) -> Status;
         fn napi_create_external_arraybuffer(
             env: Env,
             data: *mut c_void,
@@ -77,6 +114,34 @@ mod node {
             result: *mut Value,
         ) -> Status;
         fn napi_create_arraybuffer(env: Env, length: usize, data: *mut *mut c_void, result: *mut Value) -> Status;
+        fn napi_create_external(
+            env: Env,
+            data: *mut c_void,
+            finalize: Option<Finalize>,
+            hint: *mut c_void,
+            result: *mut Value,
+        ) -> Status;
+        fn napi_get_value_external(env: Env, value: Value, result: *mut *mut c_void) -> Status;
+        fn napi_get_undefined(env: Env, result: *mut Value) -> Status;
+        fn napi_create_promise(env: Env, deferred: *mut Deferred, promise: *mut Value) -> Status;
+        fn napi_resolve_deferred(env: Env, deferred: Deferred, resolution: Value) -> Status;
+        fn napi_reject_deferred(env: Env, deferred: Deferred, rejection: Value) -> Status;
+        fn napi_create_error(env: Env, code: Value, message: Value, result: *mut Value) -> Status;
+        fn napi_create_threadsafe_function(
+            env: Env,
+            func: Value,
+            async_resource: Value,
+            async_resource_name: Value,
+            max_queue_size: usize,
+            initial_thread_count: usize,
+            thread_finalize_data: *mut c_void,
+            thread_finalize_cb: Option<Finalize>,
+            context: *mut c_void,
+            call_js_cb: Option<CallJs>,
+            result: *mut ThreadsafeFunction,
+        ) -> Status;
+        fn napi_call_threadsafe_function(function: ThreadsafeFunction, data: *mut c_void, mode: i32) -> Status;
+        fn napi_release_threadsafe_function(function: ThreadsafeFunction, mode: i32) -> Status;
         fn napi_create_function(
             env: Env,
             name: *const c_char,
@@ -97,30 +162,46 @@ mod node {
         ptr::null_mut()
     }
 
-    /// The path argument of a call, as UTF-8.
-    unsafe fn path_argument(env: Env, info: CallbackInfo) -> Result<String, &'static str> {
-        let mut argc = 1usize;
-        let mut argv: Value = ptr::null_mut();
-        // SAFETY: argv has room for argc values.
-        let status = unsafe { napi_get_cb_info(env, info, &mut argc, &mut argv, ptr::null_mut(), ptr::null_mut()) };
-        if status != OK || argc < 1 {
-            return Err("map(path) needs a path");
+    /// A JavaScript string of `text`.
+    unsafe fn string(env: Env, text: &str) -> Result<Value, &'static str> {
+        let mut out: Value = ptr::null_mut();
+        // SAFETY: the bytes are valid UTF-8 for their length.
+        if unsafe { napi_create_string_utf8(env, text.as_ptr().cast(), text.len(), &mut out) } != OK {
+            return Err("cannot make a string");
         }
+        Ok(out)
+    }
+
+    /// The call's first `N` arguments.
+    unsafe fn arguments<const N: usize>(env: Env, info: CallbackInfo) -> Result<[Value; N], &'static str> {
+        let mut argc = N;
+        let mut argv: [Value; N] = [ptr::null_mut(); N];
+        // SAFETY: argv has room for argc values.
+        let status =
+            unsafe { napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut()) };
+        if status != OK || argc < N {
+            return Err("too few arguments");
+        }
+        Ok(argv)
+    }
+
+    /// A string argument, as UTF-8.
+    unsafe fn string_value(env: Env, value: Value) -> Result<String, &'static str> {
         let mut length = 0usize;
         // SAFETY: a null buffer asks only for the length.
-        if unsafe { napi_get_value_string_utf8(env, argv, ptr::null_mut(), 0, &mut length) } != OK {
-            return Err("map(path) needs a string");
+        if unsafe { napi_get_value_string_utf8(env, value, ptr::null_mut(), 0, &mut length) } != OK {
+            return Err("an argument must be a string");
         }
         let mut bytes = vec![0u8; length + 1];
         let mut written = 0usize;
         // SAFETY: bytes has length + 1 bytes, room for the string and its NUL.
         let status =
-            unsafe { napi_get_value_string_utf8(env, argv, bytes.as_mut_ptr().cast(), bytes.len(), &mut written) };
+            unsafe { napi_get_value_string_utf8(env, value, bytes.as_mut_ptr().cast(), bytes.len(), &mut written) };
         if status != OK {
-            return Err("map(path) could not read its path");
+            return Err("cannot read a string argument");
         }
         bytes.truncate(written);
-        String::from_utf8(bytes).map_err(|_| "map(path) needs UTF-8")
+        String::from_utf8(bytes).map_err(|_| "a string argument must be UTF-8")
     }
 
     /// Unmap a file once JavaScript holds no view of its buffer.
@@ -132,9 +213,9 @@ mod node {
     /// `map(path: string): ArrayBuffer`.
     unsafe extern "C" fn map(env: Env, info: CallbackInfo) -> Value {
         // SAFETY: env and info are this call's.
-        let path = match unsafe { path_argument(env, info) } {
+        let path = match unsafe { arguments::<1>(env, info) }.and_then(|[path]| unsafe { string_value(env, path) }) {
             Ok(path) => path,
-            Err(message) => return unsafe { throw(env, message) },
+            Err(message) => return unsafe { throw(env, &format!("map(path): {message}")) },
         };
         let mut result: Value = ptr::null_mut();
         match map_file(Path::new(&path)) {
@@ -166,7 +247,174 @@ mod node {
         }
     }
 
-    /// Node-API's entry point: the module's exports get `map`.
+    /// A table's bot, shared by JavaScript's handle and the threads deciding for it.
+    type Bot = Arc<Mutex<ServedSearch>>;
+
+    /// Drop JavaScript's share of a bot once its handle is collected.
+    unsafe extern "C" fn release_bot(_env: Env, data: *mut c_void, _hint: *mut c_void) {
+        // SAFETY: data is the Box made in `search_open`, released once, here.
+        drop(unsafe { Box::from_raw(data.cast::<Bot>()) });
+    }
+
+    /// The bot a handle holds.
+    unsafe fn bot_value(env: Env, value: Value) -> Result<Bot, &'static str> {
+        let mut data: *mut c_void = ptr::null_mut();
+        // SAFETY: a value that is not an external fails the call.
+        if unsafe { napi_get_value_external(env, value, &mut data) } != OK || data.is_null() {
+            return Err("not a searching bot");
+        }
+        // SAFETY: every external this addon makes holds a `Bot` (searchOpen's only).
+        Ok(Arc::clone(unsafe { &*data.cast::<Bot>() }))
+    }
+
+    /// `searchOpen(bundle: string, settings: string): object`, a handle on one table's bot.
+    unsafe extern "C" fn search_open(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let args = unsafe { arguments::<2>(env, info) }
+            .and_then(|[b, s]| Ok((unsafe { string_value(env, b) }?, unsafe { string_value(env, s) }?)));
+        let (bundle, settings) = match args {
+            Ok(args) => args,
+            Err(message) => return unsafe { throw(env, &format!("searchOpen(bundle, settings): {message}")) },
+        };
+        let bot = match ServedSearch::open(Path::new(&bundle), &settings) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &message) },
+        };
+        let data = Box::into_raw(Box::new(Arc::new(Mutex::new(bot))));
+        let mut result: Value = ptr::null_mut();
+        // SAFETY: Node holds the Box until it calls `release_bot`.
+        if unsafe { napi_create_external(env, data.cast(), Some(release_bot), ptr::null_mut(), &mut result) } != OK {
+            // SAFETY: Node did not take the Box.
+            drop(unsafe { Box::from_raw(data) });
+            return unsafe { throw(env, "cannot make a handle") };
+        }
+        result
+    }
+
+    /// `searchDescribe(bot): string`, the bot's settings as JSON.
+    unsafe extern "C" fn search_describe(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let bot = match unsafe { arguments::<1>(env, info) }.and_then(|[b]| unsafe { bot_value(env, b) }) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &format!("searchDescribe(bot): {message}")) },
+        };
+        let text = bot.lock().unwrap_or_else(|p| p.into_inner()).describe().to_string();
+        // SAFETY: env is this call's.
+        unsafe { string(env, &text) }.unwrap_or_else(|message| unsafe { throw(env, message) })
+    }
+
+    /// `searchNewHand(bot): undefined`.
+    unsafe extern "C" fn search_new_hand(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let bot = match unsafe { arguments::<1>(env, info) }.and_then(|[b]| unsafe { bot_value(env, b) }) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &format!("searchNewHand(bot): {message}")) },
+        };
+        bot.lock().unwrap_or_else(|p| p.into_inner()).new_hand();
+        let mut undefined: Value = ptr::null_mut();
+        // SAFETY: env is this call's.
+        unsafe { napi_get_undefined(env, &mut undefined) };
+        undefined
+    }
+
+    /// What a deciding thread hands back to the event loop.
+    struct Settled {
+        deferred: Deferred,
+        answer: Result<String, String>,
+    }
+
+    /// The pointers a deciding thread carries. Node-API lets any thread call a
+    /// threadsafe function; the deferred is only touched again on the loop.
+    struct Pending {
+        function: ThreadsafeFunction,
+        deferred: Deferred,
+    }
+    // SAFETY: see above; neither pointer is dereferenced off the event loop.
+    unsafe impl Send for Pending {}
+
+    /// On the event loop: settle a decision's promise.
+    unsafe extern "C" fn settle(env: Env, _js_callback: Value, _context: *mut c_void, data: *mut c_void) {
+        // SAFETY: data is the Box a deciding thread made, settled once, here.
+        let settled = unsafe { Box::from_raw(data.cast::<Settled>()) };
+        if env.is_null() {
+            return; // Node is shutting down; nobody waits for the answer.
+        }
+        // SAFETY: env is the loop's, live during this call.
+        unsafe {
+            match settled.answer {
+                Ok(text) => {
+                    if let Ok(value) = string(env, &text) {
+                        napi_resolve_deferred(env, settled.deferred, value);
+                    }
+                }
+                Err(text) => {
+                    let mut error: Value = ptr::null_mut();
+                    if let Ok(message) = string(env, &text)
+                        && napi_create_error(env, ptr::null_mut(), message, &mut error) == OK
+                    {
+                        napi_reject_deferred(env, settled.deferred, error);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `searchAct(bot, request: string): Promise<string>`, decided on a thread of its own.
+    unsafe extern "C" fn search_act(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let args = unsafe { arguments::<2>(env, info) }
+            .and_then(|[b, r]| Ok((unsafe { bot_value(env, b) }?, unsafe { string_value(env, r) }?)));
+        let (bot, request) = match args {
+            Ok(args) => args,
+            Err(message) => return unsafe { throw(env, &format!("searchAct(bot, request): {message}")) },
+        };
+        let mut deferred: Deferred = ptr::null_mut();
+        let mut promise: Value = ptr::null_mut();
+        let mut function: ThreadsafeFunction = ptr::null_mut();
+        // SAFETY: env is this call's; the name is a JavaScript string.
+        unsafe {
+            if napi_create_promise(env, &mut deferred, &mut promise) != OK {
+                return throw(env, "cannot make a promise");
+            }
+            let Ok(name) = string(env, "rivermind-search") else {
+                return throw(env, "cannot name the search");
+            };
+            let status = napi_create_threadsafe_function(
+                env,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                name,
+                0,
+                1,
+                ptr::null_mut(),
+                None,
+                ptr::null_mut(),
+                Some(settle),
+                &mut function,
+            );
+            if status != OK {
+                return throw(env, "cannot reach the event loop from a thread");
+            }
+        }
+        let pending = Pending { function, deferred };
+        let spawned = std::thread::Builder::new().name("rivermind-search".into()).spawn(move || {
+            let pending = pending;
+            let answer = decide(&bot, &request);
+            let settled = Box::into_raw(Box::new(Settled { deferred: pending.deferred, answer }));
+            // SAFETY: the function is live until released, just after.
+            unsafe {
+                napi_call_threadsafe_function(pending.function, settled.cast(), TSFN_BLOCKING);
+                napi_release_threadsafe_function(pending.function, TSFN_RELEASE);
+            }
+        });
+        if spawned.is_err() {
+            // The thread's closure, with the function, was dropped unrun.
+            return unsafe { throw(env, "cannot start a search thread") };
+        }
+        promise
+    }
+
+    /// Node-API's entry point: the module's exports get the functions.
     ///
     /// # Safety
     ///
@@ -174,14 +422,29 @@ mod node {
     /// exports object.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn napi_register_module_v1(env: Env, exports: Value) -> Value {
-        let mut function: Value = ptr::null_mut();
-        let name = c"map";
-        // SAFETY: env and exports are Node's; the name is a C string of 3 bytes.
-        unsafe {
-            if napi_create_function(env, name.as_ptr(), 3, map, ptr::null_mut(), &mut function) != OK
-                || napi_set_named_property(env, exports, name.as_ptr(), function) != OK
-            {
-                return throw(env, "cannot register map");
+        let functions: [(&std::ffi::CStr, Callback); 5] = [
+            (c"map", map),
+            (c"searchOpen", search_open),
+            (c"searchDescribe", search_describe),
+            (c"searchNewHand", search_new_hand),
+            (c"searchAct", search_act),
+        ];
+        for (name, callback) in functions {
+            let mut function: Value = ptr::null_mut();
+            // SAFETY: env and exports are Node's; the name is a C string.
+            unsafe {
+                if napi_create_function(
+                    env,
+                    name.as_ptr(),
+                    name.count_bytes(),
+                    callback,
+                    ptr::null_mut(),
+                    &mut function,
+                ) != OK
+                    || napi_set_named_property(env, exports, name.as_ptr(), function) != OK
+                {
+                    return throw(env, "cannot register the addon's functions");
+                }
             }
         }
         exports
@@ -212,5 +475,32 @@ mod tests {
         assert!(map_file(&empty).unwrap().is_none());
         assert!(map_file(&dir.join("missing")).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_decision_answers_or_says_why_not() {
+        let dir = std::env::temp_dir().join(format!("rivermind-node-search-{}", std::process::id()));
+        let bundle = dir.join("bundle");
+        rivermind_core::reference::synthetic_bundle(&bundle, 0, "hu-m1", &[50, 100]).unwrap();
+        let bot = Mutex::new(ServedSearch::open(&bundle, "{}").unwrap());
+        assert!(decide(&bot, "not json").unwrap_err().contains("a decision"));
+        let view = r#"{"seat":1,"config":{"smallBlind":50,"bigBlind":100,"ante":0},"holeCards":[0,1],
+            "board":[],"street":0,"button":1,"smallBlindSeat":1,"bigBlindSeat":0,"seatOrder":[0,1],
+            "stacks":[9900,9950],"streetBets":[100,50],"contributions":[100,50],"folded":[false,false],
+            "pot":150,"currentBet":100,"toAct":1,"legal":{"seat":1,"canFold":true,"canCheck":false,
+            "call":50,"raiseKind":"raise","minTo":200,"maxTo":10000},
+            "posts":[{"seat":1,"kind":"small_blind","amount":50,"allIn":false},
+                     {"seat":0,"kind":"big_blind","amount":100,"allIn":false}],
+            "actions":[],"revealed":[],"isOver":false}"#;
+        let rng = rivermind_core::pyrandom::PythonRandom::new(4).state();
+        let request = format!(r#"{{"view":{view},"rng":{}}}"#, serde_json_words(&rng));
+        let answer = decide(&bot, &request).unwrap();
+        assert!(answer.contains("\"action\""), "{answer}");
+        assert!(answer.contains("\"searched\":false"), "{answer}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn serde_json_words(words: &[u32]) -> String {
+        format!("[{}]", words.iter().map(|w| w.to_string()).collect::<Vec<_>>().join(","))
     }
 }
