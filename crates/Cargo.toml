@@ -3,7 +3,7 @@
 # reader, held to what the deleted Python reference recorded byte for byte.
 [workspace]
 resolver = "3"
-members = ["rivermind-core", "rivermind-benchmark"]
+members = ["rivermind-core", "rivermind-benchmark", "rivermind-node"]
 
 [workspace.package]
 edition = "2024"

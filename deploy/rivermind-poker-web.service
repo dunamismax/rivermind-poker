@@ -49,9 +49,15 @@ Environment=RIVERMIND_VOICE_OFFER=1
 # champions play as RiverMind Hard and Medium once every file of their bundles
 # here matches the registry this release was built with; deploy/update.sh checks
 # that before the site changes. The files are root-owned and world-readable, and
-# ProtectSystem=strict keeps them read-only to this service. Both bundles are
-# held in memory, about 1.35 GB together.
+# ProtectSystem=strict keeps them read-only to this service.
 Environment=RIVERMIND_MODELS=/srv/rivermind-poker/models/champions
+# The bundles' files (about 1.35 GB) are mapped from the page cache by the
+# release's Rust addon (P9.3a, `pnpm native`), not read into this service's own
+# memory: a release candidate and the next restart share the same pages, and
+# under pressure the kernel drops them rather than throttle the service. The
+# addon must load; if it does not, the champions are left out, and a candidate
+# fails its champions check, so the deploy stops before the switch.
+Environment=RIVERMIND_NATIVE=/srv/rivermindpoker.com/current/build/native/rivermind.node
 # The iPhone app (P5D.8a): /.well-known/apple-app-site-association names it, so an
 # invite (/?invite=) opens the app where it is installed. The team is the owner's (D-20).
 Environment=RIVERMIND_APPLE_APP_IDS=D9QMP3LP8H.com.rivermindpoker.app

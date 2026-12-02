@@ -232,6 +232,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rivermind-node"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+]
+
+[[package]]
 name = "rustls"
 version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -8,7 +8,7 @@
 //
 //   node scripts/champions-verify.ts [--registry ../docs/models.json] [DIRECTORY]
 //
-// deploy/update.sh runs it on ubuntu-vm, which has Node but no Rust; the Rust
+// deploy/update.sh runs it on ubuntu-vm before anything is built; the Rust
 // core's `blueprint champions --verify` is the same check where the crates are
 // built. It reads only the registry and the kept files, with Node's own modules,
 // so it runs before `pnpm install`. The check itself is

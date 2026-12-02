@@ -79,7 +79,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm lint
+      # The Rust addon that maps serving-bundle files (P9.3a), built with cargo
+      # as the deploy builds it, so Vitest and bots:parity load every bundle
+      # through it, as the live server does.
+      - run: pnpm native "$RUNNER_TEMP/native/rivermind.node"
       - run: pnpm test
+        env:
+          RIVERMIND_NATIVE: ${{ runner.temp }}/native/rivermind.node
       # The TypeScript engine against the Rust reference (P9.3c): 5,000 fuzzed
       # hands (625 at each of 2 to 9 seats) byte for byte, and evaluator samples.
       - run: pnpm engine:parity
@@ -88,6 +94,8 @@ jobs:
       # of Medium, and bucket lookups, on synthetic heads-up, six-seat and
       # nine-seat models (the real trees, random strategies and tables).
       - run: pnpm bots:parity
+        env:
+          RIVERMIND_NATIVE: ${{ runner.temp }}/native/rivermind.node
       - run: pnpm build
 
   # Playwright against the built Node server serving the tables itself, as the

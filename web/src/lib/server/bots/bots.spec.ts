@@ -15,6 +15,7 @@ import { abstractActions } from './abstraction.ts';
 import { BlueprintPolicy, pseudoHarmonic } from './blueprint.ts';
 import { BundleError, CardTables, loadBundle, pairIndex, setRank, type Bundle } from './bundle.ts';
 import { PythonRandom } from './mt.ts';
+import { nativeMap } from './native.ts';
 import {
 	CallingStationPolicy,
 	chenScore,
@@ -227,6 +228,40 @@ describe('serving bundles', () => {
 			{ ...tree, player: tree.player.map((p) => 1 - p) }
 		]);
 		expect(() => loadBundle(wrong.path)).toThrow(/trees/);
+	});
+
+	// CI's web job sets RIVERMIND_NATIVE (`pnpm native`), so every bundle the
+	// suite loads there is mapped; this test compares the two ways directly.
+	it.runIf(process.env.RIVERMIND_NATIVE)(
+		'maps its files with the addon to the bytes it reads, and refuses a changed one alike (P9.3a)',
+		() => {
+			const map = nativeMap();
+			expect(map).not.toBeNull();
+			const mapped = loadBundle(made.path, { tableSet: made.tableSet, map });
+			const read = loadBundle(made.path, { tableSet: made.tableSet, map: null });
+			expect([mapped.mapped, read.mapped]).toEqual([true, false]);
+			expect(Buffer.from(mapped.strategy).equals(Buffer.from(read.strategy))).toBe(true);
+			for (const street of ['flop', 'turn', 'river'] as const) {
+				expect(mapped.tables.buckets[street]).toEqual(read.tables.buckets[street]);
+				expect(mapped.tables.boardClass[street]).toEqual(read.tables.boardClass[street]);
+			}
+			expect(mapped.trees).toEqual(read.trees);
+			// A write lands in the process's own copy of the page, never in the file.
+			mapped.strategy[0] ^= 0xff;
+			expect(loadBundle(made.path, { map }).strategy[0]).toBe(read.strategy[0]);
+			const other = writeBundle(join(dir, 'changed-mapped'), [compileTree(50)]);
+			appendFileSync(join(other.path, 'river.u16'), 'x');
+			expect(() => loadBundle(other.path, { map })).toThrow(/river\.u16 differs/);
+			expect(() => loadBundle(join(dir, 'nowhere'), { map })).toThrow(/manifest/);
+		}
+	);
+
+	it('reads its files into memory without the addon', () => {
+		expect(loadBundle(made.path, { map: null }).mapped).toBe(false);
+		expect(nativeMap({})).toBeNull();
+		expect(() => nativeMap({ RIVERMIND_NATIVE: join(dir, 'no-addon.node') })).toThrow(
+			/cannot load/
+		);
 	});
 
 	it('looks up buckets through the suit permutation, as Python does', () => {

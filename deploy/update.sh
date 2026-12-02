@@ -15,10 +15,10 @@
 #              and the web suite
 #              (frozen pnpm-lock.yaml on the pinned Node 26 and pnpm: check, lint,
 #              Vitest with the database tests on the test database) and the
-#              build. The engine's and the bots' parity checks need the Rust
-#              core's references (P9.3c) and this host has no Rust: CI's web
-#              job runs them, as it runs Playwright's browsers, which are not
-#              on this host either.
+#              build, with the Rust addon that maps the champions (`pnpm native`,
+#              P9.3a; sawyer's rustup, ~/.cargo/bin). The engine's and the bots'
+#              parity checks are CI's web job's, as Playwright's browsers are,
+#              which are not on this host.
 #              When GitHub's CI has passed the commit's `web` job
 #              (deploy/ci-status.mjs, P6A.14; a job the push left out counts as
 #              the earlier push's, P6A.17), Vitest is not run again here; the champions, check, lint
@@ -32,7 +32,7 @@
 #                 root-owned, with REVISION, .node-version, package.json, build/
 #                 (start.js, the server; migrate.js, the migrator; moderation.js, the
 #                 moderator's commands; voice/, the voice service and mediasoup's
-#                 worker), deploy/ and drizzle/
+#                 worker; native/rivermind.node, the addon), deploy/ and drizzle/
 #   3. migrate    dump the database to /var/backups/rivermindpoker.com, then run
 #                 the release's migrator as the service's user with migration.env
 #                 only, and check Drizzle's journal against the release's
@@ -255,7 +255,7 @@ build)
     # The pinned toolchain first.
     pnpm() { /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:/usr/bin:/bin" pnpm "$@"; }
     [[ $(/usr/local/bin/node-26 node --version) == "v$(cat web/.node-version)" ]] || die "Node is not web/.node-version"
-    # The champions kept on this host against the registry, in Node (P9.3c: no Rust here).
+    # The champions kept on this host against the registry, in Node (web/scripts/champions-verify.ts).
     /usr/local/bin/node-26 node web/scripts/champions-verify.ts "$MODELS" ||
         die "a champion in docs/models.json is not in $MODELS as registered; copy it there first (docs/bots.md)"
     cd web
@@ -269,7 +269,10 @@ build)
         echo "Vitest and the parity checks: passed in CI for $commit, not run again"
     fi
     pnpm run build
-    for built in start.js migrate.js moderation.js handler.js client voice/voice.js voice/mediasoup-worker; do
+    # The addon that maps the champions' bundles (P9.3a), built from crates/ with
+    # sawyer's rustup (Rust from crates/rust-toolchain.toml, crates from Cargo.lock).
+    /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:$HOME/.cargo/bin:/usr/bin:/bin" pnpm run native
+    for built in start.js migrate.js moderation.js handler.js client voice/voice.js voice/mediasoup-worker native/rivermind.node; do
         [[ -e build/$built ]] || die "the build has no $built"
     done
     # Every dependency is bundled into build/, so the release needs no node_modules.
@@ -372,6 +375,14 @@ activate)
         journalctl -u "$candidate_unit.service" -n 40 --no-pager >&2 || true
         die "the candidate failed its checks; the previous release is still serving"
     fi
+    # The memory the candidate and the live server hold side by side (P9.3a,
+    # D-17): each unit's cgroup, page cache included, against MemoryHigh.
+    mib() {
+        local b
+        b=$(systemctl show -P "$1" "$2.service")
+        if [[ $b =~ ^[0-9]+$ ]]; then echo "$((b >> 20)) MiB"; else echo "$b"; fi
+    }
+    echo "memory: candidate peak $(mib MemoryPeak "$candidate_unit"); live $(mib MemoryCurrent "$UNIT"), peak $(mib MemoryPeak "$UNIT")"
     stop_candidate
     echo "candidate on port $candidate_port passed"
 
@@ -394,6 +405,7 @@ activate)
     ln -sfn "$release" "$RELEASES/current.next"
     mv -Tf "$RELEASES/current.next" "$RELEASES/current"
     systemctl enable --quiet "$UNIT.service"
+    restart_started=$SECONDS
     systemctl restart "$UNIT.service"
 
     step "6. verify what is live"
@@ -409,6 +421,7 @@ activate)
         journalctl -u "$UNIT.service" -n 40 --no-pager >&2 || true
         die "$release is live and not answering with $commit: fix it in a new commit"
     fi
+    echo "restart: $release answered in $((SECONDS - restart_started)) s"
     bash "$release/deploy/smoke.sh" --revision "$commit" "http://127.0.0.1:$PORT" ||
         die "$release is live and fails the smoke check: fix it in a new commit"
     IFS=$'\t' read -r _ exe cwd revision _ < <("$WEB_LIVE" "$UNIT.service")

@@ -3,16 +3,19 @@
 // and the card-table arrays, each a flat little-endian file named with its
 // SHA-256 in manifest.json.
 //
-// `loadBundle` reads every file once, hashes it while it reads, and refuses
+// `loadBundle` reads every file once, hashes it as it reads, and refuses
 // the bundle if any file is missing, extra or different, if a tree's
 // recomputed SHA-256 or the layout disagrees with the manifest, or if the
 // caller expects another card table set. The arrays then stay in memory, so
-// a lookup is an array read.
+// a lookup is an array read. With RIVERMIND_NATIVE (P9.3a, native.ts) the
+// files are mapped from the page cache rather than read into the server's own
+// memory, and hashed just the same before anything uses them.
 
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { endianness } from 'node:os';
 import { join } from 'node:path';
+import { nativeMap, type MapFile } from './native.ts';
 
 export const FORMAT = 1;
 /** The format of a bundle whose trees are multiway graphs (P5.6). */
@@ -366,11 +369,15 @@ export interface Bundle {
 	readonly base: readonly (readonly [number, number, number, number])[];
 	readonly strategy: Uint8Array;
 	readonly tables: CardTables;
+	/** Whether its files are mapped from the page cache (P9.3a) rather than read into memory. */
+	readonly mapped: boolean;
 }
 
 export interface LoadOptions {
 	/** Refuse a bundle built from any other card table set (its `cards.table_set` digest). */
 	readonly tableSet?: string;
+	/** Map the files with this (the addon's `map`), or read them when null; RIVERMIND_NATIVE decides by default. */
+	readonly map?: MapFile | null;
 }
 
 const DTYPES = {
@@ -400,8 +407,24 @@ function readHashed(path: string): { data: Uint8Array; sha256: string } {
 	return { data, sha256: hash.digest('hex') };
 }
 
+/** Map a whole file (page-aligned, so typed-array views are aligned) and hash every byte of it. */
+function mapHashed(path: string, map: MapFile): { data: Uint8Array; sha256: string } {
+	let data: Uint8Array;
+	try {
+		data = new Uint8Array(map(path));
+	} catch (error) {
+		throw new BundleError(`${path} could not be mapped: ${error}`, { cause: error });
+	}
+	const hash = createHash('sha256');
+	for (let at = 0; at < data.length; at += 1 << 24) {
+		hash.update(data.subarray(at, Math.min(data.length, at + (1 << 24))));
+	}
+	return { data, sha256: hash.digest('hex') };
+}
+
 export function loadBundle(path: string, options: LoadOptions = {}): Bundle {
 	if (endianness() !== 'LE') throw new BundleError('serving bundles are little-endian');
+	const map = options.map === undefined ? nativeMap() : options.map;
 	let manifest: BundleManifest;
 	try {
 		manifest = JSON.parse(readFileSync(join(path, 'manifest.json'), 'utf8')) as BundleManifest;
@@ -427,7 +450,7 @@ export function loadBundle(path: string, options: LoadOptions = {}): Bundle {
 	if (bad.length) throw new BundleError(`files missing or not in the manifest: ${bad.join(', ')}`);
 	const files = new Map<string, Uint8Array>();
 	for (const name of expected) {
-		const { data, sha256 } = readHashed(join(path, name));
+		const { data, sha256 } = map ? mapHashed(join(path, name), map) : readHashed(join(path, name));
 		if (sha256 !== manifest.files[name].sha256 || data.length !== manifest.files[name].bytes) {
 			throw new BundleError(`${name} differs from the manifest`);
 		}
@@ -492,6 +515,7 @@ export function loadBundle(path: string, options: LoadOptions = {}): Bundle {
 		buckets: layout.buckets,
 		base: layout.base,
 		strategy,
-		tables
+		tables,
+		mapped: map !== null
 	};
 }

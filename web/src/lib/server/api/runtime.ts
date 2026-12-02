@@ -350,7 +350,7 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 function logLoaded({ champion, bundle }: LoadedChampion, log: Log, started: number): void {
 	const seconds = ((performance.now() - started) / 1000).toFixed(1);
 	log.info(
-		`${BOT_LABELS[HARD]} plays ${champion.name}: bundle ${bundle.path} checked against the registry in ${seconds} s ` +
+		`${BOT_LABELS[HARD]} plays ${champion.name}: bundle ${bundle.path} checked against the registry in ${seconds} s, ${bundle.mapped ? 'mapped' : 'read into memory'} ` +
 			`(strategy.u8 ${champion.bundle.files['strategy.u8']}, table set ${champion.bundle.table_set})`
 	);
 }

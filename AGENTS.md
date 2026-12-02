@@ -308,7 +308,7 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 | Local best response against a model (P9.1) | `crates/target/release/blueprint lbr <bundle or nine-seat model> --name <name>` (Rust since P9.3c) | A lower bound on how exploitable it is, heads-up or from heads-up at a table; `docs/bots.md` has the method |
 | AIVAT beside a heads-up match's result (P9.1) | add `--aivat` to `crates/target/release/blueprint evaluate` (Rust since P9.3c) | Same hands, usually a narrower interval; heads-up only |
 | Put a run to the gate and record it (P5.5) | `crates/target/release/blueprint promote <report.json> --served <bundle report.json>` (Rust since P9.3c; also `level`, `record-lbr`, `override`) | Writes `docs/models.json`, `docs/models.md` and `champions.json` whatever the outcome, and keeps a promoted run in `artifacts/models/<name>/`; exits 1 unless promoted |
-| List the champions and check their kept files | `crates/target/release/blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file; on a host with no Rust, `node web/scripts/champions-verify.ts <dir>` (`pnpm champions:verify`) is the same check, the one the deploy runs |
+| List the champions and check their kept files | `crates/target/release/blueprint champions --verify artifacts/models` | Exits 1 on a missing or changed file; in Node, `node web/scripts/champions-verify.ts <dir>` (`pnpm champions:verify`) is the same check, the one the deploy runs |
 
 ### Web
 
@@ -337,6 +337,8 @@ The journey tests (`journey.e2e.ts`) share one database-backed server and empty 
 `pnpm voice:mls` (P5D.9) builds the app's MLS member (`ios/mls`, with cargo) and puts mls-rs and ts-mls members in one group under the voice service's delivery rules, comparing every member's epoch, tree, pending removals, authenticator and SFrame base key at every step of scripted and seeded rooms (`-- --rooms 60 --steps 40 --seed N` for more). CI runs it; run it after a change to `group.ts`, `delivery.ts`, the ts-mls patch or `ios/mls/src`.
 
 `pnpm voice:proto` runs the voice prototype's checks (P4C.1) against a mediasoup service it starts itself; it is not part of `pnpm e2e` or CI, has its own `test-results-voice`, and is for changes under `web/voice/` ([CONTRIBUTING.md](CONTRIBUTING.md#table-voice)).
+
+`pnpm native [out]` (P9.3a) builds the Rust addon that maps serving-bundle files (`crates/rivermind-node`) with cargo and copies it to `build/native/rivermind.node` (run it after `pnpm build`, which empties `build/`). With `RIVERMIND_NATIVE` naming it, `loadBundle` maps every bundle file from the page cache instead of reading it into the server's memory; the live unit sets it, and so does CI's `web` job for Vitest and `bots:parity`. Without it, files are read as before.
 
 `pnpm format` is the quickest way to satisfy the Prettier half of `pnpm lint`. Pass `--project chromium` (and `--project chromium-phone`) to `pnpm e2e` for a quick run, and name the files to run; that is the normal local run ([section 4](#4-git)), and CI runs the other browsers.
 
