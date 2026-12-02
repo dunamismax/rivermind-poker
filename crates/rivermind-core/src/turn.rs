@@ -908,6 +908,18 @@ impl TurnSolve {
         self.average_strategy(self.current, &mut strategy);
         Some((node.actions.clone(), (0..node.actions.len()).map(|a| strategy[a * h + i] as f64).collect()))
     }
+
+    /// Every hand's probabilities at the current node (`SearchModel`).
+    pub fn model(&self) -> crate::search::SearchModel {
+        let node = &self.nodes[self.current];
+        let mut strategy = vec![0.0; node.actions.len() * self.hands.len()];
+        self.average_strategy(self.current, &mut strategy);
+        crate::search::SearchModel {
+            hands: self.hands.clone(),
+            actions: node.actions.clone(),
+            probabilities: strategy.into_iter().map(f64::from).collect(),
+        }
+    }
 }
 
 /// How an iteration's regret `g - x` joins the accumulated `r`, and how much

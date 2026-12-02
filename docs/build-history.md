@@ -15,6 +15,13 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-02 · P9.3a: the champions' bundles mapped from the page cache (deployed `bad27f5`).**
+- **Built:** `crates/rivermind-node`, a hand-written Node-API addon with one function, `map(path)` (memmap2, copy-on-write; never `MAP_POPULATE`, which breaks copy-on-write on Linux); `pnpm native` builds it into `build/native/rivermind.node`; with `RIVERMIND_NATIVE` (set in the unit and in CI's `web` job) `loadBundle` maps and still hashes every file. A native addon rather than a local service, so lookups stay array reads and P5.8's search can be a call.
+- **Host:** Ubuntu's `rustup` package and Rust 1.99.1 for sawyer on ubuntu-vm, so the deploy builds the addon; `update.sh` now logs the candidate's memory peak and the restart time. Notices for memmap2 and libc in `licenses/rust-crates.txt`.
+- **Measured:** live cgroup 2.39 GB → 280 MiB, private 1.38 GB → 281 MB, restart 7 s → 4 s; candidate 1,473 MiB on first fault-in. Step moved to the history.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (123 + 7 + 7 + 1); long `bots:parity` on all three champions mapped (difference 0); web check, lint, Vitest 1,396 (DB, mapped), build, Chromium desktop and phone 110 passed / 10 skipped; `node --test` 84, actionlint; `pnpm e2e:live` 25 passed. **Changes what is deployed:** yes, deployed.
+- **Next:** Track B `P5.8` (turn ranges into river search; serving through this addon).
+
 **2026-12-02 · P7.8 (no Python left) and P9.2 (outside benchmarks).**
 - **P7.8:** `ios/appstore.py` became `ios/appstore.mjs` (no packages; `status` byte for byte the Python's against the real API); the shell `python3` one-liners became Node (`ios/simulator.mjs`, the crossplay checks, `smoke.sh`, the migration count), `awk` and CI's `jq -e`. Deployed `249f30b` (smokes, candidates, restore drill passed). Left: the coordinator's end-to-end crossplay and screenshot runs.
 - **P9.2:** `crates/rivermind-benchmark` (`1d23e44`) rebuilds each remote hand in the engine at every decision and plays the policy; resumable runs in `artifacts/benchmarks/`. The champion: GTO Wizard AI −22.50 bb/100 AIVAT (−29.30 to −15.70, 6,000 hands, public on its leaderboard as "RiverMind"); Slumbot −10.35 (−36.09 to +15.39, 20,000 hands, no login), inconclusive. Step moved to the history.

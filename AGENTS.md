@@ -278,7 +278,7 @@ target/release/blueprint tree [--abstraction 6max-s1] [--against <bundle>]   # c
 target/release/blueprint game <out> --tables <dir>   # the training document, for mccfr-train --game
 target/release/blueprint export <checkpoint> --out <dir> [--tables <dir>]   # a serving bundle, the file hashes Python's export wrote (P9.3c)
 target/release/blueprint evaluate <checkpoint, run, bundle or nine-seat model> --name <name> [--against OPP@BB]... [--level medium] [--seats N] [--aivat] [--tables <dir>]   # duplicate matches, Python's reports (P9.3c)
-target/release/blueprint lbr <bundle or nine-seat model> --name <name> [--deals N] [--seats N]   # local best response, Python's reports (P9.3c)
+target/release/blueprint lbr <bundle or nine-seat model> --name <name> [--deals N] [--seats N] [--level search|turn-search]   # local best response, Python's reports (P9.3c); against search (P5.8)
 target/release/blueprint gate <report.json> [--incumbent SPEC] [--lbr R --incumbent-lbr R]   # the promotion gate, with LBR's rule (P9.3c)
 target/release/tables build [--out DIR --name NAME --flop_buckets N ...]   # card tables, Python's files byte for byte (P9.3c); verify <dir>, bucket <dir> <hole> [<board>]
 target/release/benchmark slumbot|gtowizard <bundle> --run <dir> --hands N [--threads 4] [--search [--turn]]   # outside benchmarks (P9.2), resumable; summary <dir>

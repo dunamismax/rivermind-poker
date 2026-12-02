@@ -33,9 +33,10 @@
 //!     river (or the turn and river), deterministic, with no time limit (P5.8).
 //!   blueprint lbr <model> --name NAME [--out docs/evaluations] [--deals 10000]
 //!     [--seed 0] [--stack 100] [--size 1/2]... [--samples 1000] [--seats N]
-//!     [--threads N]
+//!     [--threads N] [--level search|turn-search]
 //!     Local best response against a checkpoint, a serving bundle or a nine-seat model
-//!     (P9.1): a lower bound on its exploitability, written to OUT/NAME.json
+//!     (P9.1), or a heads-up bundle searching its river (or turn and river) in real
+//!     time with `--level` (P5.8): a lower bound on its exploitability, written to OUT/NAME.json
 //!     and OUT/NAME.md. Heads-up LBR plays every decision; at a table it sits
 //!     in one seat beside copies of the model and plays its local best
 //!     response once one opponent is left. Python's `blueprint lbr`, deal for deal.
@@ -365,6 +366,7 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
     let mut settings = lbr::LbrSettings { deals: 10_000, ..lbr::LbrSettings::default() };
     let mut sizes: Vec<(i64, i64)> = Vec::new();
     let mut seats: Option<usize> = None;
+    let mut level: Option<String> = None;
     let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -373,6 +375,7 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--name" => name = Some(value()?),
             "--out" => out = PathBuf::from(value()?),
+            "--level" => level = Some(value()?),
             "--deals" => settings.deals = number(value()?)?,
             "--seed" => settings.seed = number(value()?)?,
             "--stack" => settings.stack_bb = number(value()?)? as i64,
@@ -384,7 +387,8 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let usage = "usage: blueprint lbr <model> --name NAME [--deals N] [--size 1/2]... [--seats N]";
+    let usage =
+        "usage: blueprint lbr <model> --name NAME [--deals N] [--size 1/2]... [--seats N] [--level search|turn-search]";
     let (model, name) = (model.ok_or(usage)?, name.ok_or(usage)?);
     if settings.deals == 0 {
         return Err("--deals must be positive".into());
@@ -395,7 +399,10 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
     if !sizes.is_empty() {
         settings.sizes = sizes;
     }
-    let spec = candidate_for(&model, None)?;
+    if level.as_deref().is_some_and(|l| l != "search" && l != "turn-search") {
+        return Err("LBR's --level is search or turn-search".into());
+    }
+    let spec = candidate_for(&model, level.as_deref())?;
     let own = spec.seats()?;
     settings.seats = seats.unwrap_or(own);
     if settings.seats < 2 || settings.seats > own || (settings.seats == 2) != (own == 2) {
@@ -421,6 +428,9 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
         }
     })?;
     let mut report = lbr::lbr_report(described, &settings, &result)?;
+    if level.is_some() {
+        report["search_model"] = json!(lbr::SEARCH_MODEL);
+    }
     let mut argv: Vec<String> = ["crates/target/release/blueprint", "lbr"].map(String::from).to_vec();
     argv.extend([
         model.display().to_string(),
@@ -436,6 +446,9 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
     }
     if settings.seats != own {
         argv.extend(["--seats".into(), settings.seats.to_string()]);
+    }
+    if let Some(level) = &level {
+        argv.extend(["--level".into(), level.clone()]);
     }
     let command = shell_join(&argv);
     report["command"] = json!(command);

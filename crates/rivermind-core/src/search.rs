@@ -747,6 +747,52 @@ pub fn hands_off(board: &[Card]) -> Vec<[Card; 2]> {
     pair_cards().into_iter().filter(|h| !board.contains(&h[0]) && !board.contains(&h[1])).collect()
 }
 
+/// Every hand's average-strategy probabilities at a searched decision: how
+/// local best response models a searching bot (`lbr.rs`).
+#[derive(Clone, Debug)]
+pub struct SearchModel {
+    /// The hands, as the solve lists them.
+    pub hands: Vec<[Card; 2]>,
+    /// The actions at the decision.
+    pub actions: Vec<Action>,
+    /// Action-major, `actions × hands`.
+    pub probabilities: Vec<f64>,
+}
+
+impl RiverSolve {
+    /// Every hand's probabilities at the current node (`SearchModel`).
+    pub fn model(&self) -> SearchModel {
+        let node = &self.nodes[self.current];
+        let mut strategy = vec![0.0; node.actions.len() * self.hands.len()];
+        self.average_strategy(self.current, &mut strategy);
+        SearchModel {
+            hands: self.hands.clone(),
+            actions: node.actions.clone(),
+            probabilities: strategy.into_iter().map(f64::from).collect(),
+        }
+    }
+}
+
+/// What a decision's search starts from: the hand at the street's start, the
+/// street's real actions so far, each role's range over `hands`, and the seat's
+/// role and cards.
+struct Inputs {
+    start: HandState,
+    real: Vec<Action>,
+    ranges: [Vec<f64>; 2],
+    hands: Vec<[Card; 2]>,
+    role: usize,
+    hole: [Card; 2],
+    /// The blueprint's depth class.
+    d: usize,
+}
+
+/// Whether `view.seat` has already acted on this street: only then does a
+/// solve hold one of its actions fixed for its real hand.
+fn acted_on_street(view: &SeatView) -> bool {
+    view.actions.iter().any(|r| r.street == view.street && r.seat == view.seat)
+}
+
 /// A heads-up bot that plays its blueprint to the river and re-solves every
 /// river decision.
 pub struct SearchPolicy<'a> {
@@ -759,6 +805,18 @@ pub struct SearchPolicy<'a> {
     pub times: Vec<f64>,
     /// Seconds each turn search took.
     pub turn_times: Vec<f64>,
+    /// Whether `act` keeps every hand's probabilities at each searched
+    /// decision in `last_model` (local best response's model, `lbr.rs`). It
+    /// never changes a decision or a draw: where the bot's solve held one of
+    /// its own actions fixed for its real hand, the model is a second solve of
+    /// the same inputs without that, so that it does not depend on the cards.
+    pub record_models: bool,
+    /// The last searched decision's `SearchModel`, when `record_models`;
+    /// `None` after a decision that was not searched or fell back.
+    pub last_model: Option<SearchModel>,
+    /// The probabilities the last searched decision drew its action from, for
+    /// the bot's real hand; bookkeeping only.
+    pub last_probabilities: Option<Vec<f64>>,
     /// This hand's last turn solve, whose ranges the river search carries.
     last_turn: Option<TurnSolve>,
 }
@@ -771,6 +829,9 @@ impl<'a> SearchPolicy<'a> {
             stats: BTreeMap::new(),
             times: Vec::new(),
             turn_times: Vec::new(),
+            record_models: false,
+            last_model: None,
+            last_probabilities: None,
             last_turn: None,
         })
     }
@@ -778,18 +839,36 @@ impl<'a> SearchPolicy<'a> {
     pub fn new_hand(&mut self) {
         self.blueprint.new_hand();
         self.last_turn = None;
+        self.last_model = None;
     }
 
     fn bump(&mut self, name: &str) {
         *self.stats.entry(name.to_string()).or_insert(0) += 1;
     }
 
-    /// The solved subgame for the river decision facing `view.seat`.
-    pub fn solve(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<RiverSolve, PolicyError> {
+    /// Whether the decision facing `view.seat` is one this bot searches.
+    pub fn searches(&self, view: &SeatView) -> bool {
+        view.seat_order.len() == 2
+            && (view.street == Street::River || (view.street == Street::Turn && self.settings.turn))
+    }
+
+    /// The blueprint's mapping of the hand so far, into `last_path`: as `act`
+    /// maps it, or, with `probe`, leaving the tokens the blueprint remembers
+    /// and its statistics as they were (`BlueprintPolicy::probe`).
+    fn map(&mut self, view: &SeatView, rng: &mut PythonRandom, probe: bool) {
+        if probe {
+            self.blueprint.probe(view, rng);
+        } else {
+            self.blueprint.locate(view, rng);
+        }
+    }
+
+    /// What a river search of `view`'s decision starts from.
+    fn river_inputs(&mut self, view: &SeatView, rng: &mut PythonRandom, probe: bool) -> Result<Inputs, PolicyError> {
         let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let start = river_start(view)?;
         // Fills `last_path`, mapping and drawing as the blueprint would.
-        self.blueprint.locate(view, rng);
+        self.map(view, rng, probe);
         let d = self.blueprint.depth_index(view);
         let hands = hands_off(&view.board);
         let mut ranges = blueprint_ranges(
@@ -808,15 +887,35 @@ impl<'a> SearchPolicy<'a> {
                 Carry::Own => ranges[role] = carried[role].clone(),
                 Carry::Both => ranges = carried,
             }
-            if self.settings.carry != Carry::Blueprint {
+            if self.settings.carry != Carry::Blueprint && !probe {
                 self.bump("carried");
             }
         }
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::River).map(real_action).collect();
-        let mut solve = RiverSolve::new(&start, &real, &SEARCH_RIVER, ranges, hands, Some((role, hole)))?;
+        Ok(Inputs { start, real, ranges, hands, role, hole, d })
+    }
+
+    /// The river solve of `inputs`, holding the seat's own river actions fixed
+    /// for its real hand when `fixed`.
+    fn river_solve(&self, inputs: &Inputs, fixed: bool) -> Result<RiverSolve, PolicyError> {
+        let fixed = fixed.then_some((inputs.role, inputs.hole));
+        let mut solve = RiverSolve::new(
+            &inputs.start,
+            &inputs.real,
+            &SEARCH_RIVER,
+            inputs.ranges.clone(),
+            inputs.hands.clone(),
+            fixed,
+        )?;
         let deadline = self.settings.time_limit.map(|t| Instant::now() + t);
         solve.run(self.settings.iterations, deadline);
         Ok(solve)
+    }
+
+    /// The solved subgame for the river decision facing `view.seat`.
+    pub fn solve(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<RiverSolve, PolicyError> {
+        let inputs = self.river_inputs(view, rng, false)?;
+        self.river_solve(&inputs, true)
     }
 
     /// Each role's range over the river's `hands` after the turn as this
@@ -837,11 +936,11 @@ impl<'a> SearchPolicy<'a> {
         Some(out)
     }
 
-    /// The solved depth-limited subgame for the turn decision facing `view.seat`.
-    pub fn solve_turn(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<TurnSolve, PolicyError> {
+    /// What a turn search of `view`'s decision starts from.
+    fn turn_inputs(&mut self, view: &SeatView, rng: &mut PythonRandom, probe: bool) -> Result<Inputs, PolicyError> {
         let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let start = street_start(view, Street::Turn)?;
-        self.blueprint.locate(view, rng);
+        self.map(view, rng, probe);
         let d = self.blueprint.depth_index(view);
         let hands = hands_off(&view.board);
         let ranges = blueprint_ranges(
@@ -855,16 +954,22 @@ impl<'a> SearchPolicy<'a> {
         )?;
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
         let role = role_of(&start, view.seat);
+        Ok(Inputs { start, real, ranges, hands, role, hole, d })
+    }
+
+    /// The depth-limited turn solve of `inputs`, holding the seat's own turn
+    /// actions fixed for its real hand when `fixed`.
+    fn turn_solve(&self, inputs: &Inputs, fixed: bool) -> Result<TurnSolve, PolicyError> {
         let mut solve = TurnSolve::new(
-            &start,
-            &real,
+            &inputs.start,
+            &inputs.real,
             turn_sizes_named(self.settings.turn_sizes)
                 .ok_or_else(|| PolicyError(format!("unknown turn sizes {:?}", self.settings.turn_sizes)))?,
-            ranges,
-            hands,
-            Some((role, hole)),
+            inputs.ranges.clone(),
+            inputs.hands.clone(),
+            fixed.then_some((inputs.role, inputs.hole)),
             self.blueprint.bundle,
-            d,
+            inputs.d,
             self.blueprint.abstraction,
             self.settings.rivers_per_iteration,
         )?;
@@ -874,24 +979,76 @@ impl<'a> SearchPolicy<'a> {
         Ok(solve)
     }
 
+    /// The solved depth-limited subgame for the turn decision facing `view.seat`.
+    pub fn solve_turn(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<TurnSolve, PolicyError> {
+        let inputs = self.turn_inputs(view, rng, false)?;
+        self.turn_solve(&inputs, true)
+    }
+
+    /// Every hand's probabilities at the decision facing `view.seat`, as this
+    /// bot's search would play them, without its cards: LBR's probe of a
+    /// decision to come (`lbr.rs`). It leaves the bot as it was: the
+    /// blueprint's remembered tokens and statistics, the counts, the hand's
+    /// turn solve. `None` when the decision is not searched or the search
+    /// fails, where the bot would play its blueprint.
+    pub fn probe_model(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Option<SearchModel> {
+        if !self.searches(view) {
+            return None;
+        }
+        if view.street == Street::Turn {
+            let inputs = self.turn_inputs(view, rng, true).ok()?;
+            Some(self.turn_solve(&inputs, false).ok()?.model())
+        } else {
+            let inputs = self.river_inputs(view, rng, true).ok()?;
+            Some(self.river_solve(&inputs, false).ok()?.model())
+        }
+    }
+
+    /// Search the turn: the real hand's probabilities, keeping the solve for
+    /// the river's ranges.
+    fn search_turn(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Option<(Vec<Action>, Vec<f64>)> {
+        let inputs = self.turn_inputs(view, rng, false).ok()?;
+        let solve = self.turn_solve(&inputs, true).ok()?;
+        let found = solve.strategy_for(inputs.hole);
+        if self.record_models && found.is_some() {
+            self.last_model = if acted_on_street(view) {
+                self.turn_solve(&inputs, false).ok().map(|s| s.model())
+            } else {
+                Some(solve.model())
+            };
+        }
+        self.last_turn = Some(solve);
+        found
+    }
+
+    /// Search the river: the real hand's probabilities.
+    fn search_river(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Option<(Vec<Action>, Vec<f64>)> {
+        let inputs = self.river_inputs(view, rng, false).ok()?;
+        let solve = self.river_solve(&inputs, true).ok()?;
+        let found = solve.strategy_for(inputs.hole);
+        if self.record_models && found.is_some() {
+            self.last_model = if acted_on_street(view) {
+                self.river_solve(&inputs, false).ok().map(|s| s.model())
+            } else {
+                Some(solve.model())
+            };
+        }
+        found
+    }
+
     /// Choose an action for the seat to act.
     pub fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
-        let turn = view.street == Street::Turn && self.settings.turn;
-        if !(view.street == Street::River || turn) || view.seat_order.len() != 2 {
+        self.last_model = None;
+        self.last_probabilities = None;
+        if !self.searches(view) {
             return self.blueprint.act(view, rng);
         }
-        let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
+        let turn = view.street == Street::Turn;
+        view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let started = Instant::now();
-        let found = if turn {
-            self.solve_turn(view, rng).map(|s| {
-                let found = s.strategy_for(hole);
-                self.last_turn = Some(s);
-                found
-            })
-        } else {
-            self.solve(view, rng).map(|s| s.strategy_for(hole))
-        };
-        let Ok(Some((actions, probabilities))) = found else {
+        let found = if turn { self.search_turn(view, rng) } else { self.search_river(view, rng) };
+        let Some((actions, probabilities)) = found else {
+            self.last_model = None;
             self.bump("fallback");
             return self.blueprint.act(view, rng);
         };
@@ -912,6 +1069,7 @@ impl<'a> SearchPolicy<'a> {
                 break;
             }
         }
+        self.last_probabilities = Some(probabilities);
         Ok(actions[choice])
     }
 }

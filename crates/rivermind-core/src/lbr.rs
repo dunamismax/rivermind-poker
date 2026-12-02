@@ -50,11 +50,12 @@ use crate::bundle::ServingBundle;
 use crate::cards::Card;
 use crate::duplicate::{self, Models, Spec, deck_for, py_round, seed_int};
 use crate::evaluator::Ranker;
-use crate::iso::{PAIRS, pair_cards};
+use crate::iso::{PAIRS, pair_cards, pair_index};
 use crate::multiway::{ACTIONS, CLASSES, MultiwayPolicy, early_options, is_early_first, sum4};
 use crate::nprandom::Pcg64;
 use crate::policy::{BlueprintPolicy, Stats, bump};
 use crate::pyrandom::PythonRandom;
+use crate::search::{SearchModel, SearchPolicy, evaluation_settings};
 use crate::state::{Action, HandConfig, HandState, Street, apply, start_hand};
 use crate::view::{SeatView, seat_view};
 
@@ -66,6 +67,10 @@ pub const SAMPLES: usize = 1_000;
 pub const BLOCK: u64 = 25;
 pub const FORMAT: u64 = 1;
 pub const KIND: &str = "rivermind-lbr";
+/// How LBR models a searching bot (`--level search|turn-search`), recorded
+/// beside the method, which stays the blueprint's so that the gate can
+/// compare the two reports (`comparable`).
+pub const SEARCH_MODEL: &str = "at a searched decision LBR reads every pair's probabilities from the bot's solve of it, the solve the bot plays from (a second solve of the same inputs, without the bot's own earlier actions held for its real hand, where it had acted on that street), and probes each of its raises with a solve of the bot's decision after it; elsewhere it reads the blueprint as for a bundle. After a searched turn the river's ranges are the ones the bot carries from its own turn solve";
 
 /// LBR's choice: -1 to fold, 0 to check or call, `i + 1` for `raises[i]`.
 ///
@@ -249,6 +254,9 @@ pub fn likelihood(probs: Option<&Probabilities>, action: Action) -> Option<Vec<f
 pub enum Policy<'a> {
     HeadsUp(BlueprintPolicy<'a>),
     Table(MultiwayPolicy<'a>),
+    /// A heads-up bundle that searches its river, or its turn and river
+    /// (`search.rs`, P5.8), modelled by its solves (`SearchPolicy::record_models`).
+    Search(SearchPolicy<'a>),
 }
 
 impl Policy<'_> {
@@ -256,6 +264,7 @@ impl Policy<'_> {
         match self {
             Policy::HeadsUp(p) => p.bundle,
             Policy::Table(p) => p.bundle,
+            Policy::Search(p) => p.blueprint.bundle,
         }
     }
 
@@ -263,6 +272,7 @@ impl Policy<'_> {
         match self {
             Policy::HeadsUp(p) => p.act(view, rng),
             Policy::Table(p) => p.act(view, rng),
+            Policy::Search(p) => p.act(view, rng),
         }
         .map_err(|e| e.0)
     }
@@ -271,20 +281,35 @@ impl Policy<'_> {
         match self {
             Policy::HeadsUp(p) => p.new_hand(),
             Policy::Table(p) => p.new_hand(),
+            Policy::Search(p) => p.new_hand(),
         }
     }
 
+    /// The blueprint's statistics (for a searching bot, those of the
+    /// decisions it left to its blueprint).
     pub fn stats(&self) -> &Stats {
         match self {
             Policy::HeadsUp(p) => &p.stats,
             Policy::Table(p) => &p.stats,
+            Policy::Search(p) => &p.blueprint.stats,
         }
+    }
+
+    /// The statistics a report records: the blueprint's, with a searching
+    /// bot's counts of searches beside them.
+    pub fn report_stats(&self) -> Stats {
+        let mut out = self.stats().clone();
+        if let Policy::Search(p) = self {
+            out.extend(p.stats.iter().map(|(k, &v)| (k.clone(), v)));
+        }
+        out
     }
 
     fn set_stats(&mut self, stats: Stats) {
         match self {
             Policy::HeadsUp(p) => p.stats = stats,
             Policy::Table(p) => p.stats = stats,
+            Policy::Search(p) => p.blueprint.stats = stats,
         }
     }
 
@@ -292,6 +317,7 @@ impl Policy<'_> {
         match self {
             Policy::HeadsUp(p) => p.probe(view, rng),
             Policy::Table(p) => p.probe(view, rng),
+            Policy::Search(p) => p.blueprint.probe(view, rng),
         }
     }
 
@@ -299,8 +325,24 @@ impl Policy<'_> {
         match self {
             Policy::HeadsUp(p) => p.real_action_at(view, d, node, token),
             Policy::Table(p) => p.real_action_at(view, d, node, token),
+            Policy::Search(p) => p.blueprint.real_action_at(view, d, node, token),
         }
     }
+}
+
+/// A searched decision's model as LBR's `Probabilities`: every pair's row, a
+/// pair the board blocks left at zero.
+fn searched_probabilities(model: SearchModel) -> Probabilities {
+    let n = model.actions.len();
+    let h = model.hands.len();
+    let mut matrix = vec![0.0; PAIRS * n];
+    for (i, hand) in model.hands.iter().enumerate() {
+        let p = pair_index(hand[0], hand[1]);
+        for a in 0..n {
+            matrix[p * n + a] = model.probabilities[a * h + i];
+        }
+    }
+    Probabilities { n, matrix, actions: model.actions.into_iter().map(Some).collect() }
 }
 
 /// Whether a decision is a nine-seat early seat's first, and its probabilities by pair if so.
@@ -397,11 +439,31 @@ impl<'a> Model<'a> {
         }
         let lost = self.policy.stats().get("lost").copied();
         let action = self.policy.act(view, rng)?;
+        // A searched decision: every pair's row from the bot's solve.
+        if let Policy::Search(p) = &mut self.policy
+            && let Some(model) = p.last_model.take()
+        {
+            return Ok((action, Some(searched_probabilities(model))));
+        }
         if self.policy.stats().get("lost").copied() != lost {
             return Ok((action, None));
         }
         let (d, node) = self.node(view, &mut PythonRandom::new(0));
         Ok((action, self.probabilities(view, d, node)))
+    }
+
+    /// Every pair's probabilities at a decision to come (LBR's probe of a
+    /// raise): the rows at the node the policy's mapping reaches, or a
+    /// searching bot's solve of it (`SearchPolicy::probe_model`), which leaves
+    /// the bot as it was. `None` when the policy checks or calls with any pair.
+    pub fn probe_probabilities(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Option<Probabilities> {
+        if let Policy::Search(p) = &mut self.policy
+            && let Some(model) = p.probe_model(view, rng)
+        {
+            return Some(searched_probabilities(model));
+        }
+        let (d, node) = self.node(view, rng);
+        self.probabilities(view, d, node)
     }
 
     /// A nine-seat early seat's first decision as the early table plays it, by pair.
@@ -750,8 +812,7 @@ impl<'a> LocalBestResponse<'a> {
             let (mut fp, mut wc) = (0.0, wp);
             if !after.is_over() && after.to_act == Some(other) {
                 let opp = seat_view(&after, other);
-                let (d, node) = self.model.node(&opp, probe_rng);
-                let probs = self.model.probabilities(&opp, d, node);
+                let probs = self.model.probe_probabilities(&opp, probe_rng);
                 if let Some(fold) = likelihood(probs.as_ref(), Action::FOLD) {
                     fp = dot(&fold, weights) / total;
                     let rest: Vec<f64> = weights.iter().zip(&fold).map(|(w, f)| w * (1.0 - f)).collect();
@@ -900,7 +961,18 @@ impl<'a> LocalBestResponse<'a> {
 fn policy_for<'m>(models: &'m Models, spec: &Spec) -> Result<Policy<'m>, String> {
     match spec {
         Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) => {}
-        _ => return Err(format!("LBR plays a checkpoint, a serving bundle or a nine-seat model, not {}", spec.text())),
+        Spec::Search { turn, .. } => {
+            let (bundle, _) = models.opened(spec)?;
+            let mut policy = SearchPolicy::new(bundle, evaluation_settings(*turn)).map_err(|e| e.0)?;
+            policy.record_models = true;
+            return Ok(Policy::Search(policy));
+        }
+        _ => {
+            return Err(format!(
+                "LBR plays a checkpoint, a serving bundle, a nine-seat model or a searching heads-up bundle, not {}",
+                spec.text()
+            ));
+        }
     }
     let (bundle, early) = models.opened(spec)?;
     Ok(if early.is_none() && spec.seats()? == 2 {
@@ -975,7 +1047,7 @@ pub fn play_block(
         }
     }
     result.lbr = lbr.stats.clone();
-    result.policy = lbr.model.policy.stats().clone();
+    result.policy = lbr.model.policy.report_stats();
     Ok(result)
 }
 
@@ -1159,7 +1231,12 @@ fn f(v: &Value) -> f64 {
 pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
     let r = &report["result"];
     let s = &report["settings"];
-    let policy = &report["policy"];
+    let search = match report["policy"]["spec"].as_str() {
+        Some("search") => " searching its river in real time",
+        Some("turn-search") => " searching its turn and river in real time",
+        _ => "",
+    };
+    let policy = if search.is_empty() { &report["policy"] } else { &report["policy"]["blueprint"] };
     let (lo, hi) = (f(&r["ci95_bb_per_100"][0]), f(&r["ci95_bb_per_100"][1]));
     let seats = s["seats"].as_u64().unwrap_or(2);
     let served = policy["spec"] == "bundle" || (policy["spec"] == "nine" && policy["kind"] == "bundle");
@@ -1169,7 +1246,7 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
         format!("# LBR: {name}"),
         String::new(),
         format!(
-            "Local best response{place} against the {} `{model}` ({} iterations), {} deals ({} hands) at {} big blinds, seed {}.",
+            "Local best response{place} against the {} `{model}` ({} iterations){search}, {} deals ({} hands) at {} big blinds, seed {}.",
             if served { "serving bundle" } else { "checkpoint" },
             commas(policy["iteration"].as_u64().unwrap_or(0)),
             commas(r["deals"].as_u64().unwrap_or(0)),
@@ -1233,6 +1310,9 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             other => other.as_str().unwrap_or("").to_string(),
         };
         lines.push(format!("- **{}:** {value}", key.replace('_', " ")));
+    }
+    if let Some(text) = report["search_model"].as_str() {
+        lines.push(format!("- **search model:** {text}"));
     }
     lines.extend([String::new(), "## LBR's actions".into(), String::new()]);
     lines.extend(["| Street and action | Count |".into(), "| --- | --- |".into()]);
@@ -1777,6 +1857,85 @@ mod tests {
             // A hand LBR never took over is the policy's own: the paired value only counts the others.
             assert!(one.plain != one.total);
         }
+    }
+
+    /// LBR against a searching bot (P5.8): recording its models and probing
+    /// it change nothing it plays, a searched decision's row for the bot's
+    /// own cards is what it drew from when it had not yet acted on that
+    /// street, a probe sees the solve the bot then makes, and runs repeat
+    /// whatever the threads.
+    #[test]
+    fn lbr_models_a_searching_bot() {
+        use crate::search::SearchSettings;
+        let Some(path) = test_bundle("RIVERMIND_TEST_BUNDLE") else { return };
+        let spec = Spec::Bundle(path.clone());
+        let mut models = Models::default();
+        models.load(&spec).unwrap();
+        let (bundle, _) = models.opened(&spec).unwrap();
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        for turn in [false, true] {
+            let quick = SearchSettings {
+                iterations: 30,
+                turn,
+                turn_iterations: 4,
+                rivers_per_iteration: 1,
+                ..Default::default()
+            };
+            let mut plain = SearchPolicy::new(bundle, quick).unwrap();
+            let mut modelled = Model::new(Policy::Search(SearchPolicy::new(bundle, quick).unwrap()));
+            if let Policy::Search(p) = &mut modelled.policy {
+                p.record_models = true;
+            }
+            let (mut rows, mut searched) = (0, 0);
+            for deal in 0..200 {
+                plain.new_hand();
+                modelled.policy.new_hand();
+                let (mut a, mut b) = (PythonRandom::new(deal), PythonRandom::new(deal));
+                let mut probe = PythonRandom::new(1000 + deal);
+                let mut state = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck_for(3, deal)).unwrap();
+                while let Some(seat) = state.to_act {
+                    let view = seat_view(&state, seat);
+                    // A probe before the decision leaves the bot as it was.
+                    let probed = modelled.probe_probabilities(&view, &mut probe);
+                    let expected = plain.act(&view, &mut a).unwrap();
+                    let (action, probs) = modelled.act(&view, &mut b).unwrap();
+                    assert_eq!(action, expected, "deal {deal}");
+                    let Policy::Search(bot) = &modelled.policy else { unreachable!() };
+                    assert_eq!(bot.stats, plain.stats);
+                    assert_eq!(bot.blueprint.stats, plain.blueprint.stats);
+                    if let Some(played) = &bot.last_probabilities {
+                        searched += 1;
+                        let probs = probs.expect("a searched decision is modelled");
+                        assert!(probs.actions.contains(&Some(action)));
+                        let [x, y] = view.hole_cards.unwrap();
+                        let p = crate::iso::pair_index(x, y);
+                        let row = &probs.matrix[p * probs.n..(p + 1) * probs.n];
+                        assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-5);
+                        let acted = view.actions.iter().any(|r| r.street == view.street && r.seat == seat);
+                        if !acted {
+                            assert_eq!(row, &played[..]);
+                            // Probed with the same mapping, the solve is the one played.
+                            let probed = probed.expect("a searched decision is probed");
+                            assert_eq!(probed.matrix, probs.matrix);
+                            rows += 1;
+                        }
+                    } else if bot.searches(&view) {
+                        assert!(bot.stats.contains_key("fallback"));
+                    }
+                    state = apply(&state, action).unwrap();
+                }
+            }
+            assert!(rows > 5 && searched >= rows, "turn {turn}: {rows} rows, {searched} searched");
+        }
+
+        let search = Spec::Search { bundle: path, turn: false };
+        let mut models = Models::default();
+        models.load(&search).unwrap();
+        let s = settings(20, 2);
+        let one = run_lbr(&search, &models, &s, 1, |_| {}).unwrap();
+        let two = run_lbr(&search, &models, &s, 2, |_| {}).unwrap();
+        assert_eq!(one.summary(&s), two.summary(&s));
+        assert!(one.policy.get("searched").copied().unwrap_or(0) > 0, "{:?}", one.policy);
     }
 
     #[test]
