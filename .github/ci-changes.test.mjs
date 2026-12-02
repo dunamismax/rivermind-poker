@@ -53,6 +53,8 @@ const CASES = [
 	['crates/rivermind-core/src/multiway.rs', ['web', 'rust']],
 	['crates/rivermind-core/src/bin/bots-reference.rs', ['web', 'rust']],
 	['crates/rivermind-core/src/search.rs', ['rust']],
+	['crates/rivermind-benchmark/src/lib.rs', ['rust']],
+	['crates/rivermind-benchmark/Cargo.toml', ['rust']],
 	['crates/Cargo.lock', ['web', 'rust']],
 	['crates/rivermind-core/AGENTS.md', []],
 	// deploy/: the CI check is tested in the `changes` job, and Vitest reads

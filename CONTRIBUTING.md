@@ -55,6 +55,14 @@ target/release/tables synthetic /tmp/synthetic --seed 0                         
 target/release/train-parity /tmp/synthetic --workers 8                                   # Python's recorded runs, checkpoint for checkpoint, straight and resumed (--abstraction 6max-s1 too)
 ```
 
+**Outside benchmarks (P9.2).** `crates/rivermind-benchmark` plays a heads-up serving bundle against [Slumbot](https://slumbot.com)'s API and the [GTO Wizard Benchmark](https://researcher.gtowizard.com/docs), both 200 big blinds deep. At each of its decisions it rebuilds the hand the service describes in the Rust engine and lets the policy decide from the engine's seat view (`--search`, `--turn` for search). A run directory under `artifacts/benchmarks/` keeps `run.json` and one line per finished hand in `hands.jsonl`, so a run stopped for any reason resumes where it was (GTO Wizard's unfinished hand first), and `summary` writes `summary.json`: the result, by position, Slumbot's result less its baseline and GTO Wizard's AIVAT, each with a 95% interval. Slumbot needs no account and is played on one thread without logging in; GTO Wizard reads `GTOWIZARD_API_KEY` from `~/.config/rivermind-poker/gtowizard.env` and allows 20 hands at once (`--threads 4` is plenty) and 100,000 a month. Playing GTO Wizard puts the hands on its public leaderboard, which the owner approved when applying for the key; its data is for evaluation only. From `crates/`:
+
+```sh
+target/release/benchmark slumbot ../artifacts/models/hu-m1-s0-1024m/bundle --run ../artifacts/benchmarks/slumbot-hu-m1-s0-1024m --hands 20000
+target/release/benchmark gtowizard ../artifacts/models/hu-m1-s0-1024m/bundle --run ../artifacts/benchmarks/gtowizard-hu-m1-s0-1024m --hands 3000 --threads 4
+target/release/benchmark summary ../artifacts/benchmarks/slumbot-hu-m1-s0-1024m
+```
+
 **The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up or six-seat blueprint (`--abstraction hu-m1` or `6max-s1`) and computes the run Python's retired `blueprint train` computed, byte for byte, much faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). It compiles the trees itself, in Rust (P9.3c), with the same hashes; its checkpoints are Python's format, so it resumes the runs Python trained, and `blueprint evaluate`, `info` and `strategy` read them. Python's trainer was deleted at P9.3c; `chunk-parity` and `train-parity` hold this one to what it recorded (`trainer-digests.json`). Ctrl-C or SIGTERM stops at the end of a batch with a checkpoint. `crates/target/release/blueprint export CHECKPOINT --out DIR` exports either trainer's checkpoint as a serving bundle with the same files Python's retired export wrote (P9.3c). Run it at `nice -n 19` like any training:
 
 ```sh

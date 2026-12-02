@@ -206,6 +206,8 @@ crates/                          the Rust core of Phase 9 (P9.3), a cargo worksp
                                  bundle-parity.rs checks the bundle reader against Python's recorded reports (bundle-digests.json);
                                  mccfr.rs and train.rs train (src/bin/mccfr-train.rs), held by chunk-parity.rs and
                                  train-parity.rs to the runs Python's deleted trainer recorded (trainer-digests.json)
+                                 rivermind-benchmark/ plays a heads-up bundle against Slumbot and the GTO Wizard Benchmark
+                                 over their APIs (P9.2), the only network code in crates/
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
                                  RiverMindUITests/ (XCUITest), RiverMindKit/ (a Swift package with
@@ -279,6 +281,7 @@ target/release/blueprint evaluate <checkpoint, run, bundle or nine-seat model> -
 target/release/blueprint lbr <bundle or nine-seat model> --name <name> [--deals N] [--seats N]   # local best response, Python's reports (P9.3c)
 target/release/blueprint gate <report.json> [--incumbent SPEC] [--lbr R --incumbent-lbr R]   # the promotion gate, with LBR's rule (P9.3c)
 target/release/tables build [--out DIR --name NAME --flop_buckets N ...]   # card tables, Python's files byte for byte (P9.3c); verify <dir>, bucket <dir> <hole> [<board>]
+target/release/benchmark slumbot|gtowizard <bundle> --run <dir> --hands N [--threads 4] [--search [--turn]]   # outside benchmarks (P9.2), resumable; summary <dir>
 target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19;
                                              # --turn searches the turn too, to a depth limit
 RIVERMIND_TEST_BUNDLE=<bundle> cargo test --release --lib turn   # the turn search's tests, which need a heads-up bundle
@@ -460,6 +463,7 @@ Every version is exact: `web/package.json` pins each dependency (at the host's b
 | mediasoup, mediasoup-client, ts-mls | 3.32.2, 3.26.0, 1.6.4 | table voice (Phase 4C); mediasoup's worker binary comes with its install script; ts-mls patched (`web/patches/`) |
 | Rust, mls-rs, mls-rs-crypto-rustcrypto | 1.99.1, 0.58.0, 0.24.0 | the app's MLS member (P5D.9); `ios/mls/rust-toolchain.toml` and `Cargo.lock`, built with `--locked` |
 | Rust, serde, serde_json, sha2, memmap2, toml | 1.99.1, 1.0.229, 1.0.149, 0.10.9, 0.9.12, 1.2.3 | the Phase 9 core (P9.3); `crates/rust-toolchain.toml` and `crates/Cargo.lock`; offline tooling, not distributed |
+| ureq (rustls) | 3.5.2 | `crates/rivermind-benchmark`, the outside benchmarks' HTTP client (P9.2), apart from the core; offline tooling, not distributed |
 | PostgreSQL | 18 | the host cluster on ubuntu-vm, and the `postgres:18` service in CI |
 | Xcode, Swift | 27.2 with Swift 6.4 on this Mac; 26.6 with Swift 6.2 in CI | the app (Phase 5D); `DEVELOPER_DIR` in the CI workflow, `swift-tools-version: 6.2` in `ios/RiverMindKit/Package.swift` |
 | iOS | 26.0 and later (`IPHONEOS_DEPLOYMENT_TARGET`); simulators on iOS 27.2 here and 26.5 in CI | [docs/ios.md](docs/ios.md#the-oldest-ios-26) says why 26 |
