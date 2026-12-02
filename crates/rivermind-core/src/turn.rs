@@ -1040,7 +1040,7 @@ mod tests {
     #[test]
     fn leaf_values_match_a_brute_force_sum() {
         let Some(bundle) = bundle() else { return };
-        let mut solve = solve_for(&bundle, &[], None);
+        let solve = solve_for(&bundle, &[], None);
         let state = checked_to_turn("2c7d9hJs");
         let h = solve.hands.len();
         let p = 1;
