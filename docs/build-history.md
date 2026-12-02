@@ -15,6 +15,45 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-02 (D-33)
+
+**2026-12-02 · Build run 18: P9.11 closed: playtest hands replayed, betting/shove-calling audited, and `depth_index` folded-seat bug fixed.**
+- **Replayed (ubuntu-vm only):** all 139 hands (1,627 bot decisions) of the 2026-12-02 playtest ([docs/playtest-2026-12-02.md](playtest-2026-12-02.md)). Key findings: `#43546` (Q8 on Q-8-8-A-K) was 9-seat Hard folding `AdAc` (Aces full) on an under-trained river re-entry (`node 231280`, bucket 199 = `(128,128)`); under HU river and turn+river search (`bet-audit q8`), search calls 100% with Aces full and folds 100% of all two-pair hands (`hu-m1` called 26–65%). `#44147`/`#44444`/`#45079` traced to `9max-o1-e50-s0` early-table shoves (37.4% of 9-seat Hard shoves) and under-trained multi-limp-then-shove nodes (`96s` 46% for 334 bb, `32o` 87%); `#43206` to `6max-s1` having 0% non-all-in postflop re-raises; `#45064` to 30% pseudo-harmonic ghost-all-in mapping on 4–4.5 bb raises; `#45658` (BB folding `KK` 82.7% to a 37.9 bb shove) to `depth_index` counting a folded 771 bb stack.
+- **Measured (`crates/rivermind-core/src/bin/bet-audit.rs`):** raising, re-raising, shoving, and `shover` calling across 2/6/9 seats, Easy/Medium/Hard/Search, and 40/100/200/300 bb ([report](evaluations/betting-audit-2026-12-02.md)). Added measured criteria from every strategy/tree finding to P5.8, P9.4, P9.5, P9.8, and P9.9.
+- **Fixed:** `MultiwayPolicy::depth_index` (`crates/rivermind-core/src/multiway.rs` & `web/src/lib/server/bots/multiway.ts`) now ignores already-folded seats (`!view.folded[s]`), matching `RealTable::spr()`. Zero change to equal-stack evaluations; fixes `#45658` (`KK` 17% → 100% call) and improves 150 bb Hard vs 35 bb `shover` by +1.9 bb/100/seat at 6-max and +1.4 bb/100/seat at 9-max. Unit tests added in Rust and TypeScript.
+- **Gate and deploy:** `cargo fmt`, `clippy -D warnings`, `cargo test --release` (core 139, integration 7, benchmark 7, node 2); `pnpm check`, `pnpm lint`, `pnpm build`, `pnpm native`, `pnpm bots:parity` (short + 20k real 6-max & 20k real 9-max, all ok), Vitest 117 files with PostgreSQL (11 load-timed-out files at load ~355 passed 11/11 with `--maxWorkers=1`), Chromium desktop & phone e2e (110 passed, 10 skipped). Deployed `6fd4a0f` live (release `20261202T213608Z-6fd4a0fa45c4`; host suites 117 files, 1,414 passed and 11 skipped; candidate peak 280 MiB, live 282.3 MiB; smokes passed; restart 4 s; voice and Caddy unchanged).
+- **Next:** when pid 52829 (river search gate evaluation) finishes, `blueprint level` it with the LBR and deploy; record pid 86933 (last carry match); then finish P5.8 and start P9.4.
+
+### Phase 9 open steps archived from BUILD.md on 2026-12-02 (D-33: stopped and deferred)
+
+Owner decision `D-33` revoked `D-31` and stopped Phase 9 Rust MCCFR/search R&D so RiverMind Poker ships `v1.0.0` with its current promoted champions (`hu-m1-s0-1024m`, `6max-s1-s0-3600m`, `9max-o1-e50-s0`) and enters maintenance mode while Rust poker solver R&D focuses on FeltPrep. The unfinished Phase 9 steps as they stood at `03fda70` are preserved below verbatim:
+
+- [ ] **P5.8 · Real-time search, heads-up** (moved from Phase 5B to Phase 8, then into this phase, 2026-11-28) · Depends on: P5.9, P9.1, P9.3 (serving deploys when ready, D-29)
+  - [x] **First, the policy in Rust (2026-12-01):** the heads-up `BlueprintPolicy` (depth class, action mapping, re-entry, per-hand memory, borrowed buckets, real sizing) runs on `crates/rivermind-core`, decision for decision with Python.
+  - [x] **Second, search on the river (2026-12-01):** every heads-up river decision is re-solved in Rust from the blueprint's ranges (`search.rs`), and a Rust duplicate match (`search-match`) measures it against the blueprint.
+  - [x] **Third, the turn to a depth limit (2026-12-01):** every heads-up turn decision is solved in Rust (`turn.rs`) with four blueprint continuations for each player at the leaves, valued by the blueprint's river on sampled river cards; `search-match --turn` measures it.
+  - [ ] Depth-limited subgame solving for heads-up runs within the serving budget, and its evaluation shows a significant gain over the blueprint alone.
+  - [ ] The method is depth-limited solving with several continuation strategies at the leaves (Brown, Sandholm and Amos, 2018): the blueprint, and copies of it biased toward folding, calling and raising. It re-solves with safe, nested subgame solving (Brown and Sandholm, 2017), so an opponent's off-tree bet is solved at the size it was made, not mapped to a nearby size. The min-bet probe and LBR show the translation leak closed.
+  - [ ] The serving budget is measured on ubuntu-vm. Every decision's search finishes within its time limit, at most two seconds at the 95th percentile, with as many tables searching at once as P7.3's load test seats. When a search runs out of time the bot plays the blueprint, and reports count how often. Its memory fits the web unit's limits, or the limits are changed and recorded (D-17).
+  - [ ] The site plays what was evaluated. The search is one Rust implementation, evaluated by the Rust evaluation tools (`P9.3c`, D-32) and called from the Node server (a native addon, or a local service the web unit talks to), with the same results seed for seed in both.
+  - [ ] It is promoted as heads-up Hard through the raised gate: it beats the blueprint champion head to head with a 95% interval above zero, and its LBR exploitability is lower. Its Slumbot and GTO Wizard Benchmark results (P9.2) are published.
+  - Remaining at archival (2026-12-02, `03fda70`): `Safety::Resolve` and `Safety::Maxmargin` built for river and turn search (`4713d42`); unsafe river search (`hu-m1-s0-1024m-search`) recorded `inconclusive` vs blueprint on 20k deals (+8.93, −1.01 to +18.87); full 20k LBR + 60k gate evaluation of `search-maxmargin`, multi-table turn budget check on `ubuntu-vm`, depth-limited flop search, and Slumbot/GTO Wizard benchmarks were stopped under D-33.
+
+- [ ] **P9.4 · Finer abstractions, chosen by measurement** · Depends on: P9.3a, P9.3b, P5.8
+  - Potential-aware flop/turn buckets, larger HU tree with 200 bb depth class, 6-max graph with ≥2 preflop open sizes and non-all-in postflop re-raises + 200 bb depth, native 9-seat blueprint, `bet-audit` shove-sanity thresholds, and DCFR vs PCFR+ training comparison. Deferred under D-33.
+- [ ] **P9.5 · Real-time search at six and nine seats** · Depends on: P5.8, P9.4
+  - Pluribus-style multiway depth-limited search with unequal-stack handling. Deferred under D-33.
+- [ ] **P9.6 · Learned values: self-play with search** · Depends on: P5.8 · Optional stretch
+  - Public-belief-state value network replacing continuation strategies. Deferred under D-33.
+- [ ] **P9.7 · A model of how people play** · Depends on: P9.1 · Uses Q-18
+  - Behaviour-cloning policy trained on licensed hand histories. Deferred under D-33.
+- [ ] **P9.8 · Easy and Medium as coherent players** · Depends on: P5.8, and P9.7 where available
+  - Coherent single-player difficulty ladder, shove-calling / 4-betting sanity (`P9.11`), and aggregate calibration against human play. Deferred under D-33.
+- [ ] **P9.9 · A Hard that adapts, safely** · Depends on: P9.5 · Optional
+  - Safe-exploitation session adaptation (including widening against repeated shovers). Deferred under D-33.
+- [ ] **P9.10 · Publish the research** · Depends on: P5.8 · Owner gate
+  - Reproducible write-up of methods and evaluations. Deferred under D-33.
+
 **2026-12-02 · Build run 17: P7.9 closed: the shuffle proved fair, and every live deal verifiable.**
 - **Proved:** exact odds by counting (`fairness/odds.ts`, every seven-card hand; pocket pairs and four of a kind for anyone at 2 to 9 seats), quoted on `/fairness`. The live dealer through `Table.startHand` passes positions, pairs and categories over two runs of 5,000,000 hands; off-by-one and modulo-biased generators fail at p ≈ 0. `seededDealer`/`seededRandom` live in `*.testing.ts`, guarded by `guard.spec.ts` and the runtime ([docs/fairness.md](docs/fairness.md)).
 - **Audited live:** all 6,393 stored decks pass. The playtester's 139 hands ran hot (four of a kind 6 against 1.82, four aces 2 against 0.14, p ≈ 0.01) with clean decks; a 2,000,000-hand excess of four aces (p = 0.0047) did not repeat over 20,000,000 independent nine-seat hands (z = −0.72): chance.
