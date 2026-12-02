@@ -19,13 +19,15 @@
 //! of Brown and Sandholm (2017): the opponent's range at the river's start is
 //! the blueprint's, not one the solve may exploit. The turn and earlier
 //! streets, which need continuation strategies at a depth limit (Brown,
-//! Sandholm and Amos, 2018), still play the blueprint.
+//! Sandholm and Amos, 2018), play the blueprint unless the turn is searched
+//! too (`turn.rs`); then the river's ranges come from the turn solve that
+//! chose the bot's turn actions (`Carry`).
 //!
 //! The solve is deterministic for its settings: the same decision gives the
 //! same strategy whatever the machine, and the only random draw is the one
 //! that picks the action, from the generator the caller passes (D-8).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::abstraction::{Abstraction, abstract_actions, street_level};
@@ -69,6 +71,38 @@ pub struct SearchSettings {
     pub turn_iterations: usize,
     /// River cards each turn iteration evaluates its leaves on.
     pub rivers_per_iteration: usize,
+    /// Where a river search takes its ranges from after a searched turn.
+    pub carry: Carry,
+}
+
+/// Where a river search after a searched turn takes each role's range from.
+/// Without a searched turn (river search alone, or a turn that fell back to
+/// the blueprint) both come from the blueprint, as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carry {
+    /// Both from the blueprint's mapping of every pre-river action, the bot's
+    /// searched turn actions included (as P5.8's first turn report played).
+    Blueprint,
+    /// The bot's own range from the turn solve that chose its turn actions;
+    /// the opponent's from the blueprint.
+    Own,
+    /// Both from the turn solve: the river assumes each player played the
+    /// turn as the solve did, as Pluribus updates its beliefs.
+    Both,
+}
+
+impl Carry {
+    pub fn name(self) -> &'static str {
+        match self {
+            Carry::Blueprint => "blueprint",
+            Carry::Own => "own",
+            Carry::Both => "both",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Carry> {
+        [Carry::Blueprint, Carry::Own, Carry::Both].into_iter().find(|c| c.name() == name)
+    }
 }
 
 impl Default for SearchSettings {
@@ -80,6 +114,7 @@ impl Default for SearchSettings {
             turn: false,
             turn_iterations: 100,
             rivers_per_iteration: 3,
+            carry: Carry::Both,
         }
     }
 }
@@ -717,6 +752,8 @@ pub struct SearchPolicy<'a> {
     pub times: Vec<f64>,
     /// Seconds each turn search took.
     pub turn_times: Vec<f64>,
+    /// This hand's last turn solve, whose ranges the river search carries.
+    last_turn: Option<TurnSolve>,
 }
 
 impl<'a> SearchPolicy<'a> {
@@ -727,11 +764,13 @@ impl<'a> SearchPolicy<'a> {
             stats: BTreeMap::new(),
             times: Vec::new(),
             turn_times: Vec::new(),
+            last_turn: None,
         })
     }
 
     pub fn new_hand(&mut self) {
         self.blueprint.new_hand();
+        self.last_turn = None;
     }
 
     fn bump(&mut self, name: &str) {
@@ -746,7 +785,7 @@ impl<'a> SearchPolicy<'a> {
         self.blueprint.locate(view, rng);
         let d = self.blueprint.depth_index(view);
         let hands = hands_off(&view.board);
-        let ranges = blueprint_ranges(
+        let mut ranges = blueprint_ranges(
             self.blueprint.bundle,
             d,
             &self.blueprint.last_path,
@@ -755,12 +794,40 @@ impl<'a> SearchPolicy<'a> {
             self.settings.floor,
             Street::River,
         )?;
-        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::River).map(real_action).collect();
         let role = role_of(&start, view.seat);
+        if let Some(carried) = self.carried_ranges(view, &hands) {
+            match self.settings.carry {
+                Carry::Blueprint => {}
+                Carry::Own => ranges[role] = carried[role].clone(),
+                Carry::Both => ranges = carried,
+            }
+            if self.settings.carry != Carry::Blueprint {
+                self.bump("carried");
+            }
+        }
+        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::River).map(real_action).collect();
         let mut solve = RiverSolve::new(&start, &real, &SEARCH_RIVER, ranges, hands, Some((role, hole)))?;
         let deadline = self.settings.time_limit.map(|t| Instant::now() + t);
         solve.run(self.settings.iterations, deadline);
         Ok(solve)
+    }
+
+    /// Each role's range over the river's `hands` after the turn as this
+    /// hand's last turn solve played it, or `None` when the turn was not
+    /// searched or its real actions left that solve's tree.
+    fn carried_ranges(&self, view: &SeatView, hands: &[[Card; 2]]) -> Option<[Vec<f64>; 2]> {
+        let solve = self.last_turn.as_ref()?;
+        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
+        let turn = solve.ranges_after(&real, self.settings.floor)?;
+        let index: HashMap<[Card; 2], usize> = solve.hands.iter().enumerate().map(|(i, &h)| (h, i)).collect();
+        let mut out = [Vec::with_capacity(hands.len()), Vec::with_capacity(hands.len())];
+        for h in hands {
+            let i = *index.get(h).or_else(|| index.get(&[h[1], h[0]]))?;
+            for role in 0..2 {
+                out[role].push(turn[role][i]);
+            }
+        }
+        Some(out)
     }
 
     /// The solved depth-limited subgame for the turn decision facing `view.seat`.
@@ -807,7 +874,11 @@ impl<'a> SearchPolicy<'a> {
         let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let started = Instant::now();
         let found = if turn {
-            self.solve_turn(view, rng).map(|s| s.strategy_for(hole))
+            self.solve_turn(view, rng).map(|s| {
+                let found = s.strategy_for(hole);
+                self.last_turn = Some(s);
+                found
+            })
         } else {
             self.solve(view, rng).map(|s| s.strategy_for(hole))
         };

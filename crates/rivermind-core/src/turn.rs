@@ -819,6 +819,32 @@ impl TurnSolve {
         out.iter().zip(&self.ranges[0]).map(|(x, r)| (x * r) as f64).sum()
     }
 
+    /// Each role's range after `real`, a path of turn actions from the
+    /// subgame's root: the turn's start ranges, times each acting hand's
+    /// average-strategy probability of the action taken, floored at `floor`
+    /// as the blueprint's ranges are. `None` when an action is not in the
+    /// tree. The river search starts from these (`Carry`), so that it
+    /// assumes the turn was played as this solve played it.
+    pub fn ranges_after(&self, real: &[Action], floor: f64) -> Option<[Vec<f64>; 2]> {
+        let h = self.hands.len();
+        let mut ranges = self.ranges.clone().map(|r| r.into_iter().map(f64::from).collect::<Vec<f64>>());
+        let mut strategy = Vec::new();
+        let mut v = 0;
+        for action in real {
+            let node = &self.nodes[v];
+            let Kind::Decision { role } = node.kind else { return None };
+            let a = node.actions.iter().position(|x| x == action)?;
+            strategy.clear();
+            strategy.resize(node.actions.len() * h, 0.0);
+            self.average_strategy(v, &mut strategy);
+            for (r, &p) in ranges[role].iter_mut().zip(&strategy[a * h..(a + 1) * h]) {
+                *r *= f64::from(p).max(floor);
+            }
+            v = node.children[a];
+        }
+        Some(ranges)
+    }
+
     /// The actions at the current node, and the average strategy's
     /// probabilities for `cards` there.
     pub fn strategy_for(&self, cards: [Card; 2]) -> Option<(Vec<Action>, Vec<f64>)> {
@@ -1060,6 +1086,91 @@ mod tests {
         assert_eq!(solve.nodes[solve.current].kind, Kind::Decision { role: 1 });
         let i = solve.hands.iter().position(|h| *h == hero || *h == [hero[1], hero[0]]).unwrap();
         assert_eq!(solve.frozen[0], Some((i, 0)));
+    }
+
+    #[test]
+    fn ranges_after_split_each_range_over_the_actions_taken() {
+        let Some(bundle) = bundle() else { return };
+        let hero = [cards("Ah").unwrap()[0], cards("Kd").unwrap()[0]];
+        let mut solve = solve_for(&bundle, &[Action::CHECK], Some((1, hero)));
+        solve.run(20, None);
+        let start = solve.ranges_after(&[], 0.0).unwrap();
+        let Kind::Decision { role } = solve.nodes[0].kind else { panic!("the root decides") };
+        assert_eq!(role, 1);
+        // With no floor, the acting role's range splits over the root's actions exactly.
+        let mut total = vec![0.0; solve.hands.len()];
+        for &a in &solve.nodes[0].actions {
+            let after = solve.ranges_after(&[a], 0.0).unwrap();
+            assert_eq!(after[0], start[0], "the other role's range is untouched");
+            total.iter_mut().zip(&after[1]).for_each(|(t, x)| *t += x);
+        }
+        for (t, s) in total.iter().zip(&start[1]) {
+            assert!((t - s).abs() < 1e-5 * s.max(1.0), "{t} against {s}");
+        }
+        // The hero's real check is held for its real hand.
+        let i = solve.hands.iter().position(|h| *h == hero || *h == [hero[1], hero[0]]).unwrap();
+        assert_eq!(solve.ranges_after(&[Action::CHECK], 0.0).unwrap()[1][i], start[1][i]);
+        // Then the button's range splits over its answers to the check.
+        let check = solve.nodes[0].children[0];
+        let before = solve.ranges_after(&[Action::CHECK], 0.0).unwrap();
+        let mut total = vec![0.0; solve.hands.len()];
+        for &a in &solve.nodes[check].actions {
+            let after = solve.ranges_after(&[Action::CHECK, a], 0.0).unwrap();
+            assert_eq!(after[1], before[1]);
+            total.iter_mut().zip(&after[0]).for_each(|(t, x)| *t += x);
+        }
+        for (t, s) in total.iter().zip(&before[0]) {
+            assert!((t - s).abs() < 1e-5 * s.max(1.0), "{t} against {s}");
+        }
+        // A floor keeps every hand in; an action off the tree gives nothing.
+        let floored = solve.ranges_after(&[Action::CHECK, Action::CHECK], 0.01).unwrap();
+        assert!(floored[0].iter().zip(&before[0]).all(|(f, b)| *f >= 0.01 * b - 1e-9));
+        assert!(solve.ranges_after(&[Action::bet(137)], 0.0).is_none());
+    }
+
+    #[test]
+    fn the_river_search_carries_the_turn_solves_ranges() {
+        use crate::search::{Carry, SearchPolicy, SearchSettings};
+        use crate::view::seat_view;
+        let Some(bundle) = bundle() else { return };
+        let settings = SearchSettings {
+            iterations: 20,
+            turn: true,
+            turn_iterations: 4,
+            rivers_per_iteration: 1,
+            carry: Carry::Both,
+            ..SearchSettings::default()
+        };
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        let mut rivers = 0;
+        for deal in 0..40u64 {
+            let mut rng = PythonRandom::new(deal);
+            let mut deck: Vec<Card> = (0..52).collect();
+            for i in (1..52).rev() {
+                deck.swap(i, (rng.random() * (i + 1) as f64) as usize);
+            }
+            let mut bots =
+                [SearchPolicy::new(&bundle, settings).unwrap(), SearchPolicy::new(&bundle, settings).unwrap()];
+            bots.iter_mut().for_each(SearchPolicy::new_hand);
+            let mut state = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
+            while let Some(seat) = state.to_act {
+                let action = bots[seat].act(&seat_view(&state, seat), &mut rng).unwrap();
+                state = apply(&state, action).unwrap();
+            }
+            for bot in &bots {
+                let get = |k: &str| bot.stats.get(k).copied().unwrap_or(0);
+                assert_eq!(get("fallback"), 0);
+                // Every river search after a searched turn starts from that solve's ranges.
+                if get("turn_searched") > 0 {
+                    assert_eq!(get("carried"), get("searched"));
+                }
+                rivers += get("carried");
+            }
+            if rivers >= 4 {
+                return;
+            }
+        }
+        panic!("only {rivers} river searches carried a turn solve's ranges in 40 deals");
     }
 
     #[test]

@@ -40,7 +40,7 @@ use rivermind_core::cards::cards_str;
 use rivermind_core::duplicate::seed_int;
 use rivermind_core::policy::{BlueprintPolicy, PolicyError};
 use rivermind_core::pyrandom::PythonRandom;
-use rivermind_core::search::{SearchPolicy, SearchSettings};
+use rivermind_core::search::{Carry, SearchPolicy, SearchSettings};
 use rivermind_core::state::{Action, legal_actions};
 use rivermind_core::train::{stop_on_signals, stop_requested};
 use rivermind_core::view::seat_view;
@@ -390,8 +390,14 @@ fn run(o: Options) -> Fallible<()> {
         "bundle": o.bundle.display().to_string(),
         "bundle_identity": identity,
         "player": match &o.search { None => "blueprint", Some(s) if s.turn => "turn and river search", Some(_) => "river search" },
-        "search": o.search.as_ref().map(|s| json!({"iterations": s.iterations, "floor": s.floor, "turn": s.turn,
-            "turn_iterations": s.turn_iterations, "rivers_per_iteration": s.rivers_per_iteration})),
+        "search": o.search.as_ref().map(|s| {
+            let mut search = json!({"iterations": s.iterations, "floor": s.floor, "turn": s.turn,
+                "turn_iterations": s.turn_iterations, "rivers_per_iteration": s.rivers_per_iteration});
+            if s.turn {
+                search["carry"] = json!(s.carry.name());
+            }
+            search
+        }),
         "seed": o.seed,
     });
     let run_file = o.run.join("run.json");
@@ -507,7 +513,7 @@ fn write_summary(run: &Path) -> Fallible<()> {
 
 fn parse(args: Vec<String>) -> Fallible<Options> {
     let usage = "usage: benchmark slumbot|gtowizard <bundle> --run <dir> --hands N [--seed 0] [--threads 1] \
-                 [--search [--iterations 400] [--turn]] | benchmark summary <dir>";
+                 [--search [--iterations 400] [--turn [--carry both]]] | benchmark summary <dir>";
     let (service, bundle) = match args.as_slice() {
         [s, b, ..] if s == "slumbot" || s == "gtowizard" => (s.clone(), PathBuf::from(b)),
         _ => return Err(usage.into()),
@@ -529,6 +535,10 @@ fn parse(args: Vec<String>) -> Fallible<Options> {
                 search.turn = true;
             }
             "--iterations" => search.iterations = value()?.parse().map_err(|e| format!("--iterations: {e}"))?,
+            "--carry" => {
+                let name = value()?;
+                search.carry = Carry::named(&name).ok_or(format!("--carry is blueprint, own or both, not {name}"))?
+            }
             _ => return Err(format!("unknown option {flag}\n{usage}")),
         }
     }

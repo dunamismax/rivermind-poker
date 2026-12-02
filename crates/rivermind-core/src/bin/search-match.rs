@@ -11,11 +11,12 @@
 //!
 //!   cargo run --release --bin search-match -- <bundle> [--deals 2000] [--seed 0]
 //!     [--threads 8] [--iterations 400] [--floor 0.002] [--stack-bb 100]
-//!     [--turn] [--turn-iterations 100] [--rivers 3]
+//!     [--turn] [--turn-iterations 100] [--rivers 3] [--carry both|own|blueprint]
 //!     [--candidate search|blueprint] [--control blueprint|river]
 //!     [--out report.json] [--no-verify]
 //!
-//! `--turn` searches turn decisions too, to a depth limit (`turn.rs`), and
+//! `--turn` searches turn decisions too, to a depth limit (`turn.rs`), with
+//! the river's ranges carried from the turn solve (`--carry`, `search.rs`), and
 //! `--control river` makes the control river search instead of the
 //! blueprint, so that the paired result is what searching the turn adds.
 //!
@@ -40,7 +41,7 @@ use rivermind_core::bundle::ServingBundle;
 use rivermind_core::duplicate::{deck_for, seed_int};
 use rivermind_core::policy::{BlueprintPolicy, PolicyError};
 use rivermind_core::pyrandom::PythonRandom;
-use rivermind_core::search::{SearchPolicy, SearchSettings};
+use rivermind_core::search::{Carry, SearchPolicy, SearchSettings};
 use rivermind_core::state::{Action, HandConfig, apply, start_hand};
 use rivermind_core::view::{SeatView, seat_view};
 use serde_json::json;
@@ -106,6 +107,11 @@ fn options() -> Result<Options, String> {
             "--turn-iterations" => {
                 o.settings.turn_iterations = value()?.parse().map_err(|e| format!("--turn-iterations: {e}"))?
             }
+            "--carry" => {
+                let name = value()?;
+                o.settings.carry =
+                    Carry::named(&name).ok_or(format!("--carry is blueprint, own or both, not {name}"))?
+            }
             "--rivers" => o.settings.rivers_per_iteration = value()?.parse().map_err(|e| format!("--rivers: {e}"))?,
             "--stack-bb" => o.stack_bb = value()?.parse().map_err(|e| format!("--stack-bb: {e}"))?,
             "--candidate" => o.candidate = value()?,
@@ -136,6 +142,7 @@ struct Deal {
     turn_times: Vec<f64>,
     searched: u64,
     turn_searched: u64,
+    carried: u64,
     fallback: u64,
 }
 
@@ -162,6 +169,7 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
         turn_times: Vec::new(),
         searched: 0,
         turn_searched: 0,
+        carried: 0,
         fallback: 0,
     };
     for control in [false, true] {
@@ -187,6 +195,7 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
                 out.turn_times.extend(&p.turn_times);
                 out.searched += p.stats.get("searched").copied().unwrap_or(0);
                 out.turn_searched += p.stats.get("turn_searched").copied().unwrap_or(0);
+                out.carried += p.stats.get("carried").copied().unwrap_or(0);
                 out.fallback += p.stats.get("fallback").copied().unwrap_or(0);
             }
         }
@@ -251,7 +260,7 @@ fn run() -> Result<(), String> {
     let (mut total, mut squares, mut button, mut blind) = (0.0, 0.0, 0.0, 0.0);
     let (mut paired, mut paired_squares) = (0.0, 0.0);
     let (mut times, mut turn_times): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
-    let (mut searched, mut turn_searched, mut fallback) = (0, 0, 0);
+    let (mut searched, mut turn_searched, mut carried, mut fallback) = (0, 0, 0, 0);
     for (_, d) in &deals {
         let value = (d.won[0] + d.won[1]) as f64 / 2.0;
         total += value;
@@ -265,6 +274,7 @@ fn run() -> Result<(), String> {
         turn_times.extend(&d.turn_times);
         searched += d.searched;
         turn_searched += d.turn_searched;
+        carried += d.carried;
         fallback += d.fallback;
     }
     let interval = |sum: f64, sum_squares: f64| -> (f64, f64) {
@@ -294,6 +304,7 @@ fn run() -> Result<(), String> {
             "turn_sizes": "search-turn",
             "continuations": rivermind_core::turn::CONTINUATIONS,
             "bias": rivermind_core::turn::BIAS,
+            "carry": o.settings.carry.name(),
         });
     }
     let report = json!({
@@ -314,6 +325,7 @@ fn run() -> Result<(), String> {
         "big_blind_bb_per_100": per100(blind / n),
         "searches": searched,
         "turn_searches": turn_searched,
+        "carried": carried,
         "fallbacks": fallback,
         "search_ms": timing(&mut times),
         "turn_search_ms": timing(&mut turn_times),
