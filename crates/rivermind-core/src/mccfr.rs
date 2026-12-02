@@ -383,7 +383,7 @@ pub struct ChunkResult {
 }
 
 impl ChunkResult {
-    /// SHA-256s of the four lists' little-endian bytes, as `differential chunks` prints them.
+    /// SHA-256s of the four lists' little-endian bytes, as Python's deleted `differential chunks` printed them (`trainer-digests.json`).
     pub fn digests(&self) -> [String; 4] {
         fn digest<T>(values: &[T], bytes: impl Fn(&T) -> [u8; 8]) -> String {
             let mut h = Sha256::new();

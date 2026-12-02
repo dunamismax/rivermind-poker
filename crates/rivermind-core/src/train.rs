@@ -20,7 +20,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
@@ -349,7 +349,9 @@ impl<'a> Trainer<'a> {
         }
     }
 
-    /// Run whole batches until at least `until` iterations, checkpointing every `checkpoint_every` and at the end.
+    /// Run whole batches until at least `until` iterations, checkpointing every
+    /// `checkpoint_every` and at the end. A stop request (`request_stop`) ends
+    /// the run at the end of the current batch, with its checkpoint.
     pub fn train(
         &mut self,
         until: u64,
@@ -366,7 +368,7 @@ impl<'a> Trainer<'a> {
             nodes: 0,
             checkpoint: None,
         };
-        while self.iteration < until {
+        while self.iteration < until && !STOP.load(Ordering::SeqCst) {
             let started = Instant::now();
             let chunks: Vec<Chunk> = (0..s.chunks_per_batch)
                 .map(|k| Chunk {
@@ -668,4 +670,60 @@ pub(crate) fn created() -> String {
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
+}
+
+/// Set by `request_stop`: a running `Trainer::train` stops at the end of its batch.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Ask a running `Trainer::train` to stop at the end of its batch and checkpoint.
+pub fn request_stop() {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// Whether a stop was requested.
+pub fn stop_requested() -> bool {
+    STOP.load(Ordering::SeqCst)
+}
+
+extern "C" fn on_signal(_: libc::c_int) {
+    // Only an atomic store: safe in a signal handler.
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// Make Ctrl-C (SIGINT) and SIGTERM stop training at the end of the current
+/// batch, with a checkpoint, as Python's `blueprint train` did, so a run is
+/// never cut mid-batch and resumes with `--resume`.
+pub fn stop_on_signals() {
+    // Safety: the handler only stores to an atomic, which is async-signal-safe.
+    unsafe {
+        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+    }
+}
+
+/// What Python's trainer wrote before it was deleted (P9.3c):
+/// `trainer-digests.json`, the digests of its MCCFR chunks and the hashes of
+/// its runs' checkpoints, on the synthetic table set (`tables synthetic`,
+/// seed 0) and `hu-m1`. `chunk-parity` and `train-parity` hold the Rust
+/// trainer to them.
+pub const RECORDED: &str = include_str!("trainer-digests.json");
+
+/// The recorded Python output, parsed.
+pub fn recorded() -> Value {
+    serde_json::from_str(RECORDED).expect("trainer-digests.json is JSON")
+}
+
+/// The digest naming a card table set (`export::table_set_digest` of its manifest's files).
+pub fn table_set_id(tables: &Path) -> Result<String, String> {
+    let (_, cards) = crate::game::table_set(tables)?;
+    let sha = cards["sha256"].as_object().ok_or("the table set lists no files")?;
+    Ok(crate::export::table_set_digest(sha))
+}
+
+/// The SHA-256 of a file's bytes.
+pub fn file_sha256(path: &Path) -> Result<String, String> {
+    let mut h = Sha256::new();
+    let mut f = File::open(path).map_err(|e| io(path, e))?;
+    std::io::copy(&mut f, &mut h).map_err(|e| io(path, e))?;
+    Ok(hex(&h.finalize()))
 }

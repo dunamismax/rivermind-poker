@@ -165,18 +165,18 @@ The full hashes of every file are in the set’s `manifest.json`. Three full bui
 
 ## Training (P5.3)
 
-[`rivermind/bots/blueprint`](../rivermind/bots/blueprint/) builds the [assumptions above](#what-training-and-serving-assume): `tree` compiles the trees from the engine, `deals` buckets whole batches of deals with a table set, `mccfr` runs a chunk of iterations, `train` runs the batches, discounts and checkpoints, and `Blueprint` reads a checkpoint. The commands are:
+The Rust core builds the [assumptions above](#what-training-and-serving-assume) (Python's `rivermind/bots/blueprint` until P9.3c, [below](#pythons-trainer-deleted-p93c-2026-12-01)): [`tree.rs`](../crates/rivermind-core/src/tree.rs) compiles the trees from the engine, `CardDealer` in [`mccfr.rs`](../crates/rivermind-core/src/mccfr.rs) buckets whole batches of deals with a table set, `run_chunk` runs a chunk of iterations, and [`train.rs`](../crates/rivermind-core/src/train.rs) runs the batches, discounts and checkpoints. The commands are:
 
 ```sh
 crates/target/release/blueprint tree                           # node counts and tree hashes (Rust, P9.3c)
-uv run --locked rivermind-poker blueprint train RUN --iterations N   # --resume to continue
-uv run --locked rivermind-poker blueprint info RUN --verify
-uv run --locked rivermind-poker blueprint strategy RUN AsAh     # or HOLE BOARD --history r0c/
+crates/target/release/mccfr-train RUN --tables artifacts/tables/hu-m1 --until N   # --resume to continue
+crates/target/release/blueprint info RUN --verify
+crates/target/release/blueprint strategy RUN AsAh             # or HOLE BOARD --history r0c/
 ```
 
 **Trees.** The compiled trees match the P5.1 counts exactly: 11,708 decision nodes at 100 big blinds (44, 472, 2,372 and 8,820 by street, widths 129, 1,332, 6,256 and 22,576) and 5,472 at 50 (40, 296, 1,244 and 3,892). With the hu-m1 tables that is 17,110,196 info sets in 43,937,574 slots. Both trees compile in under a second. Their SHA-256s are `378a4e1d…b590613881` (50) and `220a7cab…a61f2287b` (100); every checkpoint records them in full.
 
-**Settings** (the defaults of `blueprint train`). Batches of 64 chunks of 1,000 iterations; a linear-CFR discount every 1,000,000 iterations up to 40,000,000; pruning from 20,000,000 iterations in 95% of iterations, of the traverser’s actions with regret below −10,000,000 that neither end the hand nor lie on the river; a regret floor of −11,000,000. Depth classes are sampled in proportion to their info sets (68.2% at 100 big blinds).
+**Settings** (the defaults of `mccfr-train`, and of Python's `blueprint train` before it). Batches of 64 chunks of 1,000 iterations; a linear-CFR discount every 1,000,000 iterations up to 40,000,000; pruning from 20,000,000 iterations in 95% of iterations, of the traverser’s actions with regret below −10,000,000 that neither end the hand nor lie on the river; a regret floor of −11,000,000. Depth classes are sampled in proportion to their info sets (68.2% at 100 big blinds).
 
 **Pruning threshold.** Pluribus pruned below −300,000,000 with a floor of −310,000,000, on stacks of 10,000 chips at 50/100, as here. Its run was far longer, and this one’s regrets stay much smaller. A probe scaled the regrets of a checkpoint at 25,728,000 iterations by 50, about their size halfway through a 1.28-billion-iteration run once discounting has stopped, and timed chunks with pruning on. At −300,000,000 pruning skipped nothing (86.4 decision nodes per iteration either way); at −30,000,000 it cut that to 77.4, at −10,000,000 to 59.6 and at −3,000,000 to 38.9. The default is −10,000,000, with the floor 10% beyond it so that an action pruned in error can recover in the 5% of iterations that do not prune.
 
@@ -457,13 +457,13 @@ Built on 2026-11-22 from `3888572` (whose card code the build used unchanged) wi
 `hu-m1`’s threshold cut 31% of visits at its mid-run; −60,000,000 cuts 32% at this run’s, nothing where pruning starts and 43% by the end, so it is the choice, with the floor 10% beyond it as before. The probe’s scaling assumes a losing action keeps losing at the same rate, which pruning itself stops; it sets an order of magnitude, as P5.3’s did. Its script and output are kept in `artifacts/blueprints/` (`prune_probe.py`, `prune_probe.out`).
 
 ```sh
-nice -n 19 uv run --locked rivermind-poker blueprint train artifacts/blueprints/6max-s1-s0 \
-  --abstraction 6max-s1 --tables artifacts/tables/c200 --iterations 3600000000 \
-  --discount_every 4000000 --discount_until 160000000 --prune_after 80000000 \
-  --prune_threshold -60000000 --regret_floor -66000000 --checkpoint_every 100000000 --keep 4 --workers 8
+nice -n 19 crates/target/release/mccfr-train artifacts/blueprints/6max-s1-s0 \
+  --abstraction 6max-s1 --tables artifacts/tables/c200 --until 3600000000 \
+  --discount-every 4000000 --discount-until 160000000 --prune-after 80000000 \
+  --prune-threshold -60000000 --regret-floor -66000000 --checkpoint-every 100000000 --keep 4 --workers 8
 ```
 
-The run `artifacts/blueprints/6max-s1-s0` started with that command on 2026-11-22 from `ca7965d`.
+The run `artifacts/blueprints/6max-s1-s0` started on 2026-11-22 from `ca7965d` with the same settings through Python's `blueprint train` (deleted at P9.3c), whose options had underscores (`--iterations`, `--discount_every` and so on); `mccfr-train` computes the same run.
 
 ### Playing at a real table
 
@@ -642,7 +642,7 @@ Research done on 2026-11-28 for [Phase 9](../BUILD.md#phase-9--much-stronger-bot
 - **Six seats** (`6max-s1`) have 200 buckets, one ¾-pot bet after the flop, a pot-sized raise and then all-in. Its merged graph forgets who raised.
 - **Nine seats** reuse the six-seat bundle with a small table for the first seats' first decision, and RiverMind Easy plays the hands that fit neither.
 - **Medium** plays each hand as Hard or as Easy, at even odds.
-- **The trainer** is Python on this Mac's ten cores. Pluribus's blueprint took 12,400 core-hours in C++.
+- **The trainer** was Python on this Mac's ten cores when this was written; it is Rust since P9.3b and P9.3c, about 15 to 28 times faster. Pluribus's blueprint took 12,400 core-hours in C++.
 
 **What the field has shown.**
 
@@ -806,6 +806,17 @@ With the bots' reference in Rust, Python's simple bots (`policies.py`), Medium (
 - **The policies.** `the_blueprints_play_as_pythons_did` writes the `blueprint` hands on the synthetic heads-up bundle and the `multiway` hands on the synthetic six-seat one (600 decisions, seed 0) and pins their SHA-256s, which Python's last writer (run from its last commit, no new Python) gave too. With `the_policy_hands_are_the_ones_python_wrote`, the Rust bots are held to what Python played, and `pnpm bots:parity` holds the TypeScript bots to the Rust ones.
 
 What is left for P5.8: a turn search that measurably beats the blueprint (and river search alone: `search-match --turn --control river`), the flop and pre-flop (deeper depth limits), the safety gadget, the serving budget measured on ubuntu-vm (a turn search takes about 0.75 s on a lightly loaded core here; its leaves can run in parallel), carrying the turn's solved ranges into the river search (the river still takes both ranges from the blueprint's mapping of the turn), measuring the search with the Rust evaluation tools (the duplicate match, and LBR once `lbr.rs`'s model can read a searching policy's ranges), and from Node (a native addon or a local bot service).
+
+### Python's trainer deleted (P9.3c, 2026-12-01)
+
+With training, export and evaluation in Rust, Python's trainer went: `mccfr.py`, `train.py`, `deals.py`, `game.py`, `tree.py`, `abstraction.py`, `blueprint.py`, the card-table reader (`cards/`), `differential.py`, the `rivermind-poker` command (`blueprint train`, `info`, `strategy`) and its tests (`test_blueprint.py`, `test_blueprint_multiway.py`, `test_card_tables.py`, `test_rust_trainer_inputs.py` and their helpers), with NumPy and click from `uv.lock`. What it last wrote is pinned first, from `ea9eec9`, with no new Python:
+
+- **The synthetic table set.** `tables synthetic OUT --seed N` (`tables::write_synthetic`) writes the files Python's `differential synthetic-tables` wrote, byte for byte at seeds 0 and 3: NumPy's `default_rng(seed).integers` draws (Lemire's method on PCG64's 32-bit halves, `Pcg64::bounded`).
+- **Chunks and runs.** `crates/rivermind-core/src/trainer-digests.json` holds Python's chunk digests on the synthetic set from zeros (4 of 1,000 and 3 of 500 iterations) and from a run's regrets, and on `hu-m1` from zeros and from `hu-m1-s0-1024m`'s regrets (chunk 1,000,000, pruning on), and the checkpoint hashes of a heads-up run (51,200 iterations, four checkpoints, one worker) and a `6max-s1` run (32,000 iterations, four checkpoints, two processes) on the synthetic set. `chunk-parity` and `train-parity` (`--abstraction 6max-s1` for the six-seat run) now check against it, refusing anything unrecorded, and CI runs both on `tables synthetic`; all five chunk recordings and both runs, straight and resumed, came out Python's bytes.
+- **Reading a checkpoint.** `blueprint info` and `blueprint strategy` (Rust) print what Python's did: `info` equal key for key on `hu-m1-s0-1024m`, and `strategy` equal on four heads-up info sets and two six-seat ones of the champions.
+- **Stopping.** `mccfr-train` now stops at the end of a batch on Ctrl-C or SIGTERM and writes a checkpoint, as Python's `blueprint train` did. A synthetic run stopped by SIGTERM at 3,008,000 iterations and resumed on two threads ended with the bytes of the run never stopped (12,800,000 iterations).
+
+Left in Python: the engine (`rivermind/engine`, its fuzz and bench) and the rule hands with their exporter (`test/engine/fixtures.py`, `export_fixtures.py`), and pytest's checks of the deploy's CI scripts.
 
 ## References
 

@@ -5,22 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rivermind-poker"
 version = "0.1.0.dev0"
-description = "The offline side of RiverMind Poker: the reference no-limit hold'em engine and MCCFR bot training, evaluation and export"
+description = "RiverMind Poker's Python reference no-limit hold'em engine, frozen and being ported to Rust (crates/, P9.3c)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "licenses/*.txt"]
 maintainers = [{name = "RiverMind Poker contributors"}]
-dependencies = [
-    "click>=8.1",
-    "numpy>=2",
-]
+dependencies = []
 
 [project.urls]
 Repository = "https://github.com/dunamismax/rivermind-poker"
-
-[project.scripts]
-rivermind-poker = "rivermind.cli:cli"
 
 [tool.setuptools.packages.find]
 include = ["rivermind", "rivermind.*"]

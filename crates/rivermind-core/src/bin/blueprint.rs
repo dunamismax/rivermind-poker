@@ -58,6 +58,14 @@
 //!     [--site S] [--store DIR]
 //!     Promote a run the gate found inconclusive against the champion alone,
 //!     by the owner's settled decision (D-30).
+//!   blueprint info <checkpoint or run> [--verify]
+//!     Summarize a checkpoint, or a run's latest: its iteration, settings,
+//!     trees, card tables, stats and software; `--verify` checks every file
+//!     against the manifest's SHA-256s.
+//!   blueprint strategy <checkpoint or run> <hole> [<board>] [--history H] [--depth 100] [--tables DIR]
+//!     The average and current strategies (the strategy sums normalized, and
+//!     regret matching on the regrets) for HOLE on BOARD at the abstract
+//!     history H (such as `r0c/kb1c/k`), with the info set's key.
 //!   blueprint champions [--registry R] [--verify artifacts/models]
 //!     List each format's champion; with `--verify`, check its kept files'
 //!     hashes. Exits 1 on a mismatch.
@@ -68,14 +76,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
+use rivermind_core::cards::cards;
 use rivermind_core::dict;
 use rivermind_core::duplicate::{self, DEFAULT_PLAN, Spec, candidate_for, evaluate_on, render_markdown, shell_join};
-use rivermind_core::export::export_any;
+use rivermind_core::export::{export_any, numpy_pairwise_sum, open_checkpoint};
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::lbr;
+use rivermind_core::mccfr::Regrets;
 use rivermind_core::nine::{Settings, train_checkpoint};
 use rivermind_core::pyjson::Py;
 use rivermind_core::registry::{self, Candidate, Override, Published};
+use rivermind_core::train::{latest_checkpoint, read_manifest};
+use rivermind_core::tree::compile_tree;
 use serde_json::{Value, json};
 
 fn abstraction(name: &str) -> Result<&'static Abstraction, String> {
@@ -717,6 +729,104 @@ fn passed(result: Result<bool, String>) -> Result<(), String> {
     result.map(|ok| FAILED.with(|f| f.set(!ok)))
 }
 
+/// A checkpoint, or a run's latest checkpoint.
+fn checkpoint_of(path: &str) -> Result<PathBuf, String> {
+    let given = PathBuf::from(path);
+    if given.join("manifest.json").exists() {
+        return Ok(given);
+    }
+    latest_checkpoint(&given).ok_or(format!("{path} is neither a checkpoint nor a run with one"))
+}
+
+fn info_command(args: &[String]) -> Result<(), String> {
+    let (mut path, mut verify) = (None, false);
+    for arg in args {
+        match arg.as_str() {
+            "--verify" => verify = true,
+            other if !other.starts_with("--") && path.is_none() => path = Some(other.to_string()),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let target = checkpoint_of(&path.ok_or("usage: blueprint info <checkpoint or run> [--verify]")?)?;
+    let m = read_manifest(&target, verify)?;
+    let trees: Vec<Value> = m["game"]["trees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| json!({"depth": t["depth"], "decision_nodes": t["decision_nodes"], "info_sets": t["info_sets"], "sha256": t["sha256"]}))
+        .collect();
+    let shown = json!({
+        "checkpoint": target.display().to_string(),
+        "iteration": m["iteration"],
+        "settings": m["settings"],
+        "trees": trees,
+        "cards": {"path": m["cards"]["path"], "abstraction": m["cards"]["abstraction"], "seed": m["cards"]["seed"]},
+        "stats": m["stats"],
+        "software": m["software"],
+        "verified": verify,
+    });
+    println!("{}", serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+/// Each action's share of `values` (floored at zero for regrets), added as NumPy adds a row.
+fn shares(tokens: &[String], values: &[f64]) -> Option<serde_json::Map<String, Value>> {
+    let total = numpy_pairwise_sum(values);
+    (total > 0.0).then(|| tokens.iter().zip(values).map(|(t, &x)| (t.clone(), json!(x / total))).collect())
+}
+
+fn strategy_command(args: &[String]) -> Result<(), String> {
+    let (mut positional, mut history, mut depth, mut tables) = (Vec::new(), String::new(), 100i64, None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--history" => history = value()?,
+            "--depth" => depth = value()?.parse().map_err(|_| "--depth: not a number")?,
+            "--tables" => tables = Some(PathBuf::from(value()?)),
+            other if !other.starts_with("--") => positional.push(other.to_string()),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let usage =
+        "usage: blueprint strategy <checkpoint or run> <hole> [<board>] [--history H] [--depth 100] [--tables DIR]";
+    let (path, hole, board) = match positional.as_slice() {
+        [p, h] => (p, h, ""),
+        [p, h, b] => (p, h, b.as_str()),
+        _ => return Err(usage.into()),
+    };
+    let target = checkpoint_of(path)?;
+    let model = open_checkpoint(&target, tables.as_deref())?;
+    let manifest = read_manifest(&target, false)?;
+    let chosen = abstraction(manifest["settings"]["abstraction"].as_str().unwrap_or("hu-m1"))?;
+    let d = model.depth_index(depth).ok_or(format!("no tree for {depth} big blinds"))?;
+    let tree = compile_tree(depth, chosen);
+    let node = tree.node(&history).ok_or(format!("no decision node has history {history:?}"))?;
+    let street = tree.street[node] as usize;
+    let hole = cards(hole).filter(|h| h.len() == 2).ok_or(format!("not two hole cards: {hole}"))?;
+    let board = if board.is_empty() { Vec::new() } else { cards(board).ok_or(format!("not a board: {board}"))? };
+    if board.len() != [0, 3, 4, 5][street] {
+        return Err(format!("the history {history:?} is on a street with {} board cards", [0, 3, 4, 5][street]));
+    }
+    let bucket = model.tables.bucket([hole[0], hole[1]], &board).map_err(|e| e.0)? as usize;
+    let slot = model.slot(d, node, bucket).map_err(|e| e.0)?;
+    let tokens = model.trees[d].actions(node);
+    let sums: Vec<f64> = (slot..slot + tokens.len()).map(|i| model.strategy.value(i)).collect();
+    let regrets = Regrets::open(&target.join("regrets.npy")).map_err(|e| e.0)?;
+    let positive: Vec<f64> =
+        regrets.as_slice()[slot..slot + tokens.len()].iter().map(|&r| f64::from(r.max(0))).collect();
+    let current = shares(tokens, &positive)
+        .unwrap_or_else(|| tokens.iter().map(|t| (t.clone(), json!(1.0 / tokens.len() as f64))).collect());
+    let shown = json!({
+        "key": format!("{}|{depth}|{}|{bucket}|{}", tree.abstraction, &"PFTR"[street..=street], tree.history_of(node)),
+        "iteration": manifest["iteration"],
+        "average": shares(tokens, &sums),
+        "current": current,
+    });
+    println!("{}", serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -729,6 +839,8 @@ fn main() -> ExitCode {
         Some("gate") => passed(gate_command(&args[1..])),
         Some("promote") => passed(promote_command(&args[1..])),
         Some("champions") => passed(champions_command(&args[1..])),
+        Some("info") => info_command(&args[1..]),
+        Some("strategy") => strategy_command(&args[1..]),
         Some("level") => level_command(&args[1..]),
         Some("record-lbr") => record_lbr_command(&args[1..]),
         Some("override") => override_command(&args[1..]),
@@ -741,6 +853,7 @@ fn main() -> ExitCode {
                       | blueprint promote REPORT [--served REPORT] [--lbr REPORT] \
                       | blueprint level REPORT | blueprint record-lbr REPORT \
                       | blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR \
+                      | blueprint info CHECKPOINT [--verify] | blueprint strategy CHECKPOINT HOLE [BOARD] [--history H] \
                       | blueprint champions [--verify DIR]"
             .into()),
     };

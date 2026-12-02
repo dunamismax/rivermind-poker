@@ -1,16 +1,20 @@
-//! Train a heads-up blueprint with the Rust MCCFR trainer (P9.3b).
+//! Train a blueprint, heads-up or at six seats, with the Rust MCCFR trainer (P9.3b).
 //!
 //! The trees are compiled in Rust from `--abstraction` (P9.3c), or read from a
 //! game file (`blueprint game`, `--game`); the cards come from a card table
-//! set. Checkpoints are the Python trainer's format, so `blueprint export`,
-//! `evaluate` and Python's `blueprint train --resume` read them, and either
-//! trainer resumes the other's.
+//! set. Checkpoints are the deleted Python trainer's format (P9.3c), so its
+//! runs resume here, and `blueprint export`, `evaluate`, `info` and
+//! `strategy` read them.
 //!
 //!   cargo run --release --bin mccfr-train -- <run> --tables <dir> [--abstraction hu-m1 | --game <game.json>]
 //!     --until <iterations> [--resume] [--workers N] [--checkpoint-every N] [--keep 2]
 //!     [--seed 0] [--chunk-size 1000] [--chunks-per-batch 64] [--discount-every 1000000]
 //!     [--discount-until 40000000] [--prune-after 20000000] [--prune-probability 0.95]
 //!     [--prune-threshold -10000000] [--regret-floor -11000000] [--scheme linear|dcfr]
+//!
+//! Ctrl-C or SIGTERM stops at the end of the current batch and writes a
+//! checkpoint; `--resume` continues from it, the same bytes as a run never
+//! stopped. Run long trainings at `nice -n 19`.
 //!
 //! `--scheme dcfr` discounts as discounted CFR does (measured better on Kuhn
 //! poker; Rust only: Python neither reads nor resumes such a run).
@@ -21,7 +25,7 @@ use std::process::ExitCode;
 use rivermind_core::abstraction::abstraction_named;
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::mccfr::{CardDealer, TrainingGame};
-use rivermind_core::train::{Scheme, Settings, Trainer, latest_checkpoint};
+use rivermind_core::train::{Scheme, Settings, Trainer, latest_checkpoint, stop_on_signals, stop_requested};
 use serde_json::json;
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -87,6 +91,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Trainer::new(&run, s, &game, &dealer, workers)?
     };
+    stop_on_signals();
     let progress = trainer.train(until, checkpoint_every, keep, |p| {
         let line = json!({
             "iteration": p.iteration,
@@ -99,6 +104,9 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{line}");
         }
     })?;
+    if stop_requested() {
+        eprintln!("mccfr-train: stopped at the end of a batch; continue with --resume");
+    }
     println!(
         "{}",
         json!({"done": progress.iteration, "seconds": (progress.seconds * 10.0).round() / 10.0, "checkpoint": progress.checkpoint.map(|c| c.display().to_string())})

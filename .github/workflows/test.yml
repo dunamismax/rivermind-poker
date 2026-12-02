@@ -31,8 +31,8 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: python3 -I .github/ci-changes.py "${BASE:-none}" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
 
-  # The offline Python: the reference engine, bots, card tables, training and
-  # evaluation. Python 3.12 from .python-version, packages from uv.lock.
+  # The offline Python left: the reference engine, its rule hands and the
+  # deploy's CI check (P9.3c). Python 3.12 from .python-version, packages from uv.lock.
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -42,7 +42,6 @@ jobs:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --locked
-      - run: uv run --locked rivermind-poker --help
       - run: uv run --locked pytest
 
   # The SvelteKit app and the TypeScript table server, the quick job a deploy
@@ -359,8 +358,6 @@ jobs:
         working-directory: crates
     steps:
       - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
-      - run: uv sync --locked
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -390,17 +387,21 @@ jobs:
           RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib -- turn aivat lbr
           target/release/search-match "$RUNNER_TEMP/hu" --deals 100 --iterations 50 --turn --turn-iterations 20 --threads 2 --out "$RUNNER_TEMP/turn.json"
           python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["turn_searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/turn.json"
-          uv run --locked python -m rivermind.bots.differential synthetic-tables "$RUNNER_TEMP/tables" --seed 0
+          # The trainer against what Python's (deleted, P9.3c) wrote on the synthetic tables at seed 0
+          # (trainer-digests.json): chunks from zeros and from a run's regrets, and runs heads-up and at
+          # six seats, checkpoint for checkpoint, straight and resumed.
+          target/release/tables synthetic "$RUNNER_TEMP/tables" --seed 0
           target/release/chunk-parity "$RUNNER_TEMP/tables" --chunks 3 --size 500
           target/release/train-parity "$RUNNER_TEMP/tables" --workers 2
+          target/release/train-parity "$RUNNER_TEMP/tables" --abstraction 6max-s1 --workers 2
+          target/release/mccfr-train "$RUNNER_TEMP/pinned" --tables "$RUNNER_TEMP/tables" --until 51200 --checkpoint-every 12800 --workers 2 --chunk-size 200 --chunks-per-batch 16 --discount-every 6400 --discount-until 32000 --prune-after 19200
+          target/release/chunk-parity "$RUNNER_TEMP/tables" --first 40 --regrets "$RUNNER_TEMP/pinned/checkpoints/000000051200/regrets.npy"
           target/release/mccfr-train "$RUNNER_TEMP/run" --tables "$RUNNER_TEMP/tables" --until 128000 --workers 2
           RIVERMIND_TEST_TABLES="$RUNNER_TEMP/tables" cargo test --locked --release --lib mccfr
-          # The multiway walk against Python's trainer, through the existing CLI (D-32): the same bytes.
           six=(--abstraction 6max-s1 --tables "$RUNNER_TEMP/tables")
           target/release/mccfr-train "$RUNNER_TEMP/six-rs" "${six[@]}" --until 32000 --workers 2 --chunk-size 250 --chunks-per-batch 16 --discount-every 8000 --discount-until 24000 --prune-after 16000 --prune-threshold -500 --regret-floor -100000
-          uv run --locked rivermind-poker blueprint train "$RUNNER_TEMP/six-py" "${six[@]}" --iterations 32000 --workers 2 --chunk_size 250 --chunks_per_batch 16 --discount_every 8000 --discount_until 24000 --prune_after 16000 --prune_threshold -500 --regret_floor -100000
-          cmp "$RUNNER_TEMP/six-rs/checkpoints/000000032000/regrets.npy" "$RUNNER_TEMP/six-py/checkpoints/000000032000/regrets.npy"
-          cmp "$RUNNER_TEMP/six-rs/checkpoints/000000032000/strategy.npy" "$RUNNER_TEMP/six-py/checkpoints/000000032000/strategy.npy"
+          target/release/blueprint info "$RUNNER_TEMP/six-rs" --verify > /dev/null
+          target/release/blueprint strategy "$RUNNER_TEMP/run" AsKd Qh7c2s --history r0c/ > /dev/null
           # A checkpoint (blueprint:) against the bundle exported from it (P9.3c; Python's export and
           # evaluator are gone): the same trees, layout and tables, its sums normalized where the bundle's
           # are rounded, and a match whatever the threads.

@@ -54,11 +54,11 @@ def test_the_workflow_and_this_script_run_everything():
         ("docs/evaluations/hu-m1-s0-128m.md", {"test", "web", "rust"}),
         ("web/src/lib/champions.json", {"test", "web", "e2e", "ios_package", "rust"}),
         ("web/src/lib/server/engine/rules.json", {"test", "web", "e2e", "ios_package", "rust"}),
-        ("rivermind/engine/state.py", {"test", "web", "rust"}),
+        ("rivermind/engine/state.py", {"test", "web"}),
         ("test/engine/fixtures.py", {"test", "web"}),
-        ("uv.lock", {"test", "web", "rust"}),
-        # The Rust core (P9.3) and the Python it is held to; its engine is
-        # engine:parity's reference (P9.3c).
+        ("uv.lock", {"test", "web"}),
+        ("pyproject.toml", {"test", "web"}),
+        # The Rust core (P9.3); its engine is engine:parity's reference (P9.3c).
         ("crates/rivermind-core/src/state.rs", {"web", "rust"}),
         ("crates/rivermind-core/src/bin/engine-reference.rs", {"web", "rust"}),
         ("crates/rivermind-core/src/mccfr.rs", {"rust"}),
@@ -68,8 +68,6 @@ def test_the_workflow_and_this_script_run_everything():
         ("crates/rivermind-core/src/search.rs", {"rust"}),
         ("crates/Cargo.lock", {"web", "rust"}),
         ("crates/rivermind-core/AGENTS.md", set()),
-        ("rivermind/bots/differential.py", {"test", "web", "rust"}),
-        ("rivermind/bots/blueprint/train.py", {"test", "web", "rust"}),
         # deploy/: pytest checks ci-status.py, Vitest reads the Caddy site.
         ("deploy/ci-status.py", {"test", "web"}),
         ("deploy/rivermindpoker.com.caddy", {"test", "web"}),

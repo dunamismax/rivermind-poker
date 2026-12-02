@@ -48,7 +48,7 @@ When choosing between two ways of doing something, prefer the one that is measur
 [BUILD.md](BUILD.md#how-to-keep-this-file)’s **How to keep this file** is the full procedure. The essentials:
 
 1. **Orient.** Read **Now** in BUILD.md, plus the scoped manual for any area you will edit ([web/AGENTS.md](web/AGENTS.md), [ios/AGENTS.md](ios/AGENTS.md), [rivermind/AGENTS.md](rivermind/AGENTS.md)). Run `git status --short --branch` and `git log -5 --oneline --decorate`. Preserve unrelated work in the tree. Check whether a training run or another session is using the machine ([section 5](#5-parallel-sessions-and-background-runs)). Read CI for the last pushes (`gh run list --limit 3`): a real failure is the session's first job, before any step ([section 4](#4-git)).
-2. **Choose.** The owner’s current request comes first. Otherwise take **Next step** for your track (Track A: web/ios/ops; Track B: Phase 9 Python/Rust). Do **not** make a separate git commit or push just to claim a step (D-28).
+2. **Choose.** The owner’s current request comes first. Otherwise take **Next step** for your track (Track A: web/ios/ops; Track B: Phase 9 Rust). Do **not** make a separate git commit or push just to claim a step (D-28).
 3. **Build and verify.** Write tests with the code. Verify every criterion through the real entry point as well as with tests. For engine changes, exercise a reproducible hand or action sequence. For training changes, record rules, seat count, settings and artifacts. While working, run only the tests the change touches; before pushing, run only the local suites matching the directories changed (**Testing in two tiers**, [section 4](#4-git), D-28).
 4. **Record concisely.** Tick verified criteria and add a **1–2 sentence** `Evidence:` line (commit hash, test counts, key measured number); longer write-ups belong in `docs/`. For partial work, add a crisp `Remaining:` line. Update **Now** (2–4 sentences per cell).
 5. **Hand off.** Prepend **3–5 short bullets** to the handoff log (keep three entries; move older ones to [docs/build-history.md](docs/build-history.md) at its marker line). Move each finished step out of BUILD.md immediately once verified (and deployed, if it changes what is deployed)—in the same commit, without waiting for a separate `CI:`-only commit (D-28). Review the final working tree and diff, then report what was done, what is next and what waits on the owner.
@@ -85,7 +85,7 @@ Approval for one of these does not carry over to the next.
   - **While working on a step:** run only the tests the edit touches (affected pytest files, `cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
   - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.py`, D-28):
     - **Python** (`rivermind/`, `test/`, `docs/models*`, `champions.json`, `rules.json`): `uv run --locked pytest` (plus `pnpm engine:parity` or `pnpm bots:parity` when engine or bot code changed).
-    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-reference fuzz` and `pnpm engine:parity` (from `web/`) when engine code changed (P9.3c), `chunk-parity` and `train-parity` on a table set when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, or Python's `mccfr.py`, `train.py`, `game.py`, `deals.py`) changed (P9.3b), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes), `pnpm bots:parity` (from `web/`, on the Rust `bots-reference`; its long run on a real bundle for the policy or abstraction) when the simple bots, a blueprint policy, the abstraction, Medium or the nine-seat trainer changed (P9.3c), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
+    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-reference fuzz` and `pnpm engine:parity` (from `web/`) when engine code changed (P9.3c), `chunk-parity` and `train-parity` (against Python's recorded runs, `trainer-digests.json`, on `tables synthetic` and `hu-m1`) when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, `game.rs`, `tree.rs`) changed (P9.3b, P9.3c), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes), `pnpm bots:parity` (from `web/`, on the Rust `bots-reference`; its long run on a real bundle for the policy or abstraction) when the simple bots, a blueprint policy, the abstraction, Medium or the nine-seat trainer changed (P9.3c), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
     - **Web** (`web/`): `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL`, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set (plus `pnpm voice:check` when voice changed, `pnpm visual` when styles/markup changed, `pnpm voice:mls` when the MLS group or `ios/mls/` changed).
     - **iOS** (`ios/`, API, protocol v2, voice signalling or ported files): Simulator build + `ios/test.sh package` with the database.
     - **Deploy / ops only** (`deploy/`): run affected deploy/CI checks (e.g. `test_ci_changes.py`, `actionlint`, host smoke checks); no web Playwright run needed unless `web/` changed.
@@ -120,7 +120,7 @@ The stack is SvelteKit 3 · Svelte 5 · TypeScript · Tailwind CSS 4 · PostgreS
 | --- | --- |
 | Pages and assets | SvelteKit on Node (`rivermind-poker-web`, 127.0.0.1:4320) |
 | Table API and `/ws` | The same Node server (`web/src/lib/server/table`, `api`) |
-| Engine and bots on the site | TypeScript (`web/src/lib/server/engine`, `bots`), kept in step with the Python references (`rivermind/engine`, `rivermind/bots`) |
+| Engine and bots on the site | TypeScript (`web/src/lib/server/engine`, `bots`), held to the Rust core's references (`engine-reference`, `bots-reference`, P9.3c) |
 | Table model | TypeScript (`web/src/lib/server/table`), the only one since P7.6a, held by its Vitest tests and the sessions recorded from the retired Python model (`parity.json`) and `serve-nl` (`table-contract.json`) |
 | Table voice | `rivermind-poker-voice` (`web/voice/server.ts`, `web/src/lib/server/voice`), a second Node service on 127.0.0.1:4323 with media on UDP and TCP 3478; built and checked by every deploy; pages reach its signalling at `/voice` through Caddy (P4C.9) |
 | Schema and migrations | Drizzle (`web/drizzle/`), run by `deploy/update.sh` |
@@ -129,7 +129,7 @@ The stack is SvelteKit 3 · Svelte 5 · TypeScript · Tailwind CSS 4 · PostgreS
 **Where new code goes.**
 
 - Write new site, API, table, engine-serving and database code in TypeScript in `web/`, with server-only code under `web/src/lib/server/`.
-- New offline code (training, search, card tables, evaluation, bundles) goes in Rust, in `crates/` (D-32). Python is frozen and on its way out: `rivermind/engine` is still the reference engine and `rivermind/bots` still builds card tables, trains, evaluates and exports serving bundles, behind the `rivermind-poker` command (`rivermind/cli.py`), until P9.3c replaces each piece in Rust and deletes it. Never add Python, even to check a Rust port; compare against what the frozen Python already writes instead. The Python table model was retired at P7.6a, and the short-deck prototype (`poker_ai`), its terminal client and its protocol at P7.6.
+- New offline code (training, search, card tables, evaluation, bundles) goes in Rust, in `crates/` (D-32). Python is frozen and on its way out: only the Python engine (`rivermind/engine`) and its rule hands (`test/engine/fixtures.py`, exported to `rules.json`) are left, until P9.3c ports them too; the bots, card tables, training, evaluation and the `rivermind-poker` command are Rust's since P9.3c. Never add Python, even to check a Rust port; compare against what the frozen Python already writes instead. The Python table model was retired at P7.6a, and the short-deck prototype (`poker_ai`), its terminal client and its protocol at P7.6.
 - The iPhone app's logic goes in the `RiverMindKit` package (`ios/RiverMindKit/`), and only its screens in the app target (`ios/RiverMind/`). The app is a client of the same server: never give it a rule, table or wallet of its own (D-19).
 - Keep protocol v2, session cookies, table snapshots and hand histories readable by the next release, so open tables, stored hands and guests survive every deploy. A format change gets a version bump and a reader for the old version.
 
@@ -193,10 +193,7 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
                                  screenshot comparison's scenes and its seeded test-only server;
                                  seeded-server.ts is the site with seeded decks, for a test that needs a
                                  hand to go one way
-rivermind/engine/                reference no-limit engine, fuzz, bench, differential reference writer
-rivermind/bots/                  simple bots, cards/ (card tables), blueprint/ (training, policy, bundles),
-                                 differential.py (bot parity reference)
-rivermind/cli.py                 the rivermind-poker command: tables and blueprint
+rivermind/engine/                the Python engine, frozen (D-32): fuzz and bench; the last Python left (P9.3c)
 crates/                          the Rust core of Phase 9 (P9.3), a cargo workspace with its own rust-toolchain.toml:
                                  rivermind-core/ ports the engine (cards, evaluator, pots, seating, state, history)
                                  and reads serving bundles through read-only memory maps (bundle.rs, iso.rs);
@@ -206,7 +203,9 @@ crates/                          the Rust core of Phase 9 (P9.3), a cargo worksp
                                  limit with the blueprint's continuations at its leaves (P5.8), played by src/bin/search-match.rs;
                                  fuzz.rs, parity.rs and src/bin/engine-reference.rs are the engine's reference (P9.3c):
                                  the fuzzed hands and evaluator digests pnpm engine:parity holds TypeScript to;
-                                 bundle-parity.rs checks the bundle reader against Python's recorded reports (bundle-digests.json)
+                                 bundle-parity.rs checks the bundle reader against Python's recorded reports (bundle-digests.json);
+                                 mccfr.rs and train.rs train (src/bin/mccfr-train.rs), held by chunk-parity.rs and
+                                 train-parity.rs to the runs Python's deleted trainer recorded (trainer-digests.json)
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
                                  RiverMindUITests/ (XCUITest), RiverMindKit/ (a Swift package with
@@ -218,7 +217,7 @@ ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMi
                                  mls/ is the app's voice MLS member (P5D.9): a Rust crate on mls-rs with a
                                  C interface (src/ffi.rs, include/), the driver the interop check runs
                                  (src/bin/peer.rs), build-apple.sh, and swift/, the Swift package over it
-test/engine/                     every Python test: the engine, the bots, card tables, training, evaluation
+test/engine/                     the Python tests left: the engine, the rule hands (fixtures.py) and the deploy's CI scripts
 deploy/                          systemd units (web, voice), Caddy site, setup-database.sh, update.sh
                                  (fix-forward deploy with release candidates), smoke.sh (the site's smoke check)
 docs/                            rules, bots, design, roadmap, ios, voice, evaluations/, build-history
@@ -236,7 +235,6 @@ From the repository root, with uv, which takes Python 3.12.15 from `.python-vers
 
 ```sh
 uv sync --locked
-uv run --locked rivermind-poker --help
 uv run --locked pytest
 ```
 
@@ -274,9 +272,11 @@ target/release/bundle-parity <bundle>        # buckets and strategy lookups agai
 target/release/bots-reference policies|blueprint <bundle>|multiway <bundle>|nine <model> [--medium]|medium <bundle or model>   # the bots' differential hands pnpm bots:parity replays (P9.3c)
 target/release/bots-reference synthetic <out> [--abstraction 6max-s1 --depths 50] | synthetic-nine <out> <six-seat bundle> | buckets <bundle>   # synthetic models, bucket digests
 target/release/blueprint nine-train <out> --bundle <six-seat bundle> --batches N [--easy SHARE]   # the nine-seat early table (P9.3c)
-target/release/chunk-parity <tables>         # Rust MCCFR chunks against Python's (P9.3b); --regrets <regrets.npy> to start from a checkpoint
-target/release/train-parity <tables>         # a short run in both trainers, checkpoint for checkpoint, straight and resumed
-target/release/mccfr-train <run> --tables <dir> --until N   # the Rust trainer; compiles the trees itself (--abstraction, or --game <file>); --scheme dcfr (Rust only)
+target/release/tables synthetic <out> --seed 0   # the synthetic table set the trainer's checks use (P9.3c)
+target/release/chunk-parity <tables>         # MCCFR chunks against Python's recorded ones (trainer-digests.json); --regrets <regrets.npy> to start from a checkpoint
+target/release/train-parity <tables> [--abstraction 6max-s1]   # Python's recorded runs again, checkpoint for checkpoint, straight and resumed
+target/release/mccfr-train <run> --tables <dir> --until N   # the trainer; compiles the trees itself (--abstraction, or --game <file>); --scheme dcfr; Ctrl-C/SIGTERM stops at a batch's end
+target/release/blueprint info <checkpoint or run> [--verify] | strategy <checkpoint> <hole> [<board>] [--history H]   # read a checkpoint (P9.3c)
 target/release/blueprint tree [--abstraction 6max-s1] [--against <bundle>]   # compile the trees in Rust; check them against a bundle's trees.json
 target/release/blueprint game <out> --tables <dir>   # the training document, for mccfr-train --game
 target/release/blueprint export <checkpoint> --out <dir> [--tables <dir>]   # a serving bundle, the file hashes Python's export wrote (P9.3c)
@@ -297,12 +297,12 @@ After a change to either side of the bots, run `pnpm bots:parity` from `web/` (C
 | --- | --- | --- |
 | Build the heads-up card tables (P5.2) | `crates/target/release/tables build` (Rust since P9.3c) | Writes `artifacts/tables/hu-m1`; about a minute and 2.2 GB, the files Python's build wrote |
 | Check a table set | `crates/target/release/tables verify <dir>` | Checks every file against its manifest |
-| Train the heads-up blueprint (P5.3) | `uv run --locked rivermind-poker blueprint train <run> --iterations N` | Add `--resume` to continue |
+| Train the heads-up blueprint (P5.3) | `nice -n 19 crates/target/release/mccfr-train <run> --tables artifacts/tables/hu-m1 --until N` (Rust since P9.3c) | Add `--resume` to continue; Ctrl-C or SIGTERM stops at the end of a batch with a checkpoint |
 | Build the six-seat card tables (P5.6) | `crates/target/release/tables build --out artifacts/tables/c200 --name c200 --flop_buckets 200 --turn_buckets 200 --river_buckets 200` | About 40 seconds and 2.2 GB |
-| Compile the six-seat graphs (P5.6) | `crates/target/release/blueprint tree --abstraction 6max-s1` (Rust, P9.3c) | About 2 seconds; Python's trainer still compiles its own copy into `artifacts/trees/` |
-| Train the six-seat blueprint (P5.6) | `blueprint train <run> --abstraction 6max-s1 --tables artifacts/tables/c200 --iterations N` with the schedule in [docs/bots.md](docs/bots.md#training-six-seats) | A checkpoint is 5.3 GB; ask the owner before starting one ([section 5](#5-parallel-sessions-and-background-runs)) |
+| Compile the six-seat graphs (P5.6) | `crates/target/release/blueprint tree --abstraction 6max-s1` (Rust, P9.3c) | About 2 seconds; `mccfr-train` compiles its own |
+| Train the six-seat blueprint (P5.6) | `crates/target/release/mccfr-train <run> --abstraction 6max-s1 --tables artifacts/tables/c200 --until N` with the schedule in [docs/bots.md](docs/bots.md#training-six-seats) | A checkpoint is 5.3 GB; ask the owner before starting one ([section 5](#5-parallel-sessions-and-background-runs)) |
 | Look up a hand’s bucket | `crates/target/release/tables bucket <dir> <hole> [<board>]` | For example `artifacts/tables/hu-m1 AsKd Qh7c2s` |
-| Read a checkpoint | `blueprint info <checkpoint or run>`, `blueprint strategy <checkpoint> <hole> [<board>]` | |
+| Read a checkpoint | `crates/target/release/blueprint info <checkpoint or run>`, `blueprint strategy <checkpoint> <hole> [<board>]` (Rust since P9.3c) | |
 | Evaluate a checkpoint (P5.4) | `crates/target/release/blueprint evaluate <checkpoint or run> --name <name> --out docs/evaluations` (Rust since P9.3c) | Its average strategy, unrounded, on the card tables it records (`--tables` if they moved); the results of Python's reports, such as [this one](docs/evaluations/hu-m1-s0-128m.md) |
 | Check a report against the promotion gate (P5.5) | `crates/target/release/blueprint gate <report.json>` (Rust since P9.3c) | Exits 1 on failure; `--incumbent` for a replacement; `--lbr` and `--incumbent-lbr` add the LBR rule (P9.1) |
 | Export a serving bundle (P4B.6) | `crates/target/release/blueprint export <checkpoint> --out <dir>` (Rust, P9.3c) | Bundles go under `artifacts/bundles/`; the same files Python's export wrote |
@@ -386,7 +386,7 @@ Area-specific invariants moved to scoped manuals under D-28 so sessions load onl
 | --- | --- | --- |
 | Site, server, DB, voice, styles, art | [web/AGENTS.md](web/AGENTS.md) | Drizzle migrations, TypeScript table server & API, champion loading, client/CSP/Caddy, SFrame/MLS/mediasoup voice, Tailwind styles, generated art |
 | Native iPhone app | [ios/AGENTS.md](ios/AGENTS.md) | SwiftUI & RiverMindKit rules, generated protocol & art parity, batched TestFlight builds & `OLDEST_APP_BUILD`, `WKWebView` voice, XCUITest |
-| Offline engine, bots, training & Rust | [rivermind/AGENTS.md](rivermind/AGENTS.md) | Python/TS/Rust engine & bot byte-for-byte parity, deterministic card tables & MCCFR checkpoints, tree hashes, champions |
+| Offline engine, bots, training & Rust | [rivermind/AGENTS.md](rivermind/AGENTS.md) | Rust/TS engine & bot byte-for-byte parity, deterministic card tables & MCCFR checkpoints, tree hashes, champions |
 
 **Universal invariants (every tree):**
 

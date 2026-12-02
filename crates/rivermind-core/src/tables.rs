@@ -1040,6 +1040,69 @@ pub fn build(out: &Path, settings: &Settings, threads: usize) -> Result<Value, S
     serde_json::from_str(&manifest.dumps()).map_err(|e| e.to_string())
 }
 
+/// Board counts on the flop, turn and river: every set of 3, 4 and 5 cards.
+const BOARDS: [usize; 3] = [22_100, 270_725, 2_598_960];
+
+/// A synthetic card table set, for the trainer's tests and CI (P9.3b): the
+/// real files with random buckets, the bytes the deleted Python
+/// `differential synthetic-tables` wrote (P9.3c).
+///
+/// Every board falls into one of `classes` random classes with a random suit
+/// permutation, and every hand in a class into a random one of `buckets`
+/// buckets on each street after the flop. It plays nothing well; it only
+/// gives a trainer something cheap to deal from. The draws are NumPy's
+/// `default_rng(seed).integers(0, n, size)`, in Python's order.
+pub fn write_synthetic(out: &Path, seed: u64, buckets: usize, classes: usize) -> Result<Value, String> {
+    if !(1..usize::from(INVALID)).contains(&buckets) || classes < 1 {
+        return Err(format!("buckets must be between 1 and {} and classes positive", INVALID - 1));
+    }
+    let mut rng = Pcg64::default_rng(&[seed]);
+    let mut draw = |n: usize, count: usize| -> Vec<u32> { (0..count).map(|_| rng.bounded(n as u32 - 1)).collect() };
+    fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let preflop: Vec<u16> = draw(169, PAIRS).into_iter().map(|v| v as u16).collect();
+    write_npy(&out.join("preflop.npy"), "<u2", &preflop, |v| v.to_le_bytes())?;
+    for (street, boards) in STREETS.iter().zip(BOARDS) {
+        let class: Vec<i32> = draw(classes, boards).into_iter().map(|v| v as i32).collect();
+        write_npy(&out.join(format!("{street}_board_class.npy")), "<i4", &class, |v| v.to_le_bytes())?;
+        let perm: Vec<u8> = draw(PERMS.len(), boards).into_iter().map(|v| v as u8).collect();
+        write_npy(&out.join(format!("{street}_board_perm.npy")), "|u1", &perm, |v| [*v])?;
+        let table: Vec<u16> = draw(buckets, classes * PAIRS).into_iter().map(|v| v as u16).collect();
+        write_npy_shaped(&out.join(format!("{street}.npy")), "<u2", &[classes, PAIRS], &table, |v| v.to_le_bytes())?;
+    }
+    let files = file_hashes(out)?;
+    let manifest = dict![
+        ("format", FORMAT),
+        ("kind", KIND),
+        (
+            "settings",
+            dict![
+                ("abstraction", "synthetic"),
+                ("seed", seed as i64),
+                ("limit", Py::Null),
+                ("flop_buckets", buckets as i64),
+                ("turn_buckets", buckets as i64),
+                ("river_buckets", buckets as i64),
+            ]
+        ),
+        ("classes", Py::Dict(Vec::new())),
+        (
+            "files",
+            Py::Dict(
+                files
+                    .iter()
+                    .map(|(name, e)| (
+                        name.clone(),
+                        dict![("sha256", py_of(&e["sha256"])), ("bytes", py_of(&e["bytes"]))]
+                    ))
+                    .collect()
+            )
+        ),
+    ];
+    fs::write(out.join("manifest.json"), manifest.dumps_indented() + "\n")
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    serde_json::from_str(&manifest.dumps()).map_err(|e| e.to_string())
+}
+
 fn py_of(v: &Value) -> Py {
     match v {
         Value::Null => Py::Null,
@@ -1122,6 +1185,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_synthetic_set_is_the_one_pythons_trainer_was_recorded_on() {
+        // trainer-digests.json names the set Python's deleted trainer ran on by
+        // its files' hashes; `write_synthetic` must write those files (P9.3c).
+        let dir = std::env::temp_dir().join(format!("rivermind-synthetic-tables-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        write_synthetic(&dir, 0, 40, 7).unwrap();
+        let id = crate::train::table_set_id(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(crate::train::recorded()["tables"][&id], "synthetic-0");
     }
 
     #[test]

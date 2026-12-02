@@ -3,11 +3,11 @@
 //! from it, `random()` and `integers(1 << 62)`, and the draws AIVAT's sampled
 //! boards make, `choice(pool, k, replace=False)` (P9.3c).
 //!
-//! The Python trainer (`rivermind/bots/blueprint/mccfr.py`) seeds one from
-//! `[seed, chunk index]` for each chunk, and deals, picks depth classes and
-//! seeds its action sampler (`pyrandom`) from it. The Rust trainer draws the
-//! same numbers in the same order, so a chunk computes the same changes in
-//! either language. The constants and steps are NumPy's
+//! The trainer seeds one from `[seed, chunk index]` for each chunk, and
+//! deals, picks depth classes and seeds its action sampler (`pyrandom`) from
+//! it, the numbers Python's deleted trainer (`mccfr.py`, P9.3c) drew in the
+//! same order, so a chunk computes the changes it recorded
+//! (`trainer-digests.json`). The constants and steps are NumPy's
 //! (`numpy/random/bit_generator.pyx`, `numpy/random/src/pcg64`); the tests hold
 //! them to values NumPy printed.
 

@@ -1,0 +1,433 @@
+{
+  "about": "What Python's MCCFR trainer (rivermind/bots/blueprint, deleted at P9.3c) wrote, recorded on 2026-12-01 from commit ea9eec9 so chunk-parity and train-parity hold the Rust trainer to it without Python. Tables are named by table_set_digest; 'synthetic-0' is `tables synthetic <dir> --seed 0`. Chunk lines are differential chunks' digests; runs are the checkpoints' file hashes, Python's run on one worker (heads-up) or two processes (six seats).",
+  "tables": {
+    "8f1294e76294ee7f0bb56a94a801f4d88aee79211672e36765f3da8a4e40c742": "synthetic-0",
+    "4ff8b0efe6ceae251843a229c5c0c42b255a42cf543ebaafc56d1d702ffca06a": "hu-m1"
+  },
+  "chunks": [
+    {
+      "name": "synthetic, from zeros",
+      "tables": "8f1294e76294ee7f0bb56a94a801f4d88aee79211672e36765f3da8a4e40c742",
+      "abstraction": "hu-m1",
+      "seed": 0,
+      "size": 1000,
+      "first": 0,
+      "prune_after": 0,
+      "regrets": null,
+      "regrets_from": null,
+      "python_seconds": 0.442,
+      "chunks": [
+        {
+          "index": 0,
+          "nodes": 45033,
+          "regret_slots": [
+            42575,
+            "40c5a750ecfd95bbe50f4731ba720e44e16ecbb9cbe46dd66886583171416268"
+          ],
+          "regret_deltas": "11d23b6026b84b186d42b6e2093c39dd3b8b936f918128f5b1eccb3cc4665198",
+          "strategy_slots": [
+            74816,
+            "b200dd24346060b33bd717ba82546a0606491cae1b4fb5782a1d993139c59e18"
+          ],
+          "strategy_deltas": "caf8f2c119c6332b0bdeab6832370c6db69a30d0a8ac88cb6fa9b85f7e980752"
+        },
+        {
+          "index": 1,
+          "nodes": 44566,
+          "regret_slots": [
+            42681,
+            "c677129ee2502d769325657d9acdfdfa56c5dc6265e4bcc909a5d54f7e905b60"
+          ],
+          "regret_deltas": "bbb138e525913c386825cca0661fcac6cff91723fdc0a199ed1b398e51c4c37f",
+          "strategy_slots": [
+            75444,
+            "811016cab3bc627c5ff47338331da2eb1855daaf427ced17b509cc94ec01e7a7"
+          ],
+          "strategy_deltas": "41afe70d73fdf66f0325919f4ca7bc3768b313913ce623b7c536a3c1490da3e1"
+        },
+        {
+          "index": 2,
+          "nodes": 44205,
+          "regret_slots": [
+            42293,
+            "c5565276a01bbdd170f8a2e3271c7787e1174d1d8d77017d0e33aa157d22ee10"
+          ],
+          "regret_deltas": "4c135f8e0447f93a1f5660b2ee852361378ad9cf51f4d51ed9c90be2d89d2a41",
+          "strategy_slots": [
+            74978,
+            "8004859a3c90422dfb5a8947767cb636e699219dc6e4824e101221eb5cc4ff39"
+          ],
+          "strategy_deltas": "661e26afaf50ea5b0d3a30fe803b17a3c0a73d09bc87cbd0aea02fd1f5c07d5d"
+        },
+        {
+          "index": 3,
+          "nodes": 44034,
+          "regret_slots": [
+            42175,
+            "7a589a7ebcbcff98415ff6a682ffcac28f42ccc8e98e631a5a43685cd5041ebe"
+          ],
+          "regret_deltas": "92a7ead9eca273ec3a0858cc4493195291b38968647b920ca95b8b5593405857",
+          "strategy_slots": [
+            74077,
+            "a9e15f08a2d7ad4f7be1239b4ceaf08752d9a18aa1988704f10c7a64dbacc5d7"
+          ],
+          "strategy_deltas": "486103e89a75142970d3730fedf5a3ec8e85706a54796d0aa982b2e7f47d4ce9"
+        }
+      ]
+    },
+    {
+      "name": "synthetic, from zeros, CI's",
+      "tables": "8f1294e76294ee7f0bb56a94a801f4d88aee79211672e36765f3da8a4e40c742",
+      "abstraction": "hu-m1",
+      "seed": 0,
+      "size": 500,
+      "first": 0,
+      "prune_after": 0,
+      "regrets": null,
+      "regrets_from": null,
+      "python_seconds": 0.188,
+      "chunks": [
+        {
+          "index": 0,
+          "nodes": 25934,
+          "regret_slots": [
+            25842,
+            "f4ca7702c581f98b4ef02646043d48a4e9dfb15ed93ec640c7a9638a5ecd8eb2"
+          ],
+          "regret_deltas": "f70236e77d3bb7bf2ed0ba53e3d6157c75a53e2d331844e4e5ec2f6156b02d7d",
+          "strategy_slots": [
+            46883,
+            "05b59ca6b499b7386dbb500a13457044091a7445f491876736e532a586d08665"
+          ],
+          "strategy_deltas": "da1845c39189152676d2f7828aff9246d87e73b56a3c4fc4c1970cdcd0a2f6c2"
+        },
+        {
+          "index": 1,
+          "nodes": 22612,
+          "regret_slots": [
+            22795,
+            "875ea03635b0b830bec1a68c7a75fd4973fdfe10da3256a868123d4bfbd5be69"
+          ],
+          "regret_deltas": "e3a49e438c1ee49b9add5d38f99f60be17724d84999313f3b82ba7d5481aa721",
+          "strategy_slots": [
+            41065,
+            "20df1ec2e1ee7c9ebc81f030aa6485578b5b49ed1f2acbc5f0c566c21c747e19"
+          ],
+          "strategy_deltas": "de6a4fb4bf6408454caa69e2b7bcee76e36430c824d6ade974a12175e76e883e"
+        },
+        {
+          "index": 2,
+          "nodes": 24155,
+          "regret_slots": [
+            24427,
+            "ceae4ed99866528630dde1e9c59d966af86e79e6b1e767fde09ead24ce5e82d7"
+          ],
+          "regret_deltas": "a00464de3a4aa47508b0d8cdd7a42f2323ade420de239b9275ec9e3cf737ecf2",
+          "strategy_slots": [
+            43838,
+            "d227ba496351c7182ece0e50a319d9e27092b648014ea7138d52c7020d55fc91"
+          ],
+          "strategy_deltas": "373c9142d230cedcfb8c4172fe2b685704d9f946aad470dfc4b45316d18ed55a"
+        }
+      ]
+    },
+    {
+      "name": "synthetic, from the heads-up run's last regrets",
+      "tables": "8f1294e76294ee7f0bb56a94a801f4d88aee79211672e36765f3da8a4e40c742",
+      "abstraction": "hu-m1",
+      "seed": 0,
+      "size": 1000,
+      "first": 40,
+      "prune_after": 0,
+      "regrets": "fe7ceb661d2d82903d296431640ba07e884d48ce6d7ad8217a25eba747fab95f",
+      "regrets_from": "the heads-up synthetic run's checkpoint 51200",
+      "python_seconds": 0.185,
+      "chunks": [
+        {
+          "index": 40,
+          "nodes": 35765,
+          "regret_slots": [
+            35221,
+            "2673aa8e4cba8998afdd900ec5c12fe3e2b78979d8eb62aa8f9821ac3a904b51"
+          ],
+          "regret_deltas": "da92b2b12119e9f17c4a8beb24c610eb831597d671af09b2c6a749e4a2b8e62b",
+          "strategy_slots": [
+            57558,
+            "884805d17d32dcdd12fbc89916f68a9cca0096777ce080de4efa40dcabe69499"
+          ],
+          "strategy_deltas": "83b46c7475b151168a3e1633e0ca2a87c41f3db3973103ba58e9ab58e208ceb4"
+        },
+        {
+          "index": 41,
+          "nodes": 37597,
+          "regret_slots": [
+            36970,
+            "9fd3c028f277ed083ddccbcd38d602b6489221b697b3d1793e627a4affef44e5"
+          ],
+          "regret_deltas": "29e242c5dc75d6eb15f8e97da5ac82d504a8176ed7c3ce79748cc11429d35c14",
+          "strategy_slots": [
+            61246,
+            "80cdb9d92cd46740802b3d2637733b85d98190e9c97b4247cbe9e23020c5e0ab"
+          ],
+          "strategy_deltas": "8ec6f132524505f72ee238274d8fd260aea00dffa4e0bf5eab6f28a31673c8a5"
+        },
+        {
+          "index": 42,
+          "nodes": 37833,
+          "regret_slots": [
+            37464,
+            "815072706d72ef0797cc1b0685fc65fe9b1ddaab2cc84742ef30dff2db2ee9de"
+          ],
+          "regret_deltas": "b826bffa48eef6e8a8ac54e4f54585c30c79fcb2c809acc5c8ebdfa0a1212385",
+          "strategy_slots": [
+            61092,
+            "f0b4e4e23fe72406f8bf46815c2796fb4ae191f41ef441d6092cf1928b6ecb44"
+          ],
+          "strategy_deltas": "2db2a99beb3247331e0f7dbf82d6784381269f085e5b0f57a7934c3bb72f972a"
+        },
+        {
+          "index": 43,
+          "nodes": 36807,
+          "regret_slots": [
+            36261,
+            "71380b8241d6013e866d1b7c03a1a43a6d538c277b491ec55c4e239b458af6df"
+          ],
+          "regret_deltas": "5b19294c1152518ecafe07f27af02ee774aadaaf08c638d815b57907c014660a",
+          "strategy_slots": [
+            59112,
+            "1a757c1622d7ba3b147b4884f9791540c8677f32cc56b9f75d5ef26f4619563e"
+          ],
+          "strategy_deltas": "e447c0a064db4a070ace0be34c017a4759b44b7b809b26bdf0d677f1a3caeb71"
+        }
+      ]
+    },
+    {
+      "name": "hu-m1, from zeros",
+      "tables": "4ff8b0efe6ceae251843a229c5c0c42b255a42cf543ebaafc56d1d702ffca06a",
+      "abstraction": "hu-m1",
+      "seed": 0,
+      "size": 1000,
+      "first": 0,
+      "prune_after": 0,
+      "regrets": null,
+      "regrets_from": null,
+      "python_seconds": 0.593,
+      "chunks": [
+        {
+          "index": 0,
+          "nodes": 44503,
+          "regret_slots": [
+            44499,
+            "1f8bc2de75c9772b75b9d5e47f920003580a263d42eeb84f0b23a6700277d851"
+          ],
+          "regret_deltas": "8f239d2a8ac5d10df6ce314c169078219dfcea606b2cafa44231063363c6d424",
+          "strategy_slots": [
+            82644,
+            "56f74e6f4737fa1116c5344f307b26e8033f27c62275de2b3369dc775f6c1c9a"
+          ],
+          "strategy_deltas": "be27ca5ab915d53948bc7fcc05cd131ce2a92b5b3fe6788f890e8cac52f560d1"
+        },
+        {
+          "index": 1,
+          "nodes": 45830,
+          "regret_slots": [
+            45812,
+            "7e000024645c830f3876ecceea3f584fa07c63eb8b9bb1f134f49c69fc1369fb"
+          ],
+          "regret_deltas": "7fca8e3fe25ef2065d1fa27890f5e8e7afca0796df37211c0365f73fbcb2901e",
+          "strategy_slots": [
+            84994,
+            "5011f82effa2387e44a6d24184e6be113ef55867466ecfe55bead01a7f6d55f0"
+          ],
+          "strategy_deltas": "7c44dda98528aa4b0aac395bb50f1e1f29b21bee21d5ce6990a4e9b1e1d4c2b4"
+        },
+        {
+          "index": 2,
+          "nodes": 45805,
+          "regret_slots": [
+            45929,
+            "d6b9519962b62c76fa12f00d7014b5cae82904f7484c46d1cc7b6f71d72914be"
+          ],
+          "regret_deltas": "93005d6ed9d6ee6a5915bda9eadcb6ed691cd7501ca8d30a1d5e432341073f36",
+          "strategy_slots": [
+            85012,
+            "e6695e34ad63176ab78d8f1d7f9b48734ba7e581146890273061bfc3d58a505f"
+          ],
+          "strategy_deltas": "d8f5d06ba9cab52a28bb442eff5e472e69e34c3c1e487a10eeccd452b03b18a2"
+        },
+        {
+          "index": 3,
+          "nodes": 46669,
+          "regret_slots": [
+            46511,
+            "32841ad26741b81b839ec564b538525f2ee87cf92509023964067ac3c748631f"
+          ],
+          "regret_deltas": "553f7655518c3cbdbf73aa2e39259678a639782fa4093b9702fbb271b79ad8f9",
+          "strategy_slots": [
+            86907,
+            "181d894c777a85e07664e9d0cba2e86b80948dd3d3dd41b867ec22df729f3691"
+          ],
+          "strategy_deltas": "26cabf72c3228e1686d6f1e98ab629bee62963f14a780631992847ef5d6ecdd0"
+        }
+      ]
+    },
+    {
+      "name": "hu-m1, from the champion's regrets",
+      "tables": "4ff8b0efe6ceae251843a229c5c0c42b255a42cf543ebaafc56d1d702ffca06a",
+      "abstraction": "hu-m1",
+      "seed": 0,
+      "size": 1000,
+      "first": 1000000,
+      "prune_after": 0,
+      "regrets": "e98f198c360c047d345ee3937076f186f54cbc843e2db7bb21080ab96b203b84",
+      "regrets_from": "hu-m1-s0-1024m's checkpoint",
+      "python_seconds": 0.921,
+      "chunks": [
+        {
+          "index": 1000000,
+          "nodes": 101761,
+          "regret_slots": [
+            97814,
+            "66c3fa2db10e2fed096ff666c3f5382be161855d826228bd349931c048d6bc78"
+          ],
+          "regret_deltas": "bf04c48dc0e102e3c88a836583fd5fa12f54662bc902bcfd3e190fe9a1c47206",
+          "strategy_slots": [
+            240328,
+            "6e05db8b331f3796ca42c79f8dfdb264bd3e0e946816f3a1cb4257f50a5f9dea"
+          ],
+          "strategy_deltas": "12ad72632e6785b060b92ca1298dc350e7564fd8f4d44644479c8631c10d80ee"
+        },
+        {
+          "index": 1000001,
+          "nodes": 96033,
+          "regret_slots": [
+            91592,
+            "c1cee814e49cb305ad337c9c13ceb35df82f6a785b67d9f1ad9fed26fc65e0af"
+          ],
+          "regret_deltas": "1f63787c9e1bb070dd01e2222c8f8fac0194f2d431976ecfe87816e50b17f998",
+          "strategy_slots": [
+            228968,
+            "af614a2c8f2f80e34259993098d1bf59d821aad0394a8f5d315b077c9ca80fbb"
+          ],
+          "strategy_deltas": "9964bd62077fb4f3660f1144cad0941ed7928f85b18f070e62d6a39e2d3dc911"
+        },
+        {
+          "index": 1000002,
+          "nodes": 95217,
+          "regret_slots": [
+            90896,
+            "2324356cd699df149554373eeab01263c34f20152629c9a7e1903f924a026e3c"
+          ],
+          "regret_deltas": "a184a2bd2bc0a73bf396fa3464cc0efa3ae306324f04a62fc702b9ae3aede0cb",
+          "strategy_slots": [
+            228499,
+            "b1a5e0299758f2c35b6fb4b331e9453de17c225a884ec9b9bcaae90cc1d8e2d2"
+          ],
+          "strategy_deltas": "33d353b1b5059217ba70b3e5a6578530d71df68bea6996a685555d656f1e686a"
+        },
+        {
+          "index": 1000003,
+          "nodes": 97284,
+          "regret_slots": [
+            93549,
+            "34880067362540c792c0331208596fda7377fa01392db14793adbd84c852823a"
+          ],
+          "regret_deltas": "d17f2705b84dcf18564519df9ac7910758b0bdfd95cc5f37001e3a14755de912",
+          "strategy_slots": [
+            232122,
+            "aab3f2eea572c6c10c8a3c5cefe5bb1c8bd5f176baa328fce5070f4a39ec33f0"
+          ],
+          "strategy_deltas": "9837cf095ae9ff8957b5bd52afcf1350cec6291785109de27b463e1e000c30e9"
+        }
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "name": "synthetic heads-up",
+      "tables": "8f1294e76294ee7f0bb56a94a801f4d88aee79211672e36765f3da8a4e40c742",
+      "settings": {
+        "abstraction": "hu-m1",
+        "depths": [
+          50,
+          100
+        ],
+        "seed": 0,
+        "chunk_size": 200,
+        "chunks_per_batch": 16,
+        "discount_every": 6400,
+        "discount_until": 32000,
+        "prune_after": 19200,
+        "prune_probability": 0.95,
+        "prune_threshold": -10000000,
+        "regret_floor": -11000000
+      },
+      "checkpoint_every": 12800,
+      "checkpoints": {
+        "12800": {
+          "batch": 4,
+          "regrets.npy": "6ac2cf42215b5e7669c88da21ceab2f03fe36ba4ef0ae3cd0d6529318b4c793a",
+          "strategy.npy": "1a763f49bcd4bbdfa4b086e511c673a1c8205ea4da522ca6005996fdafa7176e"
+        },
+        "25600": {
+          "batch": 8,
+          "regrets.npy": "bea183d8b8da604e4cd668b5f1e33e596af072c3142fa79de71baccb25730865",
+          "strategy.npy": "8d5f04e2d1657b24ceb0df9bf1f5a5bb4e461db31124a1c0fb7695a1a3850195"
+        },
+        "38400": {
+          "batch": 12,
+          "regrets.npy": "6b41d341ba8efa18f2aa4c2fb3042e9e718435715b0428423842df2db884599e",
+          "strategy.npy": "b75ecfc070b51cb0ee0906f2c3737aa72807de0a03a9113c94527fc9980aaf7a"
+        },
+        "51200": {
+          "batch": 16,
+          "regrets.npy": "fe7ceb661d2d82903d296431640ba07e884d48ce6d7ad8217a25eba747fab95f",
+          "strategy.npy": "60f563f7921b70f6db9bb818ae751d6c21ff6fcea610c58f97195004529cd76a"
+        }
+      }
+    },
+    {
+      "name": "synthetic six seats",
+      "tables": "8f1294e76294ee7f0bb56a94a801f4d88aee79211672e36765f3da8a4e40c742",
+      "settings": {
+        "abstraction": "6max-s1",
+        "depths": [
+          50,
+          100
+        ],
+        "seed": 0,
+        "chunk_size": 250,
+        "chunks_per_batch": 16,
+        "discount_every": 8000,
+        "discount_until": 24000,
+        "prune_after": 16000,
+        "prune_probability": 0.95,
+        "prune_threshold": -500,
+        "regret_floor": -100000
+      },
+      "checkpoint_every": 8000,
+      "checkpoints": {
+        "8000": {
+          "batch": 2,
+          "regrets.npy": "fb1287326d118a9502fd15e4825424a34464491ec50b6507083faf11cb342932",
+          "strategy.npy": "2ffa8625a994eeeb4ee8f8525bb3e750606463a03acbc6dbd752ed262450dbd1"
+        },
+        "16000": {
+          "batch": 4,
+          "regrets.npy": "ceb2274a021cb66d0c567787f8b41dce98460553b01c1fb1d42ccff226f1937d",
+          "strategy.npy": "18a6bf200b71ef30d9dbf903a02abe5965b7bd5760ba1967f102a501ae0d8ef7"
+        },
+        "24000": {
+          "batch": 6,
+          "regrets.npy": "e9d9ef92b926f4f4bd26c3c7ea1a590094ccd4a507bd8f1b861e7f4dbd105a06",
+          "strategy.npy": "5ee3577079fa02ad02a8533b9173fbd68d8ad094526160b1afd11dcd13ff1078"
+        },
+        "32000": {
+          "batch": 8,
+          "regrets.npy": "75f747b3004a7991e3f677b437d43773e4c7184a97ad5d82a4297b24988598a5",
+          "strategy.npy": "1c0daad84a6b74f8933e8a6ef48cec2e3e2935344bc36304f27466a5db9a58dd"
+        }
+      }
+    }
+  ]
+}

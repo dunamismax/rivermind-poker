@@ -105,6 +105,7 @@ dependencies = [
 name = "rivermind-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "memmap2",
  "serde",
  "serde_json",

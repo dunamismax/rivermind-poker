@@ -201,8 +201,8 @@ in this order.
 | Pages and assets | SvelteKit 3, Svelte 5 and strict TypeScript on Node through `adapter-node` |
 | Styling | Tailwind CSS 4 on the site’s own theme, one look drawn in CSS and SVG |
 | Table server and API | TypeScript in the same Node server, with the `/ws` WebSocket on the same port |
-| Game engine | A TypeScript engine kept byte-identical to the Python reference engine by differential tests |
-| Bots | Trained and evaluated offline in Python, exported as serving bundles that Node reads and checks against the registry |
+| Game engine | A TypeScript engine kept byte-identical to the Rust reference engine by differential tests |
+| Bots | Trained and evaluated offline in Rust, exported as serving bundles that Node reads and checks against the registry |
 | Database | PostgreSQL 18 with Drizzle ORM migrations |
 | Table voice | SFrame (RFC 9605) under MLS (RFC 9420) keys, relayed by a mediasoup service that cannot decrypt it |
 | iPhone app | Swift and SwiftUI on the same protocol, API and voice signalling as a browser |
@@ -233,7 +233,9 @@ down. A reload or dropped connection rejoins your table. Set `DATABASE_URL` to
 a migrated PostgreSQL database ([CONTRIBUTING.md](CONTRIBUTING.md#postgresql))
 to keep tables, mid-hand included, across server restarts.
 
-The offline work (the reference engine, training and evaluation) uses
+The offline work (the bots' card tables, training, search and evaluation) is
+Rust, in `crates/`, on the toolchain `crates/rust-toolchain.toml` pins. The
+last Python, the frozen engine and its rule hands, uses
 [uv](https://docs.astral.sh/uv/getting-started/installation/) from the
 repository root, on Python 3.12.15 (`.python-version`) with the packages pinned
 in `uv.lock`.
@@ -251,12 +253,10 @@ rivermind-poker/
 │   ├── server/             The Node server: SvelteKit's handler plus the /ws WebSocket
 │   ├── drizzle/            SQL migrations
 │   └── e2e/                Playwright tests
-├── rivermind/
-│   ├── engine/             The reference no-limit engine, fuzzing and benchmarks
-│   ├── bots/               Simple bots, card tables, blueprint training, evaluation, serving bundles
-│   └── cli.py              The rivermind-poker command
+├── crates/                 The Rust core: the reference engine, card tables, training, search, evaluation, bundles
+├── rivermind/engine/       The Python engine, frozen and being ported to Rust
 ├── ios/                    The iPhone app: SwiftUI screens and the RiverMindKit package
-├── test/engine/            pytest: the engine, bots, card tables, training and evaluation
+├── test/engine/            pytest: the Python engine and its rule hands
 ├── deploy/                 systemd units, the Caddy site, database setup and the update script
 ├── docs/                   Rules, bots, design, voice, the app, roadmap, evaluations and build history
 └── artifacts/              Generated card tables, checkpoints and bundles (ignored by Git)
@@ -268,16 +268,17 @@ rivermind-poker/
 
 ```sh
 uv run --locked pytest
+(cd crates && cargo test)
 (cd web && pnpm check && pnpm lint && pnpm test && pnpm build && pnpm e2e)
 ```
 
-The database tests need a disposable PostgreSQL database whose name contains `test` ([how](CONTRIBUTING.md#postgresql)). The installed command is `rivermind-poker`, with `tables` and `blueprint` for the bots’ card tables and training. The short-deck prototype RiverMind started from (`poker_ai`, with its terminal client) was removed at P7.6 and is in Git history.
+The database tests need a disposable PostgreSQL database whose name contains `test` ([how](CONTRIBUTING.md#postgresql)). The bots’ tools are Rust binaries built by `cargo build --release` in `crates/`: `tables` for card tables, `mccfr-train` for training and `blueprint` for evaluation, export and promotion. The short-deck prototype RiverMind started from (`poker_ai`, with its terminal client) was removed at P7.6 and is in Git history.
 
 | Area | Start here |
 | --- | --- |
 | No-limit rules, with worked examples | [docs/rules.md](docs/rules.md) |
-| Reference engine, hand histories and fuzzing | [rivermind/engine](rivermind/engine/) |
-| Bots, card tables, blueprint training and evaluation | [rivermind/bots](rivermind/bots/) and [docs/bots.md](docs/bots.md) |
+| Reference engine, hand histories and fuzzing | [crates/rivermind-core](crates/rivermind-core/) |
+| Bots, card tables, blueprint training and evaluation | [crates/rivermind-core](crates/rivermind-core/) and [docs/bots.md](docs/bots.md) |
 | Published bot evaluations | [docs/evaluations](docs/evaluations/) |
 | Champions and promotion decisions | [docs/models.md](docs/models.md) |
 | SvelteKit client, Node server and TypeScript ports | [web](web/) |

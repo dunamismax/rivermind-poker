@@ -1,6 +1,6 @@
 # Developing RiverMind Poker
 
-The site runs on SvelteKit on Node (`adapter-node`) with Tailwind CSS 4 and Drizzle ORM on PostgreSQL 18, behind Caddy. Python stays for training and evaluation (D-14, Phase 4B in [BUILD.md](BUILD.md)). Since the P4B.7 cutover the live table server is the TypeScript one in the Node server. The Python table server (`serve-nl`), SQLAlchemy and Alembic were retired at P4B.8; Python keeps the reference engine, the bots, training and evaluation; its table model, which the TypeScript table was ported from and checked against, was retired at P7.6a. Since D-32 no new Python is written: offline work goes in Rust (`crates/`), and the Python tools are ported there and deleted one by one (P9.3c). The host's web platform contract (`docs/web-platform.md` in ubuntu-vm-backup) sets the toolchain: exact versions everywhere, pnpm and Node 26, and fix-forward deploys.
+The site runs on SvelteKit on Node (`adapter-node`) with Tailwind CSS 4 and Drizzle ORM on PostgreSQL 18, behind Caddy. Offline work (card tables, training, search, evaluation) is Rust, in `crates/` (D-32). Since the P4B.7 cutover the live table server is the TypeScript one in the Node server. The Python table server (`serve-nl`), SQLAlchemy and Alembic were retired at P4B.8; Python's bots, card tables, training and evaluation went to Rust and were deleted at P9.3c, leaving only its frozen engine and rule hands; its table model, which the TypeScript table was ported from and checked against, was retired at P7.6a. Since D-32 no new Python is written: offline work goes in Rust (`crates/`), and the Python tools are ported there and deleted one by one (P9.3c). The host's web platform contract (`docs/web-platform.md` in ubuntu-vm-backup) sets the toolchain: exact versions everywhere, pnpm and Node 26, and fix-forward deploys.
 
 Run commands from the repository root unless a step changes directory. Use uv to reproduce the locked development environment: it takes Python 3.12.15 from `.python-version` and every package from `uv.lock`. Pass `--locked` to every `uv sync` and `uv run`, so a stale lock fails instead of being rewritten.
 
@@ -10,7 +10,7 @@ uv run --locked pytest
 uv run --locked rivermind-poker --help
 ```
 
-For a quick edit-and-test cycle, point pytest at the test file for the part you changed under `test/engine`, which holds every Python test: the engine's rules, payouts and hand evaluation, the bots, the card tables, training and bundles. The tests that need the real heads-up card tables are skipped without them.
+For a quick edit-and-test cycle, point pytest at the test file for the part you changed under `test/engine`, which holds the Python tests left: the engine's rules, payouts and hand evaluation, the rule hands' export and the deploy's CI scripts.
 
 ## No-limit engine
 
@@ -58,11 +58,12 @@ nice -n 19 target/release/search-match ../artifacts/models/hu-m1-s0-1024m/bundle
 nice -n 19 target/release/search-match ../artifacts/models/hu-m1-s0-1024m/bundle --turn --deals 20000 --out report.json   # the turn searched too
 cargo test --release time_a_solve -- --ignored --nocapture                              # one river solve's speed and convergence
 RIVERMIND_TEST_BUNDLE=../artifacts/models/hu-m1-s0-1024m/bundle cargo test --release --lib turn -- --include-ignored --nocapture   # the turn search's checks, speed and convergence
-target/release/chunk-parity ../artifacts/tables/hu-m1 --regrets ../artifacts/models/hu-m1-s0-1024m/checkpoint/regrets.npy --chunks 40   # MCCFR chunks against Python's (P9.3b)
-target/release/train-parity ../artifacts/tables/hu-m1 --workers 8                       # a short run, checkpoint for checkpoint, straight and resumed
+target/release/chunk-parity ../artifacts/tables/hu-m1 --first 1000000 --regrets ../artifacts/models/hu-m1-s0-1024m/checkpoint/regrets.npy   # MCCFR chunks against Python's recorded ones
+target/release/tables synthetic /tmp/synthetic --seed 0                                 # the synthetic table set Python's runs were recorded on
+target/release/train-parity /tmp/synthetic --workers 8                                   # Python's recorded runs, checkpoint for checkpoint, straight and resumed (--abstraction 6max-s1 too)
 ```
 
-**The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up or six-seat blueprint (`--abstraction hu-m1` or `6max-s1`) as `blueprint train` does and computes the same run, byte for byte, much faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). It compiles the trees itself, in Rust (P9.3c), with the same hashes; its checkpoints are Python's format, so `blueprint evaluate` and `blueprint train --resume` read them, and it resumes Python's. `crates/target/release/blueprint export CHECKPOINT --out DIR` exports either trainer's checkpoint as a serving bundle with the same files Python's retired export wrote (P9.3c). Run it at `nice -n 19` like any training:
+**The Rust trainer (P9.3b).** `mccfr-train` trains a heads-up or six-seat blueprint (`--abstraction hu-m1` or `6max-s1`) and computes the run Python's retired `blueprint train` computed, byte for byte, much faster on the same cores ([docs/bots.md](docs/bots.md#the-trainer-in-rust-p93b-first-part)). It compiles the trees itself, in Rust (P9.3c), with the same hashes; its checkpoints are Python's format, so it resumes the runs Python trained, and `blueprint evaluate`, `info` and `strategy` read them. Python's trainer was deleted at P9.3c; `chunk-parity` and `train-parity` hold this one to what it recorded (`trainer-digests.json`). Ctrl-C or SIGTERM stops at the end of a batch with a checkpoint. `crates/target/release/blueprint export CHECKPOINT --out DIR` exports either trainer's checkpoint as a serving bundle with the same files Python's retired export wrote (P9.3c). Run it at `nice -n 19` like any training:
 
 ```sh
 cd crates && nice -n 19 target/release/mccfr-train ../artifacts/blueprints/<run> --tables ../artifacts/tables/hu-m1 --until 1024000000
@@ -106,7 +107,7 @@ cd web && RIVERMIND_TEST_DATABASE_URL=postgresql://localhost/rivermind_test pnpm
 
 ## Train and evaluate the bots
 
-`crates/target/release/tables` builds the card tables (Rust since P9.3c), `crates/target/release/blueprint` evaluates, promotes and exports the trained bots, and `rivermind-poker blueprint` keeps Python's trainer and the deploy's champion check until they are ported; [docs/bots.md](docs/bots.md) has the design and every command, and AGENTS.md's command table the common ones. The short-deck prototype these sections once described (`poker_ai`, its clustering, trainer, benchmark, terminal client and FastAPI server) was removed at P7.6 and is in Git history before that commit.
+`crates/target/release/tables` builds the card tables (Rust since P9.3c), `crates/target/release/mccfr-train` trains them and `crates/target/release/blueprint` reads, evaluates, promotes and exports them (all Rust since P9.3c; the deploy's champion check is Node's); [docs/bots.md](docs/bots.md) has the design and every command, and AGENTS.md's command table the common ones. The short-deck prototype these sections once described (`poker_ai`, its clustering, trainer, benchmark, terminal client and FastAPI server) was removed at P7.6 and is in Git history before that commit.
 
 ## No-limit table server
 
@@ -607,7 +608,7 @@ The app names itself to the server in a `RiverMind-Client: ios/<build>` header o
 | `voice-check` | `pnpm voice:check` in all three browsers | voice's code, the voice service, the CSP, the lockfile |
 | `voice-mls` | `pnpm voice:mls` | the MLS group, `ios/mls`, the ts-mls patch, the lockfile |
 | `ios` | `ios/test.sh` with the MLS package, on macOS | the app, and the server and ported files it is tested against |
-| `rust` | rustfmt, clippy, `cargo test`, and the Rust engine, bundle reader and heads-up policy against the Python references (P9.3, P5.8) | `crates/`, the Python engine, the bots' differential commands, card tables and bundles, `rules.json`, uv's lock |
+| `rust` | rustfmt, clippy, `cargo test`, and the trainer, bundle reader, bots and evaluation against what Python recorded before it was deleted (P9.3, P9.3c) | `crates/`, `rules.json`, the registry, its page and reports, `champions.json` |
 
 A push that changes only prose (`BUILD.md`, `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `docs/*.md` but `docs/models.md`, `licenses/`) runs `changes` alone. Every job runs for a new branch, a diff that cannot be read, or a change to the workflow or the script. A job left out has the previous push's result: its files are the same, and `deploy/ci-status.py` takes its result from there. So a file that a check reads from outside its own tree must be in the script's rules, or a change to it alone would leave the check out: Vitest reads the app's fixtures, its generated look and protocol and the Caddy site, and pytest reads `web/src/lib/champions.json` and `rules.json`. [`test_ci_changes.py`](test/engine/test_ci_changes.py) holds a case for each; add one with the rule.
 

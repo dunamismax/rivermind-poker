@@ -7,7 +7,7 @@
 //! still in wins the pot. Payoffs are scaled by `SCALE`, so whole-chip regret
 //! changes lose nothing that matters.
 //!
-//! Two players make the game of `test/engine/blueprint_helpers.py` (worth
+//! Two players make the game of the deleted `test/engine/blueprint_helpers.py` (worth
 //! −1/18 to seat 0): `heads_up` builds the same tree, node for node, walked
 //! the heads-up way, and `game` builds it for the multiway walk. Three
 //! players make three-player Kuhn poker (Szafron, Gibson and Sturtevant,

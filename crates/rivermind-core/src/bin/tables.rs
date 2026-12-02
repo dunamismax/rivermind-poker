@@ -11,13 +11,16 @@
 //!     extra or changed file.
 //!   tables bucket <dir> <hole> [<board>]
 //!     Print the bucket of HOLE (such as AsKd) on BOARD (such as Qh7c2s).
+//!   tables synthetic <out> [--seed 0] [--buckets 40] [--classes 7]
+//!     A synthetic set with random buckets, for the trainer's checks (P9.3b):
+//!     the files Python's `differential synthetic-tables` wrote.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rivermind_core::bundle::BundleTables;
 use rivermind_core::cards::cards;
-use rivermind_core::tables::{Settings, build, verify};
+use rivermind_core::tables::{Settings, build, verify, write_synthetic};
 use serde_json::json;
 
 fn main() -> ExitCode {
@@ -26,7 +29,8 @@ fn main() -> ExitCode {
         Some("build") => build_command(&args[1..]),
         Some("verify") => verify_command(&args[1..]),
         Some("bucket") => bucket_command(&args[1..]),
-        _ => Err("usage: tables build|verify|bucket (see the source's header)".into()),
+        Some("synthetic") => synthetic_command(&args[1..]),
+        _ => Err("usage: tables build|verify|bucket|synthetic (see the source's header)".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -86,5 +90,25 @@ fn bucket_command(args: &[String]) -> Result<(), String> {
     let tables = BundleTables::open_table_set(Path::new(path)).map_err(|e| e.0)?;
     let found = tables.bucket([hole[0], hole[1]], &board).map_err(|e| e.0)?;
     println!("{found}");
+    Ok(())
+}
+
+fn synthetic_command(args: &[String]) -> Result<(), String> {
+    let (mut out, mut seed, mut buckets, mut classes) = (None, 0u64, 40usize, 7usize);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
+        let number = |v: String| v.parse::<usize>().map_err(|_| format!("{arg}: not a whole number: {v}"));
+        match arg.as_str() {
+            "--seed" => seed = number(value()?)? as u64,
+            "--buckets" => buckets = number(value()?)?,
+            "--classes" => classes = number(value()?)?,
+            other if !other.starts_with("--") && out.is_none() => out = Some(PathBuf::from(other)),
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let out = out.ok_or("usage: tables synthetic <out> [--seed 0] [--buckets 40] [--classes 7]")?;
+    write_synthetic(&out, seed, buckets, classes)?;
+    println!("{}", out.display());
     Ok(())
 }
