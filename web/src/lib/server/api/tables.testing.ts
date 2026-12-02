@@ -5,7 +5,8 @@
 import { expect } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
 import { ManualClock } from '../table/clock.ts';
-import { seededDealer, type Log, type RunnerOptions, type TableRunner } from '../table/runner.ts';
+import { type Log, type RunnerOptions, type TableRunner } from '../table/runner.ts';
+import { seededDealer } from '../table/dealer.testing.ts';
 import type { TableStorage } from '../table/store.ts';
 import { createApi, type ApiHandler } from './api.ts';
 import { COOKIE_NAME } from './auth.ts';

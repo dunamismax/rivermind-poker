@@ -89,6 +89,7 @@ import { createDatabase, createPool } from '../db/index.ts';
 import {
 	BOT_LABELS,
 	consoleLog,
+	cryptoDealer,
 	type BotPolicy,
 	type Log,
 	type RunnerOptions
@@ -495,6 +496,9 @@ export function createRuntime(env: Env = process.env): Runtime {
 		store: db ? new TableStore(db) : null,
 		voice
 	});
+	// The live server deals only from the operating system's randomness (D-8, P7.9).
+	if (tables.options.dealer() !== cryptoDealer)
+		throw new Error('the live server must deal from cryptoDealer');
 	const checks: Record<string, () => Promise<boolean>> = {};
 	if (pool) checks.database = async () => (await pool.query('select 1 as ok')).rows[0]?.ok === 1;
 	const candidateChecks: Record<string, () => Promise<boolean>> = {

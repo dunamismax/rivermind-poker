@@ -8,7 +8,7 @@ import { Site } from '../src/lib/server/api/site.ts';
 import { createSocketServer } from '../src/lib/server/api/socket.ts';
 import { Tables } from '../src/lib/server/api/tables.ts';
 import { ManualClock } from '../src/lib/server/table/clock.ts';
-import { seededDealer } from '../src/lib/server/table/runner.ts';
+import { seededDealer } from '../src/lib/server/table/dealer.testing.ts';
 import type * as p from '../src/lib/protocol-v2.ts';
 import { MAX_BODY_BYTES } from './api.ts';
 import {

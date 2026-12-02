@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { choice, randomAction, randomStacks } from './fuzz.ts';
-import { seededRandom, shuffle } from './random.ts';
+import { shuffle } from './random.ts';
+import { seededRandom } from './random.testing.ts';
 import {
 	apply,
 	handConfig,

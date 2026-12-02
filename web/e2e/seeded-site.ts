@@ -15,7 +15,7 @@ import { UNLIMITED } from '../src/lib/server/api/safety.ts';
 import { Site } from '../src/lib/server/api/site.ts';
 import { createSocketServer } from '../src/lib/server/api/socket.ts';
 import { Tables } from '../src/lib/server/api/tables.ts';
-import { seededDealer } from '../src/lib/server/table/runner.ts';
+import { seededDealer } from '../src/lib/server/table/dealer.testing.ts';
 
 export interface SeededSiteOptions {
 	/** The pages' handler: the build's, or none for a test that needs only the API and /ws. */

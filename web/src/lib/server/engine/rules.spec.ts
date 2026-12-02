@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { FULL_DECK } from '../../engine/cards.ts';
 import { dumps, formatText, handRecord, stateToDict } from './history.ts';
 import { buildPots, split, uncalledBet } from './pots.ts';
-import { seededRandom } from './random.ts';
+import { seededRandom } from './random.testing.ts';
 import { blindSeats, initialButton, nextButton } from './seating.ts';
 import {
 	Action,

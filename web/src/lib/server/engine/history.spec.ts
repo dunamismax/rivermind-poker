@@ -18,7 +18,7 @@ import {
 	stateFromDict,
 	stateToDict
 } from './history.ts';
-import { seededRandom } from './random.ts';
+import { seededRandom } from './random.testing.ts';
 import { Action, apply, handConfig, legalActions, startHand } from './state.ts';
 import { RULE_HANDS, deal, ruleHand, ruleHandStates } from './testing.ts';
 

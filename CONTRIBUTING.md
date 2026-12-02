@@ -197,7 +197,19 @@ Parity with `serve-nl` was measured in three ways, each with a small recorded fi
 - **The whole server.** [`table-contract.json`](web/src/lib/server/api/table-contract.json), recorded from `serve-nl` before P4B.8: a session of 168 steps played against it on one event loop, with fixed clocks, seeded decks and numbered table ids. Each step records its HTTP response as text and a digest of every socket message. `table-contract.spec.ts` and `tables.db.spec.ts` replay it in memory and on PostgreSQL. A deliberate change to the table server's behaviour updates it by hand, with the reason in BUILD.md. To read such a change first, give `Replay` a `differs` callback (`table-contract.testing.ts`): it is told each socket whose messages differ, with the messages themselves, in place of failing, and the new digests it is handed are what goes into the file (which `JSON.stringify(…, null, '\t')` and a newline reproduce byte for byte). P4C.9 changed one step that way: a rejoining player gets one message where they got two.
 - **One database, two servers.** Until P4B.8, `tables.db.spec.ts` handed a table mid-hand between a real `serve-nl` and the TypeScript server and back. Now `store.db.spec.ts` stops a Node server mid-hand without a last save and checks the next one deals on the same hand, and that a release candidate's check (`Tables.restorable`) reads every saved table without changing one.
 
-Seeded tests deal the same cards in both servers: `seededDealer(seed)` draws as `random.Random(seed)` does, for the shuffle and for the bots' own generator.
+Seeded tests deal the same cards in both servers: `seededDealer(seed)` (in `table/dealer.testing.ts` since P7.9) draws as `random.Random(seed)` does, for the shuffle and for the bots' own generator.
+
+### Fair dealing (P7.9)
+
+[docs/fairness.md](docs/fairness.md) proves the shuffle: exact odds, the live dealer's tests and the audit of stored deals. From `web/`:
+
+```sh
+node scripts/fairness.ts odds                      # exact odds into src/lib/fairness-odds.json (about 30 s)
+nice -n 19 node scripts/fairness.ts dealer --hands 5000000   # the live dealer through Table.startHand
+node scripts/fairness.ts dealer --generator off-by-one --hands 20000   # a generator biased on purpose fails
+```
+
+The audit runs on ubuntu-vm from a release (`build/fairness.js audit`, as root with the web service's environment) and prints counts and p-values only. The seeded generators live in `*.testing.ts` files, which no production module may import (`fairness/guard.spec.ts`).
 
 ### RiverMind Hard: serving a champion (P5.7a)
 

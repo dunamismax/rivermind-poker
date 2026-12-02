@@ -1,0 +1,82 @@
+{
+	"note": "Exact odds (P7.9), written by `node scripts/fairness.ts odds`; docs/fairness.md explains them.",
+	"pocketPair": {
+		"given": "1/221",
+		"any": "1/17"
+	},
+	"sevenCards": {
+		"names": [
+			"Straight Flush",
+			"Four of a Kind",
+			"Full House",
+			"Flush",
+			"Straight",
+			"Three of a Kind",
+			"Two Pair",
+			"Pair",
+			"High Card"
+		],
+		"counts": [
+			"41584",
+			"224848",
+			"3473184",
+			"4047644",
+			"6180020",
+			"6461620",
+			"31433400",
+			"58627800",
+			"23294460"
+		],
+		"total": "133784560"
+	},
+	"anyone": {
+		"2": {
+			"aces": "2449/270725",
+			"anyPair": "2377/20825",
+			"quadsOfRank": "1/4165",
+			"anyQuads": "210781/67535475"
+		},
+		"3": {
+			"aces": "216/15925",
+			"anyPair": "9567/57575",
+			"quadsOfRank": "19/54145",
+			"anyQuads": "102681/22511825"
+		},
+		"4": {
+			"aces": "4894/270725",
+			"anyPair": "24210877/112559125",
+			"quadsOfRank": "5/10829",
+			"anyQuads": "135097/22511825"
+		},
+		"5": {
+			"aces": "1223/54145",
+			"anyPair": "252761307/968008475",
+			"quadsOfRank": "31/54145",
+			"anyQuads": "20101/2701419"
+		},
+		"6": {
+			"aces": "1467/54145",
+			"anyPair": "84568213829/277818432325",
+			"quadsOfRank": "37/54145",
+			"anyQuads": "39983/4502365"
+		},
+		"7": {
+			"aces": "94/2975",
+			"anyPair": "890315460051/2579742585875",
+			"quadsOfRank": "43/54145",
+			"anyQuads": "232317/22511825"
+		},
+		"8": {
+			"aces": "1396/38675",
+			"anyPair": "695354759882093/1813559037870125",
+			"quadsOfRank": "1/1105",
+			"anyQuads": "16207/1378275"
+		},
+		"9": {
+			"aces": "10989/270725",
+			"anyPair": "3803506125951201/9067795189350625",
+			"quadsOfRank": "11/10829",
+			"anyQuads": "297107/22511825"
+		}
+	}
+}

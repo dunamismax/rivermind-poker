@@ -5,7 +5,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { checkState, playRandomHand } from './fuzz.ts';
-import { cryptoRandom, seededRandom } from './random.ts';
+import { cryptoRandom } from './random.ts';
+import { seededRandom } from './random.testing.ts';
 import { handConfig, startHand } from './state.ts';
 
 describe('self-play fuzz', () => {

@@ -4,7 +4,8 @@
 import { defaultBots } from '../src/lib/server/bots/policies.ts';
 import { ManualClock } from '../src/lib/server/table/clock.ts';
 import { NATURAL_BOT_PACE, NATURAL_HAND_PAUSE } from '../src/lib/server/table/pace.ts';
-import { runnerOptions, seededDealer, TableManager } from '../src/lib/server/table/runner.ts';
+import { runnerOptions, TableManager } from '../src/lib/server/table/runner.ts';
+import { seededDealer } from '../src/lib/server/table/dealer.testing.ts';
 import { tableConfig } from '../src/lib/server/table/table.ts';
 
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));

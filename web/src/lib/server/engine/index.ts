@@ -7,7 +7,7 @@
 export { buildDeck, card, cardStr, cards, cardsStr, pretty } from '../../engine/cards.ts';
 export { describe, evaluate, rankClass } from '../../engine/evaluator.ts';
 export type { Pot } from './pots.ts';
-export { cryptoRandom, seededRandom, shuffle, type Random } from './random.ts';
+export { cryptoRandom, shuffle, type Random } from './random.ts';
 export { blindSeats, dealOrder, initialButton, nextButton, seatsDealtIn } from './seating.ts';
 export * from './state.ts';
 export { opponents, seatView, stackOf, streetActions, toCall, type SeatView } from './view.ts';

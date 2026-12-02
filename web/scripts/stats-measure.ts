@@ -11,7 +11,7 @@ import { migrate } from '../src/lib/server/db/migrate.ts';
 import { resetDatabase, testDatabaseUrl } from '../src/lib/server/db/testing.ts';
 import { playRandomHand } from '../src/lib/server/engine/fuzz.ts';
 import { handRecord } from '../src/lib/server/engine/history.ts';
-import { seededRandom } from '../src/lib/server/engine/random.ts';
+import { seededRandom } from '../src/lib/server/engine/random.testing.ts';
 import { DatabaseHands, seatRecords } from '../src/lib/server/api/hands.ts';
 import { playerStats, STATS_HANDS } from '../src/lib/server/api/stats.ts';
 import { TableStore, type FinishedHand } from '../src/lib/server/table/store.ts';

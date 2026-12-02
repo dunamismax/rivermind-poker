@@ -6,12 +6,12 @@ import type { SeatView } from '../engine/view.ts';
 import { ManualClock } from './clock.ts';
 import {
 	runnerOptions,
-	seededDealer,
 	type BotPolicy,
 	type Listener,
 	type Log,
 	type RunnerOptions
 } from './runner.ts';
+import { seededDealer } from './dealer.testing.ts';
 import type { TableEvent } from './table.ts';
 
 /** Let timers, sockets and every table's loop run. */

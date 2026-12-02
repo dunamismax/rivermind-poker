@@ -16,12 +16,12 @@ import {
 	cryptoDealer,
 	Lock,
 	runnerOptions,
-	seededDealer,
 	TableManager,
 	TableRunner,
 	type BotPolicy,
 	type Log
 } from './runner.ts';
+import { seededDealer } from './dealer.testing.ts';
 import { BlockingBot, options, Recorder, silent, tick } from './runner.testing.ts';
 import { Table, tableConfig, TableError } from './table.ts';
 

@@ -10,7 +10,7 @@
 import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { randomAction } from '../src/lib/server/engine/fuzz.ts';
-import { seededRandom } from '../src/lib/server/engine/random.ts';
+import { seededRandom } from '../src/lib/server/engine/random.testing.ts';
 import { apply, handConfig, legalActions, startHand } from '../src/lib/server/engine/state.ts';
 import { seatView } from '../src/lib/server/engine/view.ts';
 

@@ -19,8 +19,9 @@
 // while a bot was deciding, its decision is dropped and it is asked again.
 //
 // Live tables shuffle with the operating system's cryptographic randomness
-// (D-8, `cryptoDealer`). Tests pass a seeded generator, an instant `sleep`
-// and a `ManualClock`.
+// (D-8, `cryptoDealer`). Tests pass a seeded generator (`dealer.testing.ts`,
+// which no production module may import: fairness/guard.spec.ts), an instant
+// `sleep` and a `ManualClock`.
 //
 // Each runner also keeps the table's lobby settings (P4.3): whether it is
 // private, its invite code, and the kind of bot that `fill` puts in empty
@@ -85,27 +86,10 @@ export interface Dealer extends Random {
 }
 
 /** Deals from the operating system's cryptographic randomness (D-8). */
-export const cryptoDealer: Dealer = {
-	below: (bound) => randomInt(bound),
+export const cryptoDealer: Dealer = Object.freeze({
+	below: (bound: number) => randomInt(bound),
 	botSeed: () => randomBytes(8).readBigUInt64LE()
-};
-
-/**
- * A seeded dealer for tests: CPython's generator, drawing as serve-nl does
- * with `rng_factory=lambda: random.Random(seed)`, so a seeded table deals the
- * same cards and its bots make the same choices in both servers.
- */
-export function seededDealer(seed: number | bigint): Dealer {
-	const rng = new PythonRandom(seed);
-	return {
-		below: (bound) => rng.below(bound),
-		// `getrandbits(64)`: two words, the low one first.
-		botSeed: () => {
-			const low = BigInt(rng.uint32());
-			return (BigInt(rng.uint32()) << 32n) | low;
-		}
-	};
-}
+});
 
 export type Listener = (runner: TableRunner, events: readonly TableEvent[]) => Promise<void> | void;
 

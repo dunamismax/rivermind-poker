@@ -6,6 +6,7 @@
 	import ContentLinks from '#lib/components/ContentLinks.svelte';
 	import PageMeta from '#lib/components/PageMeta.svelte';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
+	import { QUOTED } from '#lib/fairness.ts';
 	import { BOT_RULES, CONDUCT, TABLE_RULES } from '#lib/nl/content.ts';
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
@@ -48,6 +49,31 @@
 				</li>
 				<li>
 					Hands that are folded or mucked stay hidden from everyone, including in hand histories.
+				</li>
+			</ul>
+		</section>
+
+		<section aria-labelledby="odds">
+			<h3 id="odds" class={heading}>How often rare hands come up</h3>
+			<p>
+				Big hands feel more common than they are, because at a full table someone is always dealt
+				something. These are the exact odds, counted over every possible deal rather than estimated,
+				and the live dealer is tested against them over millions of hands.
+			</p>
+			<ul class={list}>
+				<li>
+					You are dealt a given pocket pair, such as aces, once in {QUOTED.givenPair} hands, and some
+					pocket pair once in {QUOTED.anyPair}. At a nine-seat table, someone holds pocket aces
+					about once in {QUOTED.acesAtNine} hands, and at six seats once in {QUOTED.acesAtSix}.
+				</li>
+				<li>
+					Your seven cards make four of a kind once in {QUOTED.quadsForYou} hands and a straight flush
+					once in {QUOTED.straightFlushForYou}, if you play every hand to the river.
+				</li>
+				<li>
+					If every hand at a nine-seat table were played to the river, someone would hold four of a
+					kind about once in {QUOTED.quadsAtNine} hands, and four aces once in {QUOTED.quadAcesAtNine}.
+					Heads-up it is once in {QUOTED.quadsAtTwo}.
 				</li>
 			</ul>
 		</section>

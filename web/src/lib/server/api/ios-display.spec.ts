@@ -130,7 +130,8 @@ import {
 	uniform
 } from '../engine/fuzz.ts';
 import { handRecord } from '../engine/history.ts';
-import { seededRandom, type Random } from '../engine/random.ts';
+import { type Random } from '../engine/random.ts';
+import { seededRandom } from '../engine/random.testing.ts';
 import {
 	apply,
 	isOver,

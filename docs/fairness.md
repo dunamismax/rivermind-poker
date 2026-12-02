@@ -1,0 +1,112 @@
+# Fair dealing: the shuffle, proved (P7.9)
+
+RiverMind promises that every live hand is dealt from a full, fair shuffle (D-8). This document shows it rather than asserting it: it gives the exact odds of the deals players notice, the statistical tests the live dealer passes, the audit of every hand the site has stored, and the guard that keeps a seeded dealer away from live tables. [`/fairness`](https://rivermindpoker.com/fairness) quotes the main figures in plain words.
+
+It began with a playtest ([notes](playtest-2026-12-02.md)): a player saw four aces twice in a session and asked whether the shuffle was broken.
+
+## How a hand is dealt
+
+- A live table deals from `cryptoDealer` (`web/src/lib/server/table/runner.ts`), whose draws are `crypto.randomInt` from Node: the operating system's cryptographic generator, sampled by rejection, so every number below a bound is equally likely.
+- Each hand, `Table.startHand` calls `engine.startHand`, which shuffles all 52 cards with Fisher–Yates from the end (`shuffle`, `web/src/lib/server/engine/random.ts`): 51 draws, `below(i + 1)` for `i` from 51 down to 1. Every one of the 52! orders is equally likely.
+- Cards come off the deck in order. With `n` players dealt in, player `i` (counting from the left of the button) holds places `i` and `n + i`, the burns are `2n`, `2n + 4` and `2n + 6`, the flop `2n + 1` to `2n + 3`, the turn `2n + 5` and the river `2n + 7` (`engine/state.ts`).
+
+## Exact odds
+
+Computed by counting, never by simulation, with exact fractions (`web/src/lib/server/fairness/odds.ts`). `node scripts/fairness.ts odds` (from `web/`) writes them to `web/src/lib/fairness-odds.json`, which the page and the tests read; it takes about half a minute.
+
+### One player's seven cards
+
+Every one of the C(52, 7) = 133,784,560 sets of seven cards is evaluated. The counts are the published ones.
+
+| Category | Hands of seven cards | Chance | One in |
+| --- | ---: | ---: | ---: |
+| Straight flush (royal flush included) | 41,584 | 0.000311 | 3,217.2 |
+| Four of a kind | 224,848 | 0.001681 | 595.0 |
+| Full house | 3,473,184 | 0.025961 | 38.5 |
+| Flush | 4,047,644 | 0.030255 | 33.1 |
+| Straight | 6,180,020 | 0.046194 | 21.6 |
+| Three of a kind | 6,461,620 | 0.048299 | 20.7 |
+| Two pair | 31,433,400 | 0.234955 | 4.3 |
+| Pair | 58,627,800 | 0.438225 | 2.3 |
+| High card | 23,294,460 | 0.174119 | 5.7 |
+
+A table of `n` players shows each category `n` times as often on average: at nine seats, with every hand run out, 9 × 224,848 / 133,784,560 = one four of a kind per 66 hands. The chance that *anyone* shows it is a little lower, because the players share a board.
+
+### Pocket pairs
+
+One player is dealt a given pocket pair, such as aces, in 6 of the C(52, 2) = 1,326 two-card hands: **1 in 221**. Any pocket pair: 78 of 1,326, **1 in 17**.
+
+For anyone at a table, by inclusion and exclusion over the players: if `W_j` is the number of ways `j` given players can all hold one, the chance is Σ (−1)^(j+1) C(n, j) W_j / D_j, with `D_j` the ways to deal `j` two-card hands. One rank's pairs have the exponential generating function 1 + 6x + 3x² over labelled players (nobody; one player, 6 ways; two players, 6 ordered ways), so `W_j` is j! times the x^j coefficient of that polynomial (aces) or of its 13th power (any pair).
+
+### Four of a kind with every hand run out
+
+Of the C(52, 4) = 270,725 equally likely sets of places the four cards of one rank take in a deal, someone at a table of `n` shows four of a kind of that rank when all four are on the board (5 sets), three are on the board and the fourth is someone's hole card (10 × 2n), or two are on the board and the other two are one player's hole cards (10 × n): **(5 + 30n) / 270,725**. For one player alone that is 35 / 270,725, the seven-card count of four of a kind divided by 13, as it must be.
+
+Ranks can complete together (a board A-A-A-K-K with one player's ace and another's two kings), so four of a kind of *any* rank is counted directly: for every board, by its ranks, the outstanding cards of each rank the board holds two or more of are placed in every way among the 47 unseen places, 2n of them hole cards in pairs. For one player this gives 224,848 / 133,784,560, the seven-card count again.
+
+| Players | Anyone dealt AA | Anyone dealt a pocket pair | Anyone shows four aces | Anyone shows four of a kind |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 in 110.5 | 1 in 8.8 | 1 in 4,165.0 | 1 in 320.4 |
+| 3 | 1 in 73.7 | 1 in 6.0 | 1 in 2,849.7 | 1 in 219.2 |
+| 4 | 1 in 55.3 | 1 in 4.6 | 1 in 2,165.8 | 1 in 166.6 |
+| 5 | 1 in 44.3 | 1 in 3.8 | 1 in 1,746.6 | 1 in 134.4 |
+| 6 | 1 in 36.9 | 1 in 3.3 | 1 in 1,463.4 | 1 in 112.6 |
+| 7 | 1 in 31.6 | 1 in 2.9 | 1 in 1,259.2 | 1 in 96.9 |
+| 8 | 1 in 27.7 | 1 in 2.6 | 1 in 1,105.0 | 1 in 85.0 |
+| 9 | 1 in 24.6 | 1 in 2.4 | 1 in 984.5 | 1 in 75.8 |
+
+The "anyone" columns are exact for pocket pairs and four of a kind, the events players notice. For the other categories this document gives the exact one-player chance and the exact average per table above: an exact "anyone" chance for, say, a flush means counting the ways to deal disjoint hole cards that avoid it on every board, a matching count that buys nothing a reader needs.
+
+So the playtester's two hands of four aces: at a full table, with every hand run out, someone holds four aces about once in 985 hands, and four of a kind of some rank once in 76. Players see only the hands shown, so fewer. Two in a session of a few hundred hands is unusual but not alarming alone; the audit below counts how often it really happened.
+
+## The live dealer tested
+
+`web/src/lib/server/fairness/dealer.ts` deals hands through the real path, `Table.startHand` from the generator under test at full tables of 9, 6 and 2 seats in turn (a new table every 500 hands), plays each out with checks and folds, and counts the deck each hand used. Three chi-square tests:
+
+- **Positions.** Where each card lands: a 52 × 52 table, expected `H / 52` in every cell after `H` hands. Each hand adds one random permutation matrix, whose cells are not independent: their covariance is C ⊗ C / 51 with C = I − J / 52, a projection of rank 51² scaled by 1/51. So Pearson's statistic Σ (O − E)² / E follows 52/51 times a chi-square with 51² = 2,601 degrees of freedom, and the test scales it by 51/52 (its mean, 2,652 unscaled, checks this).
+- **Pairs.** One ordered pair of neighbouring cards per hand, at a place that moves by one each hand, so the pairs are independent draws from the 52 × 51 = 2,652 ordered pairs: 2,651 degrees of freedom.
+- **Categories.** The first dealt player's seven cards with every card run out (one player per hand, so the hands are independent), against the exact odds above: eight degrees of freedom.
+
+A test fails below a p-value of 10⁻⁶. To show the tests have power, two generators wrong on purpose run through the same path: **off by one** (`below(bound)` draws below `bound − 1`, so Fisher–Yates never leaves a card where it is: Sattolo's algorithm, which deals only cyclic orders), and **modulo byte** (a random byte reduced modulo the bound, so low numbers come up more often).
+
+`web/src/lib/server/fairness/fairness.spec.ts` runs 30,000 hands of each in Vitest: the live dealer passes all three tests, and both biased generators fail the positions test below 10⁻¹². The long runs are by hand, from `web/`:
+
+```sh
+nice -n 19 node scripts/fairness.ts dealer --hands 5000000
+nice -n 19 node scripts/fairness.ts dealer --generator off-by-one --hands 1000000
+nice -n 19 node scripts/fairness.ts dealer --generator modulo-byte --hands 1000000
+```
+
+Results (2026-12-02, at `web/` on this Mac, the live dealer twice):
+
+| Generator | Hands | Positions (2,601 df) | Pairs (2,651 df) | Categories (8 df) |
+| --- | ---: | --- | --- | --- |
+| `cryptoDealer` (live), run 1 | 5,000,000 | 2,629.6, p = 0.343 | 2,839.5, p = 0.0056 | 4.4, p = 0.816 |
+| `cryptoDealer` (live), run 2 | 5,000,000 | 2,529.6, p = 0.839 | 2,738.0, p = 0.117 | 5.6, p = 0.696 |
+| off by one | 1,000,000 | 1,002,528.5, **p ≈ 0 (fails)** | 2,736.3, p = 0.12 | 5.0, p = 0.76 |
+| modulo byte | 1,000,000 | 88,542.4, **p ≈ 0 (fails)** | 2,665.0, p = 0.42 | 30.5, p = 0.00017 |
+
+The live dealer passes every test both times; run 1's pairs p-value of 0.0056 is the kind of value one test in a couple of hundred gives by chance, and run 2 did not repeat it. Both biased generators fail the positions test by a vast margin (the off-by-one generator never leaves a card in place; the modulo bias favours low draws). Neither bias shows in the neighbouring pairs or, at a million hands, in the categories, which is why positions is the test that guards the shuffle and the others guard what players see. Each run of 5,000,000 hands took three to four minutes.
+
+## Stored deals audited
+
+Every finished hand stores its history, deck order included (`hand_histories`, P4.6). On ubuntu-vm, `build/fairness.js audit` (the same script, bundled into each release) reads every stored deck in one read-only transaction and runs the three tests on them, then counts how often anyone would have shown four of a kind, and four aces, with every card run out, against the exact chance for each hand's number of players (a Poisson tail, since the hands are independent and the events rare). It prints counts and p-values only, never a hand, a card or a player (Q-6, Q-18); `--player`, `--from` and `--to` narrow it to one guest's hands or a time window, again printing only counts.
+
+```sh
+set -a; . /etc/web-apps/rivermind_poker/web.env; set +a
+/opt/node-26/bin/node /srv/rivermindpoker.com/current/build/fairness.js audit
+```
+
+Results: not yet run (P7.9 runs it after the deploy that ships `build/fairness.js`).
+
+## No seeded dealer outside tests
+
+Seeded generators exist for tests, training and evaluation only (D-8). Since P7.9:
+
+- `seededDealer` lives in `table/dealer.testing.ts` and `seededRandom` in `engine/random.testing.ts`. `fairness/guard.spec.ts` fails if any production module under `src/` or `server/` names either or imports any `*.testing.ts` file, and, after `pnpm build`, if the built server holds either.
+- `cryptoDealer` is frozen and is `runnerOptions`'s default; the live runtime (`api/runtime.ts`) refuses to start with any other dealer.
+- A restored hand keeps its stored deck (a restart never reshuffles a hand in progress), and the next hand draws a fresh shuffle from the table's dealer: the guard test checks both, counting the dealer's 51 draws.
+
+## A deal anyone can verify (commit and reveal)
+
+Planned (P7.9's last criteria): before a card is dealt, the server publishes a commitment to the hand's shuffle, and after the hand a player checks every card they saw against it, without learning anyone's unshown cards.
