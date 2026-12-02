@@ -557,8 +557,9 @@ mod tests {
     fn a_run_is_the_same_whatever_the_workers_and_where_it_was_resumed() {
         // Python's `test_a_run_does_not_depend_on_the_number_of_workers` and
         // `test_resuming_reproduces_an_uninterrupted_run`, on both walks.
-        let settings = Settings { prune_after: 8_000, discount_every: 1_600, discount_until: 8_000, ..settings() };
-        for players in [2, 3] {
+        let linear = Settings { prune_after: 8_000, discount_every: 1_600, discount_until: 8_000, ..settings() };
+        let predictive = Settings { scheme: Scheme::Predictive, discount_every: 400, ..linear.clone() };
+        for (players, settings) in [(2, &linear), (3, &linear), (2, &predictive), (3, &predictive)] {
             let kuhn = Kuhn::new(players);
             let game = if players == 2 { kuhn.heads_up() } else { kuhn.game() };
             let dealer = KuhnDealer { cards: kuhn.cards() };
@@ -568,6 +569,7 @@ mod tests {
             let mut wide = Trainer::new(&many, settings.clone(), &game, &dealer, 3).unwrap();
             wide.train(16_000, None, 1, |_| {}).unwrap();
             assert!(bytes(&straight) == bytes(&wide), "{players} players");
+            assert!(straight.prediction == wide.prediction);
             let mut first = Trainer::new(&split, settings.clone(), &game, &dealer, 2).unwrap();
             first.train(5_900, Some(2_400), 3, |_| {}).unwrap(); // stops at 6,000: whole batches of 400
             assert_eq!(first.iteration, 6_000);
@@ -583,9 +585,15 @@ mod tests {
                     other => break other.unwrap(),
                 }
             };
-            assert_eq!((resumed.iteration, &resumed.settings), (6_000, &settings));
+            assert_eq!((resumed.iteration, &resumed.settings), (6_000, settings));
             resumed.train(16_000, None, 1, |_| {}).unwrap();
             assert!(bytes(&straight) == bytes(&resumed), "{players} players, resumed");
+            assert!(straight.prediction == resumed.prediction);
+            if settings.scheme == Scheme::Predictive {
+                // CFR+'s floor: no regret below zero, and the prediction is used.
+                assert!(*straight.regrets.iter().min().unwrap() >= 0);
+                assert!(straight.prediction.iter().any(|&m| m < 0));
+            }
             drop((straight, wide, resumed));
             for dir in [one, many, split] {
                 std::fs::remove_dir_all(dir).unwrap();
@@ -608,11 +616,13 @@ mod tests {
     }
 
     #[test]
-    fn discounted_cfr_beats_linear_cfr_on_kuhn_poker() {
+    fn discounted_and_predictive_cfr_beat_linear_cfr_on_kuhn_poker() {
         // P9.3b's third criterion. At two and three players, discounting at every
-        // batch, three seeds and 300,000 iterations each: DCFR's mean NashConv
-        // is well below linear CFR's (5 seeds measured 0.0086 against 0.0119 at
-        // two players, 0.0165 against 0.0310 at three).
+        // batch, three seeds and 300,000 iterations each: DCFR's and predictive
+        // CFR+'s mean NashConv are well below linear CFR's, and at two players
+        // predictive CFR+'s is well below DCFR's (`measure_schemes`, five seeds:
+        // linear 0.0119, DCFR 0.0086, PCFR+ 0.0045 at two players; 0.0310,
+        // 0.0165 and 0.0174 at three).
         for players in [2, 3] {
             let kuhn = Kuhn::new(players);
             let game = if players == 2 { kuhn.heads_up() } else { kuhn.game() };
@@ -628,9 +638,49 @@ mod tests {
                     .sum::<f64>()
                     / 3.0
             };
-            let (linear, discounted) = (mean(Scheme::Linear), mean(Scheme::Discounted));
-            eprintln!("{players}-player Kuhn: linear {linear:.5}, dcfr {discounted:.5}");
+            let (linear, discounted, predictive) =
+                (mean(Scheme::Linear), mean(Scheme::Discounted), mean(Scheme::Predictive));
+            eprintln!("{players}-player Kuhn: linear {linear:.5}, dcfr {discounted:.5}, pcfr+ {predictive:.5}");
             assert!(discounted < 0.85 * linear, "{players} players: dcfr {discounted}, linear {linear}");
+            assert!(predictive < 0.85 * linear, "{players} players: pcfr+ {predictive}, linear {linear}");
+            if players == 2 {
+                assert!(predictive < 0.75 * discounted, "pcfr+ {predictive}, dcfr {discounted}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "a measurement: cargo test --release --lib kuhn::tests::measure_schemes -- --ignored --nocapture"]
+    fn measure_schemes() {
+        // Mean NashConv over five seeds, batches of 400, discounting at every
+        // batch, for each scheme at 100,000, 300,000 and 1,000,000 iterations.
+        for players in [2, 3] {
+            let kuhn = Kuhn::new(players);
+            let game = if players == 2 { kuhn.heads_up() } else { kuhn.game() };
+            let dealer = KuhnDealer { cards: kuhn.cards() };
+            for scheme in [Scheme::Linear, Scheme::Discounted, Scheme::Predictive] {
+                let cells: Vec<String> = [100_000u64, 300_000, 1_000_000]
+                    .iter()
+                    .map(|&until| {
+                        let mean = (0..5u64)
+                            .map(|seed| {
+                                let st = Settings {
+                                    seed,
+                                    scheme,
+                                    discount_every: 400,
+                                    discount_until: u64::MAX / 2,
+                                    ..settings()
+                                };
+                                let name = format!("m-{}-{players}-{seed}-{until}", scheme.name());
+                                kuhn.nash_conv(&kuhn.profile(&train(&game, &dealer, st, until, &name)))
+                            })
+                            .sum::<f64>()
+                            / 5.0;
+                        format!("{mean:.4}")
+                    })
+                    .collect();
+                eprintln!("{players} players, {}: {}", scheme.name(), cells.join(", "));
+            }
         }
     }
 }

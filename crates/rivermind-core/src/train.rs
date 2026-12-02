@@ -47,6 +47,14 @@ pub enum Scheme {
     /// (*d* / (*d* + 1))². Measured on Kuhn poker (`kuhn.rs`); Rust only, so
     /// Python neither reads nor resumes such a run.
     Discounted,
+    /// Predictive CFR+ (Farina, Kroer and Sandholm, 2021), batched: the walk
+    /// plays regret matching on the regrets plus the last batch's summed
+    /// changes (the prediction), the regrets are floored at zero after each
+    /// batch and never discounted, and the sums are weighted quadratically,
+    /// (*d* / (*d* + 1))² at each discount step. It keeps the prediction, one
+    /// more `int32` a slot (`prediction.npy` in a checkpoint), and a copy of
+    /// the regrets the walk reads. Rust only, like DCFR.
+    Predictive,
 }
 
 impl Scheme {
@@ -54,6 +62,7 @@ impl Scheme {
         match self {
             Scheme::Linear => "linear",
             Scheme::Discounted => "dcfr",
+            Scheme::Predictive => "pcfr+",
         }
     }
 
@@ -61,7 +70,8 @@ impl Scheme {
         match name {
             "linear" => Ok(Scheme::Linear),
             "dcfr" => Ok(Scheme::Discounted),
-            other => Err(format!("unknown scheme {other:?}; use linear or dcfr")),
+            "pcfr+" => Ok(Scheme::Predictive),
+            other => Err(format!("unknown scheme {other:?}; use linear, dcfr or pcfr+")),
         }
     }
 
@@ -74,6 +84,7 @@ impl Scheme {
                 let t = (d as f64).powf(1.5);
                 (t / (t + 1.0), 0.5, linear * linear)
             }
+            Scheme::Predictive => (1.0, 1.0, linear * linear),
         }
     }
 }
@@ -222,6 +233,11 @@ pub struct Trainer<'a> {
     pub seconds: f64,
     pub regrets: Vec<i32>,
     pub strategy: Vec<f64>,
+    /// Predictive CFR+'s prediction: each slot's summed change in the last
+    /// batch (empty for the other schemes).
+    pub prediction: Vec<i32>,
+    /// The regrets plus the prediction, which a predictive batch's walks read.
+    optimistic: Vec<i32>,
     software: Value,
     _lock: File,
 }
@@ -244,6 +260,7 @@ impl<'a> Trainer<'a> {
         let lock_path = run.join(LIVE).join("lock");
         let lock = File::create(&lock_path).map_err(|e| io(&lock_path, e))?;
         lock.try_lock().map_err(|_| format!("another trainer is using {}", run.display()))?;
+        let predictive = settings.scheme == Scheme::Predictive;
         Ok(Trainer {
             run: run.to_path_buf(),
             settings,
@@ -255,6 +272,8 @@ impl<'a> Trainer<'a> {
             seconds: 0.0,
             regrets: vec![0; game.size],
             strategy: vec![0.0; game.size],
+            prediction: if predictive { vec![0; game.size] } else { Vec::new() },
+            optimistic: Vec::new(),
             software: software(),
             _lock: lock,
         })
@@ -288,13 +307,18 @@ impl<'a> Trainer<'a> {
         trainer.strategy = read_npy(&path.join("strategy.npy"), "<f8", game.size, |b| {
             f64::from_le_bytes(b.try_into().unwrap_or([0; 8]))
         })?;
+        if trainer.settings.scheme == Scheme::Predictive {
+            trainer.prediction = read_npy(&path.join("prediction.npy"), "<i4", game.size, |b| {
+                i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+            })?;
+        }
         trainer.iteration = manifest["iteration"].as_u64().ok_or("the manifest has no iteration")?;
         trainer.batch = manifest["batch"].as_u64().ok_or("the manifest has no batch")?;
         trainer.seconds = manifest["stats"]["seconds"].as_f64().unwrap_or(0.0);
         Ok(trainer)
     }
 
-    fn run_batch(&self, chunks: &[Chunk]) -> Result<Vec<ChunkResult>, String> {
+    fn run_batch(&self, regrets: &[i32], chunks: &[Chunk]) -> Result<Vec<ChunkResult>, String> {
         let next = AtomicUsize::new(0);
         let results: Mutex<Vec<Option<Result<ChunkResult, String>>>> =
             Mutex::new((0..chunks.len()).map(|_| None).collect());
@@ -304,7 +328,7 @@ impl<'a> Trainer<'a> {
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
                         let Some(chunk) = chunks.get(k) else { break };
-                        let result = run_chunk(self.game, &self.regrets, self.dealer, chunk);
+                        let result = run_chunk(self.game, regrets, self.dealer, chunk);
                         results.lock().unwrap_or_else(|e| e.into_inner())[k] = Some(result);
                     }
                 });
@@ -320,6 +344,9 @@ impl<'a> Trainer<'a> {
 
     /// Add each chunk's changes in chunk order (a chunk's slots are distinct).
     fn merge(&mut self, results: &[ChunkResult]) {
+        if self.settings.scheme == Scheme::Predictive {
+            return self.merge_predictive(results);
+        }
         let floor = self.settings.regret_floor;
         for r in results {
             for (&slot, &delta) in r.regret_slots.iter().zip(&r.regret_deltas) {
@@ -332,13 +359,47 @@ impl<'a> Trainer<'a> {
         }
     }
 
+    /// Predictive CFR+: the batch's changes, summed in chunk order, become the
+    /// prediction, and each changed slot's regret takes them all at once and
+    /// is floored at zero.
+    fn merge_predictive(&mut self, results: &[ChunkResult]) {
+        let mut sums = vec![0i64; self.prediction.len()];
+        for r in results {
+            for (&slot, &delta) in r.regret_slots.iter().zip(&r.regret_deltas) {
+                sums[slot as usize] += delta;
+            }
+            for (&slot, &delta) in r.strategy_slots.iter().zip(&r.strategy_deltas) {
+                self.strategy[slot as usize] += delta;
+            }
+        }
+        for ((regret, prediction), &sum) in self.regrets.iter_mut().zip(self.prediction.iter_mut()).zip(&sums) {
+            *prediction = sum.clamp(-(i32::MAX as i64), i32::MAX as i64) as i32;
+            if sum != 0 {
+                *regret = (*regret as i64 + sum).clamp(0, i32::MAX as i64) as i32;
+            }
+        }
+    }
+
+    /// The regrets a predictive batch's walks read: each regret plus its prediction.
+    fn fill_optimistic(&mut self) {
+        let mut optimistic = std::mem::take(&mut self.optimistic);
+        optimistic.clear();
+        optimistic.extend(
+            self.regrets
+                .iter()
+                .zip(&self.prediction)
+                .map(|(&r, &m)| (r as i64 + m as i64).clamp(-(i32::MAX as i64), i32::MAX as i64) as i32),
+        );
+        self.optimistic = optimistic;
+    }
+
     /// Apply every discount whose iteration lies in `(before, after]`.
     fn discount(&mut self, before: u64, after: u64) {
         let s = &self.settings;
         let mut d = before / s.discount_every + 1;
         while d * s.discount_every <= after.min(s.discount_until) {
             let (positive, negative, sums) = s.scheme.factors(d);
-            for r in self.regrets.iter_mut() {
+            for r in self.regrets.iter_mut().filter(|_| s.scheme != Scheme::Predictive) {
                 let factor = if *r > 0 { positive } else { negative };
                 *r = (*r as f64 * factor).round_ties_even() as i32;
             }
@@ -381,7 +442,12 @@ impl<'a> Trainer<'a> {
                     prune_threshold: s.prune_threshold,
                 })
                 .collect();
-            let results = self.run_batch(&chunks)?;
+            let results = if s.scheme == Scheme::Predictive {
+                self.fill_optimistic();
+                self.run_batch(&self.optimistic, &chunks)?
+            } else {
+                self.run_batch(&self.regrets, &chunks)?
+            };
             self.merge(&results);
             self.iteration += s.batch();
             self.batch += 1;
@@ -423,6 +489,9 @@ impl<'a> Trainer<'a> {
         fs::create_dir(&partial).map_err(|e| io(&partial, e))?;
         write_npy(&partial.join("regrets.npy"), "<i4", &self.regrets, |v| v.to_le_bytes())?;
         write_npy(&partial.join("strategy.npy"), "<f8", &self.strategy, |v| v.to_le_bytes())?;
+        if self.settings.scheme == Scheme::Predictive {
+            write_npy(&partial.join("prediction.npy"), "<i4", &self.prediction, |v| v.to_le_bytes())?;
+        }
         let files = file_hashes(&partial)?;
         let mut stats = Map::new();
         stats.insert("seconds".into(), json!((self.seconds * 1000.0).round() / 1000.0));

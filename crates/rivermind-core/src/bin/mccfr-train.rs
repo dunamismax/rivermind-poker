@@ -10,14 +10,15 @@
 //!     --until <iterations> [--resume] [--workers N] [--checkpoint-every N] [--keep 2]
 //!     [--seed 0] [--chunk-size 1000] [--chunks-per-batch 64] [--discount-every 1000000]
 //!     [--discount-until 40000000] [--prune-after 20000000] [--prune-probability 0.95]
-//!     [--prune-threshold -10000000] [--regret-floor -11000000] [--scheme linear|dcfr]
+//!     [--prune-threshold -10000000] [--regret-floor -11000000] [--scheme linear|dcfr|pcfr+]
 //!
 //! Ctrl-C or SIGTERM stops at the end of the current batch and writes a
 //! checkpoint; `--resume` continues from it, the same bytes as a run never
 //! stopped. Run long trainings at `nice -n 19`.
 //!
-//! `--scheme dcfr` discounts as discounted CFR does (measured better on Kuhn
-//! poker; Rust only: Python neither reads nor resumes such a run).
+//! `--scheme dcfr` discounts as discounted CFR does, and `--scheme pcfr+` trains
+//! as predictive CFR+ does (each measured better than linear on Kuhn poker;
+//! linear stays the default until a real abstraction says otherwise).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
