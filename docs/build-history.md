@@ -15,6 +15,13 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3c: Python's engine deleted; no Python left.**
+- **Built:** `crates/rivermind-core/rule-hands.toml` (the 33 hand-worked rule hands, from Python's `fixtures.py`) and `rules.rs` with `engine-reference rules [--check]`, which writes `rules.json` byte for byte as Python did but for the note (`rules_json_is_current`); `engine-reference bench` (`fuzz::bench`); `.github/ci-changes.mjs` and `deploy/ci-status.mjs`, plain JavaScript with `node --test` tests run in CI's `changes` job (same jobs as the Python script on all 906 tracked files; live API read correctly).
+- **Deleted:** `rivermind/`, `test/`, `pyproject.toml`, `uv.lock`, `.python-version`, CI's `test` job and `update.sh`'s uv/pytest suite (`ci-status` now requires only `web`); `rivermind/AGENTS.md` moved to `crates/AGENTS.md`; docs and comments follow. Added the `toml` crate (1.2.3, parse only).
+- **Owner (AskUserQuestion):** `ios/appstore.py` and the shell `python3` one-liners are ported later, as `P7.8` (Track A).
+- **Gate:** `cargo fmt`, clippy, `cargo test` (123 lib, 7 engine), `engine-reference fuzz` and `rules --check`; `node --test` 58 + 19, actionlint, `bash -n`/shellcheck on `update.sh`; web check, lint, Vitest 1,394 (DB), `pnpm engine:parity`, build, Chromium desktop and phone Playwright 110 passed / 10 skipped. **Changes what is deployed:** `deploy/update.sh` only. Deployed `d3122b9` after the owner approved Tailscale SSH's browser check (suites skipped on CI's `web` pass through the new `ci-status.mjs`; smoke, candidates and `/healthz` passed); CI passed every job. P9.3c moved to the history.
+- **Next:** Track B `P5.8` (turn search into river ranges) and `P9.3a`; Track A `P7.8`.
+
 **2026-12-02 · P9.3a closed: bundles served from mapped files** (deployed `bad27f5`).
 
 - [x] **P9.3a · Bundles served from mapped files** · Depends on: P9.3 (no longer P7.7: D-29) · Before P9.4's larger bundles · From the code review of 2026-11-29
