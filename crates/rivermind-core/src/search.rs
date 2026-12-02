@@ -73,6 +73,9 @@ pub struct SearchSettings {
     pub rivers_per_iteration: usize,
     /// Where a river search takes its ranges from after a searched turn.
     pub carry: Carry,
+    /// Threads a turn search values its leaves' river cards on; the result
+    /// does not depend on it, only the time.
+    pub turn_threads: usize,
 }
 
 /// Where a river search after a searched turn takes each role's range from.
@@ -115,6 +118,7 @@ impl Default for SearchSettings {
             turn_iterations: 100,
             rivers_per_iteration: 3,
             carry: Carry::Both,
+            turn_threads: 1,
         }
     }
 }
@@ -860,6 +864,7 @@ impl<'a> SearchPolicy<'a> {
             self.blueprint.abstraction,
             self.settings.rivers_per_iteration,
         )?;
+        solve.threads = self.settings.turn_threads.max(1);
         let deadline = self.settings.time_limit.map(|t| Instant::now() + t);
         solve.run(self.settings.turn_iterations, deadline);
         Ok(solve)

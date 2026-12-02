@@ -338,6 +338,9 @@ pub struct TurnSolve {
     /// Discounted CFR (Brown and Sandholm, 2019: α 1.5, β 0, γ 2), the
     /// default; false for CFR+ with linear averaging.
     pub discounted: bool,
+    /// Threads a leaf's river cards are valued on (the result does not
+    /// depend on it).
+    pub threads: usize,
     /// The node where the real turn actions lead.
     pub current: usize,
     pub iterations: usize,
@@ -402,6 +405,7 @@ impl TurnSolve {
             schedule,
             per_iteration: per_iteration.max(1),
             discounted: true,
+            threads: 1,
             current: usize::MAX,
             iterations: 0,
             scratch: Vec::new(),
@@ -598,15 +602,54 @@ impl TurnSolve {
 
     /// Each continuation's values for `p` at a leaf, `[k][hand]`, against
     /// the other's reach and its choice of continuation `mix` (`[k][hand]`).
-    fn leaf_values(&mut self, leaf: usize, p: usize, other: &[F], mix: &[F], draw: &[usize], scale: F) -> Vec<F> {
+    /// With `threads` above one the river cards are valued on threads of
+    /// their own; their values join in the draw's order either way, so the
+    /// result is the same to the bit.
+    fn leaf_values(&self, leaf: usize, p: usize, other: &[F], mix: &[F], draw: &[usize], scale: F) -> Vec<F> {
+        let h = self.hands.len();
+        let mut u = vec![0.0 as F; K * h];
+        let locals: Vec<Vec<[F; K]>> = if self.threads > 1 && draw.len() > 1 {
+            let per = draw.len().div_ceil(self.threads);
+            std::thread::scope(|scope| {
+                let mut parts = draw.chunks(per);
+                let first = parts.next().unwrap_or(&[]);
+                let handles: Vec<_> = parts
+                    .map(|part| {
+                        scope.spawn(move || {
+                            part.iter().map(|&r| self.river_leaf(leaf, p, other, mix, r)).collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                let mut out: Vec<Vec<[F; K]>> =
+                    first.iter().map(|&r| self.river_leaf(leaf, p, other, mix, r)).collect();
+                for handle in handles {
+                    out.extend(handle.join().expect("a leaf's thread"));
+                }
+                out
+            })
+        } else {
+            draw.iter().map(|&r| self.river_leaf(leaf, p, other, mix, r)).collect()
+        };
+        for (local, &r) in locals.iter().zip(draw) {
+            for (acc, &i) in local.iter().zip(&self.rivers[r].index) {
+                for k in 0..K {
+                    u[k * h + i as usize] += scale * acc[k];
+                }
+            }
+        }
+        u
+    }
+
+    /// Each continuation's values for `p` at a leaf on river card `r`, for
+    /// the hands that card leaves (`RiverCard::index`), unscaled.
+    fn river_leaf(&self, leaf: usize, p: usize, other: &[F], mix: &[F], r: usize) -> Vec<[F; K]> {
         let h = self.hands.len();
         let o = 1 - p;
-        let mut u = vec![0.0 as F; K * h];
-        let mut scratch = std::mem::take(&mut self.scratch);
         let continuation = &self.leaves[leaf];
         let terminals = continuation.terminals.len();
-        let (mut weighted, mut reach, mut got, mut local) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for &r in draw {
+        let (mut weighted, mut reach, mut got, mut local, mut scratch) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        {
             let river = &self.rivers[r];
             let n = river.index.len();
             // The other's reach into the leaf times its choice, `[local][j]`.
@@ -645,14 +688,8 @@ impl TurnSolve {
                     }
                 }
             }
-            for (acc, &i) in local.iter().zip(&river.index) {
-                for k in 0..K {
-                    u[k * h + i as usize] += scale * acc[k];
-                }
-            }
         }
-        self.scratch = scratch;
-        u
+        local
     }
 
     /// One pass for player `p`: its counterfactual values at `v`.
@@ -1089,6 +1126,22 @@ mod tests {
     }
 
     #[test]
+    fn threads_change_no_bit() {
+        let Some(bundle) = bundle() else { return };
+        let solved = |threads: usize| {
+            let mut s = solve_for(&bundle, &[], None);
+            s.per_iteration = 3;
+            s.threads = threads;
+            s.run(6, None);
+            (s.regrets.clone(), s.average.clone(), s.leaf_regrets.clone(), s.leaf_average.clone())
+        };
+        let one = solved(1);
+        assert!(one.0.iter().any(|&r| r != 0.0));
+        assert_eq!(solved(2), one);
+        assert_eq!(solved(3), one);
+    }
+
+    #[test]
     fn ranges_after_split_each_range_over_the_actions_taken() {
         let Some(bundle) = bundle() else { return };
         let hero = [cards("Ah").unwrap()[0], cards("Kd").unwrap()[0]];
@@ -1189,6 +1242,14 @@ mod tests {
         if std::env::var("RIVERMIND_BENCH_LONG").is_ok() {
             solve.run(3000, None);
             return;
+        }
+        for threads in [1, 3, 1, 3] {
+            let mut s = solve_for(&bundle, &[], None);
+            s.per_iteration = 3;
+            s.threads = threads;
+            let t = Instant::now();
+            s.run(100, None);
+            eprintln!("threads {threads}: 100 × 3 rivers: {:?}", t.elapsed());
         }
         for discounted in [false, true] {
             for (iterations, rivers) in [(100, 3), (200, 3)] {

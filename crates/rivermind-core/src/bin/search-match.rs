@@ -12,6 +12,7 @@
 //!   cargo run --release --bin search-match -- <bundle> [--deals 2000] [--seed 0]
 //!     [--threads 8] [--iterations 400] [--floor 0.002] [--stack-bb 100]
 //!     [--turn] [--turn-iterations 100] [--rivers 3] [--carry both|own|blueprint]
+//!     [--turn-threads 1]
 //!     [--candidate search|blueprint] [--control blueprint|river|turn]
 //!     [--control-carry blueprint|own|both]
 //!     [--out report.json] [--no-verify]
@@ -119,6 +120,9 @@ fn options() -> Result<Options, String> {
                 let name = value()?;
                 o.settings.carry =
                     Carry::named(&name).ok_or(format!("--carry is blueprint, own or both, not {name}"))?
+            }
+            "--turn-threads" => {
+                o.settings.turn_threads = value()?.parse().map_err(|e| format!("--turn-threads: {e}"))?
             }
             "--rivers" => o.settings.rivers_per_iteration = value()?.parse().map_err(|e| format!("--rivers: {e}"))?,
             "--stack-bb" => o.stack_bb = value()?.parse().map_err(|e| format!("--stack-bb: {e}"))?,
