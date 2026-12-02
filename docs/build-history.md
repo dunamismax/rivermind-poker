@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-02 · P7.8 (no Python left) and P9.2 (outside benchmarks).**
+- **P7.8:** `ios/appstore.py` became `ios/appstore.mjs` (no packages; `status` byte for byte the Python's against the real API); the shell `python3` one-liners became Node (`ios/simulator.mjs`, the crossplay checks, `smoke.sh`, the migration count), `awk` and CI's `jq -e`. Deployed `249f30b` (smokes, candidates, restore drill passed). Left: the coordinator's end-to-end crossplay and screenshot runs.
+- **P9.2:** `crates/rivermind-benchmark` (`1d23e44`) rebuilds each remote hand in the engine at every decision and plays the policy; resumable runs in `artifacts/benchmarks/`. The champion: GTO Wizard AI −22.50 bb/100 AIVAT (−29.30 to −15.70, 6,000 hands, public on its leaderboard as "RiverMind"); Slumbot −10.35 (−36.09 to +15.39, 20,000 hands, no login), inconclusive. Step moved to the history.
+- **Found:** GTO Wizard lists its blinds big blind first; it answered 503 under load (retried) and once reused a `hand_id` for two hands. The live web unit peaks at 2.83 GB of its 3 GB `MemoryHigh` (recorded under P9.3a).
+- **Gate:** `cargo fmt`, clippy, `cargo test` (core 123, engine 7, benchmark 7); `node --test` 84, actionlint, shellcheck; `ios/test.sh package` 157 and the Simulator build. **Next:** Track B `P5.8` (judge search by `benchmark gtowizard --search` too) and `P9.3a`.
+
 **2026-12-01 · P9.3c: Python's engine deleted; no Python left.**
 - **Built:** `crates/rivermind-core/rule-hands.toml` (the 33 hand-worked rule hands, from Python's `fixtures.py`) and `rules.rs` with `engine-reference rules [--check]`, which writes `rules.json` byte for byte as Python did but for the note (`rules_json_is_current`); `engine-reference bench` (`fuzz::bench`); `.github/ci-changes.mjs` and `deploy/ci-status.mjs`, plain JavaScript with `node --test` tests run in CI's `changes` job (same jobs as the Python script on all 906 tracked files; live API read correctly).
 - **Deleted:** `rivermind/`, `test/`, `pyproject.toml`, `uv.lock`, `.python-version`, CI's `test` job and `update.sh`'s uv/pytest suite (`ci-status` now requires only `web`); `rivermind/AGENTS.md` moved to `crates/AGENTS.md`; docs and comments follow. Added the `toml` crate (1.2.3, parse only).
