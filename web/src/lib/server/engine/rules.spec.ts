@@ -1,6 +1,7 @@
-// The rule tests of test/engine/test_rules.py and test_payouts.py, and every
-// hand-worked rule hand of test/engine/fixtures.py (exported to rules.json by
-// test/engine/export_fixtures.py), against the TypeScript engine.
+// The rule tests ported from Python's deleted test_rules.py and test_payouts.py,
+// and every hand-worked rule hand of crates/rivermind-core/rule-hands.toml
+// (exported to rules.json by `engine-reference rules`), against the TypeScript
+// engine.
 
 import { describe, expect, it } from 'vitest';
 import { FULL_DECK } from '../../engine/cards.ts';
@@ -33,7 +34,7 @@ const empty = (n: number): (number | null)[] => new Array(n).fill(null);
 
 const FIXTURES = RULE_HANDS;
 
-describe('rule hands from test/engine/fixtures.py', () => {
+describe('rule hands from rule-hands.toml', () => {
 	it('has every fixture, each named once', () => {
 		expect(FIXTURES.length).toBeGreaterThanOrEqual(30);
 		expect(new Set(FIXTURES.map((f) => f.name)).size).toBe(FIXTURES.length);
@@ -58,7 +59,7 @@ describe('rule hands from test/engine/fixtures.py', () => {
 		if (fixture.shown !== null) expect(result.shown).toEqual(fixture.shown);
 		if (fixture.mucked !== null) expect(result.mucked).toEqual(fixture.mucked);
 		if (fixture.tabled !== null) expect(result.tabled).toBe(fixture.tabled);
-		// The Python engine's documents and text, byte for byte.
+		// The reference engine's documents and text, byte for byte.
 		expect(dumps(handRecord(state))).toBe(fixture.reference.record);
 		expect(dumps(stateToDict(state))).toBe(fixture.reference.state);
 		expect(formatText(state)).toBe(fixture.reference.text);

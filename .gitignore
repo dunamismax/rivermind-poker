@@ -1,20 +1,11 @@
-# Python development
-.venv/
-venv/
-__pycache__/
-*.py[cod]
-*.egg-info/
+# Builds
 build/
 dist/
-.pytest_cache/
-.coverage
-htmlcov/
 
 # Local research data and training checkpoints
 /artifacts/
 *.joblib
 *.pkl
-!test/fixtures/*.pkl
 server.gz
 
 # Local settings and frontend builds

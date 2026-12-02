@@ -37,7 +37,7 @@ These settled decisions (the `D-n` table in BUILD.md) settle most design questio
 - **Guests, not accounts** (D-12). No sign-in before 1.0.
 - **Player priorities** (D-13). One-click practice, then one evaluated heads-up opponent, then replay from the table, verified together at P5.9 before more bot formats, site features or hardening. The stack migration (D-14) comes first, and table voice (D-15) runs alongside, ahead of a ready Phase 5A step.
 - **Phase 9 before 1.0** (D-29). The stronger bots of Phase 9 are done before the `v1.0.0` tag, and their serving deploys when ready; the App Store release does not wait for them.
-- **Rust only for offline work** (D-32). No new Python, not even a parity helper or test: Python under `rivermind/` and `test/` is frozen (bug fixes only), ported to Rust tool by tool and deleted (P9.3c). New bot, training, search and evaluation code goes in `crates/`, held by its own tests and measurements.
+- **Rust only for offline work** (D-32). No new Python, not even a parity helper or test: the Python engine, bots and trainer were ported to Rust tool by tool and deleted (P9.3c), and none comes back. New bot, training, search and evaluation code goes in `crates/`, held by its own tests and measurements.
 - **Table voice is end-to-end encrypted** (D-15). The site’s headline feature: seated people talk live, and the voice server relays only frames it cannot decrypt. No unencrypted fallback, and nothing is recorded or stored. Phase 4C and [docs/voice.md](docs/voice.md) hold the plan.
 - **No third-party tracking** (Q-6) and **no free-text chat in 1.0** (Q-4).
 
@@ -47,7 +47,7 @@ When choosing between two ways of doing something, prefer the one that is measur
 
 [BUILD.md](BUILD.md#how-to-keep-this-file)’s **How to keep this file** is the full procedure. The essentials:
 
-1. **Orient.** Read **Now** in BUILD.md, plus the scoped manual for any area you will edit ([web/AGENTS.md](web/AGENTS.md), [ios/AGENTS.md](ios/AGENTS.md), [rivermind/AGENTS.md](rivermind/AGENTS.md)). Run `git status --short --branch` and `git log -5 --oneline --decorate`. Preserve unrelated work in the tree. Check whether a training run or another session is using the machine ([section 5](#5-parallel-sessions-and-background-runs)). Read CI for the last pushes (`gh run list --limit 3`): a real failure is the session's first job, before any step ([section 4](#4-git)).
+1. **Orient.** Read **Now** in BUILD.md, plus the scoped manual for any area you will edit ([web/AGENTS.md](web/AGENTS.md), [ios/AGENTS.md](ios/AGENTS.md), [crates/AGENTS.md](crates/AGENTS.md)). Run `git status --short --branch` and `git log -5 --oneline --decorate`. Preserve unrelated work in the tree. Check whether a training run or another session is using the machine ([section 5](#5-parallel-sessions-and-background-runs)). Read CI for the last pushes (`gh run list --limit 3`): a real failure is the session's first job, before any step ([section 4](#4-git)).
 2. **Choose.** The owner’s current request comes first. Otherwise take **Next step** for your track (Track A: web/ios/ops; Track B: Phase 9 Rust). Do **not** make a separate git commit or push just to claim a step (D-28).
 3. **Build and verify.** Write tests with the code. Verify every criterion through the real entry point as well as with tests. For engine changes, exercise a reproducible hand or action sequence. For training changes, record rules, seat count, settings and artifacts. While working, run only the tests the change touches; before pushing, run only the local suites matching the directories changed (**Testing in two tiers**, [section 4](#4-git), D-28).
 4. **Record concisely.** Tick verified criteria and add a **1–2 sentence** `Evidence:` line (commit hash, test counts, key measured number); longer write-ups belong in `docs/`. For partial work, add a crisp `Remaining:` line. Update **Now** (2–4 sentences per cell).
@@ -82,9 +82,8 @@ Approval for one of these does not carry over to the next.
 - **`main` only.** Never create branches, worktrees or pull requests, and never force-push.
 - **Commit** verified work to `main` when a step or a coherent part of one is done, or when the owner asks. Never make a separate commit or push just to claim a step (D-28): commit code, `BUILD.md` record and history move together. **Push** at the end of each session's work (D-21), with `git push origin main`. `origin` has two push URLs, so one push updates both GitHub and Codeberg.
 - **Testing in two tiers, scoped to changed areas** (owner, 2026-11-30, refined by D-28):
-  - **While working on a step:** run only the tests the edit touches (affected pytest files, `cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
-  - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.py`, D-28):
-    - **Python** (`rivermind/`, `test/`, `docs/models*`, `champions.json`, `rules.json`): `uv run --locked pytest` (plus `pnpm engine:parity` or `pnpm bots:parity` when engine or bot code changed).
+  - **While working on a step:** run only the tests the edit touches (`cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
+  - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.mjs`, D-28):
     - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-reference fuzz` and `pnpm engine:parity` (from `web/`) when engine code changed (P9.3c), `chunk-parity` and `train-parity` (against Python's recorded runs, `trainer-digests.json`, on `tables synthetic` and `hu-m1`) when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, `game.rs`, `tree.rs`) changed (P9.3b, P9.3c), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes), `pnpm bots:parity` (from `web/`, on the Rust `bots-reference`; its long run on a real bundle for the policy or abstraction) when the simple bots, a blueprint policy, the abstraction, Medium or the nine-seat trainer changed (P9.3c), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
     - **Web** (`web/`): `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL`, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set (plus `pnpm voice:check` when voice changed, `pnpm visual` when styles/markup changed, `pnpm voice:mls` when the MLS group or `ios/mls/` changed).
     - **iOS** (`ios/`, API, protocol v2, voice signalling or ported files): Simulator build + `ios/test.sh package` with the database.
@@ -92,7 +91,7 @@ Approval for one of these does not carry over to the next.
     - **Docs / prose only** (`BUILD.md`, `**/AGENTS.md`, `docs/` prose): no test suite required.
     A failure in the gate is fixed by a new commit before pushing.
   - **The app's slow checks and batched TestFlight builds are the coordinator's** (owner, 2026-11-30; batched under D-28). A build run never runs full `ios/test.sh` (`ios/test.sh app`), `ios/voice-crossplay.sh`, `ios/crossplay.sh` or `ios/release.sh`. It builds the app for the Simulator and runs `ios/test.sh package` when `ios/` changed. **Batch TestFlight builds (D-28):** only bump `AppBuild.number`, record a new `build-<n>.json`, run local `ios/test.sh app` and upload to TestFlight when a batch of app changes is ready, a protocol/API shape changed, or right before an owner test—not after every micro-tweak. Right before `P5D.17` App Store submission, bump `OLDEST_APP_BUILD` to the release build and prune pre-release `build-1..7.json` recordings.
-  - **CI jobs and slow macOS runners (P6A.17, D-27, D-28).** CI runs `test`, `web`, six `e2e` projects, `voice-check`, `voice-mls`, fast `ios-package` (`ios/test.sh package` with PostgreSQL, on kit or server/API changes), app-only `ios-ui` (`ios/test.sh app`, ~30 min, on `ios/RiverMind/`, `ios/RiverMindUITests/`, the kit's `Sources/` or `web/voice/app/`; a `concurrency` group lets a later push replace a queued run) `ios-mls` (only when `ios/mls/` changes) (P6A.13) and `rust` (P9.3: `crates/` and the Python it is held to). `.github/ci-changes.py` skips heavy jobs for prose (`BUILD.md`, `**/AGENTS.md`, `docs/` prose); update it and `test_ci_changes.py` if a check reads a new path from outside its tree. Run Firefox or WebKit locally only for changes aimed at them or to reproduce a CI failure. Nobody waits for CI after a push: the next session reads it on arrival and fixes real failures forward (check `ios-package`, `web` and `test` before letting a known macOS runner timeout/banner flake derail unrelated work).
+  - **CI jobs and slow macOS runners (P6A.17, D-27, D-28).** CI runs `changes` (which also runs the CI and deploy scripts' own tests, `node --test`), `web`, six `e2e` projects, `voice-check`, `voice-mls`, fast `ios-package` (`ios/test.sh package` with PostgreSQL, on kit or server/API changes), app-only `ios-ui` (`ios/test.sh app`, ~30 min, on `ios/RiverMind/`, `ios/RiverMindUITests/`, the kit's `Sources/` or `web/voice/app/`; a `concurrency` group lets a later push replace a queued run) `ios-mls` (only when `ios/mls/` changes) (P6A.13) and `rust` (P9.3: `crates/` and the Python it is held to). `.github/ci-changes.py` skips heavy jobs for prose (`BUILD.md`, `**/AGENTS.md`, `docs/` prose); update it and `test_ci_changes.py` if a check reads a new path from outside its tree. Run Firefox or WebKit locally only for changes aimed at them or to reproduce a CI failure. Nobody waits for CI after a push: the next session reads it on arrival and fixes real failures forward (check `ios-package`, `web` and `test` before letting a known macOS runner timeout/banner flake derail unrelated work).
 - **Before committing:** check `git status` for stray files, make sure every intended change is staged, and never commit anything `.gitignore` excludes.
 - **Messages:** a short imperative summary line, then a brief body saying what changed and why, naming the BUILD.md step (`P7.2`) where there is one.
 - **Shared checkout:** stage explicit paths (`git commit -- <paths>`).
@@ -104,7 +103,7 @@ The owner runs several sessions at once, often in this checkout, and background 
 
 - **Two parallel tracks (D-27, D-28).** Sessions may run simultaneously on disjoint areas without waiting on each other:
   - **Track A (1.0 site, app and ops):** `web/`, `ios/`, `deploy/`, `ubuntu-vm`.
-  - **Track B (Phase 9 offline bots):** `rivermind/`, `crates/`, `test/engine/`, `docs/evaluations/`.
+  - **Track B (Phase 9 offline bots):** `crates/`, `docs/evaluations/`, `docs/models*`.
   Each session works on its assigned step, stays out of the other track's files, and makes small edits to shared files (`BUILD.md`, `AGENTS.md`, manifests/locks) right before committing—no separate `Claim` commit needed.
 - **Expect half-finished work.** Another session may leave staged or uncommitted changes. If its edits break the build, verify yours in a scratch copy of `main` plus your changes. Do the same before `pnpm add` or `uv add` while another session’s tests are running.
 - **Don’t rebuild `web/build` while Playwright is running**, yours or anyone else’s: the run breaks.
@@ -129,7 +128,7 @@ The stack is SvelteKit 3 · Svelte 5 · TypeScript · Tailwind CSS 4 · PostgreS
 **Where new code goes.**
 
 - Write new site, API, table, engine-serving and database code in TypeScript in `web/`, with server-only code under `web/src/lib/server/`.
-- New offline code (training, search, card tables, evaluation, bundles) goes in Rust, in `crates/` (D-32). Python is frozen and on its way out: only the Python engine (`rivermind/engine`) and its rule hands (`test/engine/fixtures.py`, exported to `rules.json`) are left, until P9.3c ports them too; the bots, card tables, training, evaluation and the `rivermind-poker` command are Rust's since P9.3c. Never add Python, even to check a Rust port; compare against what the frozen Python already writes instead. The Python table model was retired at P7.6a, and the short-deck prototype (`poker_ai`), its terminal client and its protocol at P7.6.
+- New offline code (training, search, card tables, evaluation, bundles) goes in Rust, in `crates/` (D-32). Python is gone (P9.3c): the engine's reference, the bots, card tables, training and evaluation are Rust's, and the hand-worked rule hands are `crates/rivermind-core/rule-hands.toml`, which Rust exports to `rules.json`. Never add Python; a Rust tool is held by its own tests and by what the deleted Python recorded (`*-digests.json`, `rules.json`, the reports). The Python table model was retired at P7.6a, and the short-deck prototype (`poker_ai`), its terminal client and its protocol at P7.6.
 - The iPhone app's logic goes in the `RiverMindKit` package (`ios/RiverMindKit/`), and only its screens in the app target (`ios/RiverMind/`). The app is a client of the same server: never give it a rule, table or wallet of its own (D-19).
 - Keep protocol v2, session cookies, table snapshots and hand histories readable by the next release, so open tables, stored hands and guests survive every deploy. A format change gets a version bump and a reader for the old version.
 
@@ -146,7 +145,7 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
                                  PreAction.swift;
                                  voice.svelte.ts and NlVoice.svelte are table voice at the table (P4C.6)
   src/lib/engine/                browser-safe cards and evaluator
-  src/lib/server/engine/         TypeScript engine (P4B.4); rules.json is generated from Python fixtures
+  src/lib/server/engine/         TypeScript engine (P4B.4); rules.json is written by engine-reference rules
   src/lib/server/bots/           TypeScript bots and BlueprintPolicy (P4B.6), with PythonRandom;
                                  champions.ts loads a registered champion's bundle (P5.7a);
                                  multiway.ts plays a six-seat bundle's graph (P5.7)
@@ -193,8 +192,8 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
                                  screenshot comparison's scenes and its seeded test-only server;
                                  seeded-server.ts is the site with seeded decks, for a test that needs a
                                  hand to go one way
-rivermind/engine/                the Python engine, frozen (D-32): fuzz and bench; the last Python left (P9.3c)
-crates/                          the Rust core of Phase 9 (P9.3), a cargo workspace with its own rust-toolchain.toml:
+crates/                          the Rust core of Phase 9 (P9.3), a cargo workspace with its own rust-toolchain.toml
+                                 and its manual (AGENTS.md):
                                  rivermind-core/ ports the engine (cards, evaluator, pots, seating, state, history)
                                  and reads serving bundles through read-only memory maps (bundle.rs, iso.rs);
                                  tables.rs builds the card tables (src/bin/tables.rs, P9.3c);
@@ -202,7 +201,8 @@ crates/                          the Rust core of Phase 9 (P9.3), a cargo worksp
                                  search.rs re-solves heads-up river decisions and turn.rs solves turn decisions to a depth
                                  limit with the blueprint's continuations at its leaves (P5.8), played by src/bin/search-match.rs;
                                  fuzz.rs, parity.rs and src/bin/engine-reference.rs are the engine's reference (P9.3c):
-                                 the fuzzed hands and evaluator digests pnpm engine:parity holds TypeScript to;
+                                 the fuzzed hands and evaluator digests pnpm engine:parity holds TypeScript to, and the bench;
+                                 rule-hands.toml holds the hand-worked rule hands, which rules.rs exports to rules.json;
                                  bundle-parity.rs checks the bundle reader against Python's recorded reports (bundle-digests.json);
                                  mccfr.rs and train.rs train (src/bin/mccfr-train.rs), held by chunk-parity.rs and
                                  train-parity.rs to the runs Python's deleted trainer recorded (trainer-digests.json)
@@ -217,9 +217,9 @@ ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMi
                                  mls/ is the app's voice MLS member (P5D.9): a Rust crate on mls-rs with a
                                  C interface (src/ffi.rs, include/), the driver the interop check runs
                                  (src/bin/peer.rs), build-apple.sh, and swift/, the Swift package over it
-test/engine/                     the Python tests left: the engine, the rule hands (fixtures.py) and the deploy's CI scripts
 deploy/                          systemd units (web, voice), Caddy site, setup-database.sh, update.sh
-                                 (fix-forward deploy with release candidates), smoke.sh (the site's smoke check)
+                                 (fix-forward deploy with release candidates), smoke.sh (the site's smoke check),
+                                 ci-status.mjs (has CI passed a commit?; its tests are ci-status.test.mjs)
 docs/                            rules, bots, design, roadmap, ios, voice, evaluations/, build-history
   screenshots/                   the README's screenshots: the site's are captures of e2e/visual/server.ts in Chromium
                                  at 1.5 device pixels (the table at 1440 x 900, the rest at 1280 x 1050), the app's
@@ -229,34 +229,29 @@ artifacts/                       ignored: tables/, blueprints/, bundles/, fuzz/,
 
 ## 7. Commands
 
-### Python
+### CI and deploy scripts
 
-From the repository root, with uv, which takes Python 3.12.15 from `.python-version` and every package from `uv.lock`. Always pass `--locked`, so a stale lock fails instead of being rewritten. These are the local equivalents of the `test` job in [the CI workflow](.github/workflows/test.yml).
+`.github/ci-changes.mjs` (which jobs a push calls for) and `deploy/ci-status.mjs` (has CI passed a commit?) are plain JavaScript with no packages, run by Node (the runner's own in CI, `node-26` on ubuntu-vm). Their tests run in CI's `changes` job; locally, from the root:
 
 ```sh
-uv sync --locked
-uv run --locked pytest
+node --test .github/ci-changes.test.mjs deploy/ci-status.test.mjs
 ```
-
-The Python suite needs no database since P4B.8; the web suite's database tests do (below).
-
-For focused checks, name the affected test file under `test/engine`.
 
 ### Engine
 
-The engine's reference is the Rust core since P9.3c (D-32): `crates/target/release/engine-reference` writes the fuzzed hands and evaluator digests the TypeScript engine is held to, the bytes Python's deleted differential writer wrote. Rule tests are hands in `test/engine/fixtures.py`, exported to `rules.json`, which the Rust and TypeScript suites both run, with expected stacks worked out by hand from [the rules](docs/rules.md), never copied from engine output. After an engine change, also run the long fuzz and the benchmark and record their results.
+The engine's reference is the Rust core since P9.3c (D-32): `crates/target/release/engine-reference` writes the fuzzed hands and evaluator digests the TypeScript engine is held to, the bytes Python's deleted differential writer wrote. Rule tests are hands written by hand in `crates/rivermind-core/rule-hands.toml` (P9.3c; Python's `fixtures.py` before it), with expected stacks worked out from [the rules](docs/rules.md), never copied from engine output; `engine-reference rules` exports them to `rules.json`, which the Rust and TypeScript suites both run. After an engine change, also run the long fuzz and the benchmark and record their results.
 
 ```sh
 crates/target/release/engine-reference fuzz --hands 100000 --seats 2-9
-uv run --locked python -m rivermind.engine.bench
+crates/target/release/engine-reference bench    # random self-play speed at 2, 6 and 9 seats on one core; --view adds seat views
 ```
 
-From `web/`, after a change to either engine run `pnpm engine:parity` (CI's `web` job runs it; it builds `engine-reference` with cargo, or runs the binary `RIVERMIND_ENGINE_REFERENCE` names), and for an engine change also the long run and the benchmark. After changing `test/engine/fixtures.py`, rewrite `rules.json` from the root (pytest fails while it is stale).
+From `web/`, after a change to either engine run `pnpm engine:parity` (CI's `web` job runs it; it builds `engine-reference` with cargo, or runs the binary `RIVERMIND_ENGINE_REFERENCE` names), and for an engine change also the long run and the benchmark. After changing `rule-hands.toml`, rewrite `rules.json` (`cargo test` fails while it is stale).
 
 ```sh
 pnpm engine:parity -- --hands 100000 --evaluator-hands 10000000 --all-five
 pnpm engine:bench
-uv run --locked python -m test.engine.export_fixtures
+(cd ../crates && cargo run --release --bin engine-reference -- rules)
 ```
 
 ### The Rust core
@@ -386,7 +381,7 @@ Area-specific invariants moved to scoped manuals under D-28 so sessions load onl
 | --- | --- | --- |
 | Site, server, DB, voice, styles, art | [web/AGENTS.md](web/AGENTS.md) | Drizzle migrations, TypeScript table server & API, champion loading, client/CSP/Caddy, SFrame/MLS/mediasoup voice, Tailwind styles, generated art |
 | Native iPhone app | [ios/AGENTS.md](ios/AGENTS.md) | SwiftUI & RiverMindKit rules, generated protocol & art parity, batched TestFlight builds & `OLDEST_APP_BUILD`, `WKWebView` voice, XCUITest |
-| Offline engine, bots, training & Rust | [rivermind/AGENTS.md](rivermind/AGENTS.md) | Rust/TS engine & bot byte-for-byte parity, deterministic card tables & MCCFR checkpoints, tree hashes, champions |
+| Offline engine, bots, training & Rust | [crates/AGENTS.md](crates/AGENTS.md) | Rust/TS engine & bot byte-for-byte parity, deterministic card tables & MCCFR checkpoints, tree hashes, champions |
 
 **Universal invariants (every tree):**
 
@@ -403,7 +398,7 @@ Area-specific invariants moved to scoped manuals under D-28 so sessions load onl
 
 The site runs on the owner’s ubuntu-vm under the web platform contract (`/home/sawyer/github/ubuntu-vm-backup/docs/web-platform.md`, which wins over this file where they differ). [CONTRIBUTING.md](CONTRIBUTING.md#deploy-rivermindpokercom) has the full description; the facts later steps rely on are in Phase 0 of BUILD.md.
 
-- **Deploy** (standing approval, D-21; between build runs, the coordinating session's job since 2026-11-30: [section 3](#3-autonomy-and-owner-gates)): after the push, run `ssh root@ubuntu-vm 'bash /home/sawyer/github/rivermind-poker/deploy/update.sh'`. It deploys `origin/main`, fix-forward: it builds `git archive` of the commit in `/home/sawyer/web-work/` as sawyer and runs the Python suite, the champion check and the web suite (check, lint, Vitest on the test database, the engine and bot parity checks, the build). When GitHub's CI has passed the commit's `test` and `web` jobs, it skips pytest, Vitest and the parity checks, which CI ran (P6A.14, `deploy/ci-status.py`); a job the push left out counts as the earlier push's result for it (P6A.17). Otherwise, a run still going included, it runs them (about 6 minutes), and its `suites:` line says which. `web` is the quick job, done 4 to 5 minutes after a push, so deploy without waiting: never pass `RIVERMIND_CI_WAIT`, which is kept for a by-hand run. `RIVERMIND_DEPLOY_SUITES=always` forces the suites. Then, inside one `with-deploy-lock` process, it stages a release under `/srv/rivermindpoker.com/` with `REVISION`, dumps and migrates the database, starts the release as a candidate on a port in 4400-4499 and checks it, switches `current`, restarts the Node server (which restores the open tables, hands in progress included), checks that `/healthz` and `web-live` report the commit on Node 26, applies the Caddy fragment through `caddy-apply` if it changed, and smokes the public site. A failure before the switch leaves the old release serving; a failure after it is fixed by a new commit, never by pointing `current` back.
+- **Deploy** (standing approval, D-21; between build runs, the coordinating session's job since 2026-11-30: [section 3](#3-autonomy-and-owner-gates)): after the push, run `ssh root@ubuntu-vm 'bash /home/sawyer/github/rivermind-poker/deploy/update.sh'`. It deploys `origin/main`, fix-forward: it builds `git archive` of the commit in `/home/sawyer/web-work/` as sawyer and runs the champion check (in Node) and the web suite (check, lint, Vitest on the test database, the build; the engine and bot parity checks need Rust, so CI's `web` job runs them). When GitHub's CI has passed the commit's `web` job, it skips Vitest, which CI ran (P6A.14, `deploy/ci-status.mjs`); a job the push left out counts as the earlier push's result for it (P6A.17). Otherwise, a run still going included, it runs them (a few minutes), and its `suites:` line says which. `web` is the quick job, done 4 to 5 minutes after a push, so deploy without waiting: never pass `RIVERMIND_CI_WAIT`, which is kept for a by-hand run. `RIVERMIND_DEPLOY_SUITES=always` forces the suites. Then, inside one `with-deploy-lock` process, it stages a release under `/srv/rivermindpoker.com/` with `REVISION`, dumps and migrates the database, starts the release as a candidate on a port in 4400-4499 and checks it, switches `current`, restarts the Node server (which restores the open tables, hands in progress included), checks that `/healthz` and `web-live` report the commit on Node 26, applies the Caddy fragment through `caddy-apply` if it changed, and smokes the public site. A failure before the switch leaves the old release serving; a failure after it is fixed by a new commit, never by pointing `current` back.
 - **Check it live** with `bash deploy/smoke.sh https://rivermindpoker.com` on the host, and `pnpm e2e:live` from `web/`, which also puts guests in table voice through the site's `/voice` and the public media port (`voice.live.ts`). With `LIVE_RESTART_COMMAND="ssh root@ubuntu-vm systemctl restart rivermind-poker-web"` the latter also restarts the server mid-hand. What is live is what `/healthz` and `sudo /home/sawyer/github/ubuntu-vm-backup/bin/web-live rivermind-poker-web.service` report, never the checkout. Record the revision, the release and the results in BUILD.md.
 - **Models:** `/srv/rivermind-poker/models/champions/<name>/{checkpoint,bundle}` and `/srv/rivermind-poker/models/tables/hu-m1`, root-owned and world-readable. The web unit reads the champions through `RIVERMIND_MODELS`, and `update.sh` verifies them against the registry before the site changes. Copy a newly promoted champion there before deploying ([docs/bots.md](docs/bots.md#where-models-are-kept)).
 - **Services:** `rivermind-poker-web` (Node 26 from `/opt/node-26`, 127.0.0.1:4320, a dynamic user) behind [the Caddy site](deploy/rivermindpoker.com.caddy). There is no other table server. `rivermind-poker-voice` ([its unit](deploy/rivermind-poker-voice.service): 127.0.0.1:4323, media on UDP and TCP 3478, another dynamic user bound to those ports alone) runs beside it since P4C.4, and Caddy routes `/voice` to it since P4C.9; its key is `/var/lib/rivermind-poker/voice-key`, which `update.sh` derives from the session secret, `ufw` allows 3478, and the table `inet rivermind_voice` caps TCP connections to it at 32 an address. `update.sh voice-candidate RELEASE`, inside `with-deploy-lock`, checks a staged release's voice service alone. Port 4322 is fieldcadence.app's.
@@ -445,17 +440,16 @@ The site runs on the owner’s ubuntu-vm under the web platform contract (`/home
 | [docs/design.md](docs/design.md) | The site's look: its tokens, kit, art and rules |
 | [docs/voice.md](docs/voice.md) | Table voice: threat model, encryption, media server, audio settings and host needs |
 | This file | Universal workflow, commands, deploy, security baseline and toolchain |
-| [web/AGENTS.md](web/AGENTS.md), [ios/AGENTS.md](ios/AGENTS.md), [rivermind/AGENTS.md](rivermind/AGENTS.md) | Area-specific invariants and testing pitfalls split out of section 8/9 (D-28); read the one for the tree you edit |
+| [web/AGENTS.md](web/AGENTS.md), [ios/AGENTS.md](ios/AGENTS.md), [crates/AGENTS.md](crates/AGENTS.md) | Area-specific invariants and testing pitfalls split out of section 8/9 (D-28); read the one for the tree you edit |
 
 Write plainly, in short sentences. At the end of a session, you may edit this file when you find a durable convention, a verified command or a recurring pitfall that will help later sessions. Put session results, temporary workarounds and plan changes in BUILD.md instead.
 
 ## 14. Toolchain
 
-Every version is exact: `web/package.json` pins each dependency (at the host's baseline version where `docs/web-platform.md` in ubuntu-vm-backup names one), `web/pnpm-lock.yaml` pins the rest, and `uv.lock` pins Python's. Install only from the locks: `pnpm install --frozen-lockfile` and `uv sync --locked`. Change a web dependency with `pnpm add --save-exact` or by editing the manifest and running `pnpm install`; on the host the baseline moves for every site at once, never for one repository alone.
+Every version is exact: `web/package.json` pins each dependency (at the host's baseline version where `docs/web-platform.md` in ubuntu-vm-backup names one), `web/pnpm-lock.yaml` pins the rest, and `crates/Cargo.lock` the Rust core's. Install only from the locks: `pnpm install --frozen-lockfile` and cargo's `--locked`. There is no Python toolchain since P9.3c (`ios/appstore.py`, a standalone uv script, and a few `python3` one-liners in shell scripts remain until they are ported). Change a web dependency with `pnpm add --save-exact` or by editing the manifest and running `pnpm install`; on the host the baseline moves for every site at once, never for one repository alone.
 
 | Tool | Version | Where it is set |
 | --- | --- | --- |
-| Python | 3.12.15 | `.python-version`, through uv |
 | Node | 26.13.1 | `web/.node-version` and `engines`; `/opt/node-26` on ubuntu-vm |
 | pnpm | 12.18.0 | `packageManager`; `/opt/pnpm` on ubuntu-vm; settings in `web/pnpm-workspace.yaml` (`saveExact`, `engineStrict`) |
 | SvelteKit, Svelte | 3.4.0, 5.58.1 | with `@sveltejs/adapter-node` 6.0.5 |
@@ -465,7 +459,7 @@ Every version is exact: `web/package.json` pins each dependency (at the host's b
 | Drizzle ORM, drizzle-kit, pg | 0.45.4, 0.31.11, 8.23.1 | |
 | mediasoup, mediasoup-client, ts-mls | 3.32.2, 3.26.0, 1.6.4 | table voice (Phase 4C); mediasoup's worker binary comes with its install script; ts-mls patched (`web/patches/`) |
 | Rust, mls-rs, mls-rs-crypto-rustcrypto | 1.99.1, 0.58.0, 0.24.0 | the app's MLS member (P5D.9); `ios/mls/rust-toolchain.toml` and `Cargo.lock`, built with `--locked` |
-| Rust, serde, serde_json, sha2, memmap2 | 1.99.1, 1.0.229, 1.0.149, 0.10.9, 0.9.12 | the Phase 9 core (P9.3); `crates/rust-toolchain.toml` and `crates/Cargo.lock`; offline tooling, not distributed |
+| Rust, serde, serde_json, sha2, memmap2, toml | 1.99.1, 1.0.229, 1.0.149, 0.10.9, 0.9.12, 1.2.3 | the Phase 9 core (P9.3); `crates/rust-toolchain.toml` and `crates/Cargo.lock`; offline tooling, not distributed |
 | PostgreSQL | 18 | the host cluster on ubuntu-vm, and the `postgres:18` service in CI |
 | Xcode, Swift | 27.2 with Swift 6.4 on this Mac; 26.6 with Swift 6.2 in CI | the app (Phase 5D); `DEVELOPER_DIR` in the CI workflow, `swift-tools-version: 6.2` in `ios/RiverMindKit/Package.swift` |
 | iOS | 26.0 and later (`IPHONEOS_DEPLOYMENT_TARGET`); simulators on iOS 27.2 here and 26.5 in CI | [docs/ios.md](docs/ios.md#the-oldest-ios-26) says why 26 |

@@ -234,11 +234,9 @@ a migrated PostgreSQL database ([CONTRIBUTING.md](CONTRIBUTING.md#postgresql))
 to keep tables, mid-hand included, across server restarts.
 
 The offline work (the bots' card tables, training, search and evaluation) is
-Rust, in `crates/`, on the toolchain `crates/rust-toolchain.toml` pins. The
-last Python, the frozen engine and its rule hands, uses
-[uv](https://docs.astral.sh/uv/getting-started/installation/) from the
-repository root, on Python 3.12.15 (`.python-version`) with the packages pinned
-in `uv.lock`.
+Rust, in `crates/`, on the toolchain `crates/rust-toolchain.toml` pins, as is
+the reference engine with its hand-worked rule hands. The project's first
+Python engine and tools were ported to Rust and deleted.
 
 ## Repository layout
 
@@ -254,9 +252,7 @@ rivermind-poker/
 │   ├── drizzle/            SQL migrations
 │   └── e2e/                Playwright tests
 ├── crates/                 The Rust core: the reference engine, card tables, training, search, evaluation, bundles
-├── rivermind/engine/       The Python engine, frozen and being ported to Rust
 ├── ios/                    The iPhone app: SwiftUI screens and the RiverMindKit package
-├── test/engine/            pytest: the Python engine and its rule hands
 ├── deploy/                 systemd units, the Caddy site, database setup and the update script
 ├── docs/                   Rules, bots, design, voice, the app, roadmap, evaluations and build history
 └── artifacts/              Generated card tables, checkpoints and bundles (ignored by Git)
@@ -267,7 +263,6 @@ rivermind-poker/
 [CONTRIBUTING.md](CONTRIBUTING.md) covers the engine, the database, training and evaluation, the table server, the client, voice, the iPhone app and deploys. The two main test suites, which CI runs, are:
 
 ```sh
-uv run --locked pytest
 (cd crates && cargo test)
 (cd web && pnpm check && pnpm lint && pnpm test && pnpm build && pnpm e2e)
 ```

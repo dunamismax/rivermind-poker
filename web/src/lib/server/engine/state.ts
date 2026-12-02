@@ -1,5 +1,5 @@
 // The no-limit hold'em hand as an immutable state machine: a port of
-// rivermind/engine/state.py, which stays the reference (P4B.4).
+// rivermind/engine/state.py, held to the Rust core's since Python's was deleted (P4B.4, P9.3c).
 //
 // `startHand` posts antes and blinds, deals hole cards and returns the first
 // `HandState`. `legalActions` describes what the player to act may do and

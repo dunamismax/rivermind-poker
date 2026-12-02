@@ -3,17 +3,17 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  # Which jobs this push calls for (P6A.17): .github/ci-changes.py reads the
+  # Which jobs this push calls for (P6A.17): .github/ci-changes.mjs reads the
   # diff from the previous push (or a pull request's base) and leaves out the
   # jobs whose files did not change, so a commit to BUILD.md alone runs nothing
   # heavy. Every job runs for a new branch, an unreadable diff, or a change to
-  # this workflow. deploy/ci-status.py takes a job left out as the previous
-  # push's result for it.
+  # this workflow. deploy/ci-status.mjs takes a job left out as the previous
+  # push's result for it. Both scripts are plain JavaScript on the runner's own
+  # Node, and their tests run here, in a second (P9.3c: they were Python's).
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      test: ${{ steps.diff.outputs.test }}
       web: ${{ steps.diff.outputs.web }}
       e2e: ${{ steps.diff.outputs.e2e }}
       voice_check: ${{ steps.diff.outputs.voice_check }}
@@ -29,24 +29,12 @@ jobs:
       - id: diff
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: python3 -I .github/ci-changes.py "${BASE:-none}" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
-
-  # The offline Python left: the reference engine, its rule hands and the
-  # deploy's CI check (P9.3c). Python 3.12 from .python-version, packages from uv.lock.
-  test:
-    needs: changes
-    if: needs.changes.outputs.test == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
-      - run: uv sync --locked
-      - run: uv run --locked pytest
+        run: node .github/ci-changes.mjs "${BASE:-none}" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+      - run: node --test .github/ci-changes.test.mjs deploy/ci-status.test.mjs
 
   # The SvelteKit app and the TypeScript table server, the quick job a deploy
   # relies on (P6A.17): types, lint, unit and database tests, the parity checks
-  # against the Rust engine's reference (P9.3c) and the Python bots, and the
+  # against the Rust engine's and bots' references (P9.3c), and the
   # production build, which is what deploy/update.sh would otherwise run again
   # on the host (all but engine:parity, which needs Rust). Its browsers, voice
   # and the app are the jobs after it.
@@ -333,7 +321,7 @@ jobs:
         working-directory: ios/mls/swift
 
   # The Rust core (P9.3): formatting, clippy and its tests (the hand-worked rule
-  # hands of rules.json and a fuzz of its invariants), then its engine's
+  # hands of rule-hands.toml, through rules.json, and a fuzz of its invariants), then its engine's
   # invariants on the reference fuzz, synthetic heads-up, six-seat and
   # nine-seat models from the bots' reference (P9.3c), every bot playing it
   # through, and its memory-mapped bundle reader on them against Python's:

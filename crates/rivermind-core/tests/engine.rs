@@ -12,19 +12,37 @@ use rivermind_core::history::{
 use rivermind_core::parity::write_hands;
 use rivermind_core::pots::{build_pots, split, uncalled_bet};
 use rivermind_core::pyrandom::PythonRandom;
+use rivermind_core::rules::{HANDS, RULES_JSON, read_hands, rules_json};
 use rivermind_core::state::{Action, HandConfig, apply, start_hand, timeout_action};
 use serde_json::Value;
 
+fn rules_text() -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(RULES_JSON);
+    std::fs::read_to_string(&path).expect("rules.json, written by engine-reference rules")
+}
+
 fn rules() -> Vec<Value> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/src/lib/server/engine/rules.json");
-    let text = std::fs::read_to_string(&path).expect("rules.json, written by test/engine/export_fixtures.py");
-    let doc: Value = serde_json::from_str(&text).unwrap();
+    let doc: Value = serde_json::from_str(&rules_text()).unwrap();
     doc["fixtures"].as_array().unwrap().clone()
 }
 
-/// Every hand-worked rule hand of `test/engine/fixtures.py`: the expected
-/// stacks and pots worked out by hand, and the Python engine's documents and
-/// text byte for byte.
+/// `rules.json`, which the TypeScript engine's tests read, is the one
+/// `engine-reference rules` writes from the hand-written `rule-hands.toml`.
+/// Its documents and texts were the Python engine's bytes when Python's
+/// exporter was deleted (P9.3c).
+#[test]
+fn rules_json_is_current() {
+    let hands = read_hands(HANDS).unwrap();
+    assert!(hands.len() >= 30);
+    assert!(
+        rules_text() == rules_json(&hands).unwrap(),
+        "{RULES_JSON} is stale: run `cargo run --release --bin engine-reference -- rules` from crates/"
+    );
+}
+
+/// Every hand-worked rule hand of `rule-hands.toml`, through `rules.json`: the
+/// expected stacks and pots worked out by hand, and the engine's documents and
+/// text byte for byte as the Python engine wrote them.
 #[test]
 fn rule_hands() {
     let fixtures = rules();

@@ -38,8 +38,9 @@
 //! the model registry (`registry`, written byte for byte as Python wrote it
 //! through `pyjson`) behind `blueprint promote`, `level`, `record-lbr`,
 //! `override` and `champions`.
-//! A rule change lands here, in TypeScript and, while it exists, in Python in
-//! the same commit, with a hand-worked rule hand in `rules.json`.
+//! A rule change lands here and in TypeScript in the same commit, with a
+//! hand-worked rule hand in `rule-hands.toml` (`rules`), which
+//! `engine-reference rules` exports to `rules.json`.
 
 pub mod abstraction;
 pub mod aivat;
@@ -66,6 +67,7 @@ pub mod pyjson;
 pub mod pyrandom;
 pub mod reference;
 pub mod registry;
+pub mod rules;
 pub mod search;
 pub mod seating;
 pub mod simple;

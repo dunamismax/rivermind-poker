@@ -275,3 +275,87 @@ pub fn run(hands: usize, seat_counts: &[usize], seed: i64) -> Result<Value, Stri
         "failures": 0,
     }))
 }
+
+/// The six-seat speed the engine is held to (P2.6): complete hands a second
+/// in random self-play on one core.
+pub const TARGET_SIX_SEAT_HANDS_PER_SECOND: u64 = 2_000;
+
+/// Random self-play speed on one core (P2.6), as Python's deleted
+/// `bench.py` measured it: every seat starts each hand with 100 big blinds at
+/// 50/100, the button moves each hand, a shuffled deck from
+/// `random.Random(seed + repeat)` and `random_action`'s choices, so hands
+/// reach every street and showdown. Only `start_hand`, `legal_actions` and
+/// `apply` are timed, with a `seat_view` built for every decision too when
+/// `view` is set, as a bot at a table would.
+pub fn bench(seat_counts: &[usize], hands: usize, repeats: usize, seed: u64, view: bool) -> Value {
+    let config = HandConfig::new(50, 100, 0).expect("valid stakes");
+    let median = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        let n = values.len();
+        if n % 2 == 1 { values[n / 2] } else { (values[n / 2 - 1] + values[n / 2]) / 2.0 }
+    };
+    let mut results = Map::new();
+    for &num_seats in seat_counts {
+        let stacks = vec![Some(10_000); num_seats];
+        // (hands a second, actions a second, actions, showdowns) per repeat.
+        let mut rates = Vec::with_capacity(repeats);
+        for repeat in 0..repeats {
+            let mut rng = PythonRandom::new(seed + repeat as u64);
+            let (mut actions, mut showdowns) = (0u64, 0u64);
+            let started = std::time::Instant::now();
+            for hand in 0..hands {
+                let deck = shuffled_deck(&mut rng);
+                let mut state = start_hand(config, &stacks, hand % num_seats, &deck).expect("a valid hand");
+                while let Some(seat) = state.to_act {
+                    if view {
+                        std::hint::black_box(crate::view::seat_view(&state, seat));
+                    }
+                    let legal = legal_actions(&state).expect("a seat to act");
+                    state = apply(&state, random_action(&state, &legal, &mut rng)).expect("a legal action");
+                    actions += 1;
+                }
+                showdowns += u64::from(state.result.as_ref().expect("a finished hand").showdown);
+            }
+            let seconds = started.elapsed().as_secs_f64();
+            rates.push((hands as f64 / seconds, actions as f64 / seconds, actions, showdowns));
+        }
+        let best = rates.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).expect("one repeat");
+        results.insert(
+            num_seats.to_string(),
+            json!({
+                "hands_per_second_median": median(rates.iter().map(|r| r.0).collect()).round() as u64,
+                "hands_per_second_best": best.0.round() as u64,
+                "actions_per_second_median": median(rates.iter().map(|r| r.1).collect()).round() as u64,
+                "actions_per_hand": (best.2 as f64 / hands as f64 * 100.0).round() / 100.0,
+                "showdown_share": (best.3 as f64 / hands as f64 * 1000.0).round() / 1000.0,
+            }),
+        );
+    }
+    let meets = results
+        .get("6")
+        .map(|six| six["hands_per_second_median"].as_u64().unwrap_or(0) >= TARGET_SIX_SEAT_HANDS_PER_SECOND);
+    json!({
+        "mode": if view { "view" } else { "engine" },
+        "hands_per_repeat": hands,
+        "repeats": repeats,
+        "seed": seed,
+        "engine": "rust",
+        "machine": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        "seat_counts": results,
+        "target_six_seat_hands_per_second": TARGET_SIX_SEAT_HANDS_PER_SECOND,
+        "meets_target": meets,
+    })
+}
+
+#[cfg(test)]
+mod bench_tests {
+    #[test]
+    fn the_bench_plays_whole_hands() {
+        let report = super::bench(&[2, 6], 50, 2, 0, true);
+        assert_eq!(report["mode"], "view");
+        let six = &report["seat_counts"]["6"];
+        assert!(six["hands_per_second_best"].as_u64().unwrap() > 0);
+        assert!(six["actions_per_hand"].as_f64().unwrap() > 1.0);
+        assert!(report["meets_target"].is_boolean());
+    }
+}

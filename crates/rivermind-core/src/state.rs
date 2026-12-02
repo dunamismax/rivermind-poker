@@ -1,5 +1,5 @@
 //! The no-limit hold'em hand as a state machine: a port of
-//! `rivermind/engine/state.py`, which is the reference.
+//! `rivermind/engine/state.py`; the reference since that was deleted (P9.3c).
 //!
 //! `start_hand` posts antes and blinds, deals hole cards and returns the first
 //! `HandState`. `legal_actions` describes what the player to act may do, and

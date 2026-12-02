@@ -1,5 +1,5 @@
 // Hand ranking for five to seven cards (rule 10): a port of
-// rivermind/engine/evaluator.py, which stays the reference (P4B.4).
+// rivermind/engine/evaluator.py, held to the Rust core's since Python's was deleted (P4B.4, P9.3c).
 //
 // Adapted from the Deuces evaluator by Will Drevo (MIT licence, see
 // licenses/Deuces.txt), which is a variant of Cactus Kev's algorithm. Ranks

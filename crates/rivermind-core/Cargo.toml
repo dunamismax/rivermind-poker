@@ -13,3 +13,4 @@ serde_json = { version = "=1.0.149", features = ["float_roundtrip"] }
 memmap2 = "=0.9.12"
 libc = "=0.2.191"
 sha2 = "=0.10.9"
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }

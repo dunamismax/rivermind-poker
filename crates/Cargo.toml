@@ -1,6 +1,6 @@
-# The Rust core of Phase 9 (P9.3): the no-limit engine, card-table lookups and
-# the serving-bundle reader, held to the Python reference in rivermind/ byte for
-# byte. Later crates (the MCCFR trainer of P9.3b, search for P5.8) join here.
+# The Rust core of Phase 9 (P9.3): the no-limit engine (the reference since
+# P9.3c), card tables, the trainer, search, evaluation and the serving-bundle
+# reader, held to what the deleted Python reference recorded byte for byte.
 [workspace]
 resolver = "3"
 members = ["rivermind-core"]

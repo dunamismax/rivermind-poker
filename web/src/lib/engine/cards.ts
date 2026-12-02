@@ -1,5 +1,5 @@
 // Cards as small integers, with text forms and deck arrangement: a port of
-// rivermind/engine/cards.py, which stays the reference (P4B.4).
+// rivermind/engine/cards.py, held to the Rust core's since Python's was deleted (P4B.4, P9.3c).
 //
 // A card is an integer from 0 to 51: rank * 4 + suit, where rank 0 is a deuce
 // and 12 an ace, and suit is 0 to 3 for clubs, diamonds, hearts and spades.

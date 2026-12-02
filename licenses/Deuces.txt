@@ -1,5 +1,6 @@
 The hand evaluators are adapted from Deuces by Will Drevo (https://github.com/worldveil/deuces):
-rivermind/engine/evaluator.py, its TypeScript port web/src/lib/engine/evaluator.ts (which
+crates/rivermind-core/src/evaluator.rs (ported from the first, Python rivermind/engine/evaluator.py,
+deleted at P9.3c), its TypeScript port web/src/lib/engine/evaluator.ts (which
 the site's engine uses), and its Swift port in the iPhone app,
 ios/RiverMindKit/Sources/RiverMindKit/Display/Evaluator.swift. Deuces is distributed under
 this license:

@@ -1,5 +1,5 @@
 //! The action abstractions (P5.8): a port of
-//! `rivermind/bots/blueprint/abstraction.py`, which is the reference.
+//! `rivermind/bots/blueprint/abstraction.py` (deleted at P9.3c).
 //!
 //! At each decision the bot chooses among fold (only when facing a bet), check
 //! or call, a few bet or raise sizes and all-in. Sizes depend on the street and

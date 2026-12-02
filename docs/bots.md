@@ -2,7 +2,7 @@
 
 This is the design for RiverMind’s trained no-limit bots (P5.1). It fixes the game the first champion plays, its action and card abstractions, how real bets map onto them, the info-set key, and memory and time estimates for training it on this Mac (Q-5). Later steps build it: card tables at P5.2, training at P5.3, evaluation at P5.4, promotion at P5.5 and serving at P5.7a. They change this page when a measurement shows a choice was wrong, and say so in the handoff log. The six-seat format, `6max-s1`, is [below](#6-max-and-9-max) (P5.6).
 
-The engine in `rivermind/engine` is the only source of rules. Every abstract betting tree is built by playing actions through `start_hand`, `legal_actions` and `apply`, so minimum raises, incomplete all-ins and [rule 7.8](rules.md#7-legal-actions-and-amounts) come out exactly as at a live table.
+The engine (Python's `rivermind/engine` when this was written, the Rust core's since P9.3c) is the only source of rules. Every abstract betting tree is built by playing actions through `start_hand`, `legal_actions` and `apply`, so minimum raises, incomplete all-ins and [rule 7.8](rules.md#7-legal-actions-and-amounts) come out exactly as at a live table.
 
 ## The first format: `hu-m1`
 
@@ -816,7 +816,9 @@ With training, export and evaluation in Rust, Python's trainer went: `mccfr.py`,
 - **Reading a checkpoint.** `blueprint info` and `blueprint strategy` (Rust) print what Python's did: `info` equal key for key on `hu-m1-s0-1024m`, and `strategy` equal on four heads-up info sets and two six-seat ones of the champions.
 - **Stopping.** `mccfr-train` now stops at the end of a batch on Ctrl-C or SIGTERM and writes a checkpoint, as Python's `blueprint train` did. A synthetic run stopped by SIGTERM at 3,008,000 iterations and resumed on two threads ended with the bytes of the run never stopped (12,800,000 iterations).
 
-Left in Python: the engine (`rivermind/engine`, its fuzz and bench) and the rule hands with their exporter (`test/engine/fixtures.py`, `export_fixtures.py`), and pytest's checks of the deploy's CI scripts.
+### Python's engine deleted (P9.3c, 2026-12-01)
+
+The last Python went with the engine. Its rule hands moved to `crates/rivermind-core/rule-hands.toml`, still written by hand from the rules' worked examples; `engine-reference rules` (`rules.rs`) deals and plays them through the Rust engine and writes `rules.json`, which came out byte for byte as Python's exporter wrote it, but for its note, and `cargo test` fails while it is stale. `engine-reference bench` replaces `bench.py` (about 105,000 six-seat hands a second on one core, against the target of 2,000). The CI and deploy scripts, `ci-changes` and `ci-status`, are plain JavaScript now, run by Node with `node --test` tests in CI's `changes` job; the port gave the Python script's jobs for all 906 tracked files. CI's `test` job, `update.sh`'s Python suite, `pyproject.toml`, `uv.lock` and `.python-version` are gone. The TypeScript engine's Vitest files are the ports of Python's engine tests (rules, payouts, history, views, evaluator, fuzz), and the Rust core keeps the rule hands, payouts and an invariant fuzz. Outside the engine and tools, `ios/appstore.py` (a standalone uv script for App Store Connect) and a few `python3` one-liners in shell scripts remain, to be ported in their own step.
 
 ## References
 

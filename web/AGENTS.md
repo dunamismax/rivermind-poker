@@ -1,6 +1,6 @@
 # Working in `web/` (site, table server, API, voice, styles and art)
 
-Scoped invariants and test pitfalls split out of [AGENTS.md](../AGENTS.md) (D-28). Read this before editing `web/`. Also read [../rivermind/AGENTS.md](../rivermind/AGENTS.md) when changing `web/src/lib/server/engine/` or `bots/`, and [../ios/AGENTS.md](../ios/AGENTS.md) when changing `protocol-v2.ts`, `signalling.ts`, ported display/word modules or `scripts/art/`. All root rules in [AGENTS.md](../AGENTS.md) still apply.
+Scoped invariants and test pitfalls split out of [AGENTS.md](../AGENTS.md) (D-28). Read this before editing `web/`. Also read [../crates/AGENTS.md](../crates/AGENTS.md) when changing `web/src/lib/server/engine/` or `bots/`, and [../ios/AGENTS.md](../ios/AGENTS.md) when changing `protocol-v2.ts`, `signalling.ts`, ported display/word modules or `scripts/art/`. All root rules in [AGENTS.md](../AGENTS.md) still apply.
 
 ### Database
 

@@ -1,6 +1,6 @@
 # No-limit hold’em rules
 
-This is the rules specification for RiverMind Poker’s main game: no-limit Texas hold’em with a 52-card deck at tables of 2 to 9 seats, played for play chips only (D-1). The engine in `rivermind/engine` (Phase 2), the table server (Phase 3) and the bots (Phase 5) implement exactly these rules. Each rule has a worked example, and each example becomes a fixture test.
+This is the rules specification for RiverMind Poker’s main game: no-limit Texas hold’em with a 52-card deck at tables of 2 to 9 seats, played for play chips only (D-1). The engine (Phase 2; in Rust in `crates/rivermind-core` and TypeScript in `web/src/lib/server/engine` since Python's was deleted at P9.3c), the table server (Phase 3) and the bots (Phase 5) implement exactly these rules. Each rule has a worked example, and each example becomes a rule hand (`crates/rivermind-core/rule-hands.toml`).
 
 Where card rooms differ, [Choices](#choices) lists the option chosen and why. The rules otherwise follow common tournament and online practice (the Poker TDA rules), simplified where a computer dealer makes a rule unnecessary.
 

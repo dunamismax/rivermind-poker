@@ -11,18 +11,17 @@
 #
 # Outside the lock, as sawyer:
 #   1. build   git archive the commit into /home/sawyer/web-work/rivermindpoker.com-<commit>,
-#              then the Python suite (uv.lock, Python from .python-version), the
-#              champions on this host against the registry, and the web suite
+#              then the champions on this host against the registry (in Node),
+#              and the web suite
 #              (frozen pnpm-lock.yaml on the pinned Node 26 and pnpm: check, lint,
 #              Vitest with the database tests on the test database) and the
 #              build. The engine's and the bots' parity checks need the Rust
 #              core's references (P9.3c) and this host has no Rust: CI's web
 #              job runs them, as it runs Playwright's browsers, which are not
 #              on this host either.
-#              When GitHub's CI has passed the commit's `test` and `web` jobs
-#              (deploy/ci-status.py, P6A.14; a job the push left out counts as
-#              the earlier push's, P6A.17), the Python suite, Vitest and the
-#              parity checks are not run again here; the champions, check, lint
+#              When GitHub's CI has passed the commit's `web` job
+#              (deploy/ci-status.mjs, P6A.14; a job the push left out counts as
+#              the earlier push's, P6A.17), Vitest is not run again here; the champions, check, lint
 #              and the build always are. `web` is CI's quick job, so a deploy
 #              does not wait for CI. RIVERMIND_DEPLOY_SUITES=always runs them
 #              whatever CI says, and RIVERMIND_CI_WAIT=<seconds>, for a run by
@@ -94,10 +93,7 @@ VOICE_FIREWALL=deploy/voice-firewall.nft
 VOICE_FIREWALL_TABLE='inet rivermind_voice'
 NODE=/opt/node-26/bin/node
 NODE_REAL=/opt/node-v26.13.1-linux-x64/bin/node
-UV=/home/sawyer/.local/bin/uv
 WEB_LIVE=/home/sawyer/github/ubuntu-vm-backup/bin/web-live
-# Python 3.12 from .python-version lives here, readable by sawyer; never downloaded.
-export UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_PYTHON_DOWNLOADS=never
 
 step() { current_step=$*; printf '\n== %s: %s\n' "$SITE" "$*"; }
 current_step="1. build"
@@ -115,7 +111,7 @@ with_env_as_sawyer() {
         . "$file"
         set +a
         vars=$(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$file" | paste -sd, -)
-        sudo -u sawyer --preserve-env="UV_PYTHON_INSTALL_DIR,UV_PYTHON_DOWNLOADS,$vars" "$@"
+        sudo -u sawyer --preserve-env="$vars" "$@"
     )
 }
 
@@ -237,7 +233,7 @@ archived)
     if [[ ${RIVERMIND_DEPLOY_SUITES:-} == always ]]; then
         echo "suites: run, as RIVERMIND_DEPLOY_SUITES=always asks"
     elif ci=$(sudo -u sawyer --preserve-env=RIVERMIND_CI_API,RIVERMIND_CI_JOBS,RIVERMIND_CI_WAIT \
-        python3 -I "$work/deploy/ci-status.py" "$commit"); then
+        /usr/local/bin/node-26 node "$work/deploy/ci-status.mjs" "$commit"); then
         suites=skip
         echo "suites: skipped, since $ci"
     else
@@ -256,14 +252,9 @@ build)
     [[ $(id -un) == sawyer ]] || die "the build runs as sawyer"
     [[ $suites == run || $suites == skip ]] || die "suites must be run or skip, not $suites"
     [[ -n ${RIVERMIND_TEST_DATABASE_URL:-} ]] || die "no test database for the web suite"
-    # The pinned toolchain first, and uv for the Python suite.
-    pnpm() { /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:${UV%/*}:/usr/bin:/bin" pnpm "$@"; }
+    # The pinned toolchain first.
+    pnpm() { /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:/usr/bin:/bin" pnpm "$@"; }
     [[ $(/usr/local/bin/node-26 node --version) == "v$(cat web/.node-version)" ]] || die "Node is not web/.node-version"
-    "$UV" sync --locked
-    "$UV" run --locked python --version
-    if [[ $suites == run ]]; then
-        "$UV" run --locked pytest -q
-    fi
     # The champions kept on this host against the registry, in Node (P9.3c: no Rust here).
     /usr/local/bin/node-26 node web/scripts/champions-verify.ts "$MODELS" ||
         die "a champion in docs/models.json is not in $MODELS as registered; copy it there first (docs/bots.md)"
@@ -275,7 +266,7 @@ build)
         pnpm run test
         # engine:parity and bots:parity read the Rust core's references (P9.3c): CI's web job runs them.
     else
-        echo "pytest, Vitest and the parity checks: passed in CI for $commit, not run again"
+        echo "Vitest and the parity checks: passed in CI for $commit, not run again"
     fi
     pnpm run build
     for built in start.js migrate.js moderation.js handler.js client voice/voice.js voice/mediasoup-worker; do

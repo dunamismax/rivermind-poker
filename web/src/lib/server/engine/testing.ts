@@ -1,4 +1,4 @@
-// Helpers for engine tests, ported from test/engine/helpers.py: arranged deals
+// Helpers for engine tests, ported from Python's deleted test helpers: arranged deals
 // and compact action scripts.
 //
 // A script is a space-separated list of `S<seat>:<action>` tokens, such as
@@ -89,7 +89,7 @@ export function actingOrder(state: HandState, kind: ActionKind = 'call'): (numbe
 	return seats;
 }
 
-/** A hand-worked rule hand from test/engine/fixtures.py, via rules.json. */
+/** A hand-worked rule hand from crates/rivermind-core/rule-hands.toml, via rules.json. */
 export interface RuleHand {
 	name: string;
 	rule: string;
