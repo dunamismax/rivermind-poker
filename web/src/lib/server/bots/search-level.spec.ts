@@ -238,6 +238,28 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 			safety: 'resolve',
 			turn: { iterations: 10 }
 		});
+		const safeFlop = makeBot({
+			iterations: 30,
+			safety: 'maxmargin',
+			turn: true,
+			turnIterations: 10,
+			flop: true,
+			flopIterations: 10,
+			runoutsPerIteration: 2,
+			flopRunoutPool: 12
+		}).describe();
+		delete safeFlop.time_limit_ms;
+		expect(
+			openSearch(
+				path,
+				level(safeFlop as unknown as RecordedSearchSettings, 'flop-search-maxmargin')
+			).describe()
+		).toMatchObject({
+			iterations: 30,
+			safety: 'maxmargin',
+			turn: { iterations: 10 },
+			flop: { iterations: 10, runouts_per_iteration: 2, runout_pool: 12 }
+		});
 	});
 
 	it('searches heads-up hands at each table with a memory of its own', async () => {

@@ -49,6 +49,7 @@ pub mod cards;
 pub mod duplicate;
 pub mod evaluator;
 pub mod export;
+pub mod flop;
 pub mod fuzz;
 pub mod game;
 pub mod history;

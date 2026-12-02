@@ -254,14 +254,18 @@
 					<h4 class="mt-8 mb-3 text-paper">With real-time search</h4>
 					<p>
 						In a heads-up hand RiverMind Hard plays this model until the {search.level.startsWith(
-							'turn-search'
+							'flop-search'
 						)
-							? 'turn'
-							: 'river'}, then works out each decision afresh: it solves the rest of the hand for
+							? 'flop'
+							: search.level.startsWith('turn-search')
+								? 'turn'
+								: 'river'}, then works out each decision afresh: it solves the rest of the hand for
 						every holding either player could have, given how the hand was played, and plays its own
-						share of that solution.{search.level.startsWith('turn-search')
-							? ' On the turn it looks ahead to the river through the model’s own play.'
-							: ''}{search.settings?.safety
+						share of that solution.{search.level.startsWith('flop-search')
+							? ' On the flop and turn it looks ahead to later streets through the model’s own play.'
+							: search.level.startsWith('turn-search')
+								? ' On the turn it looks ahead to the river through the model’s own play.'
+								: ''}{search.settings?.safety
 							? ' Safe subgame solving keeps off-tree play earlier in the hand from trapping it.'
 							: ''} A decision that takes longer than two seconds falls back to the model alone. This
 						way of playing was measured on its own:

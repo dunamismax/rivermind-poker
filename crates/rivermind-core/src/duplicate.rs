@@ -70,6 +70,7 @@ const SEARCH_SOURCES: [(&str, &[u8]); 2] = [
     ("crates/rivermind-core/src/search.rs", include_bytes!("search.rs")),
     ("crates/rivermind-core/src/turn.rs", include_bytes!("turn.rs")),
 ];
+const FLOP_SOURCE: (&str, &[u8]) = ("crates/rivermind-core/src/flop.rs", include_bytes!("flop.rs"));
 
 /// `int.from_bytes(sha256(repr(("name", *numbers))).digest()[:8], "big")`, Python's `_seed_int`.
 pub fn seed_int(name: &str, numbers: &[u64]) -> u64 {
@@ -102,23 +103,26 @@ pub enum Spec {
     Blueprint(PathBuf),
     Bundle(PathBuf),
     Nine(PathBuf),
-    Search { bundle: PathBuf, turn: bool, safety: Safety },
+    Search { bundle: PathBuf, flop: bool, turn: bool, safety: Safety },
     Medium(Box<Spec>),
 }
 
-fn search_spec_name(turn: bool, safety: Safety) -> &'static str {
-    match (turn, safety) {
-        (true, Safety::None) => "turn-search",
-        (true, Safety::Resolve) => "turn-search-resolve",
-        (true, Safety::Maxmargin) => "turn-search-maxmargin",
-        (false, Safety::None) => "search",
-        (false, Safety::Resolve) => "search-resolve",
-        (false, Safety::Maxmargin) => "search-maxmargin",
+fn search_spec_name(flop: bool, turn: bool, safety: Safety) -> &'static str {
+    match (flop, turn, safety) {
+        (true, _, Safety::None) => "flop-search",
+        (true, _, Safety::Resolve) => "flop-search-resolve",
+        (true, _, Safety::Maxmargin) => "flop-search-maxmargin",
+        (false, true, Safety::None) => "turn-search",
+        (false, true, Safety::Resolve) => "turn-search-resolve",
+        (false, true, Safety::Maxmargin) => "turn-search-maxmargin",
+        (false, false, Safety::None) => "search",
+        (false, false, Safety::Resolve) => "search-resolve",
+        (false, false, Safety::Maxmargin) => "search-maxmargin",
     }
 }
 
-pub(crate) fn search_settings_for(turn: bool, safety: Safety) -> SearchSettings {
-    SearchSettings { safety, ..evaluation_settings(turn) }
+pub(crate) fn search_settings_for(flop: bool, turn: bool, safety: Safety) -> SearchSettings {
+    SearchSettings { flop, safety, ..evaluation_settings(turn) }
 }
 
 impl Spec {
@@ -132,26 +136,35 @@ impl Spec {
             "bundle" if !rest.is_empty() => Ok(Spec::Bundle(PathBuf::from(rest))),
             "nine" if !rest.is_empty() => Ok(Spec::Nine(PathBuf::from(rest))),
             "search" if !rest.is_empty() => {
-                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false, safety: Safety::None })
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: false, turn: false, safety: Safety::None })
             }
             "search-resolve" if !rest.is_empty() => {
-                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false, safety: Safety::Resolve })
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: false, turn: false, safety: Safety::Resolve })
             }
             "search-maxmargin" if !rest.is_empty() => {
-                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false, safety: Safety::Maxmargin })
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: false, turn: false, safety: Safety::Maxmargin })
             }
             "turn-search" if !rest.is_empty() => {
-                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true, safety: Safety::None })
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: false, turn: true, safety: Safety::None })
             }
             "turn-search-resolve" if !rest.is_empty() => {
-                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true, safety: Safety::Resolve })
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: false, turn: true, safety: Safety::Resolve })
             }
             "turn-search-maxmargin" if !rest.is_empty() => {
-                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true, safety: Safety::Maxmargin })
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: false, turn: true, safety: Safety::Maxmargin })
+            }
+            "flop-search" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: true, turn: true, safety: Safety::None })
+            }
+            "flop-search-resolve" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: true, turn: true, safety: Safety::Resolve })
+            }
+            "flop-search-maxmargin" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), flop: true, turn: true, safety: Safety::Maxmargin })
             }
             "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
             _ => Err(format!(
-                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle>, turn-search-resolve:<bundle>, turn-search-maxmargin:<bundle> or medium:<any of them>",
+                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle>, turn-search-resolve:<bundle>, turn-search-maxmargin:<bundle>, flop-search:<bundle>, flop-search-resolve:<bundle>, flop-search-maxmargin:<bundle> or medium:<any of them>",
                 SIMPLE.join(", ")
             )),
         }
@@ -163,8 +176,8 @@ impl Spec {
             Spec::Blueprint(p) => format!("blueprint:{}", p.display()),
             Spec::Bundle(p) => format!("bundle:{}", p.display()),
             Spec::Nine(p) => format!("nine:{}", p.display()),
-            Spec::Search { bundle, turn, safety } => {
-                format!("{}:{}", search_spec_name(*turn, *safety), bundle.display())
+            Spec::Search { bundle, flop, turn, safety } => {
+                format!("{}:{}", search_spec_name(*flop, *turn, *safety), bundle.display())
             }
             Spec::Medium(inner) => format!("medium:{}", inner.text()),
         }
@@ -270,9 +283,9 @@ impl Models {
                 let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
                 Box::new(MultiwayPolicy::new(opened(six)?, Some(early.clone())).map_err(|e| e.0)?)
             }
-            Spec::Search { bundle, turn, safety } => {
-                Box::new(SearchPolicy::new(opened(bundle)?, search_settings_for(*turn, *safety)).map_err(|e| e.0)?)
-            }
+            Spec::Search { bundle, flop, turn, safety } => Box::new(
+                SearchPolicy::new(opened(bundle)?, search_settings_for(*flop, *turn, *safety)).map_err(|e| e.0)?,
+            ),
         })
     }
 }
@@ -339,14 +352,17 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
                 "source_sha256": sha,
             })
         }
-        Spec::Search { bundle, turn, safety } => {
-            let sources: Map<String, Value> = SEARCH_SOURCES
+        Spec::Search { bundle, flop, turn, safety } => {
+            let mut sources: Map<String, Value> = SEARCH_SOURCES
                 .iter()
                 .map(|&(path, bytes)| (path.to_string(), json!(hex(&Sha256::digest(bytes)))))
                 .collect();
+            if *flop {
+                sources.insert(FLOP_SOURCE.0.to_string(), json!(hex(&Sha256::digest(FLOP_SOURCE.1))));
+            }
             json!({
-                "spec": search_spec_name(*turn, *safety),
-                "settings": describe_settings(&search_settings_for(*turn, *safety)),
+                "spec": search_spec_name(*flop, *turn, *safety),
+                "settings": describe_settings(&search_settings_for(*flop, *turn, *safety)),
                 "blueprint": describe(&Spec::Bundle(bundle.clone()))?,
                 "sources_sha256": sources,
             })
@@ -875,9 +891,21 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             | "turn-search"
             | "turn-search-resolve"
             | "turn-search-maxmargin"
+            | "flop-search"
+            | "flop-search-resolve"
+            | "flop-search-maxmargin"
     ) {
         let b = &c["blueprint"];
         let what = match spec {
+            "flop-search" => {
+                "solves every flop and turn decision to a depth limit (`crates/rivermind-core/src/flop.rs`, `turn.rs`) and re-solves every river decision"
+            }
+            "flop-search-resolve" => {
+                "solves every flop and turn decision to a depth limit and re-solves every river decision with the Resolve safety gadget (`crates/rivermind-core/src/flop.rs`, `turn.rs`)"
+            }
+            "flop-search-maxmargin" => {
+                "solves every flop and turn decision to a depth limit and re-solves every river decision with the Maxmargin safety gadget (`crates/rivermind-core/src/flop.rs`, `turn.rs`)"
+            }
             "turn-search" => {
                 "solves every turn decision to a depth limit (`crates/rivermind-core/src/turn.rs`) and re-solves every river decision"
             }
@@ -891,8 +919,9 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             "search-maxmargin" => "re-solves every river decision with the Maxmargin safety gadget",
             _ => "re-solves every river decision",
         };
+        let until = if spec.starts_with("flop-search") { "the flop" } else { "the turn or river" };
         format!(
-            "Candidate: the serving bundle `{}` ({} iterations, `strategy.u8` `{}…`) with real-time search: it plays the blueprint until the turn or river and {what} (`crates/rivermind-core/src/search.rs`), with the report's recorded settings and no time limit.",
+            "Candidate: the serving bundle `{}` ({} iterations, `strategy.u8` `{}…`) with real-time search: it plays the blueprint until {until} and {what} (`crates/rivermind-core/src/search.rs`), with the report's recorded settings and no time limit.",
             s(&b["bundle"]),
             iterations(&b["iteration"]),
             strategy(b),
@@ -1073,17 +1102,21 @@ pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, Stri
                 | "search-maxmargin"
                 | "turn-search"
                 | "turn-search-resolve"
-                | "turn-search-maxmargin"),
+                | "turn-search-maxmargin"
+                | "flop-search"
+                | "flop-search-resolve"
+                | "flop-search-maxmargin"),
             ),
             Spec::Bundle(p),
         ) => {
             let safety = match name {
-                "search-resolve" | "turn-search-resolve" => Safety::Resolve,
-                "search-maxmargin" | "turn-search-maxmargin" => Safety::Maxmargin,
+                "search-resolve" | "turn-search-resolve" | "flop-search-resolve" => Safety::Resolve,
+                "search-maxmargin" | "turn-search-maxmargin" | "flop-search-maxmargin" => Safety::Maxmargin,
                 _ => Safety::None,
             };
-            let turn = name.starts_with("turn-search");
-            let searching = Spec::Search { bundle: p.clone(), turn, safety };
+            let flop = name.starts_with("flop-search");
+            let turn = flop || name.starts_with("turn-search");
+            let searching = Spec::Search { bundle: p.clone(), flop, turn, safety };
             searching.seats()?;
             Ok(searching)
         }
@@ -1094,12 +1127,15 @@ pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, Stri
                 | "search-maxmargin"
                 | "turn-search"
                 | "turn-search-resolve"
-                | "turn-search-maxmargin",
+                | "turn-search-maxmargin"
+                | "flop-search"
+                | "flop-search-resolve"
+                | "flop-search-maxmargin",
             ),
             _,
         ) => Err(format!("search plays a heads-up serving bundle, and {} is not one", directory.display())),
         (Some(other), _) => Err(format!(
-            "unknown level {other:?}; use medium, search, search-resolve, search-maxmargin, turn-search, turn-search-resolve or turn-search-maxmargin"
+            "unknown level {other:?}; use medium, search, search-resolve, search-maxmargin, turn-search, turn-search-resolve, turn-search-maxmargin, flop-search, flop-search-resolve or flop-search-maxmargin"
         )),
     }
 }
@@ -1235,29 +1271,44 @@ mod tests {
     fn search_plays_in_a_match() {
         assert_eq!(
             Spec::parse("turn-search:/b").unwrap(),
-            Spec::Search { bundle: PathBuf::from("/b"), turn: true, safety: Safety::None }
+            Spec::Search { bundle: PathBuf::from("/b"), flop: false, turn: true, safety: Safety::None }
         );
         assert_eq!(
             Spec::parse("turn-search-resolve:/b").unwrap(),
-            Spec::Search { bundle: PathBuf::from("/b"), turn: true, safety: Safety::Resolve }
+            Spec::Search { bundle: PathBuf::from("/b"), flop: false, turn: true, safety: Safety::Resolve }
         );
         assert_eq!(
             Spec::parse("turn-search-maxmargin:/b").unwrap(),
-            Spec::Search { bundle: PathBuf::from("/b"), turn: true, safety: Safety::Maxmargin }
+            Spec::Search { bundle: PathBuf::from("/b"), flop: false, turn: true, safety: Safety::Maxmargin }
         );
         assert_eq!(
             Spec::parse("search-resolve:/b").unwrap(),
-            Spec::Search { bundle: PathBuf::from("/b"), turn: false, safety: Safety::Resolve }
+            Spec::Search { bundle: PathBuf::from("/b"), flop: false, turn: false, safety: Safety::Resolve }
         );
         assert_eq!(
             Spec::parse("search-maxmargin:/b").unwrap(),
-            Spec::Search { bundle: PathBuf::from("/b"), turn: false, safety: Safety::Maxmargin }
+            Spec::Search { bundle: PathBuf::from("/b"), flop: false, turn: false, safety: Safety::Maxmargin }
+        );
+        assert_eq!(
+            Spec::parse("flop-search:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), flop: true, turn: true, safety: Safety::None }
+        );
+        assert_eq!(
+            Spec::parse("flop-search-resolve:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), flop: true, turn: true, safety: Safety::Resolve }
+        );
+        assert_eq!(
+            Spec::parse("flop-search-maxmargin:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), flop: true, turn: true, safety: Safety::Maxmargin }
         );
         assert_eq!(Spec::parse("search:/b").unwrap().text(), "search:/b");
         assert_eq!(Spec::parse("search-resolve:/b").unwrap().text(), "search-resolve:/b");
         assert_eq!(Spec::parse("search-maxmargin:/b").unwrap().text(), "search-maxmargin:/b");
         assert_eq!(Spec::parse("turn-search-resolve:/b").unwrap().text(), "turn-search-resolve:/b");
         assert_eq!(Spec::parse("turn-search-maxmargin:/b").unwrap().text(), "turn-search-maxmargin:/b");
+        assert_eq!(Spec::parse("flop-search:/b").unwrap().text(), "flop-search:/b");
+        assert_eq!(Spec::parse("flop-search-resolve:/b").unwrap().text(), "flop-search-resolve:/b");
+        assert_eq!(Spec::parse("flop-search-maxmargin:/b").unwrap().text(), "flop-search-maxmargin:/b");
         let Some(b) = std::env::var("RIVERMIND_TEST_BUNDLE").ok().filter(|b| !b.is_empty()) else { return };
         let plan = [(Spec::parse("calling_station").unwrap(), 100)];
         for spec in [format!("search:{b}"), format!("turn-search:{b}")] {

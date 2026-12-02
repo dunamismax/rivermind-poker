@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
+use crate::flop::flop_sizes_named;
 use crate::pyrandom::PythonRandom;
 use crate::search::{Carry, Safety, SearchPolicy, SearchSettings, describe_settings};
 use crate::simple::Bot;
@@ -288,6 +289,11 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
         carry: Option<String>,
         turn_threads: Option<usize>,
         turn_sizes: Option<String>,
+        flop: Option<bool>,
+        flop_iterations: Option<usize>,
+        runouts_per_iteration: Option<usize>,
+        flop_runout_pool: Option<usize>,
+        flop_sizes: Option<String>,
     }
     let d: Document = serde_json::from_str(text).map_err(|e| format!("search settings: {e}"))?;
     let mut s = SearchSettings::default();
@@ -314,6 +320,19 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
     }
     if let Some(name) = d.turn_sizes {
         s.turn_sizes = turn_sizes_named(&name).ok_or_else(|| format!("no turn sizes {name:?}"))?.name;
+    }
+    s.flop = d.flop.unwrap_or(s.flop);
+    if let Some(n) = d.flop_iterations {
+        s.flop_iterations = positive("flopIterations", n)?;
+    }
+    if let Some(n) = d.runouts_per_iteration {
+        s.runouts_per_iteration = positive("runoutsPerIteration", n)?;
+    }
+    if let Some(n) = d.flop_runout_pool {
+        s.flop_runout_pool = positive("flopRunoutPool", n)?;
+    }
+    if let Some(name) = d.flop_sizes {
+        s.flop_sizes = flop_sizes_named(&name).ok_or_else(|| format!("no flop sizes {name:?}"))?.name;
     }
     Ok(s)
 }

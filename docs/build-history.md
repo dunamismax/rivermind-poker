@@ -15,6 +15,15 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-02 (build run 21)
+
+**2026-12-02 · Build run 19: P5.8 river safety gadgets (`Resolve` and `Maxmargin`) built and measured; carry-ranges match recorded.**
+- **Safety gadget (`crates/rivermind-core/src/search.rs`):** implemented `Safety::Resolve` (Burch et al., 2014) and `Safety::Maxmargin` (Moravčík et al., 2016; Brown and Sandholm, 2017) over exact `blueprint_cbv` (computed on the blueprint's river tree entered at the hand's exact river-start node, against hero's reach alone with exact card removal). Default `Safety::None` leaves unsafe river search untouched to the bit; wired through `search-match --safety`, `serve.rs`, `blueprint evaluate/lbr --level search-resolve|search-maxmargin`, and `registry::SEARCH_LEVELS`.
+- **Measured on `hu-m1-s0-1024m` (100 bb, seed 0):** Maxmargin beat unsafe river search across every check — LBR (1k deals) dropped from **+121.31** to **+76.16 bb/100** (Resolve **+90.90**), `min_bettor@100` (1k deals) jumped from **+183.88** (blueprint +176.64) to **+266.28** (Resolve **+309.04**), and vs blueprint (2k deals) Maxmargin won **+9.86** (+0.78 paired vs unsafe; Resolve +3.35 / −5.73 paired) at ~592 ms mean under load and 0 fallbacks ([docs/bots.md](bots.md#river-search-p58)).
+- **Recorded finished run:** build run 10's carry-ranges match (`pid 86933`) finished at **−0.91 bb/100 paired (−7.18 to +5.37)** over 20,000 deals (inconclusive, [report](evaluations/hu-m1-s0-1024m-turn-carry-vs-blueprint.md)). `pid 52829` (unsafe river search gate evaluation) beat calling station (+244.13) and is on its final blueprint matchup.
+- **Gate (no live deploy needed — Rust/docs only, nothing served changed):** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --release` (core 143, integration 7, benchmark 7, node 2), bundle-backed `turn`/`duplicate`/`lbr` tests (14 passed), `pnpm native && pnpm bots:parity` (ok, 171 search hands / 301 decisions / 70 searches identical).
+- **Next:** record `pid 52829` with `blueprint level` and deploy once it finishes; run full 20,000-deal LBR and gate evaluation of `search-maxmargin` (and wire `safety` into `web/src/lib/server/bots/{search,champions}.ts` to serve it); then `--turn-sizes search-turn-wide`, multi-table turn budget and flop search.
+
 ### Handoff rotated from BUILD.md on 2026-12-02 (D-33)
 
 **2026-12-02 · Build run 18: P9.11 closed: playtest hands replayed, betting/shove-calling audited, and `depth_index` folded-seat bug fixed.**

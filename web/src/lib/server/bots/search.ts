@@ -34,6 +34,11 @@ export interface SearchSettings {
 	readonly carry?: 'both' | 'own' | 'blueprint';
 	readonly turnThreads?: number;
 	readonly turnSizes?: string;
+	readonly flop?: boolean;
+	readonly flopIterations?: number;
+	readonly runoutsPerIteration?: number;
+	readonly flopRunoutPool?: number;
+	readonly flopSizes?: string;
 }
 
 interface Answer {

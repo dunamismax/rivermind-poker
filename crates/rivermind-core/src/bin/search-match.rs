@@ -131,6 +131,24 @@ fn options() -> Result<Options, String> {
                     Safety::named(&name).ok_or(format!("--control-safety is none, resolve or maxmargin, not {name}"))?
             }
             "--turn" => o.settings.turn = true,
+            "--flop" => {
+                o.settings.flop = true;
+                o.settings.turn = true;
+            }
+            "--flop-only" => o.settings.flop = true,
+            "--flop-iterations" => {
+                o.settings.flop_iterations = value()?.parse().map_err(|e| format!("--flop-iterations: {e}"))?
+            }
+            "--runouts" => {
+                o.settings.runouts_per_iteration = value()?.parse().map_err(|e| format!("--runouts: {e}"))?
+            }
+            "--flop-pool" => o.settings.flop_runout_pool = value()?.parse().map_err(|e| format!("--flop-pool: {e}"))?,
+            "--flop-sizes" => {
+                let name = value()?;
+                o.settings.flop_sizes = rivermind_core::flop::flop_sizes_named(&name)
+                    .ok_or(format!("--flop-sizes is search-flop or search-flop-wide, not {name}"))?
+                    .name
+            }
             "--time-limit" => {
                 let ms: u64 = value()?.parse().map_err(|e| format!("--time-limit: {e}"))?;
                 o.settings.time_limit = Some(std::time::Duration::from_millis(ms));
@@ -171,8 +189,8 @@ fn options() -> Result<Options, String> {
     if !matches!(o.candidate.as_str(), "search" | "blueprint") {
         return Err("--candidate is search or blueprint".into());
     }
-    if !matches!(o.control.as_str(), "blueprint" | "river" | "turn") {
-        return Err("--control is blueprint, river or turn".into());
+    if !matches!(o.control.as_str(), "blueprint" | "river" | "turn" | "flop") {
+        return Err("--control is blueprint, river, turn or flop".into());
     }
     Ok(o)
 }
@@ -181,13 +199,16 @@ fn options() -> Result<Options, String> {
 /// and the search times.
 struct Deal {
     won: [i64; 2],
-    /// The control's winnings: the blueprint (or river search) in the candidate's seat.
+    /// The control's winnings: the blueprint (or river/turn search) in the candidate's seat.
     control: [i64; 2],
     times: Vec<f64>,
     turn_times: Vec<f64>,
+    flop_times: Vec<f64>,
     searched: u64,
     turn_searched: u64,
+    flop_searched: u64,
     carried: u64,
+    flop_carried: u64,
     fallback: u64,
     timed_out: u64,
 }
@@ -205,11 +226,22 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
         match (mine, control) {
             (true, false) if o.candidate == "search" => search(o.settings),
             (true, true) if o.control == "river" => {
-                search(SearchSettings { turn: false, safety: o.control_safety, ..o.settings })
+                search(SearchSettings { flop: false, turn: false, safety: o.control_safety, ..o.settings })
             }
-            (true, true) if o.control == "turn" => {
-                search(SearchSettings { turn: true, safety: o.control_safety, carry: o.control_carry, ..o.settings })
-            }
+            (true, true) if o.control == "turn" => search(SearchSettings {
+                flop: false,
+                turn: true,
+                safety: o.control_safety,
+                carry: o.control_carry,
+                ..o.settings
+            }),
+            (true, true) if o.control == "flop" => search(SearchSettings {
+                flop: true,
+                turn: true,
+                safety: o.control_safety,
+                carry: o.control_carry,
+                ..o.settings
+            }),
             _ => Ok(Bot::Blueprint(BlueprintPolicy::new(bundle).map_err(|e| e.0)?)),
         }
     };
@@ -218,9 +250,12 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
         control: [0; 2],
         times: Vec::new(),
         turn_times: Vec::new(),
+        flop_times: Vec::new(),
         searched: 0,
         turn_searched: 0,
+        flop_searched: 0,
         carried: 0,
+        flop_carried: 0,
         fallback: 0,
         timed_out: 0,
     };
@@ -245,9 +280,12 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
             if let (false, Bot::Search(p)) = (control, &bots[mine]) {
                 out.times.extend(&p.times);
                 out.turn_times.extend(&p.turn_times);
+                out.flop_times.extend(&p.flop_times);
                 out.searched += p.stats.get("searched").copied().unwrap_or(0);
                 out.turn_searched += p.stats.get("turn_searched").copied().unwrap_or(0);
+                out.flop_searched += p.stats.get("flop_searched").copied().unwrap_or(0);
                 out.carried += p.stats.get("carried").copied().unwrap_or(0);
+                out.flop_carried += p.stats.get("flop_carried").copied().unwrap_or(0);
                 out.fallback += p.stats.get("fallback").copied().unwrap_or(0);
                 out.timed_out += p.stats.get("timed_out").copied().unwrap_or(0);
             }
@@ -312,8 +350,17 @@ fn run() -> Result<(), String> {
     let n = deals.len() as f64;
     let (mut total, mut squares, mut button, mut blind) = (0.0, 0.0, 0.0, 0.0);
     let (mut paired, mut paired_squares) = (0.0, 0.0);
-    let (mut times, mut turn_times): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
-    let (mut searched, mut turn_searched, mut carried, mut fallback, mut timed_out) = (0, 0, 0, 0, 0);
+    let (mut times, mut turn_times, mut flop_times): (Vec<f64>, Vec<f64>, Vec<f64>) =
+        (Vec::new(), Vec::new(), Vec::new());
+    let (
+        mut searched,
+        mut turn_searched,
+        mut flop_searched,
+        mut carried,
+        mut flop_carried,
+        mut fallback,
+        mut timed_out,
+    ) = (0, 0, 0, 0, 0, 0, 0);
     for (_, d) in &deals {
         let value = (d.won[0] + d.won[1]) as f64 / 2.0;
         total += value;
@@ -325,9 +372,12 @@ fn run() -> Result<(), String> {
         blind += d.won[1] as f64;
         times.extend(&d.times);
         turn_times.extend(&d.turn_times);
+        flop_times.extend(&d.flop_times);
         searched += d.searched;
         turn_searched += d.turn_searched;
+        flop_searched += d.flop_searched;
         carried += d.carried;
+        flop_carried += d.flop_carried;
         fallback += d.fallback;
         timed_out += d.timed_out;
     }
@@ -367,7 +417,18 @@ fn run() -> Result<(), String> {
             "carry": o.settings.carry.name(),
         });
     }
-    let report = json!({
+    if o.settings.flop {
+        settings["flop"] = json!({
+            "iterations": o.settings.flop_iterations,
+            "runouts_per_iteration": o.settings.runouts_per_iteration,
+            "runout_pool": o.settings.flop_runout_pool,
+            "flop_sizes": o.settings.flop_sizes,
+            "continuations": rivermind_core::turn::CONTINUATIONS,
+            "bias": rivermind_core::turn::BIAS,
+            "carry": o.settings.carry.name(),
+        });
+    }
+    let mut report = json!({
         "candidate": o.candidate,
         "commit": commit(),
         "opponent": "blueprint",
@@ -397,6 +458,11 @@ fn run() -> Result<(), String> {
         "threads": o.threads,
         "seconds": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
+    if o.settings.flop {
+        report["flop_searches"] = json!(flop_searched);
+        report["flop_carried"] = json!(flop_carried);
+        report["flop_search_ms"] = timing(&mut flop_times);
+    }
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     println!("{text}");
     if let Some(path) = &o.out {

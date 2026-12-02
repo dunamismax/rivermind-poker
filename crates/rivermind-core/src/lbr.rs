@@ -961,9 +961,9 @@ impl<'a> LocalBestResponse<'a> {
 fn policy_for<'m>(models: &'m Models, spec: &Spec) -> Result<Policy<'m>, String> {
     match spec {
         Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) => {}
-        Spec::Search { turn, safety, .. } => {
+        Spec::Search { flop, turn, safety, .. } => {
             let (bundle, _) = models.opened(spec)?;
-            let mut policy = SearchPolicy::new(bundle, search_settings_for(*turn, *safety)).map_err(|e| e.0)?;
+            let mut policy = SearchPolicy::new(bundle, search_settings_for(*flop, *turn, *safety)).map_err(|e| e.0)?;
             policy.record_models = true;
             return Ok(Policy::Search(policy));
         }
@@ -1238,6 +1238,13 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
         Some("turn-search") => " searching its turn and river in real time",
         Some("turn-search-resolve") => " searching its turn and river in real time with the Resolve safety gadget",
         Some("turn-search-maxmargin") => " searching its turn and river in real time with the Maxmargin safety gadget",
+        Some("flop-search") => " searching its flop, turn and river in real time",
+        Some("flop-search-resolve") => {
+            " searching its flop, turn and river in real time with the Resolve safety gadget"
+        }
+        Some("flop-search-maxmargin") => {
+            " searching its flop, turn and river in real time with the Maxmargin safety gadget"
+        }
         _ => "",
     };
     let policy = if search.is_empty() { &report["policy"] } else { &report["policy"]["blueprint"] };
@@ -1932,7 +1939,7 @@ mod tests {
             assert!(rows > 5 && searched >= rows, "turn {turn}: {rows} rows, {searched} searched");
         }
 
-        let search = Spec::Search { bundle: path, turn: false, safety: crate::search::Safety::None };
+        let search = Spec::Search { bundle: path, flop: false, turn: false, safety: crate::search::Safety::None };
         let mut models = Models::default();
         models.load(&search).unwrap();
         let s = settings(20, 2);

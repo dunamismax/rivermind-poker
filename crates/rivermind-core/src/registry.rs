@@ -993,8 +993,17 @@ fn level_rows(report: &Py, current: &Py) -> Result<Vec<Py>> {
 /// The real-time search a heads-up champion's served bundle may be played
 /// with as RiverMind Hard: its river searched, or its turn and river (unsafe,
 /// Resolve or Maxmargin).
-pub const SEARCH_LEVELS: [&str; 6] =
-    ["search", "search-resolve", "search-maxmargin", "turn-search", "turn-search-resolve", "turn-search-maxmargin"];
+pub const SEARCH_LEVELS: [&str; 9] = [
+    "search",
+    "search-resolve",
+    "search-maxmargin",
+    "turn-search",
+    "turn-search-resolve",
+    "turn-search-maxmargin",
+    "flop-search",
+    "flop-search-resolve",
+    "flop-search-maxmargin",
+];
 
 /// What a search level is recorded with: the level's evaluation, its LBR report and the registry's directory.
 pub struct SearchLevel<'a> {
@@ -1230,6 +1239,9 @@ fn medium_line(medium: &Py, played_as: &str) -> String {
 
 fn search_line(entry: &Py) -> String {
     let what = match entry["level"].str() {
+        "flop-search" => "its flop, turn and river",
+        "flop-search-resolve" => "its flop, turn and river, safe Resolve",
+        "flop-search-maxmargin" => "its flop, turn and river, safe Maxmargin",
         "turn-search" => "its turn and river",
         "turn-search-resolve" => "its turn and river, safe Resolve",
         "turn-search-maxmargin" => "its turn and river, safe Maxmargin",

@@ -107,14 +107,17 @@ export interface ChampionLevel {
  * recorded settings.
  */
 export interface ChampionSearch {
-	/** River or turn+river search, unsafe or with a safety gadget (`registry::SEARCH_LEVELS`). */
+	/** River, turn+river or flop+turn+river search, unsafe or with a safety gadget (`registry::SEARCH_LEVELS`). */
 	level:
 		| 'search'
 		| 'search-resolve'
 		| 'search-maxmargin'
 		| 'turn-search'
 		| 'turn-search-resolve'
-		| 'turn-search-maxmargin';
+		| 'turn-search-maxmargin'
+		| 'flop-search'
+		| 'flop-search-resolve'
+		| 'flop-search-maxmargin';
 	/** The settings as the Rust core records them in a report (`describe_settings`). */
 	settings: RecordedSearchSettings;
 	recorded: string;
@@ -142,6 +145,15 @@ export interface RecordedSearchSettings {
 		bias: number;
 		carry: 'both' | 'own' | 'blueprint';
 	};
+	flop?: {
+		iterations: number;
+		runouts_per_iteration: number;
+		runout_pool: number;
+		flop_sizes: string;
+		continuations: number;
+		bias: number;
+		carry: 'both' | 'own' | 'blueprint';
+	};
 }
 
 /**
@@ -155,6 +167,7 @@ export function searchSettingsOf(
 	timeLimitMs: number | null
 ): SearchSettings {
 	const turn = recorded.turn;
+	const flop = recorded.flop;
 	return {
 		iterations: recorded.iterations,
 		...(timeLimitMs === null ? {} : { timeLimitMs }),
@@ -167,6 +180,16 @@ export function searchSettingsOf(
 					riversPerIteration: turn.rivers_per_iteration,
 					carry: turn.carry,
 					turnSizes: turn.turn_sizes
+				}),
+		...(flop === undefined
+			? {}
+			: {
+					flop: true,
+					flopIterations: flop.iterations,
+					runoutsPerIteration: flop.runouts_per_iteration,
+					flopRunoutPool: flop.runout_pool,
+					carry: flop.carry,
+					flopSizes: flop.flop_sizes
 				})
 	};
 }

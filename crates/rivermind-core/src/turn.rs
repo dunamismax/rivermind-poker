@@ -85,13 +85,13 @@ const K: usize = CONTINUATIONS;
 /// `policy::served` gives them: a bucket training never reached borrows the
 /// nearest one that has data (the lower on a tie), and `known` is false where
 /// no bucket has any.
-struct NodeRows {
-    width: usize,
-    rows: Vec<F>,
-    known: bool,
+pub(crate) struct NodeRows {
+    pub(crate) width: usize,
+    pub(crate) rows: Vec<F>,
+    pub(crate) known: bool,
 }
 
-fn node_rows(bundle: &ServingBundle, d: usize, v: usize) -> NodeRows {
+pub(crate) fn node_rows(bundle: &ServingBundle, d: usize, v: usize) -> NodeRows {
     let tree = &bundle.trees[d];
     let n = tree.actions(v).len();
     let s = tree.street[v] as usize;
@@ -132,7 +132,7 @@ fn node_rows(bundle: &ServingBundle, d: usize, v: usize) -> NodeRows {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Terminal {
+pub(crate) enum Terminal {
     Fold { folder: usize },
     Showdown,
 }
@@ -140,8 +140,8 @@ enum Terminal {
 /// The river below one leaf, played by the continuations: for each terminal
 /// of the blueprint's river at the leaf's chips, the probability that each
 /// role, playing each continuation, takes its actions to it, by river bucket.
-struct Continuation {
-    terminals: Vec<(Terminal, F)>,
+pub(crate) struct Continuation {
+    pub(crate) terminals: Vec<(Terminal, F)>,
     /// `reach[((role × terminals + t) × buckets + b) × K + k]`: a bucket's
     /// four continuations side by side, read together.
     reach: Vec<F>,
@@ -165,7 +165,7 @@ struct Group {
 
 impl Continuation {
     /// A role's reach of terminal `t`, `[bucket][k]`.
-    fn cells(&self, role: usize, t: usize) -> &[[F; K]] {
+    pub(crate) fn cells(&self, role: usize, t: usize) -> &[[F; K]] {
         let at = (role * self.terminals.len() + t) * self.buckets;
         &self.reach.as_chunks::<K>().0[at..at + self.buckets]
     }
@@ -177,30 +177,38 @@ impl Continuation {
     }
 
     #[cfg(test)]
-    fn row(&self, role: usize, k: usize, t: usize) -> Vec<F> {
+    pub(crate) fn row(&self, role: usize, k: usize, t: usize) -> Vec<F> {
         self.cells(role, t).iter().map(|c| c[k]).collect()
     }
 }
 
-struct ContinuationBuilder<'a> {
-    bundle: &'a ServingBundle,
-    d: usize,
-    sizes: &'static Abstraction,
-    cache: HashMap<usize, Rc<NodeRows>>,
+pub(crate) struct ContinuationBuilder<'a> {
+    pub(crate) bundle: &'a ServingBundle,
+    pub(crate) d: usize,
+    pub(crate) sizes: &'static Abstraction,
+    pub(crate) cache: HashMap<usize, Rc<NodeRows>>,
 }
 
 impl ContinuationBuilder<'_> {
-    fn rows(&mut self, v: usize) -> Rc<NodeRows> {
+    pub(crate) fn rows(&mut self, v: usize) -> Rc<NodeRows> {
         let (bundle, d) = (self.bundle, self.d);
         self.cache.entry(v).or_insert_with(|| Rc::new(node_rows(bundle, d, v))).clone()
     }
 
-    fn build(&mut self, leaf: &HandState) -> Result<Continuation, PolicyError> {
+    pub(crate) fn build(&mut self, leaf: &HandState) -> Result<Continuation, PolicyError> {
         let tree = &self.bundle.trees[self.d];
-        let buckets = self.bundle.buckets[3];
         let seats = leaf.seat_order();
         let behind = seats.iter().map(|&s| leaf.stacks[s]).min().unwrap_or(0);
         let entry = street_entry(tree, Street::River, behind as f64 / leaf.pot() as f64);
+        self.build_from_entry(leaf, entry)
+    }
+
+    pub(crate) fn build_from_entry(
+        &mut self,
+        leaf: &HandState,
+        entry: Option<usize>,
+    ) -> Result<Continuation, PolicyError> {
+        let buckets = self.bundle.buckets[3];
         let mut found: Vec<((Terminal, F), Vec<F>)> = Vec::new();
         self.walk(leaf, entry, vec![1.0; 2 * K * buckets], &mut found)?;
         let t = found.len();
@@ -386,32 +394,32 @@ impl TurnPass {
     }
 }
 
-fn set(to: &mut Vec<F>, from: &[F]) {
+pub(crate) fn set(to: &mut Vec<F>, from: &[F]) {
     to.clear();
     to.extend_from_slice(from);
 }
 
 /// Buffers `eval_river_leaf` reuses, one set a thread.
 #[derive(Default)]
-struct LeafScratch {
-    weighted: Vec<[F; K]>,
+pub(crate) struct LeafScratch {
+    pub(crate) weighted: Vec<[F; K]>,
     reach: Vec<Lanes>,
     got: Vec<Lanes>,
     showdown: Vec<Lanes>,
     alive: Vec<bool>,
-    local: Vec<[F; K]>,
+    pub(crate) local: Vec<[F; K]>,
 }
 
 /// One unseen river card: the hands that do not hold it (as indices of the
 /// turn's hands), their showdown tables on the full board and their river
 /// buckets.
-struct RiverCard {
+pub(crate) struct RiverCard {
     /// The card itself (the tests deal it out by hand).
     #[cfg_attr(not(test), allow(dead_code))]
-    card: Card,
-    index: Vec<u16>,
-    board: Board,
-    buckets: Vec<u16>,
+    pub(crate) card: Card,
+    pub(crate) index: Vec<u16>,
+    pub(crate) board: Board,
+    pub(crate) buckets: Vec<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1623,15 +1631,27 @@ fn eval_river_leaf(
     mix: &[F],
     s: &mut LeafScratch,
 ) {
-    let o = 1 - p;
-    let terminals = continuation.terminals.len();
-    let n = river.index.len();
     // The other's reach into the leaf times its choice, `[local][j]`.
     s.weighted.clear();
     s.weighted.extend(river.index.iter().map(|&i| {
         let i = i as usize;
         std::array::from_fn::<F, K, _>(|j| other[i] * mix[j * h + i])
     }));
+    eval_river_leaf_from_weighted(continuation, river, p, s);
+}
+
+/// Evaluate a river continuation leaf given `s.weighted` already filled for
+/// each hand in `river.index` (`[local][k]`). Writes per-hand continuation
+/// values for `p` into `s.local`.
+pub(crate) fn eval_river_leaf_from_weighted(
+    continuation: &Continuation,
+    river: &RiverCard,
+    p: usize,
+    s: &mut LeafScratch,
+) {
+    let o = 1 - p;
+    let terminals = continuation.terminals.len();
+    let n = river.index.len();
     s.reach.clear();
     s.reach.resize(n, [0.0; W]);
     s.got.clear();
@@ -1894,19 +1914,19 @@ fn turn_blueprint_cbv_walk(
 /// How an iteration's regret `g - x` joins the accumulated `r`, and how much
 /// the accumulated average keeps before this iteration's strategy joins it.
 #[derive(Clone, Copy, Debug)]
-struct Update {
-    discounted: bool,
+pub(crate) struct Update {
+    pub(crate) discounted: bool,
     /// Discounted CFR's factors for positive and negative regrets.
-    positive: F,
-    negative: F,
+    pub(crate) positive: F,
+    pub(crate) negative: F,
     /// The share of the average strategy kept (1 for CFR+'s linear averaging).
-    keep: F,
+    pub(crate) keep: F,
     /// This iteration's weight in the average.
-    weight: F,
+    pub(crate) weight: F,
 }
 
 impl Update {
-    fn new(discounted: bool, t: usize) -> Update {
+    pub(crate) fn new(discounted: bool, t: usize) -> Update {
         let t = t as f64;
         if discounted {
             let a = t.powf(1.5);
@@ -1923,7 +1943,7 @@ impl Update {
     }
 
     #[inline]
-    fn regret(&self, r: F, gain: F) -> F {
+    pub(crate) fn regret(&self, r: F, gain: F) -> F {
         if self.discounted {
             r * if r > 0.0 { self.positive } else { self.negative } + gain
         } else {
@@ -1934,7 +1954,7 @@ impl Update {
 
 /// The average strategy from accumulated weights, `n × h`: where a hand never
 /// reached the node, its current strategy.
-fn average_of(average: &[F], current: &[F], n: usize, h: usize, out: &mut [F]) {
+pub(crate) fn average_of(average: &[F], current: &[F], n: usize, h: usize, out: &mut [F]) {
     normalize(average, n, h, out);
     let mut total = vec![0.0; h];
     for a in 0..n {
@@ -2449,7 +2469,7 @@ mod tests {
             let late_exp = solve.gadget_exploitability().unwrap();
             let violation = solve.safety_violation().unwrap();
             assert!(
-                late_exp < early_exp && late_exp < 60.0,
+                late_exp < early_exp / 3.0 && late_exp < 250.0,
                 "{safety:?} hero {hero}: gadget exploitability {early_exp:.2} -> {late_exp:.2}"
             );
             // Worst-case safety violation across all 1,128 opponent hands stays small

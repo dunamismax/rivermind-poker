@@ -34,6 +34,7 @@ use crate::abstraction::{Abstraction, abstract_actions, street_level};
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
 use crate::evaluator::evaluate;
+use crate::flop::{DEFAULT_RUNOUT_POOL, FlopSolve, SEARCH_FLOP, flop_sizes_named};
 use crate::iso::pair_cards;
 use crate::policy::{BlueprintPolicy, PolicyError, Served, served, street_entry};
 use crate::pyrandom::PythonRandom;
@@ -111,11 +112,21 @@ pub struct SearchSettings {
     pub rivers_per_iteration: usize,
     /// Where a river search takes its ranges from after a searched turn.
     pub carry: Carry,
-    /// Threads a turn search values its leaves' river cards on; the result
-    /// does not depend on it, only the time.
+    /// Threads a turn or flop search values its leaves on; the result does not
+    /// depend on it, only the time.
     pub turn_threads: usize,
     /// The turn's bet sizes, by name (`turn::turn_sizes_named`).
     pub turn_sizes: &'static str,
+    /// Whether flop decisions are searched too (`flop.rs`).
+    pub flop: bool,
+    /// Discounted CFR iterations of a flop search.
+    pub flop_iterations: usize,
+    /// `(turn, river)` runouts each flop iteration evaluates its leaves on.
+    pub runouts_per_iteration: usize,
+    /// Stratified `(turn, river)` runout pool size for flop search (default 49).
+    pub flop_runout_pool: usize,
+    /// The flop's bet sizes, by name (`flop::flop_sizes_named`).
+    pub flop_sizes: &'static str,
 }
 
 /// Where a river search after a searched turn takes each role's range from.
@@ -161,6 +172,11 @@ impl Default for SearchSettings {
             carry: Carry::Both,
             turn_threads: 1,
             turn_sizes: SEARCH_TURN.name,
+            flop: false,
+            flop_iterations: 100,
+            runouts_per_iteration: 3,
+            flop_runout_pool: DEFAULT_RUNOUT_POOL,
+            flop_sizes: SEARCH_FLOP.name,
         }
     }
 }
@@ -658,14 +674,14 @@ pub fn river_start(view: &SeatView) -> Result<HandState, PolicyError> {
     street_start(view, Street::River)
 }
 
-/// The hand as the engine had it at the start of `street` (the turn or the
+/// The hand as the engine had it at the start of `street` (flop, turn or
 /// river), rebuilt as `river_start` does. Board cards not yet dealt are
 /// stand-ins too.
 pub fn street_start(view: &SeatView, street: Street) -> Result<HandState, PolicyError> {
     let fail = |what: &str| PolicyError(format!("cannot rebuild the {}: {what}", street.name()));
     let shown = BOARD_SIZES[street as usize];
-    if street < Street::Turn || view.street != street || view.board.len() != shown || view.seat_order.len() != 2 {
-        return Err(fail("search plays heads-up turns and rivers only"));
+    if street < Street::Flop || view.street != street || view.board.len() != shown || view.seat_order.len() != 2 {
+        return Err(fail("search plays heads-up post-flop streets only"));
     }
     let hole = view.hole_cards.ok_or_else(|| fail("the seat holds no cards"))?;
     let order = &view.seat_order;
@@ -1537,6 +1553,8 @@ pub struct SearchPolicy<'a> {
     pub times: Vec<f64>,
     /// Seconds each turn search took.
     pub turn_times: Vec<f64>,
+    /// Seconds each flop search took.
+    pub flop_times: Vec<f64>,
     /// Whether `act` keeps every hand's probabilities at each searched
     /// decision in `last_model` (local best response's model, `lbr.rs`). It
     /// never changes a decision or a draw: where the bot's solve held one of
@@ -1549,6 +1567,8 @@ pub struct SearchPolicy<'a> {
     /// The probabilities the last searched decision drew its action from, for
     /// the bot's real hand; bookkeeping only.
     pub last_probabilities: Option<Vec<f64>>,
+    /// This hand's last flop solve, whose ranges the turn search carries.
+    last_flop: Option<FlopSolve>,
     /// This hand's last turn solve, whose ranges the river search carries.
     last_turn: Option<TurnSolve>,
 }
@@ -1561,15 +1581,18 @@ impl<'a> SearchPolicy<'a> {
             stats: BTreeMap::new(),
             times: Vec::new(),
             turn_times: Vec::new(),
+            flop_times: Vec::new(),
             record_models: false,
             last_model: None,
             last_probabilities: None,
+            last_flop: None,
             last_turn: None,
         })
     }
 
     pub fn new_hand(&mut self) {
         self.blueprint.new_hand();
+        self.last_flop = None;
         self.last_turn = None;
         self.last_model = None;
     }
@@ -1581,7 +1604,9 @@ impl<'a> SearchPolicy<'a> {
     /// Whether the decision facing `view.seat` is one this bot searches.
     pub fn searches(&self, view: &SeatView) -> bool {
         view.seat_order.len() == 2
-            && (view.street == Street::River || (view.street == Street::Turn && self.settings.turn))
+            && (view.street == Street::River
+                || (view.street == Street::Turn && self.settings.turn)
+                || (view.street == Street::Flop && self.settings.flop))
     }
 
     /// The blueprint's mapping of the hand so far, into `last_path`: as `act`
@@ -1681,10 +1706,28 @@ impl<'a> SearchPolicy<'a> {
         Some(out)
     }
 
-    /// What a turn search of `view`'s decision starts from.
-    fn turn_inputs(&mut self, view: &SeatView, rng: &mut PythonRandom, probe: bool) -> Result<Inputs, PolicyError> {
+    /// Each role's range over the turn's `hands` after the flop as this
+    /// hand's last flop solve played it, or `None` when the flop was not
+    /// searched or its real actions left that solve's tree.
+    fn carried_flop_ranges(&self, view: &SeatView, hands: &[[Card; 2]]) -> Option<[Vec<f64>; 2]> {
+        let solve = self.last_flop.as_ref()?;
+        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Flop).map(real_action).collect();
+        let flop = solve.ranges_after(&real, self.settings.floor)?;
+        let index: HashMap<[Card; 2], usize> = solve.hands.iter().enumerate().map(|(i, &h)| (h, i)).collect();
+        let mut out = [Vec::with_capacity(hands.len()), Vec::with_capacity(hands.len())];
+        for h in hands {
+            let i = *index.get(h).or_else(|| index.get(&[h[1], h[0]]))?;
+            for role in 0..2 {
+                out[role].push(flop[role][i]);
+            }
+        }
+        Some(out)
+    }
+
+    /// What a flop search of `view`'s decision starts from.
+    fn flop_inputs(&mut self, view: &SeatView, rng: &mut PythonRandom, probe: bool) -> Result<Inputs, PolicyError> {
         let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
-        let start = street_start(view, Street::Turn)?;
+        let start = street_start(view, Street::Flop)?;
         self.map(view, rng, probe);
         let d = self.blueprint.depth_index(view);
         let hands = hands_off(&view.board);
@@ -1695,10 +1738,83 @@ impl<'a> SearchPolicy<'a> {
             &view.board,
             &hands,
             self.settings.floor,
+            Street::Flop,
+        )?;
+        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Flop).map(real_action).collect();
+        let role = role_of(&start, view.seat);
+        let entry = (self.settings.safety != Safety::None)
+            .then(|| street_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Flop))
+            .flatten();
+        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry })
+    }
+
+    /// The depth-limited flop solve of `inputs`, holding the seat's own flop
+    /// actions fixed for its real hand when `fixed`, stopped at `deadline`.
+    fn flop_solve(&self, inputs: &Inputs, fixed: bool, deadline: Option<Instant>) -> Result<FlopSolve, PolicyError> {
+        let mut solve = FlopSolve::new(
+            &inputs.start,
+            &inputs.real,
+            flop_sizes_named(self.settings.flop_sizes)
+                .ok_or_else(|| PolicyError(format!("unknown flop sizes {:?}", self.settings.flop_sizes)))?,
+            inputs.ranges.clone(),
+            inputs.hands.clone(),
+            fixed.then_some((inputs.role, inputs.hole)),
+            self.blueprint.bundle,
+            inputs.d,
+            self.blueprint.abstraction,
+            self.settings.runouts_per_iteration,
+            self.settings.flop_runout_pool,
+            self.settings.turn_threads.max(1),
+        )?;
+        if self.settings.safety != Safety::None {
+            solve = solve.with_blueprint_safety(
+                self.settings.safety,
+                inputs.role,
+                &inputs.start,
+                inputs.entry,
+                self.blueprint.bundle,
+                inputs.d,
+                self.blueprint.abstraction,
+            )?;
+        }
+        solve.run(self.settings.flop_iterations, deadline);
+        Ok(solve)
+    }
+
+    /// The solved depth-limited subgame for the flop decision facing `view.seat`.
+    pub fn solve_flop(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<FlopSolve, PolicyError> {
+        let inputs = self.flop_inputs(view, rng, false)?;
+        self.flop_solve(&inputs, true, self.deadline_from(Instant::now()))
+    }
+
+    /// What a turn search of `view`'s decision starts from.
+    fn turn_inputs(&mut self, view: &SeatView, rng: &mut PythonRandom, probe: bool) -> Result<Inputs, PolicyError> {
+        let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
+        let start = street_start(view, Street::Turn)?;
+        self.map(view, rng, probe);
+        let d = self.blueprint.depth_index(view);
+        let hands = hands_off(&view.board);
+        let mut ranges = blueprint_ranges(
+            self.blueprint.bundle,
+            d,
+            &self.blueprint.last_path,
+            &view.board,
+            &hands,
+            self.settings.floor,
             Street::Turn,
         )?;
-        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
         let role = role_of(&start, view.seat);
+        if let Some(carried) = self.carried_flop_ranges(view, &hands) {
+            match self.settings.carry {
+                Carry::Blueprint => {}
+                Carry::Own => ranges[role] = carried[role].clone(),
+                Carry::Both => ranges = carried,
+            }
+            if self.settings.carry != Carry::Blueprint && !probe {
+                self.bump("flop_carried");
+            }
+        }
+        let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
         let entry = (self.settings.safety != Safety::None)
             .then(|| street_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Turn))
             .flatten();
@@ -1758,13 +1874,41 @@ impl<'a> SearchPolicy<'a> {
         if !self.searches(view) {
             return None;
         }
-        if view.street == Street::Turn {
-            let inputs = self.turn_inputs(view, rng, true).ok()?;
-            Some(self.turn_solve(&inputs, false, None).ok()?.model())
-        } else {
-            let inputs = self.river_inputs(view, rng, true).ok()?;
-            Some(self.river_solve(&inputs, false, None).ok()?.model())
+        match view.street {
+            Street::Flop => {
+                let inputs = self.flop_inputs(view, rng, true).ok()?;
+                Some(self.flop_solve(&inputs, false, None).ok()?.model())
+            }
+            Street::Turn => {
+                let inputs = self.turn_inputs(view, rng, true).ok()?;
+                Some(self.turn_solve(&inputs, false, None).ok()?.model())
+            }
+            _ => {
+                let inputs = self.river_inputs(view, rng, true).ok()?;
+                Some(self.river_solve(&inputs, false, None).ok()?.model())
+            }
         }
+    }
+
+    /// Search the flop by `deadline`, keeping a finished solve for the
+    /// turn's ranges.
+    fn search_flop(&mut self, view: &SeatView, rng: &mut PythonRandom, deadline: Option<Instant>) -> Searched {
+        let Ok(inputs) = self.flop_inputs(view, rng, false) else { return Searched::Failed };
+        let Ok(solve) = self.flop_solve(&inputs, true, deadline) else { return Searched::Failed };
+        if solve.iterations < self.settings.flop_iterations {
+            self.last_flop = None;
+            return Searched::TimedOut;
+        }
+        let found = solve.strategy_for(inputs.hole);
+        if self.record_models && found.is_some() {
+            self.last_model = if acted_on_street(view) {
+                self.flop_solve(&inputs, false, None).ok().map(|s| s.model())
+            } else {
+                Some(solve.model())
+            };
+        }
+        self.last_flop = Some(solve);
+        found.map_or(Searched::Failed, |(a, p)| Searched::Found(a, p))
     }
 
     /// Search the turn by `deadline`, keeping a finished solve for the
@@ -1816,12 +1960,15 @@ impl<'a> SearchPolicy<'a> {
         if !self.searches(view) {
             return self.blueprint.act(view, rng);
         }
-        let turn = view.street == Street::Turn;
+        let street = view.street;
         view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let started = Instant::now();
         let deadline = self.deadline_from(started);
-        let searched =
-            if turn { self.search_turn(view, rng, deadline) } else { self.search_river(view, rng, deadline) };
+        let searched = match street {
+            Street::Flop => self.search_flop(view, rng, deadline),
+            Street::Turn => self.search_turn(view, rng, deadline),
+            _ => self.search_river(view, rng, deadline),
+        };
         let (actions, probabilities) = match searched {
             Searched::Found(actions, probabilities) => (actions, probabilities),
             Searched::Failed | Searched::TimedOut => {
@@ -1830,19 +1977,30 @@ impl<'a> SearchPolicy<'a> {
                     self.bump("timed_out");
                     // What the decision spent before giving up, for the budget's percentiles.
                     let spent = started.elapsed().as_secs_f64();
-                    if turn { self.turn_times.push(spent) } else { self.times.push(spent) }
+                    match street {
+                        Street::Flop => self.flop_times.push(spent),
+                        Street::Turn => self.turn_times.push(spent),
+                        _ => self.times.push(spent),
+                    }
                 } else {
                     self.bump("fallback");
                 }
                 return self.blueprint.act(view, rng);
             }
         };
-        if turn {
-            self.turn_times.push(started.elapsed().as_secs_f64());
-            self.bump("turn_searched");
-        } else {
-            self.times.push(started.elapsed().as_secs_f64());
-            self.bump("searched");
+        match street {
+            Street::Flop => {
+                self.flop_times.push(started.elapsed().as_secs_f64());
+                self.bump("flop_searched");
+            }
+            Street::Turn => {
+                self.turn_times.push(started.elapsed().as_secs_f64());
+                self.bump("turn_searched");
+            }
+            _ => {
+                self.times.push(started.elapsed().as_secs_f64());
+                self.bump("searched");
+            }
         }
         let x = rng.random();
         let mut acc = 0.0;
@@ -1890,6 +2048,17 @@ pub fn describe_settings(settings: &SearchSettings) -> serde_json::Value {
             "iterations": settings.turn_iterations,
             "rivers_per_iteration": settings.rivers_per_iteration,
             "turn_sizes": settings.turn_sizes,
+            "continuations": crate::turn::CONTINUATIONS,
+            "bias": crate::turn::BIAS,
+            "carry": settings.carry.name(),
+        });
+    }
+    if settings.flop {
+        out["flop"] = serde_json::json!({
+            "iterations": settings.flop_iterations,
+            "runouts_per_iteration": settings.runouts_per_iteration,
+            "runout_pool": settings.flop_runout_pool,
+            "flop_sizes": settings.flop_sizes,
             "continuations": crate::turn::CONTINUATIONS,
             "bias": crate::turn::BIAS,
             "carry": settings.carry.name(),
