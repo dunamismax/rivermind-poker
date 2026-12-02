@@ -4,8 +4,9 @@ Run ``python -m rivermind.engine.bench``. Every seat starts each hand with
 100 big blinds at blinds of 50/100, the button moves each hand and actions
 come from ``fuzz.random_action``, so hands reach every street and showdown.
 The ``engine`` mode measures only ``start_hand``, ``legal_actions`` and
-``apply``; the ``view`` mode also builds a ``SeatView`` for every decision
-and asks ``RandomPolicy`` for the action, as a bot at a table would.
+``apply``; the ``view`` mode also builds a ``SeatView`` for every decision,
+as a bot at a table would (its ``RandomPolicy`` is the Rust core's since
+P9.3c, so the action still comes from ``random_action``).
 The target is 2,000 complete six-seat hands per second in engine mode.
 """
 
@@ -32,19 +33,14 @@ def _play(num_seats: int, hands: int, seed: int, mode: str) -> tuple[float, int,
     stacks = [10_000] * num_seats
     actions = showdowns = 0
     if mode == "view":
-        from rivermind.bots import RandomPolicy
-
         from .view import seat_view
-
-        policy = RandomPolicy()
     started = time.perf_counter()
     for hand in range(hands):
         state = start_hand(config, stacks, hand % num_seats, rng=rng)
         while state.to_act is not None:
             if mode == "view":
-                action = policy.act(seat_view(state, state.to_act), rng)
-            else:
-                action = random_action(state, legal_actions(state), rng)
+                seat_view(state, state.to_act)
+            action = random_action(state, legal_actions(state), rng)
             state = apply(state, action)
             actions += 1
         assert state.result is not None

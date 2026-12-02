@@ -1,7 +1,8 @@
 // Simple bots: random, calling station, the min-bet and shove probes and the
-// tight-aggressive heuristic (RiverMind Easy). A port of
-// rivermind/bots/policies.py, which stays the reference (P4B.6): given the
-// same view and a generator seeded the same way, each picks the same action.
+// tight-aggressive heuristic (RiverMind Easy). A port of Python's
+// policies.py (P4B.6), whose reference is the Rust core's `simple.rs` since
+// P9.3c: given the same view and a generator seeded the same way, each picks
+// the same action (scripts/bots-parity.ts).
 
 import { evaluate } from '../../engine/evaluator.ts';
 import {

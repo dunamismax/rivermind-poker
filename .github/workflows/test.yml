@@ -372,11 +372,11 @@ jobs:
           target/release/bots-reference synthetic "$RUNNER_TEMP/hu" --seed 0
           target/release/bots-reference synthetic "$RUNNER_TEMP/six" --seed 0 --abstraction 6max-s1 --depths 50
           target/release/bots-reference synthetic-nine "$RUNNER_TEMP/nine" "$RUNNER_TEMP/six" --seed 0
+          # The reader against Python's recorded reports of these bundles (P9.3c).
           target/release/bundle-parity "$RUNNER_TEMP/hu"
           target/release/bundle-parity "$RUNNER_TEMP/six"
           target/release/blueprint tree --against "$RUNNER_TEMP/hu"
           target/release/blueprint tree --abstraction 6max-s1 --depths 50 --against "$RUNNER_TEMP/six"
-          target/release/policy-parity "$RUNNER_TEMP/hu"
           # Every bot plays the bots' reference through (the web job holds TypeScript to it).
           target/release/bots-reference multiway "$RUNNER_TEMP/six" --decisions 3000 > /dev/null
           target/release/bots-reference nine "$RUNNER_TEMP/nine" --decisions 3000 > /dev/null

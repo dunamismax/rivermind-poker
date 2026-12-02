@@ -1,0 +1,265 @@
+{
+ "bundles": {
+  "3eb41a80ce129662d5f2dd61cbc57f4c759d8914c0046ed095ce93878df3408b": {
+   "buckets": {
+    "flop": {
+     "boards": 200,
+     "sha256": "d6910963f842c7132242159c709a32c9c996445f62b011f1d33be739c4ff2658"
+    },
+    "preflop": {
+     "boards": 1,
+     "sha256": "0aa569a823e978969859670a15e6bb06010d1ec5dcb994c9aab0b78c3e8a67ed"
+    },
+    "river": {
+     "boards": 200,
+     "sha256": "ac90e77edbf64e7ed3fe4217c72ef0617ba59399d5158b4744c22c785b3520f9"
+    },
+    "turn": {
+     "boards": 200,
+     "sha256": "c88671076a0fd8a6f4ef8858eae117012d7eff6c6c3516fd68116fa43075af03"
+    }
+   },
+   "bundle": "synthetic hu-m1 (bots-reference synthetic --seed 0)",
+   "lookups": {
+    "size": 568326,
+    "trees": [
+     {
+      "depth": 50,
+      "lookups": 20000,
+      "nodes": 5472,
+      "sha256": "042762113b102116fc7fddd9488b6f46c6e2133e928b4adfb1390110fad6870b"
+     },
+     {
+      "depth": 100,
+      "lookups": 20000,
+      "nodes": 11708,
+      "sha256": "8fdc0620825d950251e9cd4637a84a6dd8f514c957b82686bd51deaf52162ae8"
+     }
+    ]
+   }
+  },
+  "4870d93abd6ea04b4cf6b68b5d41598ec8fb05200698c3be32435e7ea1d9447b": {
+   "buckets": {
+    "flop": {
+     "boards": 200,
+     "sha256": "8a57a9bff791694fbe0a3b99bd9c9bf41e8ce9967059c5723b476cab2614813c"
+    },
+    "preflop": {
+     "boards": 1,
+     "sha256": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684"
+    },
+    "river": {
+     "boards": 200,
+     "sha256": "703fd8398fb8d979fad5b5101a3aa1cc642e4e76c7203fb32c23d6d136f726d9"
+    },
+    "turn": {
+     "boards": 200,
+     "sha256": "3d01d6fc39cc525e0c94eb964049ea3e751d89ac19b32ab23cc90b21168c77ae"
+    }
+   },
+   "bundle": "6max-s1-s0-1000m",
+   "lookups": {
+    "size": 438441226,
+    "trees": [
+     {
+      "depth": 50,
+      "lookups": 20000,
+      "nodes": 345581,
+      "sha256": "66b4ba30428fb5d2c4ec4130712f576a775f1652c7ed8594a0e9be913c8fa871"
+     },
+     {
+      "depth": 100,
+      "lookups": 20000,
+      "nodes": 654597,
+      "sha256": "df7a013dcc4568e63d36a11c2cfbe76eff8c29d1d48392c95e1a8771fc20ac68"
+     }
+    ]
+   }
+  },
+  "4eca7e4e7503bae7fbee6d422ae34808def8cebec318822d0fa9df6a332809c5": {
+   "buckets": {
+    "flop": {
+     "boards": 200,
+     "sha256": "b9f04b4a7c42e2fed03e1060dbb4f3ec455f49d1c0bfda0e02570c52445c9928"
+    },
+    "preflop": {
+     "boards": 1,
+     "sha256": "2259b8e36fc82a31574f60d7bf132b18a108e10088f58af42f6a3ab947dea0af"
+    },
+    "river": {
+     "boards": 200,
+     "sha256": "c6021efcf4d85a0865730ba7a54dfe414bd006add9282f6a9d09ea27cab68098"
+    },
+    "turn": {
+     "boards": 200,
+     "sha256": "63607a31cb541e43e9c38e033f9ad5232218d45c4e2f9c0b4ebd4925ac36de90"
+    }
+   },
+   "bundle": "synthetic 6max-s1 at depth 50 (bots-reference synthetic --seed 0 --abstraction 6max-s1 --depths 50)",
+   "lookups": {
+    "size": 21623385,
+    "trees": [
+     {
+      "depth": 50,
+      "lookups": 20000,
+      "nodes": 345581,
+      "sha256": "e9c1ebaf8aa808e30656ae58c3e283314426773c0f0c158dd25c17362bc25fd1"
+     }
+    ]
+   }
+  },
+  "64e80f54ac96d0ce12e08c6c772e71247243bb7ff0f7bfd4e7efc7f14f849194": {
+   "buckets": {
+    "flop": {
+     "boards": 200,
+     "sha256": "b0ce12f04300f56c97464518dcf4d9b28d96f9c8aeaedac94c06624d2b77599e"
+    },
+    "preflop": {
+     "boards": 1,
+     "sha256": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684"
+    },
+    "river": {
+     "boards": 200,
+     "sha256": "d9b494dd047a095d5b02b255ff9568aafb506a6f8f9f9d42574db9f432711fc4"
+    },
+    "turn": {
+     "boards": 200,
+     "sha256": "061ff230684ee7e084b584ab2121f5dc4ca13d82f026184171932dcf281ea0ec"
+    }
+   },
+   "bundle": "hu-m1-s0-1024m",
+   "lookups": {
+    "size": 43937574,
+    "trees": [
+     {
+      "depth": 50,
+      "lookups": 20000,
+      "nodes": 5472,
+      "sha256": "12bb5e44255a10097b9f4f434634a17362357f44baf23acf106a0bab92f76503"
+     },
+     {
+      "depth": 100,
+      "lookups": 20000,
+      "nodes": 11708,
+      "sha256": "4de58fb7a033d6498efba904a87f2d92f5ecf827ffdff6cb9d56a01b48fd5063"
+     }
+    ]
+   }
+  },
+  "e55b07245b47a27ce52610ab9efb82bcecf0914e0a3c0f127ec36d7b05cdbd83": {
+   "buckets": {
+    "flop": {
+     "boards": 200,
+     "sha256": "8a57a9bff791694fbe0a3b99bd9c9bf41e8ce9967059c5723b476cab2614813c"
+    },
+    "preflop": {
+     "boards": 1,
+     "sha256": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684"
+    },
+    "river": {
+     "boards": 200,
+     "sha256": "703fd8398fb8d979fad5b5101a3aa1cc642e4e76c7203fb32c23d6d136f726d9"
+    },
+    "turn": {
+     "boards": 200,
+     "sha256": "3d01d6fc39cc525e0c94eb964049ea3e751d89ac19b32ab23cc90b21168c77ae"
+    }
+   },
+   "bundle": "6max-s1-s0-3600m",
+   "lookups": {
+    "size": 438441226,
+    "trees": [
+     {
+      "depth": 50,
+      "lookups": 20000,
+      "nodes": 345581,
+      "sha256": "ce171ffb1956559d80d66d60e3dbd48ee2694ab11e00a8cc038a7296315839d6"
+     },
+     {
+      "depth": 100,
+      "lookups": 20000,
+      "nodes": 654597,
+      "sha256": "aabe7e3aa0e561cb3e87a4f8365f07ccf3e590c71c4dbe4ae396a818eff3c009"
+     }
+    ]
+   }
+  },
+  "ea73089d5e55b5716a882e4b585be1451ed4364983ae1861f6b7595c81309543": {
+   "buckets": {
+    "flop": {
+     "boards": 200,
+     "sha256": "8a57a9bff791694fbe0a3b99bd9c9bf41e8ce9967059c5723b476cab2614813c"
+    },
+    "preflop": {
+     "boards": 1,
+     "sha256": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684"
+    },
+    "river": {
+     "boards": 200,
+     "sha256": "703fd8398fb8d979fad5b5101a3aa1cc642e4e76c7203fb32c23d6d136f726d9"
+    },
+    "turn": {
+     "boards": 200,
+     "sha256": "3d01d6fc39cc525e0c94eb964049ea3e751d89ac19b32ab23cc90b21168c77ae"
+    }
+   },
+   "bundle": "6max-s1-s0-100m",
+   "lookups": {
+    "size": 438441226,
+    "trees": [
+     {
+      "depth": 50,
+      "lookups": 20000,
+      "nodes": 345581,
+      "sha256": "f3d8e4259d11c0dafb0ef30d75d77b7236870bcaf9cc9cf83b00736fa54e52fe"
+     },
+     {
+      "depth": 100,
+      "lookups": 20000,
+      "nodes": 654597,
+      "sha256": "d0bfa433c6e5c6df45db3f0a36dc35cc77b5afdb60378e463533b7194735bf89"
+     }
+    ]
+   }
+  },
+  "edebdb5da79297b24ebd0d1cca6d52a6562ecd89264a633b3aff0e2ba419e50b": {
+   "buckets": {
+    "flop": {
+     "boards": 200,
+     "sha256": "b0ce12f04300f56c97464518dcf4d9b28d96f9c8aeaedac94c06624d2b77599e"
+    },
+    "preflop": {
+     "boards": 1,
+     "sha256": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684"
+    },
+    "river": {
+     "boards": 200,
+     "sha256": "d9b494dd047a095d5b02b255ff9568aafb506a6f8f9f9d42574db9f432711fc4"
+    },
+    "turn": {
+     "boards": 200,
+     "sha256": "061ff230684ee7e084b584ab2121f5dc4ca13d82f026184171932dcf281ea0ec"
+    }
+   },
+   "bundle": "hu-m1-s0-128m",
+   "lookups": {
+    "size": 43937574,
+    "trees": [
+     {
+      "depth": 50,
+      "lookups": 20000,
+      "nodes": 5472,
+      "sha256": "df1a07df394db969160931bd32cdb0fae0138d83265203d974ddb313900551a6"
+     },
+     {
+      "depth": 100,
+      "lookups": 20000,
+      "nodes": 11708,
+      "sha256": "ef75cad9299ae3799fb190dfd460f9c04aed96efe619babf06e7f2edefe25f58"
+     }
+    ]
+   }
+  }
+ },
+ "note": "Python's differential buckets and lookups reports (boards 200, lookups 20000, seed 0), recorded on 2026-12-01 before Python's bundle reader was deleted (P9.3c). Keyed by each bundle's identity: the SHA-256 of a line \"<file>:<sha256>\\n\" for each file in its manifest, in name order. bundle-parity and bundle.rs's tests hold the Rust reader to them. Do not edit."
+}

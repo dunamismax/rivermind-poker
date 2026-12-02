@@ -1,6 +1,6 @@
 // Difficulty levels (P5.7): RiverMind Medium, a format's champion mixed with
-// RiverMind Easy a hand at a time. A port of rivermind/bots/levels.py, which
-// stays the reference: at its first decision in a hand Medium draws one
+// RiverMind Easy a hand at a time. A port of Python's levels.py, whose
+// reference is the Rust core's `levels.rs` since P9.3c: at its first decision in a hand Medium draws one
 // number from the bot generator and plays the whole hand as the champion when
 // it is below `share`, and as RiverMind Easy otherwise. scripts/bots-parity.ts
 // checks the two agree draw for draw.

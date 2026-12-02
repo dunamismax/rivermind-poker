@@ -1,8 +1,8 @@
-// The bots in TypeScript (P4B.6), ported from rivermind/bots, which stays the
-// reference: the random, calling-station and RiverMind Easy bots, and the
-// trained blueprint read from a serving bundle (`rivermind-poker blueprint
-// export`). Bots draw from a `PythonRandom`, seeded per table from the
-// operating system's randomness, so a seeded bot plays as its Python
+// The bots in TypeScript (P4B.6), ported from Python's bots, whose reference
+// is the Rust core's since P9.3c: the random, calling-station and RiverMind
+// Easy bots, and the trained blueprint read from a serving bundle
+// (`blueprint export`). Bots draw from a `PythonRandom`, seeded per table from
+// the operating system's randomness, so a seeded bot plays as its Rust
 // counterpart does; scripts/bots-parity.ts checks that they agree.
 
 export {

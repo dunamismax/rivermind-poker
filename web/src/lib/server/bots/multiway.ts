@@ -1,8 +1,8 @@
 // Play a blueprint trained for a table of more than two: a port of
-// MultiwayBlueprintPolicy in rivermind/bots/blueprint/policy.py (P5.7,
-// docs/bots.md), reading a format 2 serving bundle (bundle.ts). Python stays
-// the reference: on the same view, bundle and generator, both give the same
-// probabilities, draws and actions.
+// Python's MultiwayBlueprintPolicy (P5.7, docs/bots.md), reading a format 2
+// serving bundle (bundle.ts). The Rust core's `multiway.rs` is the reference
+// since P9.3c: on the same view, bundle and generator, both give the same
+// probabilities, draws and actions (scripts/bots-parity.ts).
 //
 // The graph's seat 0 is the button, seat 1 the small blind and seat 2 the big
 // blind; the rest count back from the button. With fewer players dealt in

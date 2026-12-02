@@ -1,6 +1,7 @@
 //! Serving bundles read through read-only memory maps (P9.3): the Rust
-//! counterpart of `ServingBundle` in `rivermind/bots/blueprint/bundle.py` and
-//! of `web/src/lib/server/bots/bundle.ts`.
+//! counterpart of `web/src/lib/server/bots/bundle.ts`, ported from Python's
+//! `ServingBundle` (deleted at P9.3c, once its digests of every kept bundle
+//! were recorded in `bundle-digests.json`).
 //!
 //! A bundle is a directory of flat little-endian files with a `manifest.json`
 //! (`docs/bots.md`). Every array file and `strategy.u8` is mapped read-only,
@@ -766,7 +767,7 @@ fn draw(generator: &mut SplitMix32, size: usize) -> Vec<Card> {
     cards
 }
 
-/// `differential.bucket_report`: for each street, a SHA-256 over the buckets
+/// The bucket digests Python's deleted `differential buckets` wrote: for each street, a SHA-256 over the buckets
 /// (`uint16`, little-endian) of all 1,326 pairs on each sampled board, a pair
 /// that collides with the board counting as `0xFFFF`.
 pub fn bucket_report(tables: &BundleTables, count: usize, seed: u32) -> Value {
@@ -803,7 +804,7 @@ pub fn bucket_report(tables: &BundleTables, count: usize, seed: u32) -> Value {
     Value::Object(report)
 }
 
-/// `differential.lookup_report`: for each tree, a SHA-256 over `count`
+/// The lookup digests Python's deleted `differential lookups` wrote: for each tree, a SHA-256 over `count`
 /// seeded lookups of a node, the bucket of a hand on that node's street, the
 /// node's tokens and its served probability bytes.
 pub fn lookup_report(bundle: &ServingBundle, count: usize, seed: u32) -> Result<Value, BundleError> {
@@ -824,6 +825,42 @@ pub fn lookup_report(bundle: &ServingBundle, count: usize, seed: u32) -> Result<
         );
     }
     Ok(json!({"size": bundle.size, "trees": trees}))
+}
+
+/// Python's reports, recorded before its reader was deleted (P9.3c).
+const RECORDED: &str = include_str!("bundle-digests.json");
+
+/// The settings the recorded reports were made with.
+pub const RECORDED_BOARDS: usize = 200;
+pub const RECORDED_LOOKUPS: usize = 20_000;
+pub const RECORDED_SEED: u32 = 0;
+
+/// A bundle's identity, which names its recorded reports: the SHA-256 of a
+/// line `<file>:<sha256>\n` for each file its manifest lists, in name order.
+/// Unlike the manifest's own hash it leaves out when and by what the bundle
+/// was written.
+pub fn bundle_identity(bundle: &Path) -> Result<String, BundleError> {
+    let path = bundle.join("manifest.json");
+    let fail = |e: String| BundleError(format!("{}: {e}", path.display()));
+    let text = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
+    let manifest: Value = serde_json::from_slice(&text).map_err(|e| fail(e.to_string()))?;
+    let files = manifest["files"].as_object().ok_or_else(|| fail("no files".into()))?;
+    let mut names: Vec<&String> = files.keys().collect();
+    names.sort();
+    let mut digest = Sha256::new();
+    for name in names {
+        let sha = files[name]["sha256"].as_str().ok_or_else(|| fail(format!("no sha256 for {name}")))?;
+        digest.update(format!("{name}:{sha}\n").as_bytes());
+    }
+    Ok(hex(&digest.finalize()))
+}
+
+/// Python's `buckets` and `lookups` reports of the bundle with this identity, at the recorded settings, if it was one of those recorded:
+/// `(bundle, buckets, lookups)`.
+pub fn recorded_reports(identity: &str) -> Option<(String, Value, Value)> {
+    let doc: Value = serde_json::from_str(RECORDED).expect("bundle-digests.json is JSON");
+    let entry = doc["bundles"].get(identity)?;
+    Some((entry["bundle"].as_str()?.to_string(), entry["buckets"].clone(), entry["lookups"].clone()))
 }
 
 #[cfg(test)]
@@ -869,5 +906,30 @@ mod tests {
         let doc = r#"{"depth":50,"sha256":"x","width":[2,0,0,0],"history":[""],"player":[0],"street":[0],
             "offset":[0],"tokens":[["f","c"]],"children":[[-1]],"measure":[[null,null]],"spr":[1.0]}"#;
         assert!(Tree::from_doc(serde_json::from_str::<TreeDoc>(doc).unwrap()).is_err());
+    }
+
+    #[test]
+    fn synthetic_bundles_read_as_python_read_them() {
+        // The Rust synthetic bundles at seed 0 are among the recorded ones:
+        // their buckets and lookups must be Python's to the byte.
+        use super::*;
+        use crate::history::dumps;
+        let root = std::env::temp_dir().join(format!("rivermind-bundle-digests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for (name, abstraction, depths) in [("hu", "hu-m1", &[][..]), ("six", "6max-s1", &[50][..])] {
+            let out = root.join(name);
+            crate::reference::synthetic_bundle(&out, 0, abstraction, depths).unwrap();
+            let (_, buckets, lookups) = recorded_reports(&bundle_identity(&out).unwrap()).expect("a recorded bundle");
+            let bundle = ServingBundle::open(&out, true).unwrap();
+            assert_eq!(
+                dumps(&bucket_report(&bundle.tables, RECORDED_BOARDS, RECORDED_SEED)),
+                dumps(&buckets),
+                "{name}"
+            );
+            let ours = lookup_report(&bundle, RECORDED_LOOKUPS, RECORDED_SEED).unwrap();
+            assert_eq!(dumps(&ours), dumps(&lookups), "{name}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

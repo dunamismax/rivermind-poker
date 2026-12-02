@@ -1,6 +1,7 @@
 //! Play a heads-up serving bundle through a `SeatView` (P5.8): a port of
-//! `BlueprintPolicy` in `rivermind/bots/blueprint/policy.py`, which is the
-//! reference, held to it decision for decision by `policy-parity`.
+//! Python's `BlueprintPolicy`, held to it decision for decision until Python's
+//! was deleted (P9.3c), and now the reference `pnpm bots:parity` holds the
+//! TypeScript policy to (`reference`, whose tests pin Python's last output).
 //!
 //! Each decision replays the hand's real actions onto the abstract tree of the
 //! depth class chosen from the effective stack: folds, checks and calls map

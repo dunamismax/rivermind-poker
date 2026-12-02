@@ -1,24 +1,23 @@
-"""Trees, training and play for tables of more than two (P5.6, ``docs/bots.md``)."""
+"""Trees and training for tables of more than two (P5.6, ``docs/bots.md``).
+
+The multiway policy and the six-seat bundle are the Rust core's since P9.3c
+(``multiway.rs``, ``bundle.rs``), whose tests pin what Python's deleted ones
+played and read.
+"""
 
 from __future__ import annotations
 
-import hashlib
-import json
 import random
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from rivermind.bots import CallingStationPolicy, HeuristicPolicy, RandomPolicy
 from rivermind.bots.blueprint import Game, Settings, Trainer, compile_tree, info_set_key, latest_checkpoint, read_manifest
-from rivermind.bots.blueprint.abstraction import ABSTRACTIONS, abstract_actions, street_level
-from rivermind.bots.blueprint.bundle import BundleError, ServingBundle, synthetic_bundle
+from rivermind.bots.blueprint.abstraction import abstract_actions, street_level
 from rivermind.bots.blueprint.mccfr import Chunk, run_chunk
-from rivermind.bots.blueprint.policy import BlueprintPolicy, MultiwayBlueprintPolicy, policy_for
 from rivermind.bots.blueprint.tree import FOLD, SHOWDOWN, Tree, tree_cache
-from rivermind.engine import Action, HandConfig, apply, legal_actions, start_hand
-from rivermind.engine.view import seat_view
+from rivermind.engine import HandConfig, apply, legal_actions, start_hand
 
 from .blueprint_helpers import deck_for
 from .multiway_helpers import HU_TWIN, SIX, STRENGTHS, TINY, TINY_UNMERGED, StrengthDealer, tiny_game, tiny_tree
@@ -255,169 +254,3 @@ def test_multiway_training_learns_to_fold_weak_hands_and_keep_strong_ones(tmp_pa
         assert average("", STRENGTHS - 1)["f"] < 0.05
         touched = (np.asarray(t.regrets) != 0) | (t.strategy != 0)
         assert touched.mean() > 0.5
-
-
-# Play
-
-
-class FakeBlueprint:
-    """A tree with one bucket a street and a strategy the test writes; uniform where it writes nothing."""
-
-    def __init__(self, tree: Tree, name: str) -> None:
-        self.game = Game((tree,), (1, 1, 1, 1))
-        self.strategy = np.ones(self.game.size)
-        self.manifest = {"cards": {"sha256": {"fake": "0"}}, "abstraction": name}
-
-    def always(self, history: str, token: str) -> None:
-        tree = self.game.trees[0]
-        node = tree.node(history)
-        slot = self.game.slot(0, node, 0)
-        self.strategy[slot : slot + len(tree.tokens[node])] = 0
-        self.strategy[slot + tree.tokens[node].index(token)] = 1
-
-
-class FakeTables:
-    sha256 = {"fake": "0"}
-
-    def bucket(self, hole: object, board: object = ()) -> int:
-        return 0
-
-
-def six_policy(tree: Tree) -> MultiwayBlueprintPolicy:
-    policy = policy_for(FakeBlueprint(tree, SIX.name), FakeTables())  # type: ignore[arg-type]
-    assert isinstance(policy, MultiwayBlueprintPolicy)
-    return policy
-
-
-def play(policies: dict[int, object], stacks: list[int | None], button: int, deck: list[int], seed: int) -> None:
-    """Play a hand to the end; the engine raises on an illegal action."""
-    state = start_hand(HandConfig(50, 100), stacks, button, deck=deck)
-    rngs = {s: random.Random(seed * 100 + s) for s in policies}
-    for policy in policies.values():
-        if hasattr(policy, "new_hand"):
-            policy.new_hand()
-    while not state.is_over:
-        seat = state.to_act
-        assert seat is not None
-        state = apply(state, policies[seat].act(seat_view(state, seat), rngs[seat]))  # type: ignore[attr-defined]
-
-
-def test_the_policy_classes_follow_the_table_size(six: Tree) -> None:
-    assert type(six_policy(six)) is MultiwayBlueprintPolicy
-    hu = policy_for(FakeBlueprint(compile_tree(50), "hu-m1"), FakeTables())  # type: ignore[arg-type]
-    assert type(hu) is BlueprintPolicy
-    assert set(ABSTRACTIONS) == {"hu-m1", "6max-s1"}
-
-
-def test_real_seats_take_tree_seats_by_position(six: Tree) -> None:
-    bot = six_policy(six)
-
-    def seats(stacks: list[int | None], button: int) -> dict[int, int]:
-        return bot.tree_seats(seat_view(start_hand(HandConfig(50, 100), stacks, button, deck=deck_for(0, 0)), button))
-
-    full = [5_000] * 6
-    assert seats(full, 0) == {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5}
-    assert seats(full, 4) == {4: 0, 5: 1, 0: 2, 1: 3, 2: 4, 3: 5}
-    # Four dealt in at a table of six are the cutoff, the button and the blinds; three are the button and the blinds.
-    assert seats([5_000, None, 5_000, 5_000, None, 5_000], 2) == {2: 0, 3: 1, 5: 2, 0: 5}
-    assert seats([None, 5_000, None, 5_000, 5_000, None], 3) == {3: 0, 4: 1, 1: 2}
-    five = seats([5_000, 5_000, None, 5_000, 5_000, 5_000], 0)
-    assert five == {0: 0, 1: 1, 3: 2, 4: 4, 5: 5}
-    with pytest.raises(ValueError, match="three to 6"):
-        state = start_hand(HandConfig(50, 100), [5_000, None, None, 5_000, None, None], 0, deck=deck_for(0, 0))
-        bot.act(seat_view(state, state.to_act), random.Random(0))  # type: ignore[arg-type]
-
-
-def test_its_own_sizes_come_from_the_real_pot(six: Tree) -> None:
-    bp = FakeBlueprint(six, SIX.name)
-    bp.always("", "r0")
-    bp.always("r0", "r0")
-    bot = policy_for(bp, FakeTables())  # type: ignore[arg-type]
-    state = start_hand(HandConfig(50, 100), [5_000] * 6, 0, deck=deck_for(0, 0))
-    assert bot.act(seat_view(state, 3), random.Random(0)) == Action.raise_to(250)
-    state = apply(state, Action.raise_to(250))
-    assert bot.act(seat_view(state, 4), random.Random(0)) == Action.raise_to(750)
-    # Other stakes, and three dealt in: the button opens from the node where three tree seats have folded.
-    bp.always("fff", "r0")
-    state = start_hand(HandConfig(10, 20), [None, 1_000, None, 1_000, None, 1_000], 3, deck=deck_for(0, 0))
-    assert state.to_act == 3 and bot.act(seat_view(state, 3), random.Random(0)) == Action.raise_to(50)
-    assert bot.stats["lost"] == 0 and bot.stats["trained"] == 3
-
-
-@pytest.mark.parametrize("dealt", [6, 5, 4, 3])
-def test_blueprints_playing_each_other_stay_on_the_graph(six: Tree, dealt: int) -> None:
-    """With equal stacks at the depth class and nobody off the tree, every decision finds its node without mapping."""
-    stacks: list[int | None] = [5_000] * dealt + [None] * (6 - dealt)
-    bots = {s: six_policy(six) for s in range(dealt)}
-    for hand in range(60):
-        order = list(stacks)
-        random.Random(hand).shuffle(order)
-        seats = [s for s, x in enumerate(order) if x is not None]
-        play({s: bots[i] for i, s in enumerate(seats)}, order, seats[hand % dealt], deck_for(dealt, hand), hand)
-    for bot in bots.values():
-        assert bot.stats["decisions"] > 60
-        assert bot.stats["trained"] == bot.stats["decisions"]
-        assert not any(bot.stats[k] for k in ("lost", "reentries", "off_tree", "below_smallest", "resized", "passed", "capped"))
-
-
-def test_the_policy_keeps_its_place_among_other_players_and_stacks(six: Tree) -> None:
-    """Against bots that bet any amount, with short and deep stacks: always a legal action, and rarely lost."""
-    bot = six_policy(six)
-    others = [RandomPolicy(), CallingStationPolicy(), HeuristicPolicy(), RandomPolicy(), HeuristicPolicy()]
-    stack_rng = random.Random(5)
-    for hand in range(300):
-        dealt = 3 + hand % 4
-        stacks: list[int | None] = [stack_rng.choice([700, 2_000, 4_000, 5_000, 10_000, 15_000]) for _ in range(dealt)] + [None] * (6 - dealt)
-        stack_rng.shuffle(stacks)
-        seats = [s for s, x in enumerate(stacks) if x is not None]
-        policies: dict[int, object] = {s: others[i - 1] for i, s in enumerate(seats) if i}
-        policies[seats[0]] = bot
-        play(policies, stacks, seats[hand % dealt], deck_for(9, hand), hand)
-    stats = bot.stats
-    assert stats["decisions"] > 400 and stats["off_tree"] > 50 and stats["reentries"] > 20 and stats["passed"] > 0
-    assert stats["trained"] + stats["lost"] == stats["decisions"]
-    assert stats["capped"] > 0 and stats["lost"] / stats["decisions"] < 0.03
-
-
-# Serving bundles
-
-
-def test_a_six_seat_bundle_is_format_two_and_plays(six: Tree, tmp_path: Path) -> None:
-    manifest = synthetic_bundle(tmp_path / "bundle", seed=3, abstraction=SIX.name, depths=(50,))
-    assert manifest["format"] == 2 and manifest["abstraction"] == SIX.name
-    assert [t["sha256"] for t in manifest["game"]["trees"]] == [six.sha256]
-    bundle = ServingBundle(tmp_path / "bundle")
-    assert bundle.game.seats == 6 and bundle.game.size == manifest["game"]["size"]
-    # The columns of trees.json hold the whole graph: a reader rebuilds it and its SHA-256 from them alone.
-    (doc,) = json.loads((tmp_path / "bundle" / "trees.json").read_text())
-    counts = [len(doc["token_sets"][i]) for i in doc["tokens"]]
-    assert sum(counts) == len(doc["children"]) == sum(len(c) for c in six.children)
-    digest = hashlib.sha256()
-    head = {k: doc[k] for k in ("abstraction", "depth")} | {"blinds": [doc["small_blind"], doc["big_blind"]]}
-    head |= {"seats": doc["seats"], "merged": doc["merged"], "width": doc["width"]}
-    digest.update(json.dumps(head, separators=(",", ":")).encode())
-    at = 0
-    for v, n in enumerate(counts):
-        row = [doc["player"][v], doc["street"][v], doc["offset"][v], doc["token_sets"][doc["tokens"][v]]]
-        row += [doc["children"][at : at + n], doc["contribution"][v], doc["live"][v]]
-        digest.update(json.dumps(row, separators=(",", ":")).encode())
-        at += n
-    for kind, each, pot, live in zip(doc["terminal_kind"], doc["terminal_value"], doc["terminal_pot"], doc["terminal_live"]):
-        seats = [seat for seat in range(6) if live >> seat & 1]
-        digest.update(json.dumps([kind, each, pot, seats], separators=(",", ":")).encode())
-    assert digest.hexdigest() == six.sha256 == doc["sha256"]
-    assert [doc["measure_sets"][i] for i in doc["measure"][:50]] == [list(m) for m in six.measure[:50]]
-    assert doc["spr"][:50] == six.spr[:50] and [tuple(x) for x in doc["starts"]] == list(six.starts)
-
-    bot = bundle.policy()
-    assert isinstance(bot, MultiwayBlueprintPolicy)
-    others = [RandomPolicy(), HeuristicPolicy(), CallingStationPolicy(), HeuristicPolicy(), RandomPolicy()]
-    for hand in range(40):
-        play({0: bot, **{s: others[s - 1] for s in range(1, 6)}}, [5_000] * 6, hand % 6, deck_for(4, hand), hand)
-    assert bot.stats["decisions"] > 60 and bot.stats["untrained_node"] + bot.stats["borrowed"] > 0
-
-    damaged = json.loads((tmp_path / "bundle" / "manifest.json").read_text())
-    damaged["format"] = 1
-    (tmp_path / "bundle" / "manifest.json").write_text(json.dumps(damaged))
-    with pytest.raises(BundleError, match="format does not suit"):
-        ServingBundle(tmp_path / "bundle")

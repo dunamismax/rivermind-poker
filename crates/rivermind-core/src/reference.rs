@@ -485,4 +485,42 @@ mod tests {
             "c0b3b5bd1079879eecba8caf3ee19138dc9c69b9b610f3bed197847bf35ccb2f"
         );
     }
+
+    #[test]
+    fn the_blueprints_play_as_pythons_did() {
+        // `differential blueprint` on the synthetic heads-up bundle and
+        // `multiway` on the synthetic six-seat one (`--decisions 600 --seed 0`),
+        // as Python's deleted writers and policies wrote them on 2026-12-01
+        // (P9.3c): the policies' probabilities, choices and statistics.
+        use crate::bundle::ServingBundle;
+        use crate::multiway::MultiwayPolicy;
+        use crate::policy::BlueprintPolicy;
+        let root = std::env::temp_dir().join(format!("rivermind-reference-blueprints-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        synthetic_bundle(&root.join("hu"), 0, "hu-m1", &[]).unwrap();
+        synthetic_bundle(&root.join("six"), 0, "6max-s1", &[50]).unwrap();
+        let hu = ServingBundle::open(root.join("hu"), true).unwrap();
+        let six = ServingBundle::open(root.join("six"), true).unwrap();
+        let cases: [(Box<dyn Bot>, Table, &str); 2] = [
+            (
+                Box::new(BlueprintPolicy::new(&hu).unwrap()),
+                Table::HeadsUp,
+                "847f92c527fcf9e33450e0036af9ae90e3d746f4115a0adafa826005e024d41b",
+            ),
+            (
+                Box::new(MultiwayPolicy::new(&six, None).unwrap()),
+                Table::Multiway(6),
+                "558b6b4f493d10dc2ee48aea2b98e901eaa9271183649d51a833a3f8bbd50f91",
+            ),
+        ];
+        for (blueprint, table, expected) in cases {
+            let mut kept: BTreeMap<&'static str, Box<dyn Bot>> = BTreeMap::new();
+            kept.insert("blueprint", blueprint);
+            let mut out = Vec::new();
+            write_main(&mut out, &mut Players { kept, main: Some("blueprint") }, table, 600, 0).unwrap();
+            assert_eq!(format!("{:x}", Sha256::digest(&out)), expected);
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

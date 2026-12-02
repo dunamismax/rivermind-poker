@@ -1,7 +1,8 @@
-// Play a trained blueprint through a SeatView: a port of
-// rivermind/bots/blueprint/policy.py (P4B.6, docs/bots.md), reading a serving
-// bundle (bundle.ts). Python stays the reference: on the same view, bundle and
-// generator, both give the same probabilities, draws and actions.
+// Play a trained blueprint through a SeatView: a port of Python's
+// BlueprintPolicy (P4B.6, docs/bots.md), reading a serving bundle (bundle.ts).
+// The Rust core's `policy.rs` is the reference since P9.3c: on the same view,
+// bundle and generator, both give the same probabilities, draws and actions
+// (scripts/bots-parity.ts).
 //
 // Each decision replays the hand's real actions onto the abstract tree of
 // the depth class chosen from the effective stack. Folds, checks and calls

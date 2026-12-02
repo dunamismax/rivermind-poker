@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3c: card tables in Rust; Python's builder deleted.**
+- **Built:** `tables.rs` and `crates/target/release/tables build|verify|bucket` (board indexes, exact river equities, histograms, k-means with NumPy's draws and sums and Accelerate's `dgemm` order); `Pcg64::choice_without_replacement` now covers NumPy's tail shuffle for large populations. Deleted Python's `cards/build.py`, `equity.py`, the board index and pre-flop classes in `iso.py`, the `rivermind-poker tables` commands and their tests; `FORMAT`, `KIND`, `STREETS`, `INVALID` and `file_hashes` moved into `cards/tables.py`, `MemorySampler` into `bots/cli.py`.
+- **Measured:** full rebuilds of `hu-m1` (67 s, 2.2 GB) and `c200` (36 s) on ten threads give all 16 files their recorded SHA-256s (Python: 193 s, 3.2 GB); a `--limit 300` set matched Python's in 1.7 s against 18. A Rust test pins Python's hashes for a limited set.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (112), pytest 343. **Changes what is deployed:** no.
+- **Next:** the engine's differential reference in Rust (`pnpm engine:parity` and `bots:parity` reading Rust's output), and the deploy's `champions --verify` off Python; then P5.8's search measured through the Rust tools.
+
 **2026-12-01 · P9.3c: a checkpoint's float strategy in Rust; Python's evaluator and export deleted.**
 - **Built:** `bundle::Strategy` (served bytes or a checkpoint's `float64` sums, one accessor for the policies, LBR and the turn search), `export::open_checkpoint`, `Spec::Blueprint`, and `blueprint evaluate`/`lbr` on a checkpoint or a run (`blueprint:<checkpoint>` as an opponent, `--tables`). Deleted Python's `match.py`, `blueprint evaluate`, `export_bundle`, `blueprint export`, `nine-export`, `nine.export`, `nine.train`, `test_match.py` and the tests that used them; `deck_for` moved to `test/engine/blueprint_helpers.py`; CI's Python comparisons replaced by Rust checks.
 - **Measured:** `hu-m1-s0-1024m` (with its `blueprint:` incumbent), `hu-m1-s0-128m` and `6max-s1-s0-3600m` reproduce in every matchup but Easy's (changed after them), in 4.0, 3.6 and 26.7 s on ten threads; today's Python gave identical results on 200 and 300 deals, Easy and borrowed buckets included.

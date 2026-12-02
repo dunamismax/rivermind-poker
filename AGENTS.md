@@ -85,7 +85,7 @@ Approval for one of these does not carry over to the next.
   - **While working on a step:** run only the tests the edit touches (affected pytest files, `cargo test`, `pnpm check`, affected Vitest files, affected Chromium Playwright specs). Commit each step once it passes this tier and its criteria are verified.
   - **Once per session, before the last push:** run the local gate **only for the areas this session changed** (mirroring `.github/ci-changes.py`, D-28):
     - **Python** (`rivermind/`, `test/`, `docs/models*`, `champions.json`, `rules.json`): `uv run --locked pytest` (plus `pnpm engine:parity` or `pnpm bots:parity` when engine or bot code changed).
-    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-reference fuzz` and `pnpm engine:parity` (from `web/`) when engine code changed (P9.3c), `chunk-parity` and `train-parity` on a table set when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, or Python's `mccfr.py`, `train.py`, `game.py`, `deals.py`) changed (P9.3b), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes) or `target/release/policy-parity <bundle>` when the policy or abstraction changed (P5.8), `pnpm bots:parity` (from `web/`, on the Rust `bots-reference`) when the simple bots, a blueprint policy, Medium or the nine-seat trainer changed (P9.3c), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
+    - **Rust** (`crates/`, run there): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, then `cargo build --release` and `target/release/engine-reference fuzz` and `pnpm engine:parity` (from `web/`) when engine code changed (P9.3c), `chunk-parity` and `train-parity` on a table set when the trainer (`mccfr.rs`, `train.rs`, `nprandom.rs`, or Python's `mccfr.py`, `train.py`, `game.py`, `deals.py`) changed (P9.3b), `target/release/bundle-parity <bundle>` when bundle code changed (P9.3) or the export changed (P9.3c: re-export a champion and compare its file hashes), `pnpm bots:parity` (from `web/`, on the Rust `bots-reference`; its long run on a real bundle for the policy or abstraction) when the simple bots, a blueprint policy, the abstraction, Medium or the nine-seat trainer changed (P9.3c), and a `target/release/search-match <bundle>` run (its paired result) when search changed.
     - **Web** (`web/`): `pnpm check && pnpm lint`, Vitest with `RIVERMIND_TEST_DATABASE_URL`, `pnpm build`, and `pnpm e2e --project chromium --project chromium-phone` with the database set (plus `pnpm voice:check` when voice changed, `pnpm visual` when styles/markup changed, `pnpm voice:mls` when the MLS group or `ios/mls/` changed).
     - **iOS** (`ios/`, API, protocol v2, voice signalling or ported files): Simulator build + `ios/test.sh package` with the database.
     - **Deploy / ops only** (`deploy/`): run affected deploy/CI checks (e.g. `test_ci_changes.py`, `actionlint`, host smoke checks); no web Playwright run needed unless `web/` changed.
@@ -206,7 +206,7 @@ crates/                          the Rust core of Phase 9 (P9.3), a cargo worksp
                                  limit with the blueprint's continuations at its leaves (P5.8), played by src/bin/search-match.rs;
                                  fuzz.rs, parity.rs and src/bin/engine-reference.rs are the engine's reference (P9.3c):
                                  the fuzzed hands and evaluator digests pnpm engine:parity holds TypeScript to;
-                                 bundle-parity.rs and policy-parity.rs check the bundle reader and policy against Python
+                                 bundle-parity.rs checks the bundle reader against Python's recorded reports (bundle-digests.json)
 ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMind.xcodeproj with
                                  folder-synchronized groups; RiverMind/ (the screens, SwiftUI),
                                  RiverMindUITests/ (XCUITest), RiverMindKit/ (a Swift package with
@@ -270,8 +270,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo build --release
 target/release/engine-reference fuzz         # the engine's invariants; --hands 100000 for the long run (P9.3c)
 target/release/engine-reference hands|evaluator   # the reference pnpm engine:parity replays
-target/release/bundle-parity <bundle>        # buckets and strategy lookups against Python; a synthetic bundle in CI
-target/release/policy-parity <bundle>        # the heads-up policy, decision for decision (P5.8); --decisions 100000 on a real bundle
+target/release/bundle-parity <bundle>        # buckets and strategy lookups against Python's recorded reports (a kept champion, or a synthetic bundle at seed 0 in CI)
 target/release/bots-reference policies|blueprint <bundle>|multiway <bundle>|nine <model> [--medium]|medium <bundle or model>   # the bots' differential hands pnpm bots:parity replays (P9.3c)
 target/release/bots-reference synthetic <out> [--abstraction 6max-s1 --depths 50] | synthetic-nine <out> <six-seat bundle> | buckets <bundle>   # synthetic models, bucket digests
 target/release/blueprint nine-train <out> --bundle <six-seat bundle> --batches N [--easy SHARE]   # the nine-seat early table (P9.3c)

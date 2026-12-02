@@ -1,27 +1,7 @@
-"""Bots that play the no-limit engine through ``SeatView`` v2 (P2.7).
+"""RiverMind's offline Python, frozen and being ported to Rust (D-32, P9.3c).
 
-Every bot is a ``Policy``: given a seat's view and a random generator, it
-returns a legal action. Bots never see a ``HandState``.
+The bots that play through ``SeatView`` (the simple bots, the blueprint
+policies and Medium) and the serving-bundle reader are the Rust core's since
+P9.3c (``crates/rivermind-core``). What is left here is the card tables'
+reader (``cards``) and the trainer (``blueprint``), until Rust replaces them.
 """
-
-from .policies import (
-    CallingStationPolicy,
-    HeuristicPolicy,
-    MinBetPolicy,
-    Policy,
-    RandomPolicy,
-    ShovePolicy,
-    chen_score,
-    hand_strength,
-)
-
-__all__ = [
-    "CallingStationPolicy",
-    "HeuristicPolicy",
-    "MinBetPolicy",
-    "Policy",
-    "RandomPolicy",
-    "ShovePolicy",
-    "chen_score",
-    "hand_strength",
-]

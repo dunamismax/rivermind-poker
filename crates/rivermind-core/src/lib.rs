@@ -6,12 +6,13 @@
 //! replays byte for byte (`pnpm engine:parity`), the hands Python's
 //! differential writer wrote.
 //! The serving-bundle reader (`bundle`) maps a bundle's files read-only and
-//! looks up card buckets and served probabilities exactly as Python does
-//! (`cargo run --release --bin bundle-parity -- <bundle>`).
+//! looks up card buckets and served probabilities exactly as Python's deleted
+//! reader did (`cargo run --release --bin bundle-parity -- <bundle>`, against
+//! the digests it recorded).
 //! The heads-up blueprint policy (`policy`) plays a bundle as Python's
-//! `BlueprintPolicy` does, decision for decision, drawing from a port of
-//! CPython's generator (`pyrandom`); `cargo run --release --bin policy-parity
-//! -- <bundle>` checks it. It is where real-time search (P5.8) starts:
+//! deleted `BlueprintPolicy` did, decision for decision, drawing from a port of
+//! CPython's generator (`pyrandom`); `pnpm bots:parity` holds the TypeScript
+//! policy to it. It is where real-time search (P5.8) starts:
 //! `search` re-solves each river decision over every hand from the
 //! blueprint's ranges, `turn` solves the turn to a depth limit with the
 //! blueprint's continuations at its leaves, and `cargo run --release --bin search-match -- <bundle>`

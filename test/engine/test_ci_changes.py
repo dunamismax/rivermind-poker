@@ -69,9 +69,7 @@ def test_the_workflow_and_this_script_run_everything():
         ("crates/Cargo.lock", {"web", "rust"}),
         ("crates/rivermind-core/AGENTS.md", set()),
         ("rivermind/bots/differential.py", {"test", "web", "rust"}),
-        ("rivermind/bots/blueprint/bundle.py", {"test", "web", "rust"}),
-        ("rivermind/bots/policies.py", {"test", "web", "rust"}),
-        ("rivermind/bots/levels.py", {"test", "web", "rust"}),
+        ("rivermind/bots/blueprint/train.py", {"test", "web", "rust"}),
         # deploy/: pytest checks ci-status.py, Vitest reads the Caddy site.
         ("deploy/ci-status.py", {"test", "web"}),
         ("deploy/rivermindpoker.com.caddy", {"test", "web"}),

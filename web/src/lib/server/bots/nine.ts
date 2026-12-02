@@ -1,7 +1,7 @@
 // Nine seats on the six-seat blueprint, option 1 (P5.6, docs/bots.md): a port
-// of NineSeatPolicy in rivermind/bots/blueprint/nine.py. Python stays the
-// reference: on the same view, model and generator, both give the same
-// probabilities, draws and actions.
+// of Python's NineSeatPolicy. The Rust core's `multiway.rs` is the reference
+// since P9.3c: on the same view, model and generator, both give the same
+// probabilities, draws and actions (scripts/bots-parity.ts).
 //
 // At a table of seven to nine, the first k - 6 players to act before the flop
 // are the early seats. An early seat's first decision comes from the model's

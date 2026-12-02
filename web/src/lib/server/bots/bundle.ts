@@ -1,5 +1,5 @@
-// Read a serving bundle written by `rivermind-poker blueprint export` (P4B.6,
-// rivermind/bots/blueprint/bundle.py): the uint8 average strategy, the trees
+// Read a serving bundle written by `blueprint export` (P4B.6; the Rust core's
+// `export.rs` since P9.3c, which also reads it in `bundle.rs`): the uint8 average strategy, the trees
 // and the card-table arrays, each a flat little-endian file named with its
 // SHA-256 in manifest.json.
 //
@@ -45,7 +45,7 @@ export interface Tree {
 	readonly spr: readonly number[];
 }
 
-/** A multiway graph as a format 2 `trees.json` stores it, in columns (`graph_document` in bundle.py). */
+/** A multiway graph as a format 2 `trees.json` stores it, in columns (`graph_document` in Python's export, `trees_json` in the Rust core's `export.rs`). */
 export interface GraphDocument {
 	readonly abstraction: string;
 	readonly depth: number;
