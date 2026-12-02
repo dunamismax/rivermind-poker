@@ -21,19 +21,9 @@ mkdir -p "$logs"
 shoot() {
 	local simulator=$1 device_type=$2 into=$3 expected=$4
 	local udid runtime site
-	udid=$(xcrun simctl list -j devices available | python3 -c '
-import json, sys
-for runtime, devices in json.load(sys.stdin)["devices"].items():
-    for device in devices:
-        if device["name"] == sys.argv[1] and "iOS" in runtime:
-            print(device["udid"]); raise SystemExit
-' "$simulator")
+	udid=$(node "$here/simulator.mjs" udid "$simulator")
 	if [ -z "$udid" ]; then
-		runtime=$(xcrun simctl list -j runtimes available | python3 -c '
-import json, sys
-ios = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
-ios.sort(key=lambda r: [int(p) for p in r["version"].split(".")])
-print(ios[-1]["identifier"])')
+		runtime=$(node "$here/simulator.mjs" runtime)
 		udid=$(xcrun simctl create "$simulator" "$device_type" "$runtime")
 	fi
 	xcrun simctl boot "$udid" 2>/dev/null || true

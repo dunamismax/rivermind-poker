@@ -46,13 +46,7 @@ for _ in $(seq 1 60); do
 done
 curl -sf -o /dev/null "$server/api/config" || { cat "$logs/crossplay-server.log" >&2; exit 1; }
 
-udid=$(xcrun simctl list -j devices available | python3 -c '
-import json, sys
-for runtime, devices in json.load(sys.stdin)["devices"].items():
-    for device in devices:
-        if device["name"] == sys.argv[1] and "iOS" in runtime:
-            print(device["udid"]); raise SystemExit
-' "$simulator")
+udid=$(node "$here/simulator.mjs" udid "$simulator")
 if [ -z "$udid" ]; then
 	echo "no simulator called $simulator: run ios/test.sh app once to make it" >&2
 	exit 1
@@ -73,8 +67,8 @@ for _ in $(seq 1 240); do
 	if ! kill -0 "$web_pid" 2>/dev/null; then cat "$logs/crossplay-web.log" >&2; exit 1; fi
 	sleep 0.5
 done
-table=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tableId"])' "$work/table.json")
-names=$(python3 -c 'import json, sys; print("|".join(json.load(open(sys.argv[1]))["names"]))' "$work/table.json")
+table=$(node -p 'require(process.argv[1]).tableId' "$work/table.json")
+names=$(node -p 'require(process.argv[1]).names.join("|")' "$work/table.json")
 echo "table: $table, with $names"
 
 status=0
@@ -95,20 +89,22 @@ if [ "$status" -ne 0 ] || [ "$web_status" -ne 0 ]; then
 fi
 
 # Every hand that all three screens saw end must have ended the same on each.
-python3 - "$work/results.json" "$logs/crossplay-app.log" "$hands" <<'EOF'
-import json, re, sys
-web = json.load(open(sys.argv[1]))
-line = next(l for l in open(sys.argv[2]) if l.startswith("CROSSPLAY-RESULTS "))
-app = {str(h["hand"]): h["result"] for h in json.loads(line[len("CROSSPLAY-RESULTS "):])}
-screens = {"app": app, **{k: {str(h): t for h, t in v.items()} for k, v in web["results"].items()}}
-common = sorted(set.intersection(*(set(s) for s in screens.values())), key=int)
-if len(common) < int(sys.argv[3]):
-    sys.exit(f"only {len(common)} hands were seen ending on every screen: {screens}")
-for hand in common:
-    seen = {name: s[hand] for name, s in screens.items()}
-    if len(set(seen.values())) != 1:
-        sys.exit(f"hand #{hand} ended differently: {seen}")
-    print(f"hand #{hand}: " + seen["app"].replace("\n", "; "))
-print(f"cross-play: {len(common)} hands ended the same in the app, Chromium and WebKit; "
-      f"{web['app']} (the app) acted in both browsers' logs")
+node - "$work/results.json" "$logs/crossplay-app.log" "$hands" <<'EOF'
+const fs = require('node:fs');
+const [results, appLog, hands] = process.argv.slice(2);
+const fail = (message) => { console.error(message); process.exit(1); };
+const web = JSON.parse(fs.readFileSync(results, 'utf8'));
+const line = fs.readFileSync(appLog, 'utf8').split('\n').find((l) => l.startsWith('CROSSPLAY-RESULTS '));
+const app = Object.fromEntries(JSON.parse(line.slice('CROSSPLAY-RESULTS '.length)).map((h) => [String(h.hand), h.result]));
+const screens = { app, ...web.results };
+const sets = Object.values(screens).map((s) => new Set(Object.keys(s)));
+const common = [...sets[0]].filter((hand) => sets.every((s) => s.has(hand))).sort((a, b) => a - b);
+if (common.length < Number(hands)) fail(`only ${common.length} hands were seen ending on every screen: ${JSON.stringify(screens)}`);
+for (const hand of common) {
+	const seen = Object.fromEntries(Object.entries(screens).map(([name, s]) => [name, s[hand]]));
+	if (new Set(Object.values(seen)).size !== 1) fail(`hand #${hand} ended differently: ${JSON.stringify(seen)}`);
+	console.log(`hand #${hand}: ` + seen.app.replaceAll('\n', '; '));
+}
+console.log(`cross-play: ${common.length} hands ended the same in the app, Chromium and WebKit; ` +
+	`${web.app} (the app) acted in both browsers' logs`);
 EOF

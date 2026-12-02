@@ -234,7 +234,7 @@ artifacts/                       ignored: tables/, blueprints/, bundles/, fuzz/,
 `.github/ci-changes.mjs` (which jobs a push calls for) and `deploy/ci-status.mjs` (has CI passed a commit?) are plain JavaScript with no packages, run by Node (the runner's own in CI, `node-26` on ubuntu-vm). Their tests run in CI's `changes` job; locally, from the root:
 
 ```sh
-node --test .github/ci-changes.test.mjs deploy/ci-status.test.mjs
+node --test .github/ci-changes.test.mjs deploy/ci-status.test.mjs ios/appstore.test.mjs
 ```
 
 ### Engine
@@ -446,7 +446,7 @@ Write plainly, in short sentences. At the end of a session, you may edit this fi
 
 ## 14. Toolchain
 
-Every version is exact: `web/package.json` pins each dependency (at the host's baseline version where `docs/web-platform.md` in ubuntu-vm-backup names one), `web/pnpm-lock.yaml` pins the rest, and `crates/Cargo.lock` the Rust core's. Install only from the locks: `pnpm install --frozen-lockfile` and cargo's `--locked`. There is no Python toolchain since P9.3c (`ios/appstore.py`, a standalone uv script, and a few `python3` one-liners in shell scripts remain until they are ported). Change a web dependency with `pnpm add --save-exact` or by editing the manifest and running `pnpm install`; on the host the baseline moves for every site at once, never for one repository alone.
+Every version is exact: `web/package.json` pins each dependency (at the host's baseline version where `docs/web-platform.md` in ubuntu-vm-backup names one), `web/pnpm-lock.yaml` pins the rest, and `crates/Cargo.lock` the Rust core's. Install only from the locks: `pnpm install --frozen-lockfile` and cargo's `--locked`. There is no Python toolchain since P9.3c, and no Python at all since P7.8: the scripts are bash, Node and `jq`. Change a web dependency with `pnpm add --save-exact` or by editing the manifest and running `pnpm install`; on the host the baseline moves for every site at once, never for one repository alone.
 
 | Tool | Version | Where it is set |
 | --- | --- | --- |

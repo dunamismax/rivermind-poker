@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-01 · P9.3c: Python's bots and bundle reader deleted.**
+- **Pinned first:** Python's `buckets`/`lookups` reports of the five kept heads-up and six-seat champions and the seed-0 synthetic bundles in `crates/rivermind-core/src/bundle-digests.json` (keyed by `bundle_identity`, the files' hashes, since a synthetic manifest records the commit); `bundle-parity` checks against it, refusing unrecorded bundles. Python's last `blueprint` and `multiway` hands on the synthetic bundles (its writer run from `6bc4cad^`, no new Python) pinned in `the_blueprints_play_as_pythons_did`.
+- **Deleted:** `policies.py`, `levels.py`, `blueprint/policy.py`, `bundle.py`, `nine.py`, their four test files and the policy tests in `test_blueprint_multiway.py`, `differential decisions|buckets|lookups`, Rust's `policy-parity` and CI's run of it; `engine.bench --mode view` now only builds the views. Docs, comments and `ci-changes.py` follow.
+- **Gate:** `cargo fmt`, clippy, `cargo test` (118 lib, 6 engine), `bundle-parity` on all seven recorded bundles, `chunk-parity` and `train-parity` on synthetic tables, pytest 303 / 1 skipped, `test_ci_changes.py` 60, actionlint; web check, lint, Vitest 1,394 with the database, `pnpm bots:parity`, build, Chromium desktop and phone Playwright (comments changed in `web/src/lib/server/bots`). **Changes what is deployed:** no site change. Deployed `eb79573` (host suites ran; smoke, candidates and `/healthz` passed).
+- **Next:** the trainer: pin what `chunks`/`train` and the six-seat CLI run last wrote, then delete `mccfr.py`, `train.py` and the rest of `rivermind/bots` with `chunk-parity`/`train-parity`; then the engine.
+
 **2026-12-02 · P9.3c closed: the offline tools in Rust; Python deleted** (deployed `d3122b9`).
 
 - [x] **P9.3c · The offline tools in Rust; Python deleted** · Depends on: P9.3 · D-32 · Track B

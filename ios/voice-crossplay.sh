@@ -104,13 +104,7 @@ for url in "http://127.0.0.1:$voice_port/healthz" "$server/api/config"; do
 	curl -sf -o /dev/null "$url" || { tail -20 "$logs"/voice-crossplay-*.log >&2; exit 1; }
 done
 
-udid=$(xcrun simctl list -j devices available | python3 -c '
-import json, sys
-for runtime, devices in json.load(sys.stdin)["devices"].items():
-    for device in devices:
-        if device["name"] == sys.argv[1] and "iOS" in runtime:
-            print(device["udid"]); raise SystemExit
-' "$simulator")
+udid=$(node "$here/simulator.mjs" udid "$simulator")
 if [ -z "$udid" ]; then
 	echo "no simulator called $simulator: run ios/test.sh app once to make it" >&2
 	exit 1
@@ -133,8 +127,8 @@ for _ in $(seq 1 360); do
 	if ! kill -0 "$web_pid" 2>/dev/null; then cat "$logs/voice-crossplay-web.log" >&2; exit 1; fi
 	sleep 0.5
 done
-table=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tableId"])' "$work/table.json")
-names=$(python3 -c 'import json, sys; print("|".join(json.load(open(sys.argv[1]))["names"]))' "$work/table.json")
+table=$(node -p 'require(process.argv[1]).tableId' "$work/table.json")
+names=$(node -p 'require(process.argv[1]).names.join("|")' "$work/table.json")
 echo "table: $table, with $names"
 
 # A fresh install each run: a new guest, and a voice page that remembers no choice.
@@ -183,120 +177,117 @@ fi
 
 if [ "$mode" = unreachable ]; then
 	grep -E "^VOICE-(FAILURE|HANDS)" "$logs/voice-crossplay-app.log"
-	python3 - "$work/results.json" <<'EOF2'
-import json, sys
-r = json.load(open(sys.argv[1]))
-print(f"voice cross-play (unreachable): the app said why voice could not connect, and Firefox saw hands #{r['handBefore']} to #{r['handAfter']} meanwhile")
+	node - "$work/results.json" <<'EOF2'
+const r = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+console.log(`voice cross-play (unreachable): the app said why voice could not connect, and Firefox saw hands #${r.handBefore} to #${r.handAfter} meanwhile`);
 EOF2
 	exit 0
 fi
 
 if [ "$mode" = full ]; then
 	grep -E "^VOICE-(FAILURE|HANDS)" "$logs/voice-crossplay-app.log"
-	python3 - "$work/results.json" <<'EOF2'
-import json, sys
-r = json.load(open(sys.argv[1]))
-print(f"voice cross-play (full): the app was refused and said so; Firefox and Chromium kept “{r['after']}” "
-      f"and the table dealt hands #{r['handBefore']} to #{r['handAfter']}")
+	node - "$work/results.json" <<'EOF2'
+const r = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+console.log(`voice cross-play (full): the app was refused and said so; Firefox and Chromium kept “${r.after}” ` +
+	`and the table dealt hands #${r.handBefore} to #${r.handAfter}`);
 EOF2
 	exit 0
 fi
 
 if [ "$mode" = network ]; then
-	python3 - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF2'
-import json, sys
-web = json.load(open(sys.argv[1]))
-log = open(sys.argv[2]).read().splitlines()
-codes = json.loads(next(l for l in log if l.startswith("VOICE-CODES "))[len("VOICE-CODES "):])
-if not codes or codes[-1] != web["after"]:
-    sys.exit(f"the app ended on another code than the browsers' {web['after']}: {codes}")
-if web["withApp"] not in codes:
-    sys.exit(f"the app never showed the code it joined with, {web['withApp']}: {codes}")
-back = (web["heardAgainAt"] - web["goneAt"] - web["gapMs"]) / 1000
-rung = ("ICE again on the same session: the group and its code stood" if web["after"] == web["withApp"]
-        else "a new session: the group moved to a new code")
-cut = [l for l in log if l.startswith("VOICE-RECONNECTING ")]
-print(f"voice cross-play (network): {web['gapMs'] / 1000:.0f} s without a network, then another; "
-      f"Firefox heard the app again {back:.1f} s after it came back, by {rung}; the app showed {codes}"
-      f"{' and said it was cut off' if cut else ''}; relayed {web['relayedAfter']}")
+	node - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF2'
+const fs = require('node:fs');
+const fail = (message) => { console.error(message); process.exit(1); };
+const web = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const log = fs.readFileSync(process.argv[3], 'utf8').split(/\r?\n/);
+const codes = JSON.parse(log.find((l) => l.startsWith('VOICE-CODES ')).slice('VOICE-CODES '.length));
+if (!codes.length || codes.at(-1) !== web.after) fail(`the app ended on another code than the browsers' ${web.after}: ${JSON.stringify(codes)}`);
+if (!codes.includes(web.withApp)) fail(`the app never showed the code it joined with, ${web.withApp}: ${JSON.stringify(codes)}`);
+const back = (web.heardAgainAt - web.goneAt - web.gapMs) / 1000;
+const rung = web.after === web.withApp ? 'ICE again on the same session: the group and its code stood'
+	: 'a new session: the group moved to a new code';
+const cut = log.filter((l) => l.startsWith('VOICE-RECONNECTING '));
+console.log(`voice cross-play (network): ${(web.gapMs / 1000).toFixed(0)} s without a network, then another; ` +
+	`Firefox heard the app again ${back.toFixed(1)} s after it came back, by ${rung}; the app showed ${JSON.stringify(codes)}` +
+	`${cut.length ? ' and said it was cut off' : ''}; relayed ${JSON.stringify(web.relayedAfter)}`);
 EOF2
 	exit 0
 fi
 
 if [ "$mode" = controls ]; then
-	python3 - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF2'
-import json, sys
-web = json.load(open(sys.argv[1]))
-log = open(sys.argv[2]).read().splitlines()
-codes = json.loads(next(l for l in log if l.startswith("VOICE-CODES "))[len("VOICE-CODES "):])
-# The app showed the group's code with it in, then the new one after the worker died.
-for key in ("withApp", "afterKill"):
-    if web[key] not in codes:
-        sys.exit(f"the app never showed the code the browsers shared ({key}): {web[key]}; the app: {codes}")
-if codes.index(web["withApp"]) > codes.index(web["afterKill"]):
-    sys.exit(f"the app showed the codes out of order: {codes}")
-back = (web["heardAgainAt"] - web["killedAt"]) / 1000
-at = {" ".join(l.split()[1:5]): int(l.split()[5]) for l in log if l.startswith("VOICE-CODE ")}
-app_back = (at[web["afterKill"]] - web["killedAt"]) / 1000
-steps = [(l.split()[1], int(l.split()[2])) for l in log if l.startswith("VOICE-STEP ")]
-timeline = web["timeline"]
-# What Firefox must see of the app in each step, judged from two seconds after the step
-# began, for the change to reach it, until the app's eight seconds in it end (the next
-# control is worked after them): whether it hears the app, and what the seat shows (None:
-# anything).
-want = {
-    "talking": (True, "talking"),
-    "muted": (False, "muted"),
-    "deafened": (False, "deafened"),
-    "mutedFirefox": (True, "talking"),
-    "quietFirefox": (True, "talking"),
-    "listening": (False, "listening"),
-    "pushIdle": (False, None),
-    "pushHeld": (True, "talking"),
-    "pushReleased": (False, None),
+	node - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF2'
+const fs = require('node:fs');
+const fail = (message) => { console.error(message); process.exit(1); };
+const web = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const log = fs.readFileSync(process.argv[3], 'utf8').split(/\r?\n/);
+const words = (l) => l.trim().split(/\s+/);
+const codes = JSON.parse(log.find((l) => l.startsWith('VOICE-CODES ')).slice('VOICE-CODES '.length));
+// The app showed the group's code with it in, then the new one after the worker died.
+for (const key of ['withApp', 'afterKill']) {
+	if (!codes.includes(web[key])) fail(`the app never showed the code the browsers shared (${key}): ${web[key]}; the app: ${JSON.stringify(codes)}`);
 }
-problems = []
-for (name, start), (_, end) in zip(steps, steps[1:]):
-    end = min(end, start + 8000)
-    seen = [s for s in timeline if start + 2000 <= s["t"] <= end]
-    if not seen:
-        problems.append(f"{name}: Firefox recorded nothing")
-        continue
-    hears, state = want[name]
-    heard = sum(s["speaking"] for s in seen)
-    states = sorted({str(s["state"]) for s in seen})
-    if hears and heard == 0:
-        problems.append(f"{name}: Firefox never heard the app")
-    if not hears and heard:
-        problems.append(f"{name}: Firefox heard the app in {heard} of {len(seen)} samples")
-    if state and states != [state]:
-        problems.append(f"{name}: Firefox showed the app's seat as {states}")
-    print(f"  {name:13} {(end - start) / 1000:4.1f} s: Firefox heard the app in {heard:2} of {len(seen):2} samples, seat {', '.join(states)}")
-if problems:
-    sys.exit("voice cross-play (controls): " + "; ".join(problems))
-print(f"voice cross-play (controls): after the media worker died, the app showed the new code “{web['afterKill']}” "
-      f"{app_back:.1f} s later and Firefox heard it again after {back:.1f} s; each control did to Firefox what it does on the site")
+if (codes.indexOf(web.withApp) > codes.indexOf(web.afterKill)) fail(`the app showed the codes out of order: ${JSON.stringify(codes)}`);
+const back = (web.heardAgainAt - web.killedAt) / 1000;
+const at = Object.fromEntries(log.filter((l) => l.startsWith('VOICE-CODE ')).map((l) => [words(l).slice(1, 5).join(' '), Number(words(l)[5])]));
+const appBack = (at[web.afterKill] - web.killedAt) / 1000;
+const steps = log.filter((l) => l.startsWith('VOICE-STEP ')).map((l) => [words(l)[1], Number(words(l)[2])]);
+const timeline = web.timeline;
+// What Firefox must see of the app in each step, judged from two seconds after the step
+// began, for the change to reach it, until the app's eight seconds in it end (the next
+// control is worked after them): whether it hears the app, and what the seat shows (null:
+// anything).
+const want = {
+	talking: [true, 'talking'],
+	muted: [false, 'muted'],
+	deafened: [false, 'deafened'],
+	mutedFirefox: [true, 'talking'],
+	quietFirefox: [true, 'talking'],
+	listening: [false, 'listening'],
+	pushIdle: [false, null],
+	pushHeld: [true, 'talking'],
+	pushReleased: [false, null]
+};
+const problems = [];
+for (let i = 0; i + 1 < steps.length; i++) {
+	const [name, start] = steps[i];
+	const end = Math.min(steps[i + 1][1], start + 8000);
+	const seen = timeline.filter((s) => start + 2000 <= s.t && s.t <= end);
+	if (!seen.length) {
+		problems.push(`${name}: Firefox recorded nothing`);
+		continue;
+	}
+	const [hears, state] = want[name];
+	const heard = seen.filter((s) => s.speaking).length;
+	const states = [...new Set(seen.map((s) => String(s.state ?? 'None')))].sort();
+	if (hears && heard === 0) problems.push(`${name}: Firefox never heard the app`);
+	if (!hears && heard) problems.push(`${name}: Firefox heard the app in ${heard} of ${seen.length} samples`);
+	if (state && !(states.length === 1 && states[0] === state)) problems.push(`${name}: Firefox showed the app's seat as ${JSON.stringify(states)}`);
+	console.log(`  ${name.padEnd(13)} ${((end - start) / 1000).toFixed(1).padStart(4)} s: Firefox heard the app in ${String(heard).padStart(2)} of ${String(seen.length).padStart(2)} samples, seat ${states.join(', ')}`);
+}
+if (problems.length) fail('voice cross-play (controls): ' + problems.join('; '));
+console.log(`voice cross-play (controls): after the media worker died, the app showed the new code “${web.afterKill}” ` +
+	`${appBack.toFixed(1)} s later and Firefox heard it again after ${back.toFixed(1)} s; each control did to Firefox what it does on the site`);
 EOF2
 	exit 0
 fi
 
 # The app showed the code all four shared, then the one the three left shared.
-python3 - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF'
-import json, sys
-web = json.load(open(sys.argv[1]))
-line = next(l for l in open(sys.argv[2]) if l.startswith("VOICE-CODES "))
-app = json.loads(line[len("VOICE-CODES "):])
-for key in ("withApp", "afterLeave"):
-    if web[key] not in app:
-        sys.exit(f"the app never showed the code the browsers shared ({key}): {web[key]}; the app: {app}")
-if app.index(web["withApp"]) > app.index(web["afterLeave"]):
-    sys.exit(f"the app showed the codes out of order: {app}")
-if len({web["before"], web["withApp"], web["afterLeave"], web["afterApp"]}) != 4:
-    sys.exit(f"a code stayed the same as the group changed: {web}")
-for one in web.get("tap", []):
-    print(f"listener: producer {one['producer'][:8]}, {one['packets']} packets, senders {one['senders']}, "
-          f"{one['unsealed']} unsealed, decoded {one['decoded']}")
-print(f"voice cross-play: the app (seat {web['appSeat']}) shared “{web['withApp']}” with Chromium, "
-      f"Firefox and WebKit, then “{web['afterLeave']}” once WebKit left; Firefox heard the app speak; "
-      f"after the app left, “{web['afterApp']}”")
+node - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF'
+const fs = require('node:fs');
+const fail = (message) => { console.error(message); process.exit(1); };
+const web = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const line = fs.readFileSync(process.argv[3], 'utf8').split(/\r?\n/).find((l) => l.startsWith('VOICE-CODES '));
+const app = JSON.parse(line.slice('VOICE-CODES '.length));
+for (const key of ['withApp', 'afterLeave']) {
+	if (!app.includes(web[key])) fail(`the app never showed the code the browsers shared (${key}): ${web[key]}; the app: ${JSON.stringify(app)}`);
+}
+if (app.indexOf(web.withApp) > app.indexOf(web.afterLeave)) fail(`the app showed the codes out of order: ${JSON.stringify(app)}`);
+if (new Set([web.before, web.withApp, web.afterLeave, web.afterApp]).size !== 4) fail(`a code stayed the same as the group changed: ${JSON.stringify(web)}`);
+for (const one of web.tap ?? []) {
+	console.log(`listener: producer ${one.producer.slice(0, 8)}, ${one.packets} packets, senders ${JSON.stringify(one.senders)}, ` +
+		`${one.unsealed} unsealed, decoded ${one.decoded}`);
+}
+console.log(`voice cross-play: the app (seat ${web.appSeat}) shared “${web.withApp}” with Chromium, ` +
+	`Firefox and WebKit, then “${web.afterLeave}” once WebKit left; Firefox heard the app speak; ` +
+	`after the app left, “${web.afterApp}”`);
 EOF

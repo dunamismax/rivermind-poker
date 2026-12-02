@@ -553,12 +553,12 @@ RIVERMIND_RECORD_APP_SESSION=1 ios/test.sh package
 ios/release.sh
 ```
 
-**Cutting a new version (P5D.17).** Agents upload, submit and release the app under D-23, as they push and deploy under D-21; the owner is asked only for what Apple asks of a person (a password, a code, an agreement). The App Store listing and the submission go through [`ios/appstore.py`](ios/appstore.py) with the same API key as the upload (`uv run ios/appstore.py`, with `RIVERMIND_ASC_KEY_ID` and `RIVERMIND_ASC_ISSUER` set); it never touches Xcode's accounts. For each version:
+**Cutting a new version (P5D.17).** Agents upload, submit and release the app under D-23, as they push and deploy under D-21; the owner is asked only for what Apple asks of a person (a password, a code, an agreement). The App Store listing and the submission go through [`ios/appstore.mjs`](ios/appstore.mjs), plain Node with no packages (P7.8), with the same API key as the upload (`node ios/appstore.mjs`, with `RIVERMIND_ASC_KEY_ID` and `RIVERMIND_ASC_ISSUER` set); it never touches Xcode's accounts. For each version:
 
 1. Raise `MARKETING_VERSION` in the project (the patch for fixes, the minor for something new) and the build number (`AppBuild.number` and `CURRENT_PROJECT_VERSION`), and record the build's session (above).
 2. Run `ios/test.sh` with the test database, then `ios/release.sh upload`. Once App Store Connect has processed the build (`VALID`, a few minutes), it is in TestFlight for the internal groups.
-3. `uv run ios/appstore.py version X.Y.Z` makes the version (the first release is 1.0.0), `listing` sends `ios/AppStore/metadata/` (a later version also sends `metadata/en-US/release_notes.txt` as What's New), `screenshots` replaces the screenshots after `ios/screenshots.sh` remade them, and `build N` attaches the build.
-4. `uv run ios/appstore.py status` must show a build, a complete listing, eight screenshots, the App Review contact and France left out; then `submit`. A version is released by itself once approved (`AFTER_APPROVAL`).
+3. `node ios/appstore.mjs version X.Y.Z` makes the version (the first release is 1.0.0), `listing` sends `ios/AppStore/metadata/` (a later version also sends `metadata/en-US/release_notes.txt` as What's New), `screenshots` replaces the screenshots after `ios/screenshots.sh` remade them, and `build N` attaches the build.
+4. `node ios/appstore.mjs status` must show a build, a complete listing, eight screenshots, the App Review contact and France left out; then `submit`. A version is released by itself once approved (`AFTER_APPROVAL`).
 5. Raise `OLDEST_APP_BUILD` only when a server change has to break older builds (P5D.11), and delete the retired builds' recordings with it.
 
 Set once and kept by App Store Connect: the price (free), the availability (every territory but France, Q-19), the age rating and the content rights, which the API set on 2026-12-01 ([docs/ios.md](docs/ios.md#what-the-app-sends-and-the-app-stores-questions-p5d15) has the answers), and two things the API cannot set: the privacy label (App Privacy, answered on the website from the same section) and the App Review contact, the owner's own name, phone and email, which `listing` reads from `~/.config/rivermind-poker/review-contact.json` (`firstName`, `lastName`, `phone` as `+1 …`, `email`) and which never goes in the repository.
@@ -593,7 +593,7 @@ The app names itself to the server in a `RiverMind-Client: ios/<build>` header o
 
 | Job | What it runs | Runs when |
 | --- | --- | --- |
-| `changes` | [`.github/ci-changes.mjs`](.github/ci-changes.mjs) on the diff from the previous push, to say which of the others to run, then the tests of it and of `deploy/ci-status.mjs` (`node --test`, on the runner's own Node; P9.3c replaced their Python and pytest) | always |
+| `changes` | [`.github/ci-changes.mjs`](.github/ci-changes.mjs) on the diff from the previous push, to say which of the others to run, then the tests of it, of `deploy/ci-status.mjs` and of `ios/appstore.mjs` (`node --test`, on the runner's own Node; P9.3c replaced their Python and pytest) | always |
 | `web` | check, lint, Vitest with PostgreSQL, the engine and bot parity checks, the build: the quick job a deploy relies on | anything but the app's own files and prose |
 | `e2e (<project>)` | Playwright in one of the six projects, each with its own build and PostgreSQL | the site in `web/` |
 | `voice-check` | `pnpm voice:check` in all three browsers | voice's code, the voice service, the CSP, the lockfile |

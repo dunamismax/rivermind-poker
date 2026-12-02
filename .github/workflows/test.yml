@@ -30,7 +30,7 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: node .github/ci-changes.mjs "${BASE:-none}" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
-      - run: node --test .github/ci-changes.test.mjs deploy/ci-status.test.mjs
+      - run: node --test .github/ci-changes.test.mjs deploy/ci-status.test.mjs ios/appstore.test.mjs
 
   # The SvelteKit app and the TypeScript table server, the quick job a deploy
   # relies on (P6A.17): types, lint, unit and database tests, the parity checks
@@ -354,6 +354,8 @@ jobs:
       - run: target/release/engine-reference fuzz --hands 1000
       - run: |
           # Synthetic bundles and a nine-seat model, written by the bots' reference (P9.3c).
+          # check FILTER FILE: jq must find FILTER true of the report, or the step shows the report and fails.
+          check() { jq -e "$1" "$2" > /dev/null || { echo "check failed: $1" >&2; jq . "$2" >&2; return 1; }; }
           target/release/bots-reference synthetic "$RUNNER_TEMP/hu" --seed 0
           target/release/bots-reference synthetic "$RUNNER_TEMP/six" --seed 0 --abstraction 6max-s1 --depths 50
           target/release/bots-reference synthetic-nine "$RUNNER_TEMP/nine" "$RUNNER_TEMP/six" --seed 0
@@ -371,10 +373,10 @@ jobs:
           target/release/blueprint export "$RUNNER_TEMP/nine-run" --out "$RUNNER_TEMP/nine-run-bundle"
           target/release/bots-reference nine "$RUNNER_TEMP/nine-run-bundle" --decisions 1000 > /dev/null
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
-          python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/search.json"
+          check '.searches > 0 and .fallbacks == 0' "$RUNNER_TEMP/search.json"
           RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib -- turn aivat lbr
           target/release/search-match "$RUNNER_TEMP/hu" --deals 100 --iterations 50 --turn --turn-iterations 20 --threads 2 --out "$RUNNER_TEMP/turn.json"
-          python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["turn_searches"] > 0 and r["fallbacks"] == 0, r' "$RUNNER_TEMP/turn.json"
+          check '.turn_searches > 0 and .fallbacks == 0' "$RUNNER_TEMP/turn.json"
           # The trainer against what Python's (deleted, P9.3c) wrote on the synthetic tables at seed 0
           # (trainer-digests.json): chunks from zeros and from a run's regrets, and runs heads-up and at
           # six seats, checkpoint for checkpoint, straight and resumed.
@@ -401,12 +403,12 @@ jobs:
             read -r model extra <<< "$args"
             # shellcheck disable=SC2086
             target/release/blueprint evaluate "$model" --name eval --out "$RUNNER_TEMP/eval" --deals 60 --against heuristic@100 --against random@40 $extra --threads 2
-            python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))["results"]; assert len(r) >= 2 and all(x["deals"] == 60 for x in r), r' "$RUNNER_TEMP/eval/eval.json"
+            check '.results | length >= 2 and all(.deals == 60)' "$RUNNER_TEMP/eval/eval.json"
           done
           # LBR in Rust (P9.3c; Python's is gone): a short run at every table size, heads-up, six and seven seats.
           for args in "hu" "six" "nine --seats 7"; do
             read -r model extra <<< "$args"
             # shellcheck disable=SC2086
             target/release/blueprint lbr "$RUNNER_TEMP/$model" --name "$model" --out "$RUNNER_TEMP/lbr" --deals 50 --threads 2 $extra
-            python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))["result"]; assert r["deals"] == 50 and r["lbr_actions"] and r["policy_decisions"]["decisions"] > 0, r' "$RUNNER_TEMP/lbr/$model.json"
+            check '.result | .deals == 50 and (.lbr_actions | length > 0) and .policy_decisions.decisions > 0' "$RUNNER_TEMP/lbr/$model.json"
           done

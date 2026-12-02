@@ -30,6 +30,8 @@ public=0
 [[ $base == https://* ]] && public=1
 
 fail() { echo "smoke: $base: $*" >&2; exit 1; }
+# Node for the JSON checks: the host's, or ubuntu-vm's /opt/node-26.
+node=$(command -v node || echo /opt/node-26/bin/node)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -46,17 +48,17 @@ header() { grep -i "^$1:" "$work/headers" | head -n 1 | cut -d: -f2- | tr -d '\r
 
 status=$(fetch /healthz)
 [[ $status == 200 ]] || fail "/healthz answered $status: $(head -c 300 "$work/body")"
-python3 - "$work/body" "$revision" "$candidate" <<'EOF' || fail "/healthz: $(head -c 300 "$work/body")"
-import json, sys
-body = json.load(open(sys.argv[1]))
-revision, candidate = sys.argv[2], sys.argv[3] == '1'
-assert body.get('status') == 'ok', 'status is not ok'
-if revision:
-    assert body.get('revision') == revision, f"revision is {body.get('revision')}, not {revision}"
-assert body.get('database') == 'ok', 'database is not ok'
-if candidate:
-    assert body.get('tables') == 'ok', 'a saved table cannot be restored by this release'
-    assert body.get('champions') == 'ok', 'the champion was not loaded'
+"$node" - "$work/body" "$revision" "$candidate" <<'EOF' || fail "/healthz: $(head -c 300 "$work/body")"
+const [file, revision, candidate] = process.argv.slice(2);
+const body = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+const fail = (message) => { console.error(message); process.exit(1); };
+if (body.status !== 'ok') fail('status is not ok');
+if (revision && body.revision !== revision) fail(`revision is ${body.revision}, not ${revision}`);
+if (body.database !== 'ok') fail('database is not ok');
+if (candidate === '1') {
+    if (body.tables !== 'ok') fail('a saved table cannot be restored by this release');
+    if (body.champions !== 'ok') fail('the champion was not loaded');
+}
 EOF
 
 status=$(fetch /)

@@ -82,13 +82,12 @@ runuser -u postgres -- createdb --template=template0 "$SCRATCH"
 restore_started=$(date +%s.%N)
 runuser -u postgres -- pg_restore --exit-on-error --no-owner --no-acl --dbname="$SCRATCH" < "$dump" ||
     die "pg_restore failed"
-restore_took=$(python3 -c "import sys; print(f'{float(sys.argv[2]) - float(sys.argv[1]):.1f}')" \
-    "$restore_started" "$(date +%s.%N)")
+restore_took=$(awk -v from="$restore_started" -v to="$(date +%s.%N)" 'BEGIN { printf "%.1f", to - from }')
 say "restored into $SCRATCH in $restore_took s"
 
 # Every migration the release knows is recorded, in the release's order.
 applied=$(psql_scratch 'SELECT count(*) FROM drizzle.__drizzle_migrations')
-expected=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["entries"]))' \
+expected=$("$NODE" -p 'require(process.argv[1]).entries.length' \
     "$RELEASE/drizzle/meta/_journal.json")
 say "migrations: $applied recorded, the serving release has $expected"
 [[ $applied -ge 1 && $applied -le $expected ]] || die "the restored database's migrations do not fit the release"

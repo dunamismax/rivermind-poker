@@ -106,7 +106,7 @@ const RULES = {
 	// a change to the app itself, the kit's sources, or the voice page it carries
 	// (D-27). A server change is the package's to catch.
 	ios_ui: [
-		'^ios/(RiverMind/|RiverMindUITests/|Config/|RiverMind\\.xcodeproj/|test\\.sh$' +
+		'^ios/(RiverMind/|RiverMindUITests/|Config/|RiverMind\\.xcodeproj/|test\\.sh$|simulator\\.mjs$' +
 			'|RiverMindKit/(Sources/|Package\\.(swift|resolved)$))|^web/voice/app/',
 		'\\.md$'
 	],

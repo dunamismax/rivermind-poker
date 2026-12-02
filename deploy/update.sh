@@ -331,7 +331,7 @@ activate)
         -p NoNewPrivileges=true -p ProtectSystem=strict -p ProtectHome=true -p PrivateTmp=true \
         "$NODE" "$release/build/migrate.js" || die "the migration failed; the previous release is still serving"
     applied=$(runuser -u postgres -- psql -d "$DB" -Atc 'SELECT count(*) FROM drizzle.__drizzle_migrations')
-    expected=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["entries"]))' \
+    expected=$("$NODE" -p 'require(process.argv[1]).entries.length' \
         "$release/drizzle/meta/_journal.json")
     [[ $applied == "$expected" ]] || die "the database records $applied migrations, the release has $expected"
     echo "migrations: $applied of $expected applied"
