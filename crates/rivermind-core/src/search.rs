@@ -299,6 +299,82 @@ impl Board {
             out[self.order[k]] = amount * (won - lost);
         }
     }
+
+    /// `fold` for `W` terminals at once, one a lane: each lane's sums are
+    /// taken in `fold`'s order with its operations, so lane `l` of `out` is
+    /// to the bit what `fold(reach[..][l], value[l])` writes. Sharing the
+    /// running sums lets the lanes' additions run side by side.
+    pub(crate) fn fold_lanes(&self, reach: &[Lanes], value: &Lanes, out: &mut [Lanes]) {
+        // `Iterator::sum` starts an `f32` sum at -0.0; so do these.
+        let mut total = [-0.0 as F; W];
+        for r in reach {
+            add_lanes(&mut total, r);
+        }
+        let card = &self.card_sums;
+        let mut by_card = [[-0.0 as F; W]; DECK_SIZE];
+        for (c, sum) in by_card.iter_mut().enumerate() {
+            for &i in &card.hands[card.offsets[c]..card.offsets[c + 1]] {
+                add_lanes(sum, &reach[i as usize]);
+            }
+        }
+        for ((o, h), r) in out.iter_mut().zip(&self.hands).zip(reach) {
+            let (a, b) = (&by_card[h[0] as usize], &by_card[h[1] as usize]);
+            for l in 0..W {
+                o[l] = value[l] * (total[l] - a[l] - b[l] + r[l]);
+            }
+        }
+    }
+
+    /// `showdown` for `W` terminals at once, one a lane, to the bit as
+    /// `fold_lanes` is to `fold`. `scratch` is reused.
+    pub(crate) fn showdown_lanes(&self, reach: &[Lanes], amount: &Lanes, out: &mut [Lanes], scratch: &mut Vec<Lanes>) {
+        let n = self.order.len();
+        let card = &self.card_sums;
+        scratch.clear();
+        scratch.resize(n + 1 + card.hands.len() + DECK_SIZE, [0.0; W]);
+        let (below, sums) = scratch.split_at_mut(n + 1);
+        for (k, &i) in self.order.iter().enumerate() {
+            let mut next = below[k];
+            add_lanes(&mut next, &reach[i]);
+            below[k + 1] = next;
+        }
+        let all = below[n];
+        for c in 0..DECK_SIZE {
+            let (first, last) = (card.offsets[c], card.offsets[c + 1]);
+            let mut acc = [0.0 as F; W];
+            for j in first..last {
+                sums[j + c] = acc;
+                add_lanes(&mut acc, &reach[card.hands[j] as usize]);
+            }
+            sums[last + c] = acc;
+        }
+        for (k, x) in self.showdown_index.iter().enumerate() {
+            let (start, end) = (&below[x.start as usize], &below[x.end as usize]);
+            let (b0, b1) = (&sums[x.below[0] as usize], &sums[x.below[1] as usize]);
+            let (t0, t1) = (&sums[x.total[0] as usize], &sums[x.total[1] as usize]);
+            let (h0, h1) = (&sums[x.through[0] as usize], &sums[x.through[1] as usize]);
+            let o = &mut out[self.order[k]];
+            for l in 0..W {
+                let won = start[l] - b0[l] - b1[l];
+                let lost = (all[l] - end[l]) - (t0[l] - h0[l]) - (t1[l] - h1[l]);
+                o[l] = amount[l] * (won - lost);
+            }
+        }
+    }
+}
+
+/// How many terminals `Board::fold_lanes` and `Board::showdown_lanes` value
+/// together: eight single-precision lanes, an AVX register or two NEON ones.
+pub(crate) const W: usize = 8;
+
+/// One value for each of `W` terminals.
+pub(crate) type Lanes = [F; W];
+
+#[inline(always)]
+fn add_lanes(acc: &mut Lanes, x: &Lanes) {
+    for l in 0..W {
+        acc[l] += x[l];
+    }
 }
 
 /// A river subgame and its solve.
@@ -314,10 +390,32 @@ pub struct RiverSolve {
     average: Vec<F>,
     /// A node at which one hand's action is held fixed: (hand, action).
     frozen: Vec<Option<(usize, usize)>>,
+    /// The terminals in lanes of `W`, showdowns apart from folds, for
+    /// `Board::showdown_lanes` and `Board::fold_lanes`.
+    groups: Vec<(bool, Vec<usize>)>,
+    /// Each terminal's group and lane, by node.
+    lanes: Vec<(usize, usize)>,
     /// The node where the real river actions lead.
     pub current: usize,
     /// Iterations run so far.
     pub iterations: usize,
+}
+
+/// What one player's pass of `RiverSolve::run` keeps between its steps.
+struct Pass {
+    /// Each decision's current strategy, by node.
+    strategy: Vec<Vec<F>>,
+    /// Whether a node's strategy is still that of its regrets: a node's
+    /// regrets change only in its own player's pass, so the other player's
+    /// pass, and the next iteration's own one, take it as it is.
+    fresh: Vec<bool>,
+    /// The player's reach of each of its decisions, by node.
+    own: Vec<Vec<F>>,
+    /// The other's reach of each terminal, in its group's lanes.
+    reach: Vec<Lanes>,
+    /// Each terminal's values, in lanes.
+    got: Vec<Lanes>,
+    scratch: Vec<Lanes>,
 }
 
 pub(crate) fn real_action(record: &ActionRecord) -> Action {
@@ -442,6 +540,8 @@ impl RiverSolve {
             regrets: Vec::new(),
             average: Vec::new(),
             frozen: Vec::new(),
+            groups: Vec::new(),
+            lanes: Vec::new(),
             current: usize::MAX,
             iterations: 0,
         };
@@ -459,6 +559,22 @@ impl RiverSolve {
         }
         solve.regrets = vec![0.0; slots];
         solve.average = vec![0.0; slots];
+        solve.lanes = vec![(0, 0); solve.nodes.len()];
+        for showdown in [true, false] {
+            let kind: Vec<usize> = (0..solve.nodes.len())
+                .filter(|&v| match solve.nodes[v].kind {
+                    Kind::Showdown => showdown,
+                    Kind::Fold { .. } => !showdown,
+                    Kind::Decision { .. } => false,
+                })
+                .collect();
+            for members in kind.chunks(W) {
+                for (l, &v) in members.iter().enumerate() {
+                    solve.lanes[v] = (solve.groups.len(), l);
+                }
+                solve.groups.push((showdown, members.to_vec()));
+            }
+        }
         Ok(solve)
     }
 
@@ -590,7 +706,142 @@ impl RiverSolve {
         }
     }
 
-    /// One CFR+ pass for player `p`: its counterfactual values at `v`.
+    /// One CFR+ pass for player `p`, in three steps that do what a walk
+    /// down and back up the tree does, operation for operation (`walk`, kept
+    /// for the tests, is that walk): `down` takes every decision's current
+    /// strategy and every reach, `Board::showdown_lanes` and
+    /// `Board::fold_lanes` value the terminals `W` at a time, and `up` adds
+    /// the values back up and updates regrets and averages in the walk's order.
+    /// No node's regrets change before its strategy is taken, as in the walk.
+    fn pass(&mut self, p: usize, own: &[F], other: &[F], weight: F, pass: &mut Pass) {
+        let h = self.hands.len();
+        self.down(0, p, own, other, pass);
+        for (g, (showdown, members)) in self.groups.iter().enumerate() {
+            let mut value = [0.0 as F; W];
+            for (l, &v) in members.iter().enumerate() {
+                let amount = self.nodes[v].amount as F;
+                value[l] = match self.nodes[v].kind {
+                    Kind::Fold { folder } if folder == p => -amount,
+                    _ => amount,
+                };
+            }
+            let (reach, got) = (&pass.reach[g * h..(g + 1) * h], &mut pass.got[g * h..(g + 1) * h]);
+            if *showdown {
+                self.board.showdown_lanes(reach, &value, got, &mut pass.scratch);
+            } else {
+                self.board.fold_lanes(reach, &value, got);
+            }
+        }
+        self.up(0, p, weight, pass);
+    }
+
+    fn down(&self, v: usize, p: usize, own: &[F], other: &[F], pass: &mut Pass) {
+        let h = self.hands.len();
+        let Kind::Decision { role } = self.nodes[v].kind else {
+            let (g, l) = self.lanes[v];
+            for (r, &x) in pass.reach[g * h..(g + 1) * h].iter_mut().zip(other) {
+                r[l] = x;
+            }
+            return;
+        };
+        let node = &self.nodes[v];
+        let mut strategy = std::mem::take(&mut pass.strategy[v]);
+        if !pass.fresh[v] {
+            strategy.resize(node.actions.len() * h, 0.0);
+            self.current_strategy(v, &mut strategy);
+            pass.fresh[v] = true;
+        }
+        for (a, &c) in node.children.iter().enumerate() {
+            let row = &strategy[a * h..(a + 1) * h];
+            if role == p {
+                let reach: Vec<F> = own.iter().zip(row).map(|(o, s)| o * s).collect();
+                self.down(c, p, &reach, other, pass);
+            } else {
+                let reach: Vec<F> = other.iter().zip(row).map(|(o, s)| o * s).collect();
+                self.down(c, p, own, &reach, pass);
+            }
+        }
+        if role == p {
+            pass.own[v].clear();
+            pass.own[v].extend_from_slice(own);
+        }
+        pass.strategy[v] = strategy;
+    }
+
+    fn up(&mut self, v: usize, p: usize, weight: F, pass: &mut Pass) -> Vec<F> {
+        let h = self.hands.len();
+        let Kind::Decision { role } = self.nodes[v].kind else {
+            let (g, l) = self.lanes[v];
+            return pass.got[g * h..(g + 1) * h].iter().map(|x| x[l]).collect();
+        };
+        let mut values = vec![0.0; h];
+        let children = std::mem::take(&mut self.nodes[v].children);
+        let strategy = std::mem::take(&mut pass.strategy[v]);
+        if role == p {
+            let mut child_values = Vec::with_capacity(children.len());
+            for (a, &c) in children.iter().enumerate() {
+                let row = &strategy[a * h..(a + 1) * h];
+                let got = self.up(c, p, weight, pass);
+                for ((x, s), g) in values.iter_mut().zip(row).zip(&got) {
+                    *x += s * g;
+                }
+                child_values.push(got);
+            }
+            let slot = self.nodes[v].slot;
+            let own = &pass.own[v];
+            pass.fresh[v] = false;
+            for (a, got) in child_values.iter().enumerate() {
+                let regrets = &mut self.regrets[slot + a * h..slot + (a + 1) * h];
+                for ((r, g), x) in regrets.iter_mut().zip(got).zip(&values) {
+                    *r = (*r + g - x).max(0.0);
+                }
+                let average = &mut self.average[slot + a * h..slot + (a + 1) * h];
+                let row = &strategy[a * h..(a + 1) * h];
+                for ((m, o), s) in average.iter_mut().zip(own).zip(row) {
+                    *m += weight * o * s;
+                }
+            }
+        } else {
+            for &c in &children {
+                let got = self.up(c, p, weight, pass);
+                for (x, g) in values.iter_mut().zip(&got) {
+                    *x += g;
+                }
+            }
+        }
+        self.nodes[v].children = children;
+        pass.strategy[v] = strategy;
+        values
+    }
+
+    /// Run CFR+ (alternating updates, linear averaging) for `iterations`
+    /// more iterations, or until `deadline`.
+    pub fn run(&mut self, iterations: usize, deadline: Option<Instant>) {
+        let ranges = self.ranges.clone();
+        let (nodes, h) = (self.nodes.len(), self.hands.len());
+        let mut pass = Pass {
+            strategy: vec![Vec::new(); nodes],
+            fresh: vec![false; nodes],
+            own: vec![Vec::new(); nodes],
+            reach: vec![[0.0; W]; self.groups.len() * h],
+            got: vec![[0.0; W]; self.groups.len() * h],
+            scratch: Vec::new(),
+        };
+        for _ in 0..iterations {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            self.iterations += 1;
+            let weight = self.iterations as F;
+            for p in 0..2 {
+                self.pass(p, &ranges[p], &ranges[1 - p], weight, &mut pass);
+            }
+        }
+    }
+
+    /// One CFR+ pass for player `p`: its counterfactual values at `v`, one
+    /// terminal at a time (`run` does the same in `pass`; the tests hold it to this).
+    #[cfg(test)]
     fn walk(&mut self, v: usize, p: usize, own: &[F], other: &[F], weight: F) -> Vec<F> {
         let h = self.hands.len();
         let mut values = vec![0.0; h];
@@ -636,22 +887,6 @@ impl RiverSolve {
             }
         }
         values
-    }
-
-    /// Run CFR+ (alternating updates, linear averaging) for `iterations`
-    /// more iterations, or until `deadline`.
-    pub fn run(&mut self, iterations: usize, deadline: Option<Instant>) {
-        let ranges = self.ranges.clone();
-        for _ in 0..iterations {
-            if deadline.is_some_and(|d| Instant::now() >= d) {
-                break;
-            }
-            self.iterations += 1;
-            let weight = self.iterations as F;
-            for p in 0..2 {
-                self.walk(0, p, &ranges[p], &ranges[1 - p], weight);
-            }
-        }
     }
 
     /// The best response's counterfactual values for `p` against the other's
@@ -1247,6 +1482,32 @@ mod tests {
         // In chips, against a 1,000-chip pot.
         assert!(late < early / 3.0, "exploitability went from {early} to {late}");
         assert!(late < 5.0, "still exploitable by {late} chips a hand");
+    }
+
+    #[test]
+    fn the_passes_are_the_walk_to_the_bit() {
+        let state = checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let real = [Action::CHECK, Action::bet(130)];
+        let hero = [cards("Ah").unwrap()[0], cards("Kd").unwrap()[0]];
+        let ranges = [(0..n).map(|i| 0.2 + ((i * 37) % 11) as f64 / 10.0).collect(), vec![1.0; n]];
+        let make =
+            || RiverSolve::new(&state, &real, &SEARCH_RIVER, ranges.clone(), hands.clone(), Some((1, hero))).unwrap();
+        let mut passes = make();
+        passes.run(25, None);
+        let mut walked = make();
+        let r = walked.ranges.clone();
+        for t in 1..=25 {
+            walked.iterations = t;
+            for p in 0..2 {
+                walked.walk(0, p, &r[p], &r[1 - p], t as F);
+            }
+        }
+        let bits = |v: &[F]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert!(passes.regrets.iter().any(|&x| x > 0.0));
+        assert_eq!(bits(&passes.regrets), bits(&walked.regrets));
+        assert_eq!(bits(&passes.average), bits(&walked.average));
     }
 
     #[test]

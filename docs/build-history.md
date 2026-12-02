@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-02 · Build run 11: P5.8's LBR against search and time limit.**
+- **Built:** `blueprint lbr <bundle> --level search|turn-search`: LBR reads a searched decision's rows from the bot's own solve (a second solve without the bot's fixed action where it had acted on the street, so the model never depends on its cards) and probes its raises with a solve that leaves the bot as it was (`SearchPolicy::record_models`, `probe_model`, `SearchModel`). The `method` stays the blueprint's so `blueprint gate --lbr` compares it with the champion's; `search_model` records how the bot was modelled.
+- **Checked:** `search-match` on the synthetic bundle (river 300 deals, turn 100) and a 1,000-deal LBR on `hu-m1-s0-128m` came out the same as `HEAD`'s binaries; `lbr_models_a_searching_bot` (in CI's `rust` filter); `cargo fmt`, clippy, `cargo test` (core 129), release bundle tests 31 passed.
+- **Measured:** 25 deals against the champion with river search took 0.62 CPU-seconds a deal; LBR left the bot 10 river searches in 50 hands. A 20,000-deal run is in the background beside build run 10's two matches (**Background run**).
+- **Time limit:** a search out of time plays the blueprint (`timed_out`), draw for draw. On ubuntu-vm at 2 s: river search never timed out (p95 1.46 s); turn search on three threads did on 23% of turn decisions.
+- **Deploy:** none needed (crates and docs only).
+- **Next:** record the three background runs, settle `--carry`, compare river search's LBR with the champion's 126.52 bb/100; then `--turn-sizes search-turn-wide` and the serving budget.
+
 **2026-12-02 · The coordinator: TestFlight build 10; P7.8's crossplay runs.**
 - **Build 10:** the build number, `build-10.json` (seeded deck) and `ios/test.sh` with the database (package 156/157, a load flake that passed 3/3 alone; app 26 passed, 9 skipped). Xcode's account dropped during `ios/release.sh`'s export, so the checks and `altool` upload were run by hand (AGENTS.md section 3); `VALID`, Owner and Friends, `IN_BETA_TESTING`. Evidence under P5D.17.
 - **P7.8:** `ios/crossplay.sh` at `be3f5eb` failed twice: the UI test's race (fixed in `9f95ee6` by build run 10) and once under load ~160 from another project. `crossplay.sh`, the five `voice-crossplay.sh` modes and `screenshots.sh` still need one end-to-end run on a quiet machine.

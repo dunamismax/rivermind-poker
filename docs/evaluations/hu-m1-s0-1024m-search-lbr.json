@@ -1,0 +1,157 @@
+{
+  "command": "crates/target/release/blueprint lbr artifacts/models/hu-m1-s0-1024m/bundle --name hu-m1-s0-1024m-search-lbr --out docs/evaluations --deals 20000 --seed 0 --stack 100 --samples 1000 --size 1/2 --size 1 --level search",
+  "engine": {
+    "package": "rivermind-core 0.1.0",
+    "source_sha256": "126e586b21a31fefc647136c4ab76662b744a6641e0db60b77040411d0427aa1"
+  },
+  "format": 1,
+  "game": {
+    "blinds": [
+      50,
+      100
+    ],
+    "format": "each deal played twice, LBR on the button and in the big blind, fresh stacks each hand",
+    "interval": "95%, normal approximation over deals, both seats of a deal together",
+    "rules": "no-limit Texas hold'em, 52-card deck, heads-up, no ante (docs/rules.md)",
+    "stack_bb": 100
+  },
+  "kind": "rivermind-lbr",
+  "method": {
+    "assumes": "the hand is checked or called to the showdown after LBR's action; the policy's folds to each raise are read from its strategy",
+    "equity": "exact on the flop, turn and river; 1000 random boards before the flop",
+    "known_advantage": "LBR reads the policy's node after the policy's own random mapping of off-tree sizes, not only its probabilities",
+    "name": "local best response (Lisý and Bowling, 2017)",
+    "raise_equity": "a raise is valued by LBR's equity against the part of the range that does not fold to it, not the whole range",
+    "raise_unit": "fractions of the called pot, before the flop as after it",
+    "raises": [
+      "1/2",
+      "1",
+      "all-in"
+    ],
+    "range": "even over the pairs LBR's cards and the board leave, times the policy's probability of each action it took"
+  },
+  "policy": {
+    "blueprint": {
+      "bundle": "artifacts/models/hu-m1-s0-1024m/bundle",
+      "cards": {
+        "flop.npy": "947731ea66128594522a01031aaad4ad7da71ca82cd322108d6f39e7aea03bab",
+        "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+        "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+        "flop_centroids.npy": "f66375d2d522ec41f4e4652b59a3e697e7fe47c4c92df9ebca5d27466258e079",
+        "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+        "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+        "river.npy": "756d746b6c09c612c7eaad9600dd8c6e04b054ed24d5cc54b58b9d4584eb34ae",
+        "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+        "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+        "river_centroids.npy": "c7d93abc0efd3bc8f40f3818aea30a379a9d0c7b80846193a3f5ffea455d3dc4",
+        "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+        "turn.npy": "cd14176b9acd407d5f7f8fb122e888ba7935911835f25bb942665236aeb5bc3c",
+        "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+        "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+        "turn_centroids.npy": "436488ed22572c97e158178028279d4a895dd43f1b74b2c718f3d6fa0c528dc9",
+        "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+      },
+      "exported_by": "0fcdb20d5566d6cffd1a4dfce68c912dbcfa8dc3",
+      "exported_from": {
+        "manifest_sha256": "8094730cf402da90be6b186deeb0ccdb238b16f68618cc2f7411a1aa3c4a52d0",
+        "strategy_sha256": "8fe97f5b4e253c8e678da38a76cef9769b4306fcb0d1f8e68a8cfa4945c88839"
+      },
+      "files": {
+        "flop.u16": "3dca2b64fd249330d3799f70c5cb3eee2ee85d1ce094d6ece36c45e0c08e38c4",
+        "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+        "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+        "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+        "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
+        "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+        "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+        "strategy.u8": "31a782ea5d70fb72f363c685e31c8d0c70b05938d295b96b9face1fdc340fc8b",
+        "trees.json": "217be9c6f9ce9906bed0b7c8710897b3ccd6d45040986a96f90bb0895589588d",
+        "turn.u16": "a74292a46fb71f3660037e3fbacbd56571b5c5578a2ecca29e453cf9c146b57c",
+        "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+        "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+      },
+      "iteration": 1024000000,
+      "levels": 255,
+      "spec": "bundle",
+      "table_set": "4ff8b0efe6ceae251843a229c5c0c42b255a42cf543ebaafc56d1d702ffca06a",
+      "trees": [
+        "378a4e1da9cb5cba898f76c8e4f2dcf90f589b855a87f914d50d68b590613881",
+        "220a7cab487c973ba65fa3deee6e562804cba0a3474df52c086d483a61f2287b"
+      ]
+    },
+    "settings": {
+      "floor": 0.002,
+      "iterations": 400,
+      "river_sizes": "search-river"
+    },
+    "sources_sha256": {
+      "crates/rivermind-core/src/search.rs": "fe94bb4036030798da33022dcff66396465f1aced6271bce92ce7f2451531815",
+      "crates/rivermind-core/src/turn.rs": "52182cb1f3f1d9bfc8e1eb3196b0711e55f87e062ebeaa93fb1ffc18ef38f71e"
+    },
+    "spec": "search"
+  },
+  "result": {
+    "ci95_bb_per_100": [
+      73.06,
+      110.16
+    ],
+    "deals": 20000,
+    "hands": 40000,
+    "lbr_actions": {
+      "flop_all_in": 1364,
+      "flop_call": 612,
+      "flop_check": 3131,
+      "flop_fold": 987,
+      "flop_raise": 15494,
+      "preflop_all_in": 1630,
+      "preflop_call": 37,
+      "preflop_fold": 795,
+      "preflop_raise": 42122,
+      "river_all_in": 466,
+      "river_call": 354,
+      "river_check": 2691,
+      "river_fold": 1482,
+      "river_raise": 1791,
+      "turn_all_in": 696,
+      "turn_call": 484,
+      "turn_check": 4459,
+      "turn_fold": 1023,
+      "turn_raise": 4689
+    },
+    "lbr_bb_per_100": 91.61,
+    "lbr_big_blind_bb_per_100": 138.97,
+    "lbr_button_bb_per_100": 44.26,
+    "mbb_per_hand": 916.1,
+    "policy_decisions": {
+      "below_smallest": 26902,
+      "borrowed": 1,
+      "decisions": 104995,
+      "off_tree": 30976,
+      "reentries": 1471,
+      "resized": 1171,
+      "searched": 6938,
+      "trained": 104994
+    },
+    "policy_trained_share": 1.0,
+    "showdown_share": 0.0947
+  },
+  "search_model": "at a searched decision LBR reads every pair's probabilities from the bot's solve of it, the solve the bot plays from (a second solve of the same inputs, without the bot's own earlier actions held for its real hand, where it had acted on that street), and probes each of its raises with a solve of the bot's decision after it; elsewhere it reads the blueprint as for a bundle. After a searched turn the river's ranges are the ones the bot carries from its own turn solve",
+  "seed": 0,
+  "settings": {
+    "big_blind": 100,
+    "deals": 20000,
+    "samples": 1000,
+    "seed": 0,
+    "sizes": [
+      "1/2",
+      "1"
+    ],
+    "small_blind": 50,
+    "stack_bb": 100
+  },
+  "software": {
+    "commit": "21ca00b09d5ea4edfede2560dfcbe3d771317629",
+    "dirty": true,
+    "program": "rivermind-core 0.1.0"
+  }
+}

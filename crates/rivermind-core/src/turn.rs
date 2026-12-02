@@ -31,6 +31,7 @@
 //! against a 1,000-chip pot, where CFR+ leaves 21 (`time_a_turn_solve`). The
 //! solve is deterministic for its settings, like the river's.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -40,7 +41,7 @@ use crate::bundle::ServingBundle;
 use crate::cards::Card;
 use crate::policy::{PolicyError, street_entry};
 use crate::pyrandom::PythonRandom;
-use crate::search::{Board, F, normalize, role_of};
+use crate::search::{Board, F, Lanes, W, normalize, role_of};
 use crate::state::{Action, ActionKind, HandState, Street, apply, legal_actions};
 
 /// The turn sizes search may bet and raise, by level, as fractions of the
@@ -143,6 +144,17 @@ struct Continuation {
     /// four continuations side by side, read together.
     reach: Vec<F>,
     buckets: usize,
+    /// The terminals in lanes of `W`, showdowns apart from folds, each in
+    /// `terminals`' order: `river_leaf` values a lane group at once.
+    groups: Vec<Group>,
+    /// Each terminal's group and lane.
+    lanes: Vec<(usize, usize)>,
+}
+
+/// Up to `W` terminals of one kind, valued together.
+struct Group {
+    showdown: bool,
+    terminals: Vec<usize>,
 }
 
 impl Continuation {
@@ -191,7 +203,19 @@ impl ContinuationBuilder<'_> {
                 }
             }
         }
-        Ok(Continuation { terminals: found.into_iter().map(|(x, _)| x).collect(), reach, buckets })
+        let terminals: Vec<(Terminal, F)> = found.into_iter().map(|(x, _)| x).collect();
+        let mut groups = Vec::new();
+        for showdown in [true, false] {
+            let kind: Vec<usize> = (0..t).filter(|&i| (terminals[i].0 == Terminal::Showdown) == showdown).collect();
+            groups.extend(kind.chunks(W).map(|c| Group { showdown, terminals: c.to_vec() }));
+        }
+        let mut lanes = vec![(0, 0); t];
+        for (g, group) in groups.iter().enumerate() {
+            for (l, &i) in group.terminals.iter().enumerate() {
+                lanes[i] = (g, l);
+            }
+        }
+        Ok(Continuation { terminals, reach, buckets, groups, lanes })
     }
 
     fn walk(
@@ -292,6 +316,15 @@ impl ContinuationBuilder<'_> {
         }
         Ok(())
     }
+}
+
+/// Buffers `river_leaf` reuses, one set a thread.
+#[derive(Default)]
+struct LeafScratch {
+    weighted: Vec<[F; K]>,
+    reach: Vec<Lanes>,
+    got: Vec<Lanes>,
+    showdown: Vec<Lanes>,
 }
 
 /// One unseen river card: the hands that do not hold it (as indices of the
@@ -658,7 +691,103 @@ impl TurnSolve {
 
     /// Each continuation's values for `p` at a leaf on river card `r`, for
     /// the hands that card leaves (`RiverCard::index`), unscaled.
+    ///
+    /// For each terminal of the leaf's river, in order, the other's reach of
+    /// it (its reach into the leaf times its choice of continuation), the
+    /// terminal's value against that reach (`Board::fold`, `Board::showdown`),
+    /// and each of `p`'s continuations' share of it; terminals the other never
+    /// reaches add nothing. The terminals are valued `W` at a time, a lane
+    /// each (`Continuation::groups`), and their shares are added in the
+    /// terminals' order, so every value is the bit it would be one terminal
+    /// at a time.
     fn river_leaf(&self, leaf: usize, p: usize, other: &[F], mix: &[F], r: usize) -> Vec<[F; K]> {
+        thread_local! {
+            static SCRATCH: RefCell<LeafScratch> = RefCell::new(LeafScratch::default());
+        }
+        SCRATCH.with(|scratch| self.river_leaf_with(leaf, p, other, mix, r, &mut scratch.borrow_mut()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn river_leaf_with(
+        &self,
+        leaf: usize,
+        p: usize,
+        other: &[F],
+        mix: &[F],
+        r: usize,
+        s: &mut LeafScratch,
+    ) -> Vec<[F; K]> {
+        let h = self.hands.len();
+        let o = 1 - p;
+        let continuation = &self.leaves[leaf];
+        let terminals = continuation.terminals.len();
+        let river = &self.rivers[r];
+        let n = river.index.len();
+        // The other's reach into the leaf times its choice, `[local][j]`.
+        s.weighted.clear();
+        s.weighted.extend(river.index.iter().map(|&i| {
+            let i = i as usize;
+            std::array::from_fn::<F, K, _>(|j| other[i] * mix[j * h + i])
+        }));
+        s.reach.clear();
+        s.reach.resize(n, [0.0; W]);
+        s.got.clear();
+        s.got.resize(continuation.groups.len() * n, [0.0; W]);
+        let mut live = Vec::with_capacity(terminals);
+        for (g, group) in continuation.groups.iter().enumerate() {
+            let theirs: Vec<&[[F; K]]> = group.terminals.iter().map(|&t| continuation.cells(o, t)).collect();
+            let mut any = [false; W];
+            for ((x, w), &b) in s.reach.iter_mut().zip(&s.weighted).zip(&river.buckets) {
+                for (l, cells) in theirs.iter().enumerate() {
+                    let c = &cells[b as usize];
+                    x[l] = w[0] * c[0] + w[1] * c[1] + w[2] * c[2] + w[3] * c[3];
+                    any[l] |= x[l] != 0.0;
+                }
+            }
+            let mut value = [0.0 as F; W];
+            for (l, &t) in group.terminals.iter().enumerate() {
+                if any[l] {
+                    live.push(t);
+                }
+                let (kind, amount) = continuation.terminals[t];
+                value[l] = match kind {
+                    Terminal::Fold { folder } if folder == p => -amount,
+                    _ => amount,
+                };
+            }
+            if !any.contains(&true) {
+                continue;
+            }
+            let got = &mut s.got[g * n..(g + 1) * n];
+            if group.showdown {
+                river.board.showdown_lanes(&s.reach, &value, got, &mut s.showdown);
+            } else {
+                river.board.fold_lanes(&s.reach, &value, got);
+            }
+        }
+        // Each hand's shares, added in the terminals' order.
+        live.sort_unstable();
+        let live: Vec<(&[[F; K]], usize, usize)> = live
+            .iter()
+            .map(|&t| (continuation.cells(p, t), continuation.lanes[t].0 * n, continuation.lanes[t].1))
+            .collect();
+        let mut local = vec![[0.0 as F; K]; n];
+        for (x, (acc, &b)) in local.iter_mut().zip(&river.buckets).enumerate() {
+            for &(mine, at, l) in &live {
+                let g = s.got[at + x][l];
+                let c = &mine[b as usize];
+                for k in 0..K {
+                    acc[k] += c[k] * g;
+                }
+            }
+        }
+        local
+    }
+
+    /// `river_leaf` one terminal at a time, as it was before the lanes: the
+    /// tests hold the lanes to it bit for bit.
+    #[cfg(test)]
+    fn river_leaf_one_by_one(&self, leaf: usize, p: usize, other: &[F], mix: &[F], r: usize) -> Vec<[F; K]> {
         let h = self.hands.len();
         let o = 1 - p;
         let continuation = &self.leaves[leaf];
@@ -1254,6 +1383,30 @@ mod tests {
         assert!(one.0.iter().any(|&r| r != 0.0));
         assert_eq!(solved(2), one);
         assert_eq!(solved(3), one);
+    }
+
+    #[test]
+    fn the_lanes_value_a_leaf_to_the_bit() {
+        let Some(bundle) = bundle() else { return };
+        let mut s = solve_for(&bundle, &[], None);
+        s.per_iteration = 3;
+        s.run(5, None);
+        let h = s.hands.len();
+        let mut compared = 0;
+        for leaf in 0..s.leaves.len() {
+            for p in 0..2 {
+                let other: Vec<F> = (0..h).map(|i| s.ranges[1 - p][i] * (0.1 + (i % 7) as F / 7.0)).collect();
+                let mix = s.leaf_strategy(leaf, 1 - p, false);
+                for r in 0..s.rivers.len() {
+                    let lanes = s.river_leaf(leaf, p, &other, &mix, r);
+                    let one = s.river_leaf_one_by_one(leaf, p, &other, &mix, r);
+                    let bits = |v: &[[F; K]]| v.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>();
+                    assert_eq!(bits(&lanes), bits(&one), "leaf {leaf}, player {p}, river {r}");
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 0);
     }
 
     #[test]
