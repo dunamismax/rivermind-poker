@@ -38,6 +38,7 @@ use crate::nprandom::Pcg64;
 use crate::parity::hex;
 use crate::policy::BlueprintPolicy;
 use crate::pyrandom::PythonRandom;
+use crate::search::{SearchPolicy, describe_settings, evaluation_settings};
 use crate::simple::{Bot, SIMPLE, simple_bot};
 use crate::state::{HandConfig, apply, start_hand};
 use crate::train::{KIND as CHECKPOINT_KIND, read_manifest};
@@ -65,6 +66,10 @@ pub const GATE_STACK_BB: i64 = 100;
 
 const SIMPLE_SOURCE: (&str, &[u8]) = ("crates/rivermind-core/src/simple.rs", include_bytes!("simple.rs"));
 const LEVELS_SOURCE: (&str, &[u8]) = ("crates/rivermind-core/src/levels.rs", include_bytes!("levels.rs"));
+const SEARCH_SOURCES: [(&str, &[u8]); 2] = [
+    ("crates/rivermind-core/src/search.rs", include_bytes!("search.rs")),
+    ("crates/rivermind-core/src/turn.rs", include_bytes!("turn.rs")),
+];
 
 /// `int.from_bytes(sha256(repr(("name", *numbers))).digest()[:8], "big")`, Python's `_seed_int`.
 pub fn seed_int(name: &str, numbers: &[u64]) -> u64 {
@@ -88,13 +93,16 @@ pub fn deck_for(seed: u64, deal: u64) -> Vec<Card> {
 /// A bot as a report names it: a simple bot, `blueprint:<checkpoint>` (its
 /// average strategy, unrounded, on the card tables it was trained with),
 /// `bundle:<directory>`, `nine:<directory>` (a nine-seat model, checkpoint or
-/// bundle, on the six-seat bundle it builds on) or `medium:` before any of them.
+/// bundle, on the six-seat bundle it builds on), `search:<directory>` or
+/// `turn-search:<directory>` (a heads-up bundle that searches its river, or
+/// its turn and river, `search.rs`, P5.8) or `medium:` before any of them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Spec {
     Simple(String),
     Blueprint(PathBuf),
     Bundle(PathBuf),
     Nine(PathBuf),
+    Search { bundle: PathBuf, turn: bool },
     Medium(Box<Spec>),
 }
 
@@ -108,9 +116,11 @@ impl Spec {
             "blueprint" if !rest.is_empty() => Ok(Spec::Blueprint(PathBuf::from(rest))),
             "bundle" if !rest.is_empty() => Ok(Spec::Bundle(PathBuf::from(rest))),
             "nine" if !rest.is_empty() => Ok(Spec::Nine(PathBuf::from(rest))),
+            "search" if !rest.is_empty() => Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false }),
+            "turn-search" if !rest.is_empty() => Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true }),
             "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
             _ => Err(format!(
-                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory> or medium:<any of them>",
+                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, turn-search:<bundle> or medium:<any of them>",
                 SIMPLE.join(", ")
             )),
         }
@@ -122,6 +132,9 @@ impl Spec {
             Spec::Blueprint(p) => format!("blueprint:{}", p.display()),
             Spec::Bundle(p) => format!("bundle:{}", p.display()),
             Spec::Nine(p) => format!("nine:{}", p.display()),
+            Spec::Search { bundle, turn } => {
+                format!("{}:{}", if *turn { "turn-search" } else { "search" }, bundle.display())
+            }
             Spec::Medium(inner) => format!("medium:{}", inner.text()),
         }
     }
@@ -132,6 +145,10 @@ impl Spec {
             Spec::Simple(_) => Ok(2),
             Spec::Nine(_) => Ok(NINE_SEATS),
             Spec::Medium(inner) => inner.seats(),
+            Spec::Search { bundle, .. } => match Spec::Bundle(bundle.clone()).seats()? {
+                2 => Ok(2),
+                _ => Err(format!("{} is not a heads-up bundle: search plays heads-up only", bundle.display())),
+            },
             Spec::Blueprint(p) | Spec::Bundle(p) => {
                 let manifest = read_json(&p.join("manifest.json"))?;
                 let name = manifest["abstraction"].as_str().unwrap_or("hu-m1");
@@ -141,7 +158,7 @@ impl Spec {
     }
 
     fn served(&self) -> bool {
-        matches!(self, Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_))
+        matches!(self, Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) | Spec::Search { .. })
     }
 }
 
@@ -162,7 +179,7 @@ impl Models {
         match spec {
             Spec::Simple(_) => Ok(()),
             Spec::Medium(inner) => self.load(inner),
-            Spec::Bundle(p) => self.bundle(p),
+            Spec::Bundle(p) | Spec::Search { bundle: p, .. } => self.bundle(p),
             Spec::Blueprint(p) => {
                 if !self.bundles.contains_key(p) {
                     let model = open_checkpoint(p, self.tables.as_deref())?;
@@ -193,7 +210,7 @@ impl Models {
     pub fn opened(&self, spec: &Spec) -> Result<(&ServingBundle, Option<EarlyTable>), String> {
         let bundle = |p: &Path| self.bundles.get(p).ok_or(format!("{} is not loaded", p.display()));
         match spec {
-            Spec::Blueprint(p) | Spec::Bundle(p) => Ok((bundle(p)?, None)),
+            Spec::Blueprint(p) | Spec::Bundle(p) | Spec::Search { bundle: p, .. } => Ok((bundle(p)?, None)),
             Spec::Nine(p) => {
                 let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
                 Ok((bundle(six)?, Some(early.clone())))
@@ -221,6 +238,9 @@ impl Models {
             Spec::Nine(p) => {
                 let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
                 Box::new(MultiwayPolicy::new(opened(six)?, Some(early.clone())).map_err(|e| e.0)?)
+            }
+            Spec::Search { bundle, turn } => {
+                Box::new(SearchPolicy::new(opened(bundle)?, evaluation_settings(*turn)).map_err(|e| e.0)?)
             }
         })
     }
@@ -286,6 +306,18 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
                 "weak": describe(&Spec::Simple("heuristic".into()))?,
                 "source": path,
                 "source_sha256": sha,
+            })
+        }
+        Spec::Search { bundle, turn } => {
+            let sources: Map<String, Value> = SEARCH_SOURCES
+                .iter()
+                .map(|&(path, bytes)| (path.to_string(), json!(hex(&Sha256::digest(bytes)))))
+                .collect();
+            json!({
+                "spec": if *turn { "turn-search" } else { "search" },
+                "settings": describe_settings(&evaluation_settings(*turn)),
+                "blueprint": describe(&Spec::Bundle(bundle.clone()))?,
+                "sources_sha256": sources,
             })
         }
         Spec::Nine(p) => {
@@ -804,6 +836,19 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             "Candidate: RiverMind Medium, which plays each hand as {model}{detail} with probability {} and as RiverMind Easy (the heuristic) otherwise, drawn once a hand (`crates/rivermind-core/src/levels.rs`). “Trained data” counts the model’s decisions only.",
             c["share"]
         )
+    } else if spec == "search" || spec == "turn-search" {
+        let b = &c["blueprint"];
+        let what = if spec == "turn-search" {
+            "solves every turn decision to a depth limit (`crates/rivermind-core/src/turn.rs`) and re-solves every river decision"
+        } else {
+            "re-solves every river decision"
+        };
+        format!(
+            "Candidate: the serving bundle `{}` ({} iterations, `strategy.u8` `{}…`) with real-time search: it plays the blueprint until the turn or river and {what} (`crates/rivermind-core/src/search.rs`), with the report's recorded settings and no time limit.",
+            s(&b["bundle"]),
+            iterations(&b["iteration"]),
+            strategy(b),
+        )
     } else if spec == "bundle" {
         let it = if c["iteration"].as_u64().is_some_and(|i| i > 0) {
             format!(", {} iterations", iterations(&c["iteration"]))
@@ -970,10 +1015,18 @@ pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, Stri
             return Err(format!("{} is not a checkpoint, a serving bundle or a nine-seat model", directory.display()));
         }
     };
-    match level {
-        None => Ok(spec),
-        Some("medium") => Ok(Spec::Medium(Box::new(spec))),
-        Some(other) => Err(format!("unknown level {other:?}; use medium")),
+    match (level, &spec) {
+        (None, _) => Ok(spec),
+        (Some("medium"), _) => Ok(Spec::Medium(Box::new(spec))),
+        (Some(name @ ("search" | "turn-search")), Spec::Bundle(p)) => {
+            let searching = Spec::Search { bundle: p.clone(), turn: name == "turn-search" };
+            searching.seats()?;
+            Ok(searching)
+        }
+        (Some("search" | "turn-search"), _) => {
+            Err(format!("search plays a heads-up serving bundle, and {} is not one", directory.display()))
+        }
+        (Some(other), _) => Err(format!("unknown level {other:?}; use medium, search or turn-search")),
     }
 }
 
@@ -1099,6 +1152,36 @@ mod tests {
                 assert!(hi - lo < width, "{spec}: {lo} to {hi} against {plain_lo} to {plain_hi}");
             }
         }
+    }
+
+    /// Search (P5.8) plays in a duplicate match as any other bot does: the same report
+    /// whatever the threads, its searches counted, its settings and sources recorded
+    /// (`RIVERMIND_TEST_BUNDLE`, a heads-up bundle).
+    #[test]
+    fn search_plays_in_a_match() {
+        assert_eq!(Spec::parse("turn-search:/b").unwrap(), Spec::Search { bundle: PathBuf::from("/b"), turn: true });
+        assert_eq!(Spec::parse("search:/b").unwrap().text(), "search:/b");
+        let Some(b) = std::env::var("RIVERMIND_TEST_BUNDLE").ok().filter(|b| !b.is_empty()) else { return };
+        let plan = [(Spec::parse("calling_station").unwrap(), 100)];
+        for spec in [format!("search:{b}"), format!("turn-search:{b}")] {
+            let candidate = Spec::parse(&spec).unwrap();
+            assert_eq!(candidate.seats().unwrap(), 2);
+            let settings = |threads| Settings { deals: 12, seed: 3, seats: None, aivat: false, threads };
+            let one = evaluate(&candidate, &plan, settings(1), |_| {}).unwrap();
+            let two = evaluate(&candidate, &plan, settings(2), |_| {}).unwrap();
+            assert_eq!(one, two, "{spec}");
+            let stats = &one["results"][0]["candidate_decisions"];
+            assert!(stats["searched"].as_u64().unwrap_or(0) > 0, "{spec}: {stats}");
+            assert_eq!(stats["fallback"].as_u64().unwrap_or(0), 0, "{spec}");
+            assert_eq!(stats["turn_searched"].as_u64().is_some(), spec.starts_with("turn"), "{spec}: {stats}");
+            assert_eq!(one["candidate"]["settings"]["turn"].is_object(), spec.starts_with("turn"));
+            assert_eq!(one["candidate"]["sources_sha256"].as_object().unwrap().len(), 2);
+            assert!(render_markdown(&one, "test", "command").contains("with real-time search"));
+        }
+        assert_eq!(
+            candidate_for(Path::new(&b), Some("turn-search")).unwrap(),
+            Spec::parse(&format!("turn-search:{b}")).unwrap()
+        );
     }
 
     #[test]

@@ -907,6 +907,49 @@ impl<'a> SearchPolicy<'a> {
     }
 }
 
+/// The settings `blueprint evaluate` plays a `search:` (river) or
+/// `turn-search:` bot with: the defaults, deterministic, with no time limit.
+pub fn evaluation_settings(turn: bool) -> SearchSettings {
+    SearchSettings { turn, ..SearchSettings::default() }
+}
+
+/// The settings as a report records them.
+pub fn describe_settings(settings: &SearchSettings) -> serde_json::Value {
+    let mut out = serde_json::json!({
+        "iterations": settings.iterations,
+        "floor": settings.floor,
+        "river_sizes": SEARCH_RIVER.name,
+    });
+    if settings.turn {
+        out["turn"] = serde_json::json!({
+            "iterations": settings.turn_iterations,
+            "rivers_per_iteration": settings.rivers_per_iteration,
+            "turn_sizes": SEARCH_TURN.name,
+            "continuations": crate::turn::CONTINUATIONS,
+            "bias": crate::turn::BIAS,
+            "carry": settings.carry.name(),
+        });
+    }
+    out
+}
+
+impl crate::simple::Bot for SearchPolicy<'_> {
+    fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
+        SearchPolicy::act(self, view, rng)
+    }
+
+    fn new_hand(&mut self) {
+        SearchPolicy::new_hand(self);
+    }
+
+    /// The blueprint's counts, with the searches beside them.
+    fn stats(&self) -> Option<BTreeMap<String, u64>> {
+        let mut out = self.blueprint.stats.clone();
+        out.extend(self.stats.iter().map(|(k, &v)| (k.clone(), v)));
+        Some(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

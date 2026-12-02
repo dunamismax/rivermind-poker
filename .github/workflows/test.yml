@@ -382,9 +382,9 @@ jobs:
           target/release/bots-reference nine "$RUNNER_TEMP/nine-run-bundle" --decisions 1000 > /dev/null
           target/release/search-match "$RUNNER_TEMP/hu" --deals 300 --iterations 50 --threads 2 --out "$RUNNER_TEMP/search.json"
           check '.searches > 0 and .fallbacks == 0' "$RUNNER_TEMP/search.json"
-          RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib -- turn aivat lbr
+          RIVERMIND_TEST_BUNDLE="$RUNNER_TEMP/hu" RIVERMIND_TEST_SIX_BUNDLE="$RUNNER_TEMP/six" cargo test --locked --release --lib -- turn aivat lbr search_plays
           target/release/search-match "$RUNNER_TEMP/hu" --deals 100 --iterations 50 --turn --turn-iterations 20 --threads 2 --out "$RUNNER_TEMP/turn.json"
-          check '.turn_searches > 0 and .fallbacks == 0' "$RUNNER_TEMP/turn.json"
+          check '.turn_searches > 0 and .carried > 0 and .fallbacks == 0' "$RUNNER_TEMP/turn.json"
           # The trainer against what Python's (deleted, P9.3c) wrote on the synthetic tables at seed 0
           # (trainer-digests.json): chunks from zeros and from a run's regrets, and runs heads-up and at
           # six seats, checkpoint for checkpoint, straight and resumed.

@@ -12,13 +12,18 @@
 //!   cargo run --release --bin search-match -- <bundle> [--deals 2000] [--seed 0]
 //!     [--threads 8] [--iterations 400] [--floor 0.002] [--stack-bb 100]
 //!     [--turn] [--turn-iterations 100] [--rivers 3] [--carry both|own|blueprint]
-//!     [--candidate search|blueprint] [--control blueprint|river]
+//!     [--candidate search|blueprint] [--control blueprint|river|turn]
+//!     [--control-carry blueprint|own|both]
 //!     [--out report.json] [--no-verify]
 //!
 //! `--turn` searches turn decisions too, to a depth limit (`turn.rs`), with
 //! the river's ranges carried from the turn solve (`--carry`, `search.rs`), and
 //! `--control river` makes the control river search instead of the
-//! blueprint, so that the paired result is what searching the turn adds.
+//! blueprint, so that the paired result is what searching the turn adds;
+//! `--control turn` makes it the same turn search with the river's ranges
+//! carried as `--control-carry` says (blueprint by default), so that the
+//! paired result is what carrying adds: both arms solve the same turns, and
+//! every hand without a river search cancels exactly.
 //!
 //! Beside the plain result it reports a paired one: every deal is played
 //! again with the blueprint in the candidate's seat, with the same decks and
@@ -76,6 +81,8 @@ struct Options {
     stack_bb: i64,
     candidate: String,
     control: String,
+    /// With `--control turn`: where the control's river ranges come from.
+    control_carry: Carry,
     out: Option<PathBuf>,
     verify: bool,
 }
@@ -91,6 +98,7 @@ fn options() -> Result<Options, String> {
         stack_bb: 100,
         candidate: "search".into(),
         control: "blueprint".into(),
+        control_carry: Carry::Blueprint,
         out: None,
         verify: true,
     };
@@ -116,6 +124,11 @@ fn options() -> Result<Options, String> {
             "--stack-bb" => o.stack_bb = value()?.parse().map_err(|e| format!("--stack-bb: {e}"))?,
             "--candidate" => o.candidate = value()?,
             "--control" => o.control = value()?,
+            "--control-carry" => {
+                let name = value()?;
+                o.control_carry =
+                    Carry::named(&name).ok_or(format!("--control-carry is blueprint, own or both, not {name}"))?
+            }
             "--out" => o.out = Some(PathBuf::from(value()?)),
             "--no-verify" => o.verify = false,
             _ if !arg.starts_with('-') && bundle.is_none() => bundle = Some(PathBuf::from(&arg)),
@@ -126,8 +139,8 @@ fn options() -> Result<Options, String> {
     if !matches!(o.candidate.as_str(), "search" | "blueprint") {
         return Err("--candidate is search or blueprint".into());
     }
-    if !matches!(o.control.as_str(), "blueprint" | "river") {
-        return Err("--control is blueprint or river".into());
+    if !matches!(o.control.as_str(), "blueprint" | "river" | "turn") {
+        return Err("--control is blueprint, river or turn".into());
     }
     Ok(o)
 }
@@ -159,6 +172,9 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
         match (mine, control) {
             (true, false) if o.candidate == "search" => search(o.settings),
             (true, true) if o.control == "river" => search(SearchSettings { turn: false, ..o.settings }),
+            (true, true) if o.control == "turn" => {
+                search(SearchSettings { turn: true, carry: o.control_carry, ..o.settings })
+            }
             _ => Ok(Bot::Blueprint(BlueprintPolicy::new(bundle).map_err(|e| e.0)?)),
         }
     };
@@ -311,7 +327,11 @@ fn run() -> Result<(), String> {
         "candidate": o.candidate,
         "commit": commit(),
         "opponent": "blueprint",
-        "control": o.control,
+        "control": if o.control == "turn" {
+            json!({"turn": true, "carry": o.control_carry.name()})
+        } else {
+            json!(o.control)
+        },
         "bundle": o.bundle.display().to_string(),
         "deals": o.deals,
         "seed": o.seed,

@@ -19,7 +19,7 @@
 //!     Train the nine-seat model's early table on a six-seat bundle and write
 //!     a checkpoint (P5.6, option 1): Python's `nine-train` run, byte for byte.
 //!   blueprint evaluate <model> --name NAME [--out docs/evaluations] [--deals 20000]
-//!     [--seed 0] [--against OPPONENT@STACK_BB]... [--level medium] [--seats N]
+//!     [--seed 0] [--against OPPONENT@STACK_BB]... [--level medium|search|turn-search] [--seats N]
 //!     [--aivat] [--tables DIR] [--threads N]
 //!     Duplicate matches of a checkpoint (or a run's latest), a serving bundle
 //!     or a nine-seat model against each opponent of a plan (the P5.4 plan by
@@ -27,7 +27,10 @@
 //!     evaluate`, deal for deal. A checkpoint plays its average strategy,
 //!     unrounded, on the card tables it records, or `--tables` when they have
 //!     moved; opponents are simple bots, `blueprint:<checkpoint>`,
-//!     `bundle:<directory>`, `nine:<directory>` or `medium:` before any of them.
+//!     `bundle:<directory>`, `nine:<directory>`, `search:<bundle>`,
+//!     `turn-search:<bundle>` or `medium:` before any of them. `--level search`
+//!     (or `turn-search`) plays a heads-up bundle with real-time search on the
+//!     river (or the turn and river), deterministic, with no time limit (P5.8).
 //!   blueprint lbr <model> --name NAME [--out docs/evaluations] [--deals 10000]
 //!     [--seed 0] [--stack 100] [--size 1/2]... [--samples 1000] [--seats N]
 //!     [--threads N]
