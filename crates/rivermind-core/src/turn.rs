@@ -54,6 +54,22 @@ pub const SEARCH_TURN: Abstraction = Abstraction {
     merged: false,
 };
 
+/// The blueprint's own turn sizes (`hu-m1`'s): bets of 1/2, 1 and 3/2 of the
+/// pot, one raise, then all-in only.
+pub const SEARCH_TURN_WIDE: Abstraction = Abstraction {
+    name: "search-turn-wide",
+    seats: 2,
+    preflop: &[],
+    postflop: [&[], &[&[(1, 2), (1, 1), (3, 2)], &[(1, 1)]], &[]],
+    depths: &[],
+    merged: false,
+};
+
+/// The turn sizes by name.
+pub fn turn_sizes_named(name: &str) -> Option<&'static Abstraction> {
+    [&SEARCH_TURN, &SEARCH_TURN_WIDE].into_iter().find(|a| a.name == name)
+}
+
 /// The continuations each player chooses among at a leaf: the blueprint, then
 /// biased toward folding, toward checking or calling, toward betting or raising.
 pub const CONTINUATIONS: usize = 4;
@@ -1123,6 +1139,37 @@ mod tests {
         assert_eq!(solve.nodes[solve.current].kind, Kind::Decision { role: 1 });
         let i = solve.hands.iter().position(|h| *h == hero || *h == [hero[1], hero[0]]).unwrap();
         assert_eq!(solve.frozen[0], Some((i, 0)));
+    }
+
+    #[test]
+    fn the_wide_turn_bets_the_blueprints_sizes() {
+        let Some(bundle) = bundle() else { return };
+        let state = checked_to_turn("2c7d9hJs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let d = bundle.depth_index(100).unwrap();
+        let sizes = |a: &'static Abstraction| {
+            let solve = TurnSolve::new(
+                &state,
+                &[],
+                a,
+                [vec![1.0; n], vec![1.0; n]],
+                hands.clone(),
+                None,
+                &bundle,
+                d,
+                &HU_M1,
+                1,
+            )
+            .unwrap();
+            solve.nodes[0].actions.clone()
+        };
+        // A 1,000-chip pot, 9,500 behind: check, the bets, all-in.
+        assert_eq!(sizes(&SEARCH_TURN), [Action::CHECK, Action::bet(500), Action::bet(1000), Action::bet(9500)]);
+        assert_eq!(
+            sizes(turn_sizes_named("search-turn-wide").unwrap()),
+            [Action::CHECK, Action::bet(500), Action::bet(1000), Action::bet(1500), Action::bet(9500)]
+        );
     }
 
     #[test]

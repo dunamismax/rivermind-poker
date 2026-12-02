@@ -38,7 +38,7 @@ use crate::iso::pair_cards;
 use crate::policy::{BlueprintPolicy, PolicyError, Served, served};
 use crate::pyrandom::PythonRandom;
 use crate::state::{Action, ActionKind, ActionRecord, HandState, Street, apply, legal_actions, start_hand};
-use crate::turn::{SEARCH_TURN, TurnSolve};
+use crate::turn::{SEARCH_TURN, TurnSolve, turn_sizes_named};
 use crate::view::SeatView;
 
 /// The river sizes search may bet and raise, by level, as fractions of the
@@ -76,6 +76,8 @@ pub struct SearchSettings {
     /// Threads a turn search values its leaves' river cards on; the result
     /// does not depend on it, only the time.
     pub turn_threads: usize,
+    /// The turn's bet sizes, by name (`turn::turn_sizes_named`).
+    pub turn_sizes: &'static str,
 }
 
 /// Where a river search after a searched turn takes each role's range from.
@@ -119,6 +121,7 @@ impl Default for SearchSettings {
             rivers_per_iteration: 3,
             carry: Carry::Both,
             turn_threads: 1,
+            turn_sizes: SEARCH_TURN.name,
         }
     }
 }
@@ -855,7 +858,8 @@ impl<'a> SearchPolicy<'a> {
         let mut solve = TurnSolve::new(
             &start,
             &real,
-            &SEARCH_TURN,
+            turn_sizes_named(self.settings.turn_sizes)
+                .ok_or_else(|| PolicyError(format!("unknown turn sizes {:?}", self.settings.turn_sizes)))?,
             ranges,
             hands,
             Some((role, hole)),
@@ -929,7 +933,7 @@ pub fn describe_settings(settings: &SearchSettings) -> serde_json::Value {
         out["turn"] = serde_json::json!({
             "iterations": settings.turn_iterations,
             "rivers_per_iteration": settings.rivers_per_iteration,
-            "turn_sizes": SEARCH_TURN.name,
+            "turn_sizes": settings.turn_sizes,
             "continuations": crate::turn::CONTINUATIONS,
             "bias": crate::turn::BIAS,
             "carry": settings.carry.name(),

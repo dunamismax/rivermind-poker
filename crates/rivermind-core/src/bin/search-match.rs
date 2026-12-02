@@ -12,7 +12,7 @@
 //!   cargo run --release --bin search-match -- <bundle> [--deals 2000] [--seed 0]
 //!     [--threads 8] [--iterations 400] [--floor 0.002] [--stack-bb 100]
 //!     [--turn] [--turn-iterations 100] [--rivers 3] [--carry both|own|blueprint]
-//!     [--turn-threads 1]
+//!     [--turn-threads 1] [--turn-sizes search-turn|search-turn-wide]
 //!     [--candidate search|blueprint] [--control blueprint|river|turn]
 //!     [--control-carry blueprint|own|both]
 //!     [--out report.json] [--no-verify]
@@ -120,6 +120,12 @@ fn options() -> Result<Options, String> {
                 let name = value()?;
                 o.settings.carry =
                     Carry::named(&name).ok_or(format!("--carry is blueprint, own or both, not {name}"))?
+            }
+            "--turn-sizes" => {
+                let name = value()?;
+                o.settings.turn_sizes = rivermind_core::turn::turn_sizes_named(&name)
+                    .ok_or(format!("--turn-sizes is search-turn or search-turn-wide, not {name}"))?
+                    .name
             }
             "--turn-threads" => {
                 o.settings.turn_threads = value()?.parse().map_err(|e| format!("--turn-threads: {e}"))?
@@ -321,7 +327,7 @@ fn run() -> Result<(), String> {
         settings["turn"] = json!({
             "iterations": o.settings.turn_iterations,
             "rivers_per_iteration": o.settings.rivers_per_iteration,
-            "turn_sizes": "search-turn",
+            "turn_sizes": o.settings.turn_sizes,
             "continuations": rivermind_core::turn::CONTINUATIONS,
             "bias": rivermind_core::turn::BIAS,
             "carry": o.settings.carry.name(),
