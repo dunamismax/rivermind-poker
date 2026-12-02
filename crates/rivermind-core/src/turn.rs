@@ -34,6 +34,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::abstraction::{Abstraction, abstract_actions, street_level};
@@ -318,6 +319,44 @@ impl ContinuationBuilder<'_> {
     }
 }
 
+/// What one player's pass of `TurnSolve::run` keeps between its steps.
+struct TurnPass {
+    /// Each decision's current strategy, by node.
+    strategy: Vec<Vec<F>>,
+    /// The player's reach of its own decisions and of the leaves, by node.
+    own: Vec<Vec<F>>,
+    /// The other's reach of the terminals and leaves, by node.
+    other: Vec<Vec<F>>,
+    /// The other's choice of continuation at each leaf, `[k][hand]`.
+    mix: Vec<Vec<F>>,
+    /// Each leaf's continuation values for the player, `[k][hand]`.
+    u: Vec<Vec<F>>,
+    /// The (node, leaf, river card) triples to value, leaf by leaf, each
+    /// leaf's cards in the draw's order.
+    tasks: Vec<(usize, usize, usize)>,
+    /// Buffers for `river_leaf_with`, one set a thread.
+    scratch: Vec<LeafScratch>,
+}
+
+impl TurnPass {
+    fn new(nodes: usize, leaves: usize) -> TurnPass {
+        TurnPass {
+            strategy: vec![Vec::new(); nodes],
+            own: vec![Vec::new(); nodes],
+            other: vec![Vec::new(); nodes],
+            mix: vec![Vec::new(); leaves],
+            u: vec![Vec::new(); leaves],
+            tasks: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+}
+
+fn set(to: &mut Vec<F>, from: &[F]) {
+    to.clear();
+    to.extend_from_slice(from);
+}
+
 /// Buffers `river_leaf` reuses, one set a thread.
 #[derive(Default)]
 struct LeafScratch {
@@ -387,8 +426,8 @@ pub struct TurnSolve {
     /// Discounted CFR (Brown and Sandholm, 2019: α 1.5, β 0, γ 2), the
     /// default; false for CFR+ with linear averaging.
     pub discounted: bool,
-    /// Threads a leaf's river cards are valued on (the result does not
-    /// depend on it).
+    /// Threads a pass's leaves are valued on, started once a pass (the
+    /// result does not depend on it).
     pub threads: usize,
     /// The node where the real turn actions lead.
     pub current: usize,
@@ -837,7 +876,9 @@ impl TurnSolve {
         local
     }
 
-    /// One pass for player `p`: its counterfactual values at `v`.
+    /// One pass for player `p`: its counterfactual values at `v`, all in one
+    /// walk (`run` does the same in three steps; the tests hold it to this).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn walk(&mut self, v: usize, p: usize, own: &[F], other: &[F], up: Update, draw: &[usize], scale: F) -> Vec<F> {
         let h = self.hands.len();
@@ -917,8 +958,18 @@ impl TurnSolve {
 
     /// Run discounted CFR (or CFR+ with linear averaging), with alternating
     /// updates, for `iterations` more iterations, or until `deadline`.
+    ///
+    /// Each player's pass is three steps, as the river's is: every strategy
+    /// and reach down the tree (`down`), then every leaf's river cards valued
+    /// together, on `threads` threads started once for the pass
+    /// (`value_leaves`), then values, regrets and averages back up in the
+    /// walk's order (`up`). It is the one-pass `walk` to the bit
+    /// (`the_turn_passes_are_the_walk_to_the_bit`): a node's regrets change
+    /// only in its own player's pass, after its children, so every strategy
+    /// the walk would take on its way down is already known at the top.
     pub fn run(&mut self, iterations: usize, deadline: Option<Instant>) {
         let ranges = self.ranges.clone();
+        let mut pass = TurnPass::new(self.nodes.len(), self.leaves.len());
         for _ in 0..iterations {
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 break;
@@ -927,9 +978,199 @@ impl TurnSolve {
             self.iterations += 1;
             let up = Update::new(self.discounted, self.iterations);
             for p in 0..2 {
-                self.walk(0, p, &ranges[p], &ranges[1 - p], up, &draw, scale);
+                self.down(0, p, &ranges[p], &ranges[1 - p], &mut pass);
+                self.value_leaves(p, &draw, scale, &mut pass);
+                self.up(0, p, up, &draw, scale, &mut pass);
             }
         }
+    }
+
+    /// `walk`'s way down for player `p`: each decision's current strategy,
+    /// `p`'s reach of its own decisions and of the leaves, the other's reach
+    /// of every terminal and leaf, and the other's choice of continuation at
+    /// each leaf.
+    fn down(&self, v: usize, p: usize, own: &[F], other: &[F], pass: &mut TurnPass) {
+        let h = self.hands.len();
+        let node = &self.nodes[v];
+        match node.kind {
+            Kind::Fold { .. } | Kind::AllIn => {
+                set(&mut pass.other[v], other);
+                return;
+            }
+            Kind::Leaf { leaf } => {
+                set(&mut pass.own[v], own);
+                set(&mut pass.other[v], other);
+                pass.mix[leaf] = self.leaf_strategy(leaf, 1 - p, false);
+                return;
+            }
+            Kind::Decision { .. } => {}
+        }
+        let Kind::Decision { role } = node.kind else { unreachable!() };
+        let mut strategy = std::mem::take(&mut pass.strategy[v]);
+        strategy.resize(node.actions.len() * h, 0.0);
+        self.current_strategy(v, &mut strategy);
+        for (a, &c) in node.children.iter().enumerate() {
+            let row = &strategy[a * h..(a + 1) * h];
+            if role == p {
+                let reach: Vec<F> = own.iter().zip(row).map(|(o, s)| o * s).collect();
+                self.down(c, p, &reach, other, pass);
+            } else {
+                let reach: Vec<F> = other.iter().zip(row).map(|(o, s)| o * s).collect();
+                self.down(c, p, own, &reach, pass);
+            }
+        }
+        if role == p {
+            set(&mut pass.own[v], own);
+        }
+        pass.strategy[v] = strategy;
+    }
+
+    /// Every leaf's continuation values for `p` (`leaf_values`, `[k][hand]`),
+    /// from the reaches `down` left: each (leaf, river card) pair is valued
+    /// on whichever of `threads` threads is free, and each leaf's cards join
+    /// in the draw's order, so the values are the bits `leaf_values` gives. A
+    /// leaf the other never reaches is worth nothing to `p`, as `leaf_values`
+    /// finds it.
+    fn value_leaves(&self, p: usize, draw: &[usize], scale: F, pass: &mut TurnPass) {
+        let h = self.hands.len();
+        pass.tasks.clear();
+        for (v, node) in self.nodes.iter().enumerate() {
+            let Kind::Leaf { leaf } = node.kind else { continue };
+            let u = &mut pass.u[leaf];
+            u.clear();
+            u.resize(K * h, 0.0);
+            if pass.other[v].iter().any(|&x| x != 0.0) {
+                pass.tasks.extend(draw.iter().map(|&r| (v, leaf, r)));
+            }
+        }
+        let tasks = &pass.tasks;
+        let threads = self.threads.clamp(1, tasks.len().max(1));
+        if pass.scratch.len() < threads {
+            pass.scratch.resize_with(threads, LeafScratch::default);
+        }
+        let (other, mix) = (&pass.other, &pass.mix);
+        let value = |t: usize, s: &mut LeafScratch| {
+            let (v, leaf, r) = tasks[t];
+            self.river_leaf_with(leaf, p, &other[v], &mix[leaf], r, s)
+        };
+        let mut locals: Vec<Vec<[F; K]>> = Vec::with_capacity(tasks.len());
+        if threads == 1 {
+            let s = &mut pass.scratch[0];
+            locals.extend((0..tasks.len()).map(|t| value(t, s)));
+        } else {
+            let next = AtomicUsize::new(0);
+            let work = |s: &mut LeafScratch| {
+                let mut done = Vec::new();
+                loop {
+                    let t = next.fetch_add(1, Ordering::Relaxed);
+                    if t >= tasks.len() {
+                        return done;
+                    }
+                    done.push((t, value(t, s)));
+                }
+            };
+            let mut slots: Vec<Option<Vec<[F; K]>>> = vec![None; tasks.len()];
+            std::thread::scope(|scope| {
+                let (first, rest) = pass.scratch[..threads].split_first_mut().expect("a thread");
+                let handles: Vec<_> = rest.iter_mut().map(|s| scope.spawn(|| work(s))).collect();
+                for (t, local) in work(first) {
+                    slots[t] = Some(local);
+                }
+                for handle in handles {
+                    for (t, local) in handle.join().expect("a leaf's thread") {
+                        slots[t] = Some(local);
+                    }
+                }
+            });
+            locals.extend(slots.into_iter().map(|l| l.expect("every pair valued")));
+        }
+        for (local, &(_, leaf, r)) in locals.iter().zip(tasks) {
+            let u = &mut pass.u[leaf];
+            for (acc, &i) in local.iter().zip(&self.rivers[r].index) {
+                for k in 0..K {
+                    u[k * h + i as usize] += scale * acc[k];
+                }
+            }
+        }
+    }
+
+    /// `walk`'s way up for player `p`, from what `down` and `value_leaves`
+    /// left: its counterfactual values at `v`, with its regrets and averages
+    /// updated as the walk updates them.
+    fn up(&mut self, v: usize, p: usize, up: Update, draw: &[usize], scale: F, pass: &mut TurnPass) -> Vec<F> {
+        let h = self.hands.len();
+        let mut values = vec![0.0; h];
+        let amount = self.nodes[v].amount as F;
+        match self.nodes[v].kind {
+            Kind::Fold { folder } => {
+                self.board.fold(&pass.other[v], if folder == p { -amount } else { amount }, &mut values);
+                return values;
+            }
+            Kind::AllIn => {
+                let other = std::mem::take(&mut pass.other[v]);
+                self.all_in(amount, &other, draw, scale, &mut values);
+                pass.other[v] = other;
+                return values;
+            }
+            Kind::Leaf { leaf } => {
+                let u = &pass.u[leaf];
+                let own = &pass.own[v];
+                let mine = self.leaf_strategy(leaf, p, false);
+                for k in 0..K {
+                    for i in 0..h {
+                        values[i] += mine[k * h + i] * u[k * h + i];
+                    }
+                }
+                let at = self.leaf_slot(leaf, p);
+                for k in 0..K {
+                    for i in 0..h {
+                        let r = &mut self.leaf_regrets[at + k * h + i];
+                        *r = up.regret(*r, u[k * h + i] - values[i]);
+                        let m = &mut self.leaf_average[at + k * h + i];
+                        *m = *m * up.keep + up.weight * own[i] * mine[k * h + i];
+                    }
+                }
+                return values;
+            }
+            Kind::Decision { .. } => {}
+        }
+        let Kind::Decision { role } = self.nodes[v].kind else { unreachable!() };
+        let children = std::mem::take(&mut self.nodes[v].children);
+        let strategy = std::mem::take(&mut pass.strategy[v]);
+        if role == p {
+            let mut child_values = Vec::with_capacity(children.len());
+            for (a, &c) in children.iter().enumerate() {
+                let row = &strategy[a * h..(a + 1) * h];
+                let got = self.up(c, p, up, draw, scale, pass);
+                for ((x, s), g) in values.iter_mut().zip(row).zip(&got) {
+                    *x += s * g;
+                }
+                child_values.push(got);
+            }
+            let slot = self.nodes[v].slot;
+            let own = &pass.own[v];
+            for (a, got) in child_values.iter().enumerate() {
+                let regrets = &mut self.regrets[slot + a * h..slot + (a + 1) * h];
+                for ((r, g), x) in regrets.iter_mut().zip(got).zip(&values) {
+                    *r = up.regret(*r, g - x);
+                }
+                let average = &mut self.average[slot + a * h..slot + (a + 1) * h];
+                let row = &strategy[a * h..(a + 1) * h];
+                for ((m, o), s) in average.iter_mut().zip(own).zip(row) {
+                    *m = *m * up.keep + up.weight * o * s;
+                }
+            }
+        } else {
+            for &c in &children {
+                let got = self.up(c, p, up, draw, scale, pass);
+                for (x, g) in values.iter_mut().zip(&got) {
+                    *x += g;
+                }
+            }
+        }
+        self.nodes[v].children = children;
+        pass.strategy[v] = strategy;
+        values
     }
 
     /// The best response's values for `p` against the other's average
@@ -1383,6 +1624,44 @@ mod tests {
         assert!(one.0.iter().any(|&r| r != 0.0));
         assert_eq!(solved(2), one);
         assert_eq!(solved(3), one);
+    }
+
+    #[test]
+    fn the_turn_passes_are_the_walk_to_the_bit() {
+        let Some(bundle) = bundle() else { return };
+        let bits = |s: &TurnSolve| {
+            [&s.regrets, &s.average, &s.leaf_regrets, &s.leaf_average]
+                .map(|v| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+        };
+        let hero = [cards("Ah").unwrap()[0], cards("Kd").unwrap()[0]];
+        for (real, fixed, discounted) in
+            [(vec![], None, true), (vec![Action::CHECK], Some((1, hero)), true), (vec![], None, false)]
+        {
+            let walked = {
+                let mut s = solve_for(&bundle, &real, fixed);
+                s.per_iteration = 3;
+                s.discounted = discounted;
+                let ranges = s.ranges.clone();
+                for _ in 0..8 {
+                    let (draw, scale) = s.draw(false);
+                    s.iterations += 1;
+                    let up = Update::new(s.discounted, s.iterations);
+                    for p in 0..2 {
+                        s.walk(0, p, &ranges[p], &ranges[1 - p], up, &draw, scale);
+                    }
+                }
+                bits(&s)
+            };
+            assert!(walked[0].iter().any(|&r| r != 0));
+            for threads in [1, 3] {
+                let mut s = solve_for(&bundle, &real, fixed);
+                s.per_iteration = 3;
+                s.discounted = discounted;
+                s.threads = threads;
+                s.run(8, None);
+                assert!(bits(&s) == walked, "{threads} threads, real {real:?}, discounted {discounted}");
+            }
+        }
     }
 
     #[test]

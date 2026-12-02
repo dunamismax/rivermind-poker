@@ -1,0 +1,53 @@
+{
+  "bb_per_100": 6.17,
+  "big_blind_bb_per_100": -3.49,
+  "bundle": "../artifacts/models/hu-m1-s0-1024m/bundle",
+  "button_bb_per_100": 15.83,
+  "candidate": "search",
+  "carried": 13889,
+  "commit": "ed0c7aa855c4fa22a657e7562db43e4625237143-dirty",
+  "control": "river",
+  "deals": 20000,
+  "fallbacks": 0,
+  "interval_bb_per_100": [
+    -3.72,
+    16.06
+  ],
+  "opponent": "blueprint",
+  "paired_bb_per_100": -2.76,
+  "paired_interval_bb_per_100": [
+    -11.66,
+    6.14
+  ],
+  "search_ms": {
+    "max": 16576.1,
+    "mean": 1123.8,
+    "p50": 1039.3,
+    "p95": 2232.3
+  },
+  "searches": 13889,
+  "seconds": 17426.0,
+  "seed": 0,
+  "settings": {
+    "floor": 0.002,
+    "iterations": 400,
+    "river_sizes": "search-river",
+    "turn": {
+      "bias": 5.0,
+      "carry": "both",
+      "continuations": 4,
+      "iterations": 100,
+      "rivers_per_iteration": 3,
+      "turn_sizes": "search-turn"
+    }
+  },
+  "stack_bb": 100,
+  "threads": 5,
+  "turn_search_ms": {
+    "max": 42325.9,
+    "mean": 2749.0,
+    "p50": 2476.8,
+    "p95": 5571.4
+  },
+  "turn_searches": 20110
+}
