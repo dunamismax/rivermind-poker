@@ -52,9 +52,15 @@
 //!     decision in the registry, its page and the site's extract, whatever
 //!     the outcome; a promoted run's checkpoint and bundle are kept under
 //!     STORE. Exits 1 unless the run was promoted.
-//!   blueprint level <report.json> [--date D] [--registry R] [--page P] [--site S]
+//!   blueprint level <report.json> [--lbr <lbr.json>] [--date D] [--registry R] [--page P] [--site S]
 //!     Record an evaluation made with `--level medium` as RiverMind Medium
-//!     for the champion it was made from (P5.7).
+//!     for the champion it was made from (P5.7), or one made with `--level
+//!     search` or `turn-search` of the heads-up champion's served bundle,
+//!     with `--lbr` its LBR report (`blueprint lbr <bundle> --level ...`), put
+//!     to the raised gate: it must beat RiverMind Easy, the calling station and
+//!     the blueprint alone, and be no more exploitable than the champion. A
+//!     search level that passed is what the site plays as RiverMind Hard
+//!     (P5.8). Exits 1 when a search level did not pass.
 //!   blueprint record-lbr <report.json> [--date D] [--registry R] [--page P]
 //!     Record an LBR report against the registered model it measured (P9.1).
 //!   blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR
@@ -632,20 +638,35 @@ fn promote_command(args: &[String]) -> Result<bool, String> {
     Ok(decision["outcome"].str() == "promoted")
 }
 
-fn level_command(args: &[String]) -> Result<(), String> {
-    let o = Options::parse(args, &["--registry", "--page", "--site", "--date"], &[])?;
-    let report_path = PathBuf::from(o.one("blueprint level REPORT [--registry R] [--page P] [--site S] [--date D]")?);
+fn level_command(args: &[String]) -> Result<bool, String> {
+    let o = Options::parse(args, &["--registry", "--page", "--site", "--date", "--lbr"], &[])?;
+    let report_path =
+        PathBuf::from(o.one("blueprint level REPORT [--lbr LBR] [--registry R] [--page P] [--site S] [--date D]")?);
     let registry_path = o.path("--registry", registry::REGISTRY);
     let report = Published::evaluation(&report_path, &registry_path)?;
     let mut reg = registry::load(&registry_path)?;
-    let entry = registry::record_level(&mut reg, &o.date(), &report)?;
+    let date = o.date();
+    let docs = registry_path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let search = registry::SEARCH_LEVELS.contains(&report.report["candidate"]["spec"].str());
+    let entry = if search {
+        let lbr = o.get("--lbr").map(|p| Published::lbr(Path::new(p), &registry_path)).transpose()?;
+        let level = registry::SearchLevel { date: &date, report: &report, lbr: lbr.as_ref(), docs: &docs };
+        registry::record_search_level(&mut reg, &level)?
+    } else {
+        if o.get("--lbr").is_some() {
+            return Err("--lbr is for a search level; a Medium is not measured by LBR".into());
+        }
+        registry::record_level(&mut reg, &date, &report)?
+    };
     registry::write(&reg, &registry_path, &o.path("--page", registry::PAGE), o.site().as_deref())?;
     let mut shown = Py::Dict(vec![]);
-    for key in ["format", "level", "champion", "share", "report", "results"] {
-        shown.set(key, entry[key].clone());
+    for key in ["format", "level", "champion", "share", "settings", "report", "results", "lbr", "outcome"] {
+        if entry.contains(key) {
+            shown.set(key, entry[key].clone());
+        }
     }
     println!("{}", shown.dumps_indented());
-    Ok(())
+    Ok(!search || entry["outcome"].str() == "passed")
 }
 
 fn record_lbr_command(args: &[String]) -> Result<(), String> {
@@ -857,7 +878,7 @@ fn main() -> ExitCode {
         Some("champions") => passed(champions_command(&args[1..])),
         Some("info") => info_command(&args[1..]),
         Some("strategy") => strategy_command(&args[1..]),
-        Some("level") => level_command(&args[1..]),
+        Some("level") => passed(level_command(&args[1..])),
         Some("record-lbr") => record_lbr_command(&args[1..]),
         Some("override") => override_command(&args[1..]),
         _ => Err("usage: blueprint tree [--abstraction NAME] [--against BUNDLE] | blueprint game OUT --tables DIR \

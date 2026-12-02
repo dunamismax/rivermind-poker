@@ -90,17 +90,17 @@ const handNo = (message: TableMessage): number => message.view.hand?.hand_no ?? 
 const botOf = (message: TableMessage) => message.view.seats[1]!;
 
 describe('loading a champion', () => {
-	it('loads the registered bundle and plays it', () => {
+	it('loads the registered bundle and plays it', async () => {
 		const bundle = loadChampion(models, champion);
 		expect(bundle.path).toBe(bundlePath(models, champion));
 		const policy = new ChampionPolicy(champion, bundle);
 		const state = startHand(handConfig(50, 100), [10_000, 10_000], 0, {
 			rng: new PythonRandom(5)
 		});
-		const action = policy.act(seatView(state, state.toAct!), new PythonRandom(6));
+		const action = await policy.act(seatView(state, state.toAct!), new PythonRandom(6));
 		expect(['fold', 'call', 'raise']).toContain(action.kind);
 		// Each table gets a policy with its own memory of hands, over the same arrays.
-		const [one, two] = [policy.forTable(), policy.forTable()];
+		const [one, two] = [policy.forTable(), policy.forTable()] as TablePolicy[];
 		expect(one).toBeInstanceOf(TablePolicy);
 		expect(one.heads).toBeInstanceOf(BlueprintPolicy);
 		expect(one.multi).toBeNull();

@@ -40,10 +40,23 @@
 		recorded: string;
 		evaluation: { report: string; deals: number; seed: number; results: Row[] };
 	}
+	interface Search {
+		level: string;
+		recorded: string;
+		evaluation: { report: string; deals: number; seed: number; results: Row[] };
+		lbr: {
+			report: string;
+			lbr_bb_per_100: number;
+			ci95: number[];
+			blueprint_lbr_bb_per_100: number;
+		};
+	}
 	// A champion's difficulty levels (P5.7) are in the extract once `blueprint level` records one.
 	const champions = registry.champions.map((c) => ({
 		...c,
 		medium: ((c as { levels?: { medium?: Level } }).levels?.medium ?? null) as Level | null,
+		// RiverMind Hard's search level (P5.8), in the extract once one passed the raised gate.
+		search: ((c as { levels?: { search?: Search } }).levels?.search ?? null) as Search | null,
 		// A nine-seat model (P5.6, option 1) plays on the six-seat champion it names.
 		buildsOn: ((c as { builds_on?: string }).builds_on ?? null) as string | null,
 		// The owner's promotion of a model the gate found even with the one before it (D-30).
@@ -78,9 +91,11 @@
 	const opponentName = (row: { opponent: string; name: string | null }) =>
 		row.opponent === 'champion'
 			? `The champion before it${row.name ? ` (${row.name})` : ''}`
-			: row.opponent === 'hard'
-				? `RiverMind Hard${row.name ? ` (${row.name})` : ''}`
-				: (OPPONENTS[row.opponent] ?? row.opponent);
+			: row.opponent === 'blueprint'
+				? `The same model without search${row.name ? ` (${row.name})` : ''}`
+				: row.opponent === 'hard'
+					? `RiverMind Hard${row.name ? ` (${row.name})` : ''}`
+					: (OPPONENTS[row.opponent] ?? row.opponent);
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
@@ -232,6 +247,74 @@
 						has every input, so anyone can rerun it and get the same numbers.
 					</p>
 				{/each}
+
+				{#if champion.search}
+					{@const search = champion.search}
+					<h4 class="mt-8 mb-3 text-paper">With real-time search</h4>
+					<p>
+						In a heads-up hand RiverMind Hard plays this model until the {search.level ===
+						'turn-search'
+							? 'turn'
+							: 'river'}, then works out each decision afresh: it solves the rest of the hand for
+						every holding either player could have, given how the hand was played, and plays its own
+						share of that solution.{search.level === 'turn-search'
+							? ' On the turn it looks ahead to the river through the model’s own play.'
+							: ''} A decision that takes longer than two seconds falls back to the model alone. This
+						way of playing was measured on its own:
+					</p>
+					<div class="mt-5 overflow-x-auto">
+						<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
+							<caption class="sr-only">Results of {champion.name} with real-time search</caption>
+							<thead class="text-gold-light">
+								<tr>
+									<th scope="col" class={cell}>Against, and stacks</th>
+									<th scope="col" class="{wide} {narrow}">Hands</th>
+									<th scope="col" class="{number} {middle}">Won per 100</th>
+									<th scope="col" class="{interval} {broad}">95% interval</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each search.evaluation.results as row (`${row.opponent}-${row.stack_bb}`)}
+									<tr class={row.gate ? 'text-paper' : ''}>
+										<th scope="row" class="{cell} font-[400]">
+											{opponentName(row)}{#if row.gate}<span class="text-gold-light">*</span>{/if}
+											<span class="block text-haze">{row.stack_bb} bb</span>
+										</th>
+										<td class={wide}>{row.hands.toLocaleString('en-US')}</td>
+										<td class={number}>{winRate(row.bb_per_100)}</td>
+										<td class={interval}>{winRate(row.ci95[0])} to {winRate(row.ci95[1])}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+					<p class="mt-3 text-s text-haze">
+						<span class="text-gold-light">*</span> Search is served only if each of these intervals
+						is above zero, and if it is no easier to exploit than the model alone: a best response
+						that looks one decision ahead won at least {search.lbr.lbr_bb_per_100.toFixed(2)} big blinds
+						per 100 hands against it ({search.lbr.ci95[0].toFixed(2)} to {search.lbr.ci95[1].toFixed(
+							2
+						)}), against {search.lbr.blueprint_lbr_bb_per_100.toFixed(2)} for the model alone.
+						{search.evaluation.deals.toLocaleString('en-US')} deals a matchup, seed {search
+							.evaluation.seed}.
+						<a
+							class="text-gold-light"
+							href="{REPOSITORY}/{search.evaluation.report}.md"
+							rel="noreferrer external"
+						>
+							The full report
+						</a>
+						and
+						<a
+							class="text-gold-light"
+							href="{REPOSITORY}/{search.lbr.report}.md"
+							rel="noreferrer external"
+						>
+							the exploitability report
+						</a>
+						have every input.
+					</p>
+				{/if}
 
 				<h4 class="mt-8 mb-3 text-paper">What these numbers do not say</h4>
 				<ul class={list}>

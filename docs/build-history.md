@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-02 · The coordinator: TestFlight build 10; P7.8's crossplay runs.**
+- **Build 10:** the build number, `build-10.json` (seeded deck) and `ios/test.sh` with the database (package 156/157, a load flake that passed 3/3 alone; app 26 passed, 9 skipped). Xcode's account dropped during `ios/release.sh`'s export, so the checks and `altool` upload were run by hand (AGENTS.md section 3); `VALID`, Owner and Friends, `IN_BETA_TESTING`. Evidence under P5D.17.
+- **P7.8:** `ios/crossplay.sh` at `be3f5eb` failed twice: the UI test's race (fixed in `9f95ee6` by build run 10) and once under load ~160 from another project. `crossplay.sh`, the five `voice-crossplay.sh` modes and `screenshots.sh` still need one end-to-end run on a quiet machine.
+- **Deploy:** `423d005` deployed (release `20261202T144421Z-423d005496d9`; smokes passed, restart 3 s, live 101 MiB).
+- **Next:** unchanged from build run 10's entry (P5.8's background matches; P7.8's runs).
+
 **2026-12-02 · Build run 10: P5.8 carries the turn's ranges; P7.8's crossplay race.**
 - **P7.8:** `CrossPlayUITests` read a hand's number and result in separate queries, so the coordinator's run stored hand #11's result as "" (fixed: one accessibility snapshot; the log wait is 30 s). Simulator build and `ios/test.sh package` 157 passed; the coordinator reruns `crossplay.sh` (`9f95ee6`).
 - **P5.8 built:** the river search starts from the turn solve's ranges (`--carry`, default both); `blueprint evaluate` plays `search:`/`turn-search:`; `search-match --control turn`; threaded leaves (same bits); `--turn-sizes search-turn-wide`. CI's `rust` job runs the new tests and checks a turn match carries.

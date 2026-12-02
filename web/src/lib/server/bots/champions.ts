@@ -36,7 +36,10 @@ import { medium, MEDIUM, MEDIUM_SHARE, type MixedPolicy } from './levels.ts';
 import { MultiwayBlueprintPolicy } from './multiway.ts';
 import { loadNineBundle, NineSeatPolicy, SEATS as NINE_SEATS, type NineBundle } from './nine.ts';
 import type { Stats } from './blueprint.ts';
+import { PythonRandom } from './mt.ts';
+import type { NativeSearch } from './native.ts';
 import type { BotRandom, Policy } from './policies.ts';
+import { SearchPolicy, type SearchSettings } from './search.ts';
 
 /** The bot kind that plays a format's champion. */
 export const HARD = 'hard';
@@ -85,7 +88,7 @@ export interface Champion {
 	 */
 	override?: { by: string; note: string; lbr_waived: boolean };
 	/** The champion's difficulty levels with a recorded evaluation (`blueprint level`, P5.7). */
-	levels?: { medium?: ChampionLevel };
+	levels?: { medium?: ChampionLevel; search?: ChampionSearch };
 }
 
 /** A difficulty level made from a champion, and its own published evaluation. */
@@ -94,6 +97,108 @@ export interface ChampionLevel {
 	share: number;
 	recorded: string;
 	evaluation: ChampionEvaluation;
+}
+
+/**
+ * Real-time search on a heads-up champion's served bundle (P5.8), recorded by
+ * `blueprint level` only once it passed the raised gate: it beat RiverMind
+ * Easy, the calling station and the blueprint alone, and its LBR was no worse
+ * than the champion's. RiverMind Hard plays it in heads-up hands, with the
+ * recorded settings.
+ */
+export interface ChampionSearch {
+	/** `search` (the river) or `turn-search` (the turn and the river). */
+	level: 'search' | 'turn-search';
+	/** The settings as the Rust core records them in a report (`describe_settings`). */
+	settings: RecordedSearchSettings;
+	recorded: string;
+	/** Its evaluation: `blueprint` is the same bundle without search. */
+	evaluation: ChampionEvaluation;
+	lbr: {
+		report: string;
+		lbr_bb_per_100: number;
+		ci95: [number, number];
+		blueprint_lbr_bb_per_100: number;
+		blueprint_ci95: [number, number];
+	};
+}
+
+export interface RecordedSearchSettings {
+	iterations: number;
+	floor: number;
+	river_sizes: string;
+	turn?: {
+		iterations: number;
+		rivers_per_iteration: number;
+		turn_sizes: string;
+		continuations: number;
+		bias: number;
+		carry: 'both' | 'own' | 'blueprint';
+	};
+}
+
+/**
+ * The settings the addon opens a bot with to play `recorded`, with a time
+ * limit for serving. What the addon cannot be told (the floor, the river's
+ * sizes, the turn's continuations) is its default, and `openSearch` checks
+ * the opened bot describes itself as `recorded`.
+ */
+export function searchSettingsOf(
+	recorded: RecordedSearchSettings,
+	timeLimitMs: number | null
+): SearchSettings {
+	const turn = recorded.turn;
+	return {
+		iterations: recorded.iterations,
+		...(timeLimitMs === null ? {} : { timeLimitMs }),
+		turn: turn !== undefined,
+		...(turn === undefined
+			? {}
+			: {
+					turnIterations: turn.iterations,
+					riversPerIteration: turn.rivers_per_iteration,
+					carry: turn.carry,
+					turnSizes: turn.turn_sizes
+				})
+	};
+}
+
+/** Each searched decision's limit when served: past it the bot plays its blueprint (P5.8's serving budget). */
+export const SEARCH_TIME_LIMIT_MS = 2000;
+
+/**
+ * A searching bot for `champion`'s recorded search level on the bundle at
+ * `path`, refused unless it describes itself with the recorded settings: the
+ * site plays what was evaluated (D-7).
+ */
+export function openSearch(
+	path: string,
+	search: ChampionSearch,
+	options: { timeLimitMs?: number | null; addon?: NativeSearch } = {}
+): SearchPolicy {
+	const timeLimitMs =
+		options.timeLimitMs === undefined ? SEARCH_TIME_LIMIT_MS : options.timeLimitMs;
+	const policy = new SearchPolicy(path, searchSettingsOf(search.settings, timeLimitMs), {
+		name: HARD,
+		...(options.addon ? { addon: options.addon } : {})
+	});
+	const described = policy.describe();
+	delete described.time_limit_ms;
+	if (canonical(described) !== canonical(search.settings)) {
+		throw new BundleError(
+			`the searching bot plays ${canonical(described)}, not the recorded ${canonical(search.settings)}`
+		);
+	}
+	return policy;
+}
+
+/** JSON with every object's keys sorted, to compare settings. */
+function canonical(value: unknown): string {
+	return JSON.stringify(value, (_, v: unknown) =>
+		v !== null && typeof v === 'object' && !Array.isArray(v)
+			? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+			: v
+	);
 }
 
 export interface ChampionRegistry {
@@ -256,6 +361,59 @@ export class TablePolicy implements Policy {
 	}
 }
 
+/**
+ * RiverMind Hard at one table with real-time search (P5.8): a heads-up hand
+ * is the searching bot's, which plays the champion's blueprint until the
+ * river (or the turn) and searches from there, and a hand of three or more
+ * is the table's blueprints', as without search. Its answer to a heads-up
+ * decision is a promise, which the runner waits for under the turn's deadline.
+ */
+export class SearchingTablePolicy {
+	readonly name: string;
+	readonly table: TablePolicy;
+	readonly search: SearchPolicy;
+	/** The probabilities of the last decision, from whichever model made it. */
+	lastProbabilities: number[] | null = null;
+
+	constructor(table: TablePolicy, search: SearchPolicy) {
+		this.name = table.name;
+		this.table = table;
+		this.search = search;
+	}
+
+	plays(dealt: number): boolean {
+		return this.table.plays(dealt);
+	}
+
+	/** The blueprints' statistics and the searching bot's (`searched`, `turn_searched`, `timed_out` and its blueprint's), added together. */
+	get stats(): Stats {
+		const out: Stats = { ...this.table.stats };
+		for (const [key, count] of Object.entries(this.search.stats))
+			out[key] = (out[key] ?? 0) + count;
+		return out;
+	}
+
+	newHand(): void {
+		this.table.newHand();
+		this.search.newHand();
+	}
+
+	act(view: SeatView, rng: BotRandom): Action | Promise<Action> {
+		if (view.seatOrder.length !== 2) {
+			const action = this.table.act(view, rng);
+			this.lastProbabilities = this.table.lastProbabilities;
+			return action;
+		}
+		// The addon draws from the generator's whole state, which only Python's generator hands over.
+		if (!(rng instanceof PythonRandom))
+			throw new Error('the searching bot draws from a PythonRandom');
+		return this.search.act(view, rng).then((action) => {
+			this.lastProbabilities = this.search.lastProbabilities;
+			return action;
+		});
+	}
+}
+
 /** The table sizes a bot made from these champions plays: two, three to the multiway champion's size, and up to nine with the nine-seat model. */
 export function seatsFor(multi: LoadedChampion | null, nine: LoadedNine | null = null): number[] {
 	const seats = [2];
@@ -267,26 +425,31 @@ export function seatsFor(multi: LoadedChampion | null, nine: LoadedNine | null =
 
 /**
  * A loaded champion as a table's bot, RiverMind Hard: the heads-up champion,
- * and with `multi` the six-seat one for hands of three or more.
+ * and with `multi` the six-seat one for hands of three or more. With
+ * `search`, the heads-up champion's recorded search level (`openSearch`),
+ * heads-up hands are searched (P5.8) and its answers to them are promises.
  */
-export class ChampionPolicy implements Policy {
+export class ChampionPolicy {
 	readonly name = HARD;
 	readonly champion: Champion;
 	readonly bundle: Bundle;
 	readonly multi: LoadedChampion | null;
 	readonly nine: LoadedNine | null;
-	private readonly shared: TablePolicy;
+	readonly search: SearchPolicy | null;
+	private readonly shared: TablePolicy | SearchingTablePolicy;
 
 	constructor(
 		champion: Champion,
 		bundle: Bundle,
 		multi: LoadedChampion | null = null,
-		nine: LoadedNine | null = null
+		nine: LoadedNine | null = null,
+		search: SearchPolicy | null = null
 	) {
 		this.champion = champion;
 		this.bundle = bundle;
 		this.multi = multi;
 		this.nine = multi === null ? null : nine;
+		this.search = search;
 		this.shared = this.forTable();
 	}
 
@@ -295,18 +458,19 @@ export class ChampionPolicy implements Policy {
 		return seatsFor(this.multi, this.nine);
 	}
 
-	act(view: SeatView, rng: BotRandom): Action {
+	act(view: SeatView, rng: BotRandom): Action | Promise<Action> {
 		return this.shared.act(view, rng);
 	}
 
 	/** Policies with their own memory of hands, for one table. */
-	forTable(): TablePolicy {
-		return new TablePolicy(
+	forTable(): TablePolicy | SearchingTablePolicy {
+		const table = new TablePolicy(
 			HARD,
 			this.bundle,
 			this.multi?.bundle ?? null,
 			this.nine?.bundle ?? null
 		);
+		return this.search === null ? table : new SearchingTablePolicy(table, this.search.forTable());
 	}
 }
 

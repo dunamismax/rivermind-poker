@@ -44,6 +44,11 @@
  *                              seats; their hands of two stay the heads-up one's.
  *                              Without it, or if the check fails, the site runs
  *                              without that bot or format.
+ *   RIVERMIND_SEARCH           `off` keeps RiverMind Hard on its blueprint alone where the
+ *                              registry records a search level for the heads-up champion
+ *                              (P5.8); otherwise Hard searches its heads-up hands with the
+ *                              recorded settings through the addon (RIVERMIND_NATIVE),
+ *                              each decision limited to SEARCH_TIME_LIMIT_MS.
  *   RIVERMIND_CHAMPIONS        a registry extract to check bundles against instead of
  *                              the one this build was made with; for tests that serve
  *                              a synthetic bundle.
@@ -57,6 +62,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
+	bundlePath,
 	championFor,
 	ChampionPolicy,
 	HARD,
@@ -65,8 +71,10 @@ import {
 	MEDIUM,
 	MediumPolicy,
 	MULTIWAY_LEAST,
+	openSearch,
 	readRegistry,
 	REGISTRY,
+	SEARCH_TIME_LIMIT_MS,
 	type Champion,
 	type ChampionEvaluation,
 	type ChampionRegistry,
@@ -74,6 +82,7 @@ import {
 	type LoadedNine
 } from '../bots/champions.ts';
 import { SEATS as NINE_SEATS } from '../bots/nine.ts';
+import type { SearchPolicy } from '../bots/search.ts';
 import { defaultBots } from '../bots/policies.ts';
 import type * as p from '../../protocol-v2.ts';
 import { createDatabase, createPool } from '../db/index.ts';
@@ -182,6 +191,21 @@ export function describeMedium(champion: Champion, seats?: readonly number[]): p
 	);
 }
 
+/**
+ * RiverMind Hard heads-up when it searches (P5.8), as `GET /api/config`
+ * describes it: the search level's own evaluation at 100 big blinds, against
+ * the gate's two bots and the same bundle without search.
+ */
+export function describeSearch(champion: Champion, seats?: readonly number[]): p.BotChampion {
+	const level = champion.levels?.search;
+	if (level === undefined) return describeChampion(champion, seats);
+	const rows = level.evaluation.results.filter((r) => r.gate && r.stack_bb === 100);
+	return {
+		...described(champion, rows, seats, level.evaluation.report),
+		promoted: level.recorded
+	};
+}
+
 function described(
 	champion: Champion,
 	rows: ChampionEvaluation['results'],
@@ -201,7 +225,9 @@ function described(
 			label:
 				r.opponent === 'champion'
 					? 'the champion before it'
-					: (BOT_LABELS[r.opponent] ?? r.opponent),
+					: r.opponent === 'blueprint'
+						? 'the same model without search'
+						: (BOT_LABELS[r.opponent] ?? r.opponent),
 			hands: r.hands,
 			bb_per_100: r.bb_per_100,
 			ci95: [...r.ci95]
@@ -336,15 +362,57 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 			`${BOT_LABELS[MEDIUM]} is not offered: the registry records no evaluation of it for ${one.name}`
 		);
 	}
-	const hard = new ChampionPolicy(one, heads.bundle, multi, nine);
+	const search = loadSearch(env, models, one, log);
+	const hard = new ChampionPolicy(one, heads.bundle, multi, nine, search);
 	found.bots[HARD] = hard;
-	found.trained[HARD] = trainedBot(hard.seats, heads, multi, describeChampion, hard.nine);
+	const describeHard = (champion: Champion, seats?: readonly number[]) =>
+		search !== null && champion === one
+			? describeSearch(champion, seats)
+			: describeChampion(champion, seats);
+	found.trained[HARD] = trainedBot(hard.seats, heads, multi, describeHard, hard.nine);
 	log.info(
 		`${BOT_LABELS[HARD]} plays tables of ${sizes(hard.seats)} seats: ${one.name} with two dealt in` +
+			(search ? ` (searching ${search.settings.turn ? 'its turn and river' : 'its river'})` : '') +
 			(multi ? `, ${multi.champion.name} with three or more` : '') +
 			(hard.nine ? `, ${hard.nine.champion.name} with seven or more` : '')
 	);
 	return found;
+}
+
+/**
+ * The searching bot RiverMind Hard plays heads-up hands with (P5.8): the
+ * registry's search level for the heads-up champion, opened through the addon
+ * with the recorded settings and a time limit, or null when there is none,
+ * RIVERMIND_SEARCH is `off`, or it cannot be opened (then Hard plays the
+ * blueprint alone, as before).
+ */
+function loadSearch(env: Env, models: string, champion: Champion, log: Log): SearchPolicy | null {
+	const level = champion.levels?.search;
+	if (level === undefined) return null;
+	if (env.RIVERMIND_SEARCH === 'off') {
+		log.info(
+			`${BOT_LABELS[HARD]} plays ${champion.name}'s blueprint alone: RIVERMIND_SEARCH is off`
+		);
+		return null;
+	}
+	try {
+		const started = performance.now();
+		const search = openSearch(bundlePath(models, champion), level, {
+			timeLimitMs: SEARCH_TIME_LIMIT_MS
+		});
+		const seconds = ((performance.now() - started) / 1000).toFixed(1);
+		log.info(
+			`${BOT_LABELS[HARD]} searches heads-up hands (${level.level}, recorded ${level.recorded}): ` +
+				`opened in ${seconds} s, ${SEARCH_TIME_LIMIT_MS} ms a decision`
+		);
+		return search;
+	} catch (error) {
+		log.error(
+			`Could not open ${champion.name}'s search level; ${BOT_LABELS[HARD]} plays its blueprint alone`,
+			error
+		);
+		return null;
+	}
 }
 
 function logLoaded({ champion, bundle }: LoadedChampion, log: Log, started: number): void {

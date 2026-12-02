@@ -83,7 +83,19 @@ fn the_published_registry_follows_from_its_reports() {
             if current.as_ref() != Some(&entry["champion"]) {
                 break;
             }
-            let found = record_level(replayed, entry["date"].str(), &report_at(&path, entry["report"].str(), false));
+            let search = SEARCH_LEVELS.contains(&entry["level"].str());
+            let compared = &entry["lbr"]["incumbent_report"];
+            if search && !lbr_entries(replayed).iter().any(|e| e["report"] == *compared) {
+                break; // it waits for the champion's LBR it was compared with
+            }
+            let report = report_at(&path, entry["report"].str(), false);
+            let found = if search {
+                let lbr = report_at(&path, entry["lbr"]["report"].str(), true);
+                let level = SearchLevel { date: entry["date"].str(), report: &report, lbr: Some(&lbr), docs: &docs };
+                record_search_level(replayed, &level)
+            } else {
+                record_level(replayed, entry["date"].str(), &report)
+            };
             assert_eq!(found.as_ref(), Ok(*entry));
             pending.remove(0);
         }
@@ -132,6 +144,14 @@ fn the_published_registry_follows_from_its_reports() {
         assert_eq!(found.as_ref(), Ok(decision), "decision {index}, {}", decision["name"].str());
         apply_levels(&mut replayed, &mut pending_levels);
     }
+    // LBR entries recorded after the last decision, then the levels that need them (a search level).
+    for entry in lbr_entries(&published) {
+        if !lbr_entries(&replayed).iter().any(|e| e["sha256"] == entry["sha256"]) {
+            let found = record_lbr(&mut replayed, entry["date"].str(), &report_at(&path, entry["report"].str(), true));
+            assert_eq!(found.as_ref(), Ok(entry));
+        }
+    }
+    apply_levels(&mut replayed, &mut pending_levels);
     assert!(pending_levels.is_empty());
     assert_eq!(dumps(&replayed), dumps(&published));
 }
@@ -841,4 +861,102 @@ fn describes_each_kept_champion_as_the_registry_recorded_it() {
         let e = describe_bundle(&a.join("bundle"), &b.join("checkpoint")).unwrap_err();
         assert!(e.contains("was not exported from"), "{e}");
     }
+}
+
+#[test]
+fn a_search_level_is_put_to_the_raised_gate() {
+    let mut site = Site::new();
+    let (first, second) = (Run::new("first"), Run::new("second"));
+    let settings = |iterations: i64| dict![("iterations", iterations), ("floor", Py::Float(0.002))];
+    let search_of = |run: &Run, level: &str, iterations: i64| {
+        dict![("spec", level), ("settings", settings(iterations)), ("blueprint", run.bundle_spec())]
+    };
+    let docs = site.docs();
+    let against = |blueprint: (f64, f64)| with(good(), (first.bundle_spec(), blueprint));
+    let report = site.report(search_of(&first, "search", 400), &against((2.0, 12.0)), 2);
+    let lbr = site.lbr(search_of(&first, "search", 400), 100.0, 5.0, &[]);
+    let level = |report, lbr| SearchLevel { date: "2026-12-02", report, lbr, docs: &docs };
+    let e = record_search_level(&mut site.reg, &level(&report, Some(&lbr))).unwrap_err();
+    assert!(e.contains("no champion"), "{e}");
+    site.promote(&first, &good(), Some(&good()), None).unwrap();
+    let e = record_search_level(&mut site.reg, &level(&report, Some(&lbr))).unwrap_err();
+    assert!(e.contains("no recorded LBR"), "{e}");
+    let champion_lbr = site.lbr(first.bundle_spec(), 120.0, 5.0, &[]);
+    record_lbr(&mut site.reg, "2026-12-01", &champion_lbr).unwrap();
+    let e = record_search_level(&mut site.reg, &level(&report, None)).unwrap_err();
+    assert!(e.contains("measured by LBR"), "{e}");
+    let other = site.lbr(search_of(&first, "search", 200), 100.0, 5.0, &[]);
+    let e = record_search_level(&mut site.reg, &level(&report, Some(&other))).unwrap_err();
+    assert!(e.contains("did not measure the evaluated bot"), "{e}");
+
+    // Even with the blueprint: recorded, inconclusive, and not played.
+    let even = site.report(search_of(&first, "search", 400), &against((-2.0, 8.0)), 2);
+    let entry = record_search_level(&mut site.reg, &level(&even, Some(&lbr))).unwrap();
+    assert_eq!(entry["outcome"].str(), "inconclusive");
+    assert_eq!(entry["results"][2]["outcome"].str(), "inconclusive");
+    assert_eq!(entry["lbr"]["outcome"].str(), "passed");
+    assert!(served_search(&site.reg, "first").is_none());
+    assert!(!site_data(&site.reg, &site.docs()).unwrap()["champions"][0].contains("levels"));
+    assert!(render(&site.reg).contains("inconclusive at the gate"));
+
+    // More exploitable than the champion: failed, whatever it won.
+    let leaky = site.lbr(search_of(&first, "search", 400), 140.0, 4.0, &[]);
+    let entry = record_search_level(&mut site.reg, &level(&report, Some(&leaky))).unwrap();
+    assert_eq!((entry["outcome"].str(), entry["lbr"]["outcome"].str()), ("failed", "failed"));
+    assert!(served_search(&site.reg, "first").is_none());
+
+    // It beats all three and is less exploitable: passed, and the site plays it.
+    let good_report = site.report(search_of(&first, "search", 400), &against((2.0, 12.0)), 2);
+    let entry = record_search_level(&mut site.reg, &level(&good_report, Some(&lbr))).unwrap();
+    assert_eq!(entry["outcome"].str(), "passed");
+    let opponents: Vec<&str> = entry["results"].list().iter().map(|r| r["opponent"].str()).collect();
+    assert_eq!(opponents, ["heuristic", "calling_station", "hard"]);
+    assert_eq!(entry["settings"], settings(400));
+    assert_eq!(served_search(&site.reg, "first").map(|e| &e["sha256"]), Some(&entry["sha256"]));
+    let page = render(&site.reg);
+    assert!(page.contains(
+        "+7.00 (+2.00 to +12.00) against the blueprint alone at 100 big blinds, over 1,000 duplicate deals each"
+    ));
+    assert!(page.contains("LBR +100.00 (+95.00 to +105.00) against `first`'s +120.00 (+115.00 to +125.00): passed"));
+    assert!(page.contains("passed the gate; the site plays it as RiverMind Hard"));
+    let extract = site_data(&site.reg, &site.docs()).unwrap();
+    let search = &extract["champions"][0]["levels"]["search"];
+    assert_eq!((search["level"].str(), search["recorded"].str()), ("search", "2026-12-02"));
+    assert_eq!(search["settings"], settings(400));
+    let rows: Vec<(&str, Py, bool)> = search["evaluation"]["results"]
+        .list()
+        .iter()
+        .map(|r| (r["opponent"].str(), r["name"].clone(), r["gate"].truthy()))
+        .collect();
+    assert_eq!(
+        rows,
+        [("heuristic", Py::Null, true), ("calling_station", Py::Null, true), ("blueprint", "first".into(), true)]
+    );
+    assert_eq!(search["lbr"]["lbr_bb_per_100"].f(), 100.0);
+    assert_eq!(search["lbr"]["blueprint_lbr_bb_per_100"].f(), 120.0);
+    assert!(!search["lbr"]["report"].str().ends_with(".json"));
+
+    // What does not belong.
+    let e = record_search_level(&mut site.reg, &level(&good_report, Some(&lbr))).unwrap_err();
+    assert!(e.contains("already been recorded"), "{e}");
+    let elsewhere = site.report(search_of(&second, "search", 400), &against((2.0, 12.0)), 2);
+    let e = record_search_level(&mut site.reg, &level(&elsewhere, Some(&lbr))).unwrap_err();
+    assert!(e.contains("does not play the heads-up champion's served bundle"), "{e}");
+    let plain = site.report(first.bundle_spec(), &good(), 2);
+    let e = record_search_level(&mut site.reg, &level(&plain, Some(&lbr))).unwrap_err();
+    assert!(e.contains("did not evaluate real-time search"), "{e}");
+    let six = site.report(search_of(&first, "turn-search", 400), &against((2.0, 12.0)), 6);
+    let e = record_search_level(&mut site.reg, &level(&six, Some(&lbr))).unwrap_err();
+    assert!(e.contains("heads-up only"), "{e}");
+    let unplayed = site.report(search_of(&first, "search", 400), &good(), 2);
+    let e = record_search_level(&mut site.reg, &level(&unplayed, Some(&lbr))).unwrap_err();
+    assert!(e.contains("bundle:<first's bundle>"), "{e}");
+
+    // A new champion plays no search until its own is recorded.
+    let beats = with(good(), (first.checkpoint_spec(), (1.0, 9.0)));
+    let served = with(good(), (first.bundle_spec(), (1.0, 9.0)));
+    let second_lbr = site.lbr(second.bundle_spec(), 110.0, 5.0, &[]);
+    site.promote(&second, &beats, Some(&served), Some(&second_lbr)).unwrap();
+    assert!(served_search(&site.reg, "second").is_none());
+    assert!(!site_data(&site.reg, &site.docs()).unwrap()["champions"][0].contains("levels"));
 }

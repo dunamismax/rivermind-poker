@@ -929,6 +929,26 @@ pub fn record_level(registry: &mut Py, date: &str, level: &Published) -> Result<
     if levels(registry).iter().any(|e| e["sha256"].str() == level.sha256) {
         return Err("this report has already been recorded".into());
     }
+    let results = level_rows(report, current)?;
+    let entry = dict![
+        ("date", date),
+        ("format", fmt),
+        ("level", MEDIUM),
+        ("champion", current["name"].clone()),
+        ("share", Py::Float(MEDIUM_SHARE)),
+        ("report", level.path.as_str()),
+        ("sha256", level.sha256.as_str()),
+        ("deals", report["deals_per_matchup"].clone()),
+        ("seed", report["seed"].clone()),
+        ("results", Py::List(results)),
+    ];
+    push(registry, "levels", entry.clone());
+    Ok(entry)
+}
+
+/// A level's results at the gate's stacks against `LEVEL_OPPONENTS`, its
+/// champion's served bundle as `hard`; errs naming any the report did not play.
+fn level_rows(report: &Py, current: &Py) -> Result<Vec<Py>> {
     let hard = hard_spec(report, current);
     let wanted = |key: &str| -> Option<String> {
         match key {
@@ -965,17 +985,121 @@ pub fn record_level(registry: &mut Py, date: &str, level: &Published) -> Result<
             ]
         })
         .collect();
+    Ok(results)
+}
+
+// Search levels (P5.8)
+
+/// The real-time search a heads-up champion's served bundle may be played
+/// with as RiverMind Hard: its river searched, or its turn and river.
+pub const SEARCH_LEVELS: [&str; 2] = ["search", "turn-search"];
+
+/// What a search level is recorded with: the level's evaluation, its LBR report and the registry's directory.
+pub struct SearchLevel<'a> {
+    pub date: &'a str,
+    pub report: &'a Published,
+    pub lbr: Option<&'a Published>,
+    pub docs: &'a Path,
+}
+
+/// The newest search level of the model named `name` that passed its gate:
+/// how the site plays that champion as RiverMind Hard, when there is one.
+pub fn served_search<'a>(registry: &'a Py, name: &str) -> Option<&'a Py> {
+    levels(registry).iter().rev().find(|e| {
+        e["champion"].str() == name && SEARCH_LEVELS.contains(&e["level"].str()) && e["outcome"].str() == "passed"
+    })
+}
+
+/// The interval's outcome as the gate reads it: above zero, below zero, or neither.
+fn outcome_of(interval: &Py) -> &'static str {
+    if interval[0].f() > 0.0 {
+        "passed"
+    } else if interval[1].f() < 0.0 {
+        "failed"
+    } else {
+        "inconclusive"
+    }
+}
+
+/// Record an evaluation of the heads-up champion's served bundle with
+/// real-time search (`blueprint evaluate <bundle> --level search|turn-search`)
+/// and the LBR report of the same bot, put to the raised gate (P5.8, P9.1),
+/// appended to `registry` whatever the outcome. It **passed** when it beat
+/// RiverMind Easy, the calling station and the champion's blueprint alone,
+/// each with a 95% interval above zero, and its LBR passes the LBR rule
+/// against the champion's recorded LBR (`check`); it **failed** when an
+/// interval lies wholly below zero or the LBR rule failed, and is
+/// **inconclusive** otherwise. Only a level that passed is played as Hard
+/// (`served_search`). Errs when the inputs do not belong together.
+pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
+    let report = &s.report.report;
+    let c = &report["candidate"];
+    let spec = c["spec"].str();
+    if !SEARCH_LEVELS.contains(&spec) {
+        return Err("the report did not evaluate real-time search: evaluate with --level search or turn-search".into());
+    }
+    let fmt = format_of(report)?;
+    if fmt != "heads-up" {
+        return Err(format!("real-time search is heads-up only; the report played the {fmt} format"));
+    }
+    let current = champion(registry, fmt).ok_or_else(|| format!("the {fmt} format has no champion to search with"))?;
+    let name = current["name"].str();
+    let blueprint = &c["blueprint"];
+    if blueprint["spec"].str() != "bundle" || blueprint.get("files") != Some(&current["bundle"]["files"]) {
+        return Err(format!("the report's search does not play the {fmt} champion's served bundle, {name}"));
+    }
+    if levels(registry).iter().any(|e| e["sha256"].str() == s.report.sha256) {
+        return Err("this report has already been recorded".into());
+    }
+    let mut results = level_rows(report, current)?;
+    for r in &mut results {
+        let outcome = outcome_of(&r["ci95_bb_per_100"]);
+        r.set("passed", outcome == "passed");
+        r.set("outcome", outcome);
+    }
+    let Some(lbr) = s.lbr else {
+        return Err(format!(
+            "a searching Hard must be measured by LBR as well: crates/target/release/blueprint lbr <bundle> --level {spec}, \
+             passed as --lbr"
+        ));
+    };
+    let policy = &lbr.report["policy"];
+    if policy["spec"] != c["spec"]
+        || policy["settings"] != c["settings"]
+        || policy["blueprint"].get("files") != Some(&current["bundle"]["files"])
+    {
+        return Err("the LBR report did not measure the evaluated bot: the same bundle, level and settings".into());
+    }
+    let entry = lbr_of(registry, name, "bundle").ok_or_else(|| {
+        format!(
+            "the champion, {name}, has no recorded LBR of its served bundle to compare with: record one first \
+             (blueprint record-lbr)"
+        )
+    })?;
+    let path = s.docs.join(entry["report"].str());
+    if sha256_file(&path)? != entry["sha256"].str() {
+        return Err(format!("{} changed after it was recorded", path.display()));
+    }
+    let mut found = check(&lbr.report, &read_lbr(&path)?)?;
+    found.set("incumbent", name);
+    found.set("incumbent_report", entry["report"].clone());
+    let lbr_check = with_lbr(found, lbr);
+    let mut outcomes: Vec<&str> = results.iter().map(|r| r["outcome"].str()).collect();
+    outcomes.push(lbr_check["outcome"].str());
+    let outcome = ["failed", "inconclusive", "passed"].into_iter().find(|o| outcomes.contains(o)).unwrap_or("passed");
     let entry = dict![
-        ("date", date),
+        ("date", s.date),
         ("format", fmt),
-        ("level", MEDIUM),
-        ("champion", current["name"].clone()),
-        ("share", Py::Float(MEDIUM_SHARE)),
-        ("report", level.path.as_str()),
-        ("sha256", level.sha256.as_str()),
+        ("level", spec),
+        ("champion", name),
+        ("settings", c["settings"].clone()),
+        ("report", s.report.path.as_str()),
+        ("sha256", s.report.sha256.as_str()),
         ("deals", report["deals_per_matchup"].clone()),
         ("seed", report["seed"].clone()),
         ("results", Py::List(results)),
+        ("lbr", lbr_check),
+        ("outcome", outcome),
     ];
     push(registry, "levels", entry.clone());
     Ok(entry)
@@ -1099,6 +1223,36 @@ fn medium_line(medium: &Py, played_as: &str) -> String {
         py_str(&medium["seed"]),
         link(medium, "report"),
         medium["date"].str()
+    )
+}
+
+fn search_line(entry: &Py) -> String {
+    let what = if entry["level"].str() == "turn-search" { "its turn and river" } else { "its river" };
+    let results: Vec<String> = entry["results"]
+        .list()
+        .iter()
+        .map(|r| {
+            let (lo, hi) = interval(r, "ci95_bb_per_100");
+            let against = match r["opponent"].str() {
+                "hard" => "the blueprint alone",
+                other => opponent_name(other),
+            };
+            format!("{} ({lo} to {hi}) against {against}", bb(&r["bb_per_100"]))
+        })
+        .collect();
+    let served = match entry["outcome"].str() {
+        "passed" => "passed the gate; the site plays it as RiverMind Hard",
+        "failed" => "failed the gate",
+        _ => "inconclusive at the gate",
+    };
+    format!(
+        "- **RiverMind Hard with real-time search ({what}):** {} at {GATE_STACK_BB} big blinds, over {} duplicate deals each, seed {}; {}; {served} ({}; recorded {}).",
+        results.join("; "),
+        thousands(entry["deals"].as_i64().unwrap_or(0)),
+        py_str(&entry["seed"]),
+        lbr_cell(&entry["lbr"]),
+        link(entry, "evaluation"),
+        entry["date"].str()
     )
 }
 
@@ -1237,6 +1391,11 @@ pub fn render(registry: &Py) -> String {
             }
             if let Some(medium) = level_of(registry, d["name"].str(), MEDIUM) {
                 lines.push(medium_line(medium, "this served bundle"));
+            }
+            for entry in levels(registry) {
+                if entry["champion"] == d["name"] && SEARCH_LEVELS.contains(&entry["level"].str()) {
+                    lines.push(search_line(entry));
+                }
             }
             lines.push(String::new());
         }
@@ -1411,6 +1570,42 @@ pub fn site_data(registry: &Py, docs: &Path) -> Result<Py> {
                     ("share", medium["share"].clone()),
                     ("recorded", medium["date"].clone()),
                     ("evaluation", site_evaluation("medium".into(), medium["report"].str(), &report, rows)),
+                ],
+            );
+        }
+        if let Some(search) = served_search(registry, d["name"].str()) {
+            let report = read_report(&docs.join(search["report"].str()))?;
+            let hard = hard_spec(&report, d);
+            let rows = site_rows(registry, &report, |r, _, model| {
+                let opponent = r["opponent"].str();
+                let label = if Some(opponent) == hard.as_deref() {
+                    "blueprint"
+                } else if model {
+                    "champion"
+                } else {
+                    opponent
+                };
+                (label.into(), LEVEL_OPPONENTS.contains(&opponent) || Some(opponent) == hard.as_deref())
+            });
+            let lbr = &search["lbr"];
+            let lbr_report = lbr["report"].str();
+            site_levels.set(
+                "search",
+                dict![
+                    ("level", search["level"].clone()),
+                    ("settings", search["settings"].clone()),
+                    ("recorded", search["date"].clone()),
+                    ("evaluation", site_evaluation(search["level"].clone(), search["report"].str(), &report, rows)),
+                    (
+                        "lbr",
+                        dict![
+                            ("report", lbr_report.strip_suffix(".json").unwrap_or(lbr_report)),
+                            ("lbr_bb_per_100", lbr["lbr_bb_per_100"].clone()),
+                            ("ci95", lbr["ci95_bb_per_100"].clone()),
+                            ("blueprint_lbr_bb_per_100", lbr["incumbent_lbr_bb_per_100"].clone()),
+                            ("blueprint_ci95", lbr["incumbent_ci95_bb_per_100"].clone()),
+                        ]
+                    ),
                 ],
             );
         }

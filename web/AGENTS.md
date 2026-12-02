@@ -32,6 +32,7 @@ Scoped invariants and test pitfalls split out of [AGENTS.md](../AGENTS.md) (D-28
 ### Serving a champion
 
 - The Node server plays only a bundle whose every file matches `web/src/lib/champions.json` (`loadChampion`). Never loosen that check, and never point a live server at `RIVERMIND_CHAMPIONS`: it replaces the registry and is for tests.
+- RiverMind Hard searches heads-up hands only where the extract records a search level that passed the raised gate (`levels.search`, P5.8), and only with a bot that describes itself with exactly the recorded settings (`openSearch`); a time limit (`SEARCH_TIME_LIMIT_MS`) is the one thing serving adds. Medium never searches: its evaluation mixed the bundle alone. `RIVERMIND_SEARCH=off` in the unit puts Hard back on its blueprint: a change to the unit, not the code.
 - A trained bot keeps a memory of each hand's mapping, so the runner asks a policy for its own copy per table (`forTable`). Give a new stateful bot one too.
 - A nine-seat model plays only beside the six-seat champion it builds on (`builds_on` in the registry, `loadNineChampion`). After a new six-seat champion is promoted, the server leaves the old nine-seat model out with a warning, and the bots play at most six seats until a nine-seat model is trained on the new champion and promoted.
 - A trained bot plays its format's table size only (`Site.botPlays`). Check it wherever a bot kind is accepted: table creation and practice do.
