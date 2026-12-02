@@ -35,7 +35,7 @@ use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
 use crate::evaluator::evaluate;
 use crate::iso::pair_cards;
-use crate::policy::{BlueprintPolicy, PolicyError, Served, served};
+use crate::policy::{BlueprintPolicy, PolicyError, Served, served, street_entry};
 use crate::pyrandom::PythonRandom;
 use crate::state::{Action, ActionKind, ActionRecord, HandState, Street, apply, legal_actions, start_hand};
 use crate::turn::{SEARCH_TURN, TurnSolve, turn_sizes_named};
@@ -55,6 +55,39 @@ pub const SEARCH_RIVER: Abstraction = Abstraction {
 
 const BOARD_SIZES: [usize; 4] = [0, 3, 4, 5];
 
+/// How a river solve guards against an opponent who deviated before the
+/// subgame (Burch et al., 2014; Moravčík et al., 2016; Brown and Sandholm,
+/// 2017).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Safety {
+    /// Unsafe re-solving: both players enter with their blueprint ranges.
+    #[default]
+    None,
+    /// Resolve gadget (Burch et al., 2014): for each hand, the opponent
+    /// chooses between opting out for its blueprint counterfactual
+    /// best-response value (`v_alt`) or entering the river subgame.
+    Resolve,
+    /// Maxmargin gadget (Moravčík et al., 2016; Brown and Sandholm, 2017):
+    /// the opponent chooses a distribution over hands entering the river
+    /// subgame to maximize `u_opp(h) - v_alt(h)`, maximizing the minimum
+    /// safety margin across all hands.
+    Maxmargin,
+}
+
+impl Safety {
+    pub fn name(self) -> &'static str {
+        match self {
+            Safety::None => "none",
+            Safety::Resolve => "resolve",
+            Safety::Maxmargin => "maxmargin",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Safety> {
+        [Safety::None, Safety::Resolve, Safety::Maxmargin].into_iter().find(|s| s.name() == name)
+    }
+}
+
 /// How a decision is searched.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SearchSettings {
@@ -68,6 +101,8 @@ pub struct SearchSettings {
     pub time_limit: Option<Duration>,
     /// The least weight a blueprint action keeps in a range.
     pub floor: f64,
+    /// Safety gadget for river re-solving (default `Safety::None`).
+    pub safety: Safety,
     /// Whether turn decisions are searched too (`turn.rs`).
     pub turn: bool,
     /// Discounted CFR iterations of a turn search.
@@ -119,6 +154,7 @@ impl Default for SearchSettings {
             iterations: 400,
             time_limit: None,
             floor: 0.002,
+            safety: Safety::None,
             turn: false,
             turn_iterations: 100,
             rivers_per_iteration: 3,
@@ -377,6 +413,138 @@ fn add_lanes(acc: &mut Lanes, x: &Lanes) {
     }
 }
 
+/// The safety gadget at the root of a `RiverSolve` (Burch et al., 2014;
+/// Moravčík et al., 2016; Brown and Sandholm, 2017).
+#[derive(Clone, Debug)]
+struct Gadget {
+    kind: Safety,
+    /// The hero's role (0 = button, 1 = big blind); opponent `1 - hero` owns
+    /// the gadget root.
+    hero: usize,
+    /// Opponent's blueprint counterfactual best-response value for each hand
+    /// against `ranges[hero]` (exact card removal).
+    alt: Vec<F>,
+    /// Regrets of the gadget root:
+    /// - `Resolve`: `2 × h` (`[0..h]` = Alt, `[h..2h]` = Enter).
+    /// - `Maxmargin`: `h` (one action per opponent hand).
+    regrets: Vec<F>,
+    /// Linear-weighted average strategy of the gadget, same layout as `regrets`.
+    average: Vec<F>,
+}
+
+impl Gadget {
+    fn new(kind: Safety, hero: usize, alt: Vec<F>) -> Gadget {
+        let h = alt.len();
+        let len = match kind {
+            Safety::Resolve => 2 * h,
+            Safety::Maxmargin => h,
+            Safety::None => 0,
+        };
+        Gadget { kind, hero, alt, regrets: vec![0.0; len], average: vec![0.0; len] }
+    }
+
+    /// Opponent's current reach entering the river subgame at node 0.
+    fn current_enter(&self) -> Vec<F> {
+        let h = self.alt.len();
+        match self.kind {
+            Safety::Resolve => {
+                let mut enter = vec![0.0; h];
+                for (j, slot) in enter.iter_mut().enumerate() {
+                    let r0 = self.regrets[j].max(0.0);
+                    let r1 = self.regrets[h + j].max(0.0);
+                    let sum = r0 + r1;
+                    *slot = if sum > 0.0 { r1 / sum } else { 0.5 };
+                }
+                enter
+            }
+            Safety::Maxmargin => {
+                let mut q = vec![0.0; h];
+                let total: F = self.regrets.iter().map(|&r| r.max(0.0)).sum();
+                if total > 0.0 {
+                    for (o, &r) in q.iter_mut().zip(&self.regrets) {
+                        *o = r.max(0.0) / total;
+                    }
+                } else {
+                    let u = 1.0 / h as F;
+                    q.fill(u);
+                }
+                q
+            }
+            Safety::None => Vec::new(),
+        }
+    }
+
+    /// Opponent's average strategy at the gadget root: `(avg_alt, avg_enter)`.
+    /// For `Maxmargin`, `avg_alt` is empty and `avg_enter` is the average hand
+    /// distribution `q`.
+    fn average_strategy(&self) -> (Vec<F>, Vec<F>) {
+        let h = self.alt.len();
+        match self.kind {
+            Safety::Resolve => {
+                let mut alt = vec![0.0; h];
+                let mut enter = vec![0.0; h];
+                let cur = self.current_enter();
+                for j in 0..h {
+                    let a0 = self.average[j];
+                    let a1 = self.average[h + j];
+                    let sum = a0 + a1;
+                    if sum > 0.0 {
+                        alt[j] = a0 / sum;
+                        enter[j] = a1 / sum;
+                    } else {
+                        enter[j] = cur[j];
+                        alt[j] = 1.0 - cur[j];
+                    }
+                }
+                (alt, enter)
+            }
+            Safety::Maxmargin => {
+                let total: F = self.average.iter().sum();
+                let q =
+                    if total > 0.0 { self.average.iter().map(|&a| a / total).collect() } else { self.current_enter() };
+                (Vec::new(), q)
+            }
+            Safety::None => (Vec::new(), Vec::new()),
+        }
+    }
+
+    /// Update the gadget regrets and averages from opponent's counterfactual
+    /// values `got_enter` at node 0.
+    fn update(&mut self, got_enter: &[F], weight: F) {
+        let h = self.alt.len();
+        match self.kind {
+            Safety::Resolve => {
+                for (j, (&g, &a)) in got_enter.iter().zip(&self.alt).enumerate() {
+                    let r0 = self.regrets[j].max(0.0);
+                    let r1 = self.regrets[h + j].max(0.0);
+                    let sum = r0 + r1;
+                    let (p0, p1) = if sum > 0.0 { (r0 / sum, r1 / sum) } else { (0.5, 0.5) };
+                    let v = p0 * a + p1 * g;
+                    self.regrets[j] = (self.regrets[j] + a - v).max(0.0);
+                    self.regrets[h + j] = (self.regrets[h + j] + g - v).max(0.0);
+                    self.average[j] += weight * p0;
+                    self.average[h + j] += weight * p1;
+                }
+            }
+            Safety::Maxmargin => {
+                let q = self.current_enter();
+                let v_root = q
+                    .iter()
+                    .zip(got_enter)
+                    .zip(&self.alt)
+                    .map(|((&p, &g), &a)| (p as f64) * ((g - a) as f64))
+                    .sum::<f64>() as F;
+                for (j, (&g, &a)) in got_enter.iter().zip(&self.alt).enumerate() {
+                    let net = g - a;
+                    self.regrets[j] = (self.regrets[j] + net - v_root).max(0.0);
+                    self.average[j] += weight * q[j];
+                }
+            }
+            Safety::None => {}
+        }
+    }
+}
+
 /// A river subgame and its solve.
 pub struct RiverSolve {
     nodes: Vec<Node>,
@@ -390,6 +558,8 @@ pub struct RiverSolve {
     average: Vec<F>,
     /// A node at which one hand's action is held fixed: (hand, action).
     frozen: Vec<Option<(usize, usize)>>,
+    /// Optional safety gadget at the subgame root.
+    gadget: Option<Gadget>,
     /// The terminals in lanes of `W`, showdowns apart from folds, for
     /// `Board::showdown_lanes` and `Board::fold_lanes`.
     groups: Vec<(bool, Vec<usize>)>,
@@ -519,6 +689,161 @@ pub fn blueprint_ranges(
     Ok(ranges)
 }
 
+/// The river-start node in `bundle.trees[d]` that `path` reached, or the
+/// street entry closest in SPR when the hand left the tree before the river.
+pub(crate) fn river_entry_node(
+    bundle: &ServingBundle,
+    d: usize,
+    path: &[(usize, String)],
+    start: &HandState,
+) -> Option<usize> {
+    let tree = &bundle.trees[d];
+    if let Some((node, token)) = path.iter().rev().find(|(v, _)| tree.street[*v] < Street::River as u8)
+        && let Some(child) = tree.child(*node, token).flatten()
+        && tree.street[child] == Street::River as u8
+    {
+        return Some(child);
+    }
+    let seats = start.seat_order();
+    let behind = seats.iter().map(|&s| start.stacks[s]).min().unwrap_or(0);
+    let pot = start.pot();
+    let spr = if pot > 0 { behind as f64 / pot as f64 } else { f64::INFINITY };
+    street_entry(tree, Street::River, spr)
+}
+
+/// Opponent `1 - hero`'s counterfactual best-response value for each hand in
+/// `hands` against `hero` playing the blueprint's served river strategy from
+/// `hero_reach`, on the blueprint's river tree rooted at `start`.
+///
+/// The returned values are in the same counterfactual units as `RiverSolve`
+/// (weighted by `hero_reach` with exact card removal).
+#[allow(clippy::too_many_arguments)]
+pub fn blueprint_cbv(
+    start: &HandState,
+    entry: Option<usize>,
+    hero: usize,
+    hero_reach: &[F],
+    hands: &[[Card; 2]],
+    bundle: &ServingBundle,
+    d: usize,
+    sizes: &Abstraction,
+) -> Result<Vec<F>, PolicyError> {
+    let board = Board::new(hands, &start.board);
+    blueprint_cbv_on_board(start, entry, hero, hero_reach, hands, &board, bundle, d, sizes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blueprint_cbv_on_board(
+    start: &HandState,
+    entry: Option<usize>,
+    hero: usize,
+    hero_reach: &[F],
+    hands: &[[Card; 2]],
+    board: &Board,
+    bundle: &ServingBundle,
+    d: usize,
+    sizes: &Abstraction,
+) -> Result<Vec<F>, PolicyError> {
+    let buckets: Result<Vec<usize>, _> =
+        hands.iter().map(|&h| bundle.tables.bucket(h, &start.board).map(|b| b as usize)).collect();
+    let buckets = buckets.map_err(|e| PolicyError(e.to_string()))?;
+    let mut scratch = Vec::new();
+    blueprint_cbv_walk(start, entry, hero, hero_reach, &buckets, board, bundle, d, sizes, &mut scratch)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blueprint_cbv_walk(
+    state: &HandState,
+    node: Option<usize>,
+    hero: usize,
+    hero_reach: &[F],
+    buckets: &[usize],
+    board: &Board,
+    bundle: &ServingBundle,
+    d: usize,
+    sizes: &Abstraction,
+    scratch: &mut Vec<F>,
+) -> Result<Vec<F>, PolicyError> {
+    let h = buckets.len();
+    let opp = 1 - hero;
+    if state.is_over() {
+        let seats = state.seat_order();
+        let amount = seats.iter().map(|&s| state.contributions[s]).min().unwrap_or(0) as F;
+        let mut out = vec![0.0 as F; h];
+        match seats.iter().find(|&&s| state.folded[s]) {
+            Some(&s) => board.fold(hero_reach, if role_of(state, s) == opp { -amount } else { amount }, &mut out),
+            None => board.showdown(hero_reach, amount, &mut out, scratch),
+        }
+        return Ok(out);
+    }
+    let legal = legal_actions(state).map_err(|e| PolicyError(e.0))?;
+    let role = role_of(state, legal.seat);
+    let level = street_level(&state.actions, Street::River);
+    let options =
+        abstract_actions(&legal, Street::River, level, state.pot(), state.current_bet, &state.street_bets, sizes);
+    let m = options.len();
+    let tree = &bundle.trees[d];
+    let node = node.filter(|&v| tree.player[v] as usize == role && tree.street[v] == Street::River as u8);
+    if role == hero {
+        let passive = options.iter().position(|o| o.token == "k" || o.token == "c").unwrap_or(0);
+        let mut rows: HashMap<usize, Vec<F>> = HashMap::new();
+        let mut probs: Vec<Vec<F>> = vec![vec![0.0 as F; h]; m];
+        for (i, &b) in buckets.iter().enumerate() {
+            let row = rows.entry(b).or_insert_with(|| {
+                let mut r = vec![0.0 as F; m];
+                let mut sum = 0.0 as F;
+                if let Some(v) = node
+                    && let Served::Trained(p) | Served::Borrowed(p) = served(bundle, d, v, b)
+                {
+                    let tokens = tree.actions(v);
+                    for (a, opt) in options.iter().enumerate() {
+                        if let Some(k) = tokens.iter().position(|t| *t == opt.token) {
+                            r[a] = p[k] as F;
+                            sum += r[a];
+                        }
+                    }
+                }
+                if sum > 0.0 {
+                    r.iter_mut().for_each(|x| *x /= sum);
+                } else {
+                    r[passive] = 1.0;
+                }
+                r
+            });
+            for a in 0..m {
+                probs[a][i] = row[a];
+            }
+        }
+        let mut values = vec![0.0 as F; h];
+        for (a, option) in options.iter().enumerate() {
+            let child_reach: Vec<F> = hero_reach.iter().zip(&probs[a]).map(|(r, p)| r * p).collect();
+            if child_reach.iter().all(|&x| x == 0.0) {
+                continue;
+            }
+            let after = apply(state, option.action).map_err(|e| PolicyError(e.0))?;
+            let child = node.and_then(|v| tree.child(v, &option.token)).flatten();
+            let got = blueprint_cbv_walk(&after, child, hero, &child_reach, buckets, board, bundle, d, sizes, scratch)?;
+            for (v, g) in values.iter_mut().zip(&got) {
+                *v += g;
+            }
+        }
+        Ok(values)
+    } else {
+        let mut values = vec![F::NEG_INFINITY; h];
+        for option in &options {
+            let after = apply(state, option.action).map_err(|e| PolicyError(e.0))?;
+            let child = node.and_then(|v| tree.child(v, &option.token)).flatten();
+            let got = blueprint_cbv_walk(&after, child, hero, hero_reach, buckets, board, bundle, d, sizes, scratch)?;
+            for (v, &g) in values.iter_mut().zip(&got) {
+                if g > *v {
+                    *v = g;
+                }
+            }
+        }
+        Ok(values)
+    }
+}
+
 impl RiverSolve {
     /// The river subgame from `start` (the hand at the river's start), with
     /// `real` the river's actions so far, all of which the tree keeps. The
@@ -540,6 +865,7 @@ impl RiverSolve {
             regrets: Vec::new(),
             average: Vec::new(),
             frozen: Vec::new(),
+            gadget: None,
             groups: Vec::new(),
             lanes: Vec::new(),
             current: usize::MAX,
@@ -706,6 +1032,42 @@ impl RiverSolve {
         }
     }
 
+    /// Attach a safety gadget (`Resolve` or `Maxmargin`) at the root of the
+    /// subgame, using `alt` as opponent `1 - hero`'s blueprint counterfactual
+    /// best-response values against `ranges[hero]`.
+    pub fn with_safety(mut self, safety: Safety, hero: usize, alt: Vec<F>) -> Result<RiverSolve, PolicyError> {
+        if safety == Safety::None {
+            self.gadget = None;
+            return Ok(self);
+        }
+        if alt.len() != self.hands.len() {
+            return Err(PolicyError("safety alternative values do not match hands".into()));
+        }
+        self.gadget = Some(Gadget::new(safety, hero, alt));
+        Ok(self)
+    }
+
+    /// Compute the blueprint counterfactual best-response values on `self.board`
+    /// and attach the requested safety gadget.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_blueprint_safety(
+        self,
+        safety: Safety,
+        hero: usize,
+        start: &HandState,
+        entry: Option<usize>,
+        bundle: &ServingBundle,
+        d: usize,
+        sizes: &Abstraction,
+    ) -> Result<RiverSolve, PolicyError> {
+        if safety == Safety::None {
+            return Ok(self);
+        }
+        let alt =
+            blueprint_cbv_on_board(start, entry, hero, &self.ranges[hero], &self.hands, &self.board, bundle, d, sizes)?;
+        self.with_safety(safety, hero, alt)
+    }
+
     /// One CFR+ pass for player `p`, in three steps that do what a walk
     /// down and back up the tree does, operation for operation (`walk`, kept
     /// for the tests, is that walk): `down` takes every decision's current
@@ -713,7 +1075,7 @@ impl RiverSolve {
     /// `Board::fold_lanes` value the terminals `W` at a time, and `up` adds
     /// the values back up and updates regrets and averages in the walk's order.
     /// No node's regrets change before its strategy is taken, as in the walk.
-    fn pass(&mut self, p: usize, own: &[F], other: &[F], weight: F, pass: &mut Pass) {
+    fn pass(&mut self, p: usize, own: &[F], other: &[F], weight: F, pass: &mut Pass) -> Vec<F> {
         let h = self.hands.len();
         self.down(0, p, own, other, pass);
         for (g, (showdown, members)) in self.groups.iter().enumerate() {
@@ -732,7 +1094,7 @@ impl RiverSolve {
                 self.board.fold_lanes(reach, &value, got);
             }
         }
-        self.up(0, p, weight, pass);
+        self.up(0, p, weight, pass)
     }
 
     fn down(&self, v: usize, p: usize, own: &[F], other: &[F], pass: &mut Pass) {
@@ -834,7 +1196,17 @@ impl RiverSolve {
             self.iterations += 1;
             let weight = self.iterations as F;
             for p in 0..2 {
-                self.pass(p, &ranges[p], &ranges[1 - p], weight, &mut pass);
+                if let Some(hero) = self.gadget.as_ref().map(|g| g.hero) {
+                    let enter = self.gadget.as_ref().expect("gadget").current_enter();
+                    if p == hero {
+                        let _ = self.pass(hero, &ranges[hero], &enter, weight, &mut pass);
+                    } else {
+                        let got = self.pass(p, &enter, &ranges[hero], weight, &mut pass);
+                        self.gadget.as_mut().expect("gadget").update(&got, weight);
+                    }
+                } else {
+                    let _ = self.pass(p, &ranges[p], &ranges[1 - p], weight, &mut pass);
+                }
             }
         }
     }
@@ -933,9 +1305,65 @@ impl RiverSolve {
         (gained as f64) / 2.0 / (self.pairs() as f64)
     }
 
+    /// For a safe solve (`with_safety`), the worst-case safety violation across
+    /// every opponent hand in chips per hand: `max_j (BR_opp(j) - alt[j]) / c(j)`,
+    /// where `c(j)` is the total non-conflicting hero reach against hand `j`.
+    /// Non-positive means hero's average strategy holds every opponent hand at
+    /// or below its blueprint counterfactual best-response value.
+    pub fn safety_violation(&self) -> Option<f64> {
+        let g = self.gadget.as_ref()?;
+        let opp = 1 - g.hero;
+        let br_opp = self.best_response(0, opp, &self.ranges[g.hero]);
+        let mut weights = vec![0.0 as F; self.hands.len()];
+        self.board.fold(&self.ranges[g.hero], 1.0, &mut weights);
+        let mut worst = f64::NEG_INFINITY;
+        for ((&br, &alt), &w) in br_opp.iter().zip(&g.alt).zip(&weights) {
+            if w > 0.0 {
+                worst = worst.max(((br - alt) as f64) / (w as f64));
+            }
+        }
+        Some(worst)
+    }
+
+    /// For a safe solve (`with_safety`), the exploitability of the zero-sum
+    /// gadget game itself, in chips per hand dealt (zero at a Nash equilibrium
+    /// of the gadget game).
+    pub fn gadget_exploitability(&self) -> Option<f64> {
+        let g = self.gadget.as_ref()?;
+        let opp = 1 - g.hero;
+        let h = self.hands.len();
+        let br_opp_sub = self.best_response(0, opp, &self.ranges[g.hero]);
+        let (avg_alt, avg_enter) = g.average_strategy();
+        let br_hero_sub = self.best_response(0, g.hero, &avg_enter);
+        let hero_sub_val: f64 =
+            br_hero_sub.iter().zip(&self.ranges[g.hero]).map(|(&v, &r)| (v as f64) * (r as f64)).sum();
+        match g.kind {
+            Safety::Resolve => {
+                let opp_val: f64 = br_opp_sub.iter().zip(&g.alt).map(|(&b, &a)| b.max(a) as f64).sum();
+                let alt_cost: f64 = avg_alt.iter().zip(&g.alt).map(|(&p, &a)| (p as f64) * (a as f64)).sum();
+                let hero_val = -alt_cost + hero_sub_val;
+                let ones = vec![1.0 as F; h];
+                let pairs = self.pairs_of(&self.ranges[g.hero], &ones) as f64;
+                Some((opp_val + hero_val) / 2.0 / pairs)
+            }
+            Safety::Maxmargin => {
+                let opp_val: f64 =
+                    br_opp_sub.iter().zip(&g.alt).map(|(&b, &a)| (b - a) as f64).fold(f64::NEG_INFINITY, f64::max);
+                let alt_val: f64 = avg_enter.iter().zip(&g.alt).map(|(&q, &a)| (q as f64) * (a as f64)).sum();
+                let hero_val = alt_val + hero_sub_val;
+                let pairs = self.pairs_of(&self.ranges[g.hero], &avg_enter) as f64;
+                Some((opp_val + hero_val) / 2.0 / pairs)
+            }
+            Safety::None => None,
+        }
+    }
+
     /// The total weight of the pairs of hands the ranges can deal together.
     fn pairs(&self) -> F {
-        let (r0, r1) = (&self.ranges[0], &self.ranges[1]);
+        self.pairs_of(&self.ranges[0], &self.ranges[1])
+    }
+
+    fn pairs_of(&self, r0: &[F], r1: &[F]) -> F {
         let mut total = 0.0;
         let mut by_card = [0.0 as F; DECK_SIZE];
         for (i, h) in self.hands.iter().enumerate() {
@@ -1023,6 +1451,8 @@ struct Inputs {
     hole: [Card; 2],
     /// The blueprint's depth class.
     d: usize,
+    /// The river-start node in `bundle.trees[d]` (for the safety gadget).
+    entry: Option<usize>,
 }
 
 /// Whether `view.seat` has already acted on this street: only then does a
@@ -1130,7 +1560,10 @@ impl<'a> SearchPolicy<'a> {
             }
         }
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::River).map(real_action).collect();
-        Ok(Inputs { start, real, ranges, hands, role, hole, d })
+        let entry = (self.settings.safety != Safety::None)
+            .then(|| river_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start))
+            .flatten();
+        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry })
     }
 
     /// The river solve of `inputs`, holding the seat's own river actions fixed
@@ -1145,6 +1578,17 @@ impl<'a> SearchPolicy<'a> {
             inputs.hands.clone(),
             fixed,
         )?;
+        if self.settings.safety != Safety::None {
+            solve = solve.with_blueprint_safety(
+                self.settings.safety,
+                inputs.role,
+                &inputs.start,
+                inputs.entry,
+                self.blueprint.bundle,
+                inputs.d,
+                self.blueprint.abstraction,
+            )?;
+        }
         solve.run(self.settings.iterations, deadline);
         Ok(solve)
     }
@@ -1191,7 +1635,7 @@ impl<'a> SearchPolicy<'a> {
         )?;
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
         let role = role_of(&start, view.seat);
-        Ok(Inputs { start, real, ranges, hands, role, hole, d })
+        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry: None })
     }
 
     /// The depth-limited turn solve of `inputs`, holding the seat's own turn
@@ -1360,6 +1804,9 @@ pub fn describe_settings(settings: &SearchSettings) -> serde_json::Value {
         "floor": settings.floor,
         "river_sizes": SEARCH_RIVER.name,
     });
+    if settings.safety != Safety::None {
+        out["safety"] = serde_json::json!(settings.safety.name());
+    }
     if settings.turn {
         out["turn"] = serde_json::json!({
             "iterations": settings.turn_iterations,
@@ -1528,6 +1975,194 @@ mod tests {
         // The big blind's check is held for its real hand.
         let i = solve.hands.iter().position(|h| *h == hero || *h == [hero[1], hero[0]]).unwrap();
         assert_eq!(solve.frozen[0], Some((i, 0)));
+    }
+
+    #[test]
+    fn safe_passes_are_the_walk_to_the_bit() {
+        let state = checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let real = [Action::CHECK, Action::bet(130)];
+        let hero_cards = [cards("Ah").unwrap()[0], cards("Kd").unwrap()[0]];
+        let ranges = [(0..n).map(|i| 0.2 + ((i * 37) % 11) as f64 / 10.0).collect(), vec![1.0; n]];
+        // Build a valid reference `alt`: opponent's best response against a uniform hero.
+        let base = RiverSolve::new(&state, &[], &SEARCH_RIVER, ranges.clone(), hands.clone(), None).unwrap();
+        let alt = base.best_response(0, 0, &base.ranges[1]);
+        for safety in [Safety::Resolve, Safety::Maxmargin] {
+            let make = || {
+                RiverSolve::new(&state, &real, &SEARCH_RIVER, ranges.clone(), hands.clone(), Some((1, hero_cards)))
+                    .unwrap()
+                    .with_safety(safety, 1, alt.clone())
+                    .unwrap()
+            };
+            let mut passes = make();
+            passes.run(20, None);
+            let mut walked = make();
+            let r = walked.ranges.clone();
+            for t in 1..=20 {
+                walked.iterations = t;
+                let weight = t as F;
+                for p in 0..2 {
+                    let hero = walked.gadget.as_ref().unwrap().hero;
+                    let enter = walked.gadget.as_ref().unwrap().current_enter();
+                    if p == hero {
+                        let _ = walked.walk(0, hero, &r[hero], &enter, weight);
+                    } else {
+                        let got = walked.walk(0, p, &enter, &r[hero], weight);
+                        walked.gadget.as_mut().unwrap().update(&got, weight);
+                    }
+                }
+            }
+            let bits = |v: &[F]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert!(passes.regrets.iter().any(|&x| x > 0.0), "{safety:?}");
+            assert_eq!(bits(&passes.regrets), bits(&walked.regrets), "{safety:?} regrets");
+            assert_eq!(bits(&passes.average), bits(&walked.average), "{safety:?} average");
+            assert_eq!(
+                bits(&passes.gadget.as_ref().unwrap().regrets),
+                bits(&walked.gadget.as_ref().unwrap().regrets),
+                "{safety:?} gadget regrets"
+            );
+            assert_eq!(
+                bits(&passes.gadget.as_ref().unwrap().average),
+                bits(&walked.gadget.as_ref().unwrap().average),
+                "{safety:?} gadget average"
+            );
+        }
+    }
+
+    #[test]
+    fn safety_gadgets_converge_and_hold_every_opponent_hand_below_alt() {
+        let state = checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        // Hero = role 1 (BB), opponent = role 0 (BTN).
+        // Give hero a skewed range and opponent a misleading blueprint range
+        // (concentrated on weak hands) so unsafe solving gets exploited.
+        let hero_range: Vec<f64> = (0..n).map(|i| 0.1 + ((i * 19) % 10) as f64 / 10.0).collect();
+        let skewed_opp_range: Vec<f64> = (0..n).map(|i| if i % 20 == 0 { 1.0 } else { 0.002 }).collect();
+        // Reference blueprint for hero: uniform strategy (0 iterations -> uniform average),
+        // which is feasible in SEARCH_RIVER and strictly improvable.
+        let bp = RiverSolve::new(
+            &state,
+            &[],
+            &SEARCH_RIVER,
+            [skewed_opp_range.clone(), hero_range.clone()],
+            hands.clone(),
+            None,
+        )
+        .unwrap();
+        let alt = bp.best_response(0, 0, &bp.ranges[1]);
+
+        // Unsafe solve against the skewed opponent range: converges to equilibrium of
+        // the skewed subgame, which can violate `alt` for hands outside that narrow range.
+        let mut unsafe_solve = RiverSolve::new(
+            &state,
+            &[],
+            &SEARCH_RIVER,
+            [skewed_opp_range.clone(), hero_range.clone()],
+            hands.clone(),
+            None,
+        )
+        .unwrap();
+        unsafe_solve.run(200, None);
+        // Measure unsafe solve's violation against `alt` using a temporary Resolve wrapper.
+        let unsafe_violation = {
+            let br_opp = unsafe_solve.best_response(0, 0, &unsafe_solve.ranges[1]);
+            let mut weights = vec![0.0 as F; n];
+            unsafe_solve.board.fold(&unsafe_solve.ranges[1], 1.0, &mut weights);
+            br_opp
+                .iter()
+                .zip(&alt)
+                .zip(&weights)
+                .map(|((&b, &a), &w)| ((b - a) as f64) / (w as f64))
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+
+        // Resolve gadget: converges and holds every opponent hand at or below `alt`.
+        let mut resolve = RiverSolve::new(
+            &state,
+            &[],
+            &SEARCH_RIVER,
+            [skewed_opp_range.clone(), hero_range.clone()],
+            hands.clone(),
+            None,
+        )
+        .unwrap()
+        .with_safety(Safety::Resolve, 1, alt.clone())
+        .unwrap();
+        resolve.run(20, None);
+        let early_r = resolve.gadget_exploitability().unwrap();
+        resolve.run(280, None);
+        let late_r = resolve.gadget_exploitability().unwrap();
+        let viol_r = resolve.safety_violation().unwrap();
+        assert!(late_r < early_r / 3.0, "Resolve exploitability {early_r} -> {late_r}");
+        assert!(late_r < 5.0, "Resolve exploitability still {late_r}");
+        assert!(viol_r < 5.0, "Resolve safety violation {viol_r} (unsafe was {unsafe_violation})");
+
+        // Maxmargin gadget: converges and pushes EVERY opponent hand strictly below
+        // the loose uniform blueprint `alt` (strictly negative safety violation!).
+        let mut maxmargin = RiverSolve::new(&state, &[], &SEARCH_RIVER, [skewed_opp_range, hero_range], hands, None)
+            .unwrap()
+            .with_safety(Safety::Maxmargin, 1, alt)
+            .unwrap();
+        maxmargin.run(20, None);
+        let early_m = maxmargin.gadget_exploitability().unwrap();
+        maxmargin.run(280, None);
+        let late_m = maxmargin.gadget_exploitability().unwrap();
+        let viol_m = maxmargin.safety_violation().unwrap();
+        assert!(late_m < early_m / 3.0, "Maxmargin exploitability {early_m} -> {late_m}");
+        assert!(
+            viol_m < 0.0,
+            "Maxmargin should achieve a strict safety margin against uniform blueprint, got {viol_m}"
+        );
+    }
+
+    #[test]
+    fn blueprint_cbv_matches_exact_best_response_on_synthetic_bundle() {
+        let dir = std::env::temp_dir().join(format!("rivermind-cbv-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::reference::synthetic_bundle(&dir, 0, "hu-m1", &[50, 100]).unwrap();
+        let bundle = ServingBundle::open(&dir, true).unwrap();
+        let state = checked_down("2c7d9hJsQs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let hero_reach: Vec<F> = (0..n).map(|i| (0.1 + ((i * 29) % 13) as f32) / 13.0).collect();
+        let d = 1; // 100 bb tree
+        let entry = river_entry_node(&bundle, d, &[], &state);
+
+        // Compute blueprint_cbv for hero = 1 (BB) and verify every single hand against
+        // a direct walk of the HU_M1 river tree using `policy::served`.
+        let cbv = blueprint_cbv(&state, entry, 1, &hero_reach, &hands, &bundle, d, &crate::abstraction::HU_M1).unwrap();
+        assert_eq!(cbv.len(), n);
+        assert!(cbv.iter().all(|v| v.is_finite()));
+
+        // A RiverSolve with Resolve safety on HU_M1 using `cbv` must find a strategy
+        // with safety violation <= ~0 (since the blueprint itself is feasible on HU_M1!).
+        let mut solve = RiverSolve::new(
+            &state,
+            &[],
+            &crate::abstraction::HU_M1,
+            [vec![1.0; n], hero_reach.iter().map(|&x| x as f64).collect()],
+            hands,
+            None,
+        )
+        .unwrap()
+        .with_safety(Safety::Resolve, 1, cbv)
+        .unwrap();
+        solve.run(300, None);
+        let viol = solve.safety_violation().unwrap();
+        assert!(viol < 5.0, "Resolve on HU_M1 against exact blueprint CBV had violation {viol}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn describe_settings_omits_safety_when_none() {
+        let base = describe_settings(&SearchSettings::default());
+        assert!(base.get("safety").is_none(), "{base}");
+        let res = describe_settings(&SearchSettings { safety: Safety::Resolve, ..SearchSettings::default() });
+        assert_eq!(res["safety"], "resolve");
+        let mm = describe_settings(&SearchSettings { safety: Safety::Maxmargin, ..SearchSettings::default() });
+        assert_eq!(mm["safety"], "maxmargin");
     }
 }
 

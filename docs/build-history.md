@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-02 · The coordinator: a friend's playtest, and two steps the owner put next.**
+- **Recorded:** [docs/playtest-2026-12-02.md](docs/playtest-2026-12-02.md) has the playtester's findings: shoves over small raises ("one raise then nuclear"), calls of shoves that are too light, nine folded shoves in a row, quad aces twice, and "Game play is solid though". It also has a first reading of each.
+- **Added, next up by the owner's request:** `P7.9` (Track A) proves the shuffle fair and adds a commit-and-reveal deal; the owner chose the audit plus a provably fair deal. `P9.11` (Track B) investigates how the bots bet and calls, raising and re-raising above all.
+- **Shuffle, first look:** no bug in the code. The live path is `cryptoDealer` with a full Fisher–Yates shuffle on `crypto.randomInt`, and seeded dealers appear only in `*.testing.ts`. P7.9 proves it.
+- **Loop:** the owner paused the build loop after build run 16. No new run starts until the background runs finish (the gate's evaluation of river search, pid 52829; the last carry match, pid 86933) and the owner says go.
+
 **2026-12-02 · P9.11 closed by build run 18: how the bots bet (2026-12-02 playtest), raising/re-raising audit, shove-calling audit, and `MultiwayPolicy::depth_index` fix.**
 
 - [x] **P9.11 · How the bots bet: the 2026-12-02 playtest** · Track B (any serving fix is Track A's, in the same commit) · Depends on: none · Owner, 2026-12-02: next up, beside P7.9. A playtester's notes are in [docs/playtest-2026-12-02.md](docs/playtest-2026-12-02.md). In his words and the owner's:

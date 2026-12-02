@@ -48,14 +48,14 @@ use serde_json::{Map, Value, json};
 
 use crate::bundle::ServingBundle;
 use crate::cards::Card;
-use crate::duplicate::{self, Models, Spec, deck_for, py_round, seed_int};
+use crate::duplicate::{self, Models, Spec, deck_for, py_round, search_settings_for, seed_int};
 use crate::evaluator::Ranker;
 use crate::iso::{PAIRS, pair_cards, pair_index};
 use crate::multiway::{ACTIONS, CLASSES, MultiwayPolicy, early_options, is_early_first, sum4};
 use crate::nprandom::Pcg64;
 use crate::policy::{BlueprintPolicy, Stats, bump};
 use crate::pyrandom::PythonRandom;
-use crate::search::{SearchModel, SearchPolicy, evaluation_settings};
+use crate::search::{SearchModel, SearchPolicy};
 use crate::state::{Action, HandConfig, HandState, Street, apply, start_hand};
 use crate::view::{SeatView, seat_view};
 
@@ -961,9 +961,9 @@ impl<'a> LocalBestResponse<'a> {
 fn policy_for<'m>(models: &'m Models, spec: &Spec) -> Result<Policy<'m>, String> {
     match spec {
         Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) => {}
-        Spec::Search { turn, .. } => {
+        Spec::Search { turn, safety, .. } => {
             let (bundle, _) = models.opened(spec)?;
-            let mut policy = SearchPolicy::new(bundle, evaluation_settings(*turn)).map_err(|e| e.0)?;
+            let mut policy = SearchPolicy::new(bundle, search_settings_for(*turn, *safety)).map_err(|e| e.0)?;
             policy.record_models = true;
             return Ok(Policy::Search(policy));
         }
@@ -1233,6 +1233,8 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
     let s = &report["settings"];
     let search = match report["policy"]["spec"].as_str() {
         Some("search") => " searching its river in real time",
+        Some("search-resolve") => " searching its river in real time with the Resolve safety gadget",
+        Some("search-maxmargin") => " searching its river in real time with the Maxmargin safety gadget",
         Some("turn-search") => " searching its turn and river in real time",
         _ => "",
     };
@@ -1928,7 +1930,7 @@ mod tests {
             assert!(rows > 5 && searched >= rows, "turn {turn}: {rows} rows, {searched} searched");
         }
 
-        let search = Spec::Search { bundle: path, turn: false };
+        let search = Spec::Search { bundle: path, turn: false, safety: crate::search::Safety::None };
         let mut models = Models::default();
         models.load(&search).unwrap();
         let s = settings(20, 2);

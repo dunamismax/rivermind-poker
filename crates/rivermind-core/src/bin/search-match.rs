@@ -52,7 +52,7 @@ use rivermind_core::bundle::ServingBundle;
 use rivermind_core::duplicate::{deck_for, seed_int};
 use rivermind_core::policy::{BlueprintPolicy, PolicyError};
 use rivermind_core::pyrandom::PythonRandom;
-use rivermind_core::search::{Carry, SearchPolicy, SearchSettings};
+use rivermind_core::search::{Carry, Safety, SearchPolicy, SearchSettings};
 use rivermind_core::state::{Action, HandConfig, apply, start_hand};
 use rivermind_core::view::{SeatView, seat_view};
 use serde_json::json;
@@ -87,6 +87,8 @@ struct Options {
     stack_bb: i64,
     candidate: String,
     control: String,
+    /// With `--control river|turn`: the control's safety gadget.
+    control_safety: Safety,
     /// With `--control turn`: where the control's river ranges come from.
     control_carry: Carry,
     out: Option<PathBuf>,
@@ -104,6 +106,7 @@ fn options() -> Result<Options, String> {
         stack_bb: 100,
         candidate: "search".into(),
         control: "blueprint".into(),
+        control_safety: Safety::None,
         control_carry: Carry::Blueprint,
         out: None,
         verify: true,
@@ -117,6 +120,16 @@ fn options() -> Result<Options, String> {
             "--threads" => o.threads = value()?.parse().map_err(|e| format!("--threads: {e}"))?,
             "--iterations" => o.settings.iterations = value()?.parse().map_err(|e| format!("--iterations: {e}"))?,
             "--floor" => o.settings.floor = value()?.parse().map_err(|e| format!("--floor: {e}"))?,
+            "--safety" => {
+                let name = value()?;
+                o.settings.safety =
+                    Safety::named(&name).ok_or(format!("--safety is none, resolve or maxmargin, not {name}"))?
+            }
+            "--control-safety" => {
+                let name = value()?;
+                o.control_safety =
+                    Safety::named(&name).ok_or(format!("--control-safety is none, resolve or maxmargin, not {name}"))?
+            }
             "--turn" => o.settings.turn = true,
             "--time-limit" => {
                 let ms: u64 = value()?.parse().map_err(|e| format!("--time-limit: {e}"))?;
@@ -191,9 +204,11 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
         };
         match (mine, control) {
             (true, false) if o.candidate == "search" => search(o.settings),
-            (true, true) if o.control == "river" => search(SearchSettings { turn: false, ..o.settings }),
+            (true, true) if o.control == "river" => {
+                search(SearchSettings { turn: false, safety: o.control_safety, ..o.settings })
+            }
             (true, true) if o.control == "turn" => {
-                search(SearchSettings { turn: true, carry: o.control_carry, ..o.settings })
+                search(SearchSettings { turn: true, safety: o.control_safety, carry: o.control_carry, ..o.settings })
             }
             _ => Ok(Bot::Blueprint(BlueprintPolicy::new(bundle).map_err(|e| e.0)?)),
         }
@@ -336,6 +351,9 @@ fn run() -> Result<(), String> {
     };
     let mut settings =
         json!({"iterations": o.settings.iterations, "floor": o.settings.floor, "river_sizes": "search-river"});
+    if o.settings.safety != Safety::None {
+        settings["safety"] = json!(o.settings.safety.name());
+    }
     if let Some(limit) = o.settings.time_limit {
         settings["time_limit_ms"] = json!(limit.as_millis() as u64);
     }

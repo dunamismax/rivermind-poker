@@ -38,7 +38,7 @@ use crate::nprandom::Pcg64;
 use crate::parity::hex;
 use crate::policy::BlueprintPolicy;
 use crate::pyrandom::PythonRandom;
-use crate::search::{SearchPolicy, describe_settings, evaluation_settings};
+use crate::search::{Safety, SearchPolicy, SearchSettings, describe_settings, evaluation_settings};
 use crate::simple::{Bot, SIMPLE, simple_bot};
 use crate::state::{HandConfig, apply, start_hand};
 use crate::train::{KIND as CHECKPOINT_KIND, read_manifest};
@@ -102,8 +102,21 @@ pub enum Spec {
     Blueprint(PathBuf),
     Bundle(PathBuf),
     Nine(PathBuf),
-    Search { bundle: PathBuf, turn: bool },
+    Search { bundle: PathBuf, turn: bool, safety: Safety },
     Medium(Box<Spec>),
+}
+
+fn search_spec_name(turn: bool, safety: Safety) -> &'static str {
+    match (turn, safety) {
+        (true, _) => "turn-search",
+        (false, Safety::None) => "search",
+        (false, Safety::Resolve) => "search-resolve",
+        (false, Safety::Maxmargin) => "search-maxmargin",
+    }
+}
+
+pub(crate) fn search_settings_for(turn: bool, safety: Safety) -> SearchSettings {
+    SearchSettings { safety, ..evaluation_settings(turn) }
 }
 
 impl Spec {
@@ -116,11 +129,21 @@ impl Spec {
             "blueprint" if !rest.is_empty() => Ok(Spec::Blueprint(PathBuf::from(rest))),
             "bundle" if !rest.is_empty() => Ok(Spec::Bundle(PathBuf::from(rest))),
             "nine" if !rest.is_empty() => Ok(Spec::Nine(PathBuf::from(rest))),
-            "search" if !rest.is_empty() => Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false }),
-            "turn-search" if !rest.is_empty() => Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true }),
+            "search" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false, safety: Safety::None })
+            }
+            "search-resolve" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false, safety: Safety::Resolve })
+            }
+            "search-maxmargin" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: false, safety: Safety::Maxmargin })
+            }
+            "turn-search" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true, safety: Safety::None })
+            }
             "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
             _ => Err(format!(
-                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, turn-search:<bundle> or medium:<any of them>",
+                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle> or medium:<any of them>",
                 SIMPLE.join(", ")
             )),
         }
@@ -132,8 +155,8 @@ impl Spec {
             Spec::Blueprint(p) => format!("blueprint:{}", p.display()),
             Spec::Bundle(p) => format!("bundle:{}", p.display()),
             Spec::Nine(p) => format!("nine:{}", p.display()),
-            Spec::Search { bundle, turn } => {
-                format!("{}:{}", if *turn { "turn-search" } else { "search" }, bundle.display())
+            Spec::Search { bundle, turn, safety } => {
+                format!("{}:{}", search_spec_name(*turn, *safety), bundle.display())
             }
             Spec::Medium(inner) => format!("medium:{}", inner.text()),
         }
@@ -239,8 +262,8 @@ impl Models {
                 let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
                 Box::new(MultiwayPolicy::new(opened(six)?, Some(early.clone())).map_err(|e| e.0)?)
             }
-            Spec::Search { bundle, turn } => {
-                Box::new(SearchPolicy::new(opened(bundle)?, evaluation_settings(*turn)).map_err(|e| e.0)?)
+            Spec::Search { bundle, turn, safety } => {
+                Box::new(SearchPolicy::new(opened(bundle)?, search_settings_for(*turn, *safety)).map_err(|e| e.0)?)
             }
         })
     }
@@ -308,14 +331,14 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
                 "source_sha256": sha,
             })
         }
-        Spec::Search { bundle, turn } => {
+        Spec::Search { bundle, turn, safety } => {
             let sources: Map<String, Value> = SEARCH_SOURCES
                 .iter()
                 .map(|&(path, bytes)| (path.to_string(), json!(hex(&Sha256::digest(bytes)))))
                 .collect();
             json!({
-                "spec": if *turn { "turn-search" } else { "search" },
-                "settings": describe_settings(&evaluation_settings(*turn)),
+                "spec": search_spec_name(*turn, *safety),
+                "settings": describe_settings(&search_settings_for(*turn, *safety)),
                 "blueprint": describe(&Spec::Bundle(bundle.clone()))?,
                 "sources_sha256": sources,
             })
@@ -836,12 +859,15 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             "Candidate: RiverMind Medium, which plays each hand as {model}{detail} with probability {} and as RiverMind Easy (the heuristic) otherwise, drawn once a hand (`crates/rivermind-core/src/levels.rs`). “Trained data” counts the model’s decisions only.",
             c["share"]
         )
-    } else if spec == "search" || spec == "turn-search" {
+    } else if matches!(spec, "search" | "search-resolve" | "search-maxmargin" | "turn-search") {
         let b = &c["blueprint"];
-        let what = if spec == "turn-search" {
-            "solves every turn decision to a depth limit (`crates/rivermind-core/src/turn.rs`) and re-solves every river decision"
-        } else {
-            "re-solves every river decision"
+        let what = match spec {
+            "turn-search" => {
+                "solves every turn decision to a depth limit (`crates/rivermind-core/src/turn.rs`) and re-solves every river decision"
+            }
+            "search-resolve" => "re-solves every river decision with the Resolve safety gadget",
+            "search-maxmargin" => "re-solves every river decision with the Maxmargin safety gadget",
+            _ => "re-solves every river decision",
         };
         format!(
             "Candidate: the serving bundle `{}` ({} iterations, `strategy.u8` `{}…`) with real-time search: it plays the blueprint until the turn or river and {what} (`crates/rivermind-core/src/search.rs`), with the report's recorded settings and no time limit.",
@@ -1018,15 +1044,22 @@ pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, Stri
     match (level, &spec) {
         (None, _) => Ok(spec),
         (Some("medium"), _) => Ok(Spec::Medium(Box::new(spec))),
-        (Some(name @ ("search" | "turn-search")), Spec::Bundle(p)) => {
-            let searching = Spec::Search { bundle: p.clone(), turn: name == "turn-search" };
+        (Some(name @ ("search" | "search-resolve" | "search-maxmargin" | "turn-search")), Spec::Bundle(p)) => {
+            let safety = match name {
+                "search-resolve" => Safety::Resolve,
+                "search-maxmargin" => Safety::Maxmargin,
+                _ => Safety::None,
+            };
+            let searching = Spec::Search { bundle: p.clone(), turn: name == "turn-search", safety };
             searching.seats()?;
             Ok(searching)
         }
-        (Some("search" | "turn-search"), _) => {
+        (Some("search" | "search-resolve" | "search-maxmargin" | "turn-search"), _) => {
             Err(format!("search plays a heads-up serving bundle, and {} is not one", directory.display()))
         }
-        (Some(other), _) => Err(format!("unknown level {other:?}; use medium, search or turn-search")),
+        (Some(other), _) => {
+            Err(format!("unknown level {other:?}; use medium, search, search-resolve, search-maxmargin or turn-search"))
+        }
     }
 }
 
@@ -1159,8 +1192,21 @@ mod tests {
     /// (`RIVERMIND_TEST_BUNDLE`, a heads-up bundle).
     #[test]
     fn search_plays_in_a_match() {
-        assert_eq!(Spec::parse("turn-search:/b").unwrap(), Spec::Search { bundle: PathBuf::from("/b"), turn: true });
+        assert_eq!(
+            Spec::parse("turn-search:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), turn: true, safety: Safety::None }
+        );
+        assert_eq!(
+            Spec::parse("search-resolve:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), turn: false, safety: Safety::Resolve }
+        );
+        assert_eq!(
+            Spec::parse("search-maxmargin:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), turn: false, safety: Safety::Maxmargin }
+        );
         assert_eq!(Spec::parse("search:/b").unwrap().text(), "search:/b");
+        assert_eq!(Spec::parse("search-resolve:/b").unwrap().text(), "search-resolve:/b");
+        assert_eq!(Spec::parse("search-maxmargin:/b").unwrap().text(), "search-maxmargin:/b");
         let Some(b) = std::env::var("RIVERMIND_TEST_BUNDLE").ok().filter(|b| !b.is_empty()) else { return };
         let plan = [(Spec::parse("calling_station").unwrap(), 100)];
         for spec in [format!("search:{b}"), format!("turn-search:{b}")] {

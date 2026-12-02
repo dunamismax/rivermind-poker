@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
 use crate::pyrandom::PythonRandom;
-use crate::search::{Carry, SearchPolicy, SearchSettings, describe_settings};
+use crate::search::{Carry, Safety, SearchPolicy, SearchSettings, describe_settings};
 use crate::simple::Bot;
 use crate::state::{ActionKind, ActionRecord, HandConfig, LegalActions, Post, PostKind, Street};
 use crate::turn::turn_sizes_named;
@@ -281,6 +281,7 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
     struct Document {
         iterations: Option<usize>,
         time_limit_ms: Option<u64>,
+        safety: Option<String>,
         turn: Option<bool>,
         turn_iterations: Option<usize>,
         rivers_per_iteration: Option<usize>,
@@ -295,6 +296,9 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
         s.iterations = positive("iterations", n)?;
     }
     s.time_limit = d.time_limit_ms.map(Duration::from_millis);
+    if let Some(name) = d.safety {
+        s.safety = Safety::named(&name).ok_or_else(|| format!("no safety {name:?}"))?;
+    }
     s.turn = d.turn.unwrap_or(s.turn);
     if let Some(n) = d.turn_iterations {
         s.turn_iterations = positive("turnIterations", n)?;
@@ -411,10 +415,16 @@ mod tests {
     #[test]
     fn settings_read_with_the_defaults_beside_them() {
         assert_eq!(settings_from("{}").unwrap(), SearchSettings::default());
-        let s = settings_from(r#"{"iterations": 50, "timeLimitMs": 2000, "turn": true, "carry": "own"}"#).unwrap();
+        let s = settings_from(
+            r#"{"iterations": 50, "timeLimitMs": 2000, "safety": "resolve", "turn": true, "carry": "own"}"#,
+        )
+        .unwrap();
         assert_eq!(s.iterations, 50);
         assert_eq!(s.time_limit, Some(Duration::from_secs(2)));
+        assert_eq!(s.safety, Safety::Resolve);
         assert!(s.turn && s.carry == Carry::Own);
+        assert_eq!(settings_from(r#"{"safety": "maxmargin"}"#).unwrap().safety, Safety::Maxmargin);
+        assert!(settings_from(r#"{"safety": "magic"}"#).is_err());
         assert!(settings_from(r#"{"iterations": 0}"#).is_err());
         assert!(settings_from(r#"{"turnSizes": "huge"}"#).is_err());
         assert!(settings_from(r#"{"iteration": 5}"#).is_err());
