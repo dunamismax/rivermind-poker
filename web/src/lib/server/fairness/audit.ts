@@ -3,6 +3,7 @@
 // keeps or prints a card; `scripts/fairness.ts audit` prints only counts.
 
 import { card, rank } from '../../engine/cards.ts';
+import { gammaP } from './stats.ts';
 
 /** A stored deck, such as `["As", "Kd", …]`, as card numbers; null if it is not a full deck. */
 export function parseCardList(value: unknown): number[] | null {
@@ -46,14 +47,10 @@ export function quadsDealt(
 	return { any, aces };
 }
 
-/** The chance a Poisson count with mean `mean` is at least `seen`. */
+/**
+ * The chance a Poisson count with mean `mean` is at least `seen`: P(seen, mean), the
+ * regularized lower incomplete gamma function, which stays exact for large means.
+ */
 export function poissonAtLeast(seen: number, mean: number): number {
-	if (seen <= 0) return 1;
-	let term = Math.exp(-mean);
-	let below = term;
-	for (let i = 1; i < seen; i++) {
-		term *= mean / i;
-		below += term;
-	}
-	return Math.max(0, 1 - below);
+	return seen <= 0 ? 1 : gammaP(seen, mean);
 }

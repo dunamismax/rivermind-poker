@@ -21,6 +21,7 @@ import { evaluate, rankClass } from '../../engine/evaluator.ts';
 import type { Random } from '../engine/random.ts';
 import { Action, legalActions } from '../engine/state.ts';
 import { Table, tableConfig } from '../table/table.ts';
+import { quadsDealt } from './audit.ts';
 import { chiSquareP, pearson, type TestResult } from './stats.ts';
 
 const CARDS = 52;
@@ -38,6 +39,10 @@ export interface DealerRun {
 	readonly pairs: Float64Array;
 	/** The first dealt player's seven-card category, straight flush first. */
 	readonly categories: Float64Array;
+	/** Hands by how many players were dealt in (index 2 to 9). */
+	readonly byPlayers: number[];
+	/** Hands where anyone would show four of a kind, and four aces, with every card run out. */
+	readonly quads: { any: number; aces: number };
 }
 
 /** An empty run, to add hands or stored decks to. */
@@ -46,7 +51,9 @@ export function emptyRun(): DealerRun & { hands: number } {
 		hands: 0,
 		positions: new Float64Array(CARDS * CARDS),
 		pairs: new Float64Array(CARDS * CARDS),
-		categories: new Float64Array(9)
+		categories: new Float64Array(9),
+		byPlayers: new Array<number>(10).fill(0),
+		quads: { any: 0, aces: 0 }
 	};
 }
 
@@ -68,6 +75,10 @@ export function countDeck(
 		deck[2 * n + 7]
 	];
 	run.categories[rankClass(evaluate(seven)) - 1] += 1;
+	run.byPlayers[n] += 1;
+	const quads = quadsDealt(deck, n);
+	if (quads.any) run.quads.any += 1;
+	if (quads.aces) run.quads.aces += 1;
 	run.hands += 1;
 }
 

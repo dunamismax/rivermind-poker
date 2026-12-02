@@ -81,6 +81,11 @@ describe('statistics', () => {
 		expect(chiSquareP(df * (1 - 2 / (9 * df)) ** 3, df)).toBeCloseTo(0.5, 3);
 		expect(poissonAtLeast(0, 3)).toBe(1);
 		expect(poissonAtLeast(1, 3)).toBeCloseTo(1 - Math.exp(-3), 12);
+		expect(poissonAtLeast(3, 3)).toBeCloseTo(1 - Math.exp(-3) * (1 + 3 + 4.5), 12);
+		// A large mean, where e^-mean underflows: about 1.63 standard deviations out.
+		const big = poissonAtLeast(26_661, 26_395.64);
+		expect(big).toBeGreaterThan(0.04);
+		expect(big).toBeLessThan(0.07);
 	});
 });
 

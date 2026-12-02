@@ -19,12 +19,13 @@ export function logGamma(x: number): number {
 }
 
 /**
- * The regularized upper incomplete gamma function Q(a, x) = Γ(a, x) / Γ(a): the
- * series for x < a + 1, the continued fraction otherwise (Numerical Recipes 6.2).
+ * The regularized incomplete gamma functions P(a, x) = γ(a, x) / Γ(a) (`lower`) and
+ * Q(a, x) = 1 − P(a, x) (`upper`): the series for x < a + 1, the continued fraction
+ * otherwise (Numerical Recipes 6.2), each computing the smaller side directly.
  */
-export function gammaQ(a: number, x: number): number {
-	if (!(a > 0) || !(x >= 0)) throw new RangeError('gammaQ takes a > 0 and x >= 0');
-	if (x === 0) return 1;
+function incompleteGamma(a: number, x: number): { lower: number; upper: number } {
+	if (!(a > 0) || !(x >= 0)) throw new RangeError('the incomplete gamma takes a > 0 and x >= 0');
+	if (x === 0) return { lower: 0, upper: 1 };
 	const front = Math.exp(-x + a * Math.log(x) - logGamma(a));
 	if (x < a + 1) {
 		let term = 1 / a;
@@ -34,7 +35,8 @@ export function gammaQ(a: number, x: number): number {
 			sum += term;
 			if (Math.abs(term) < Math.abs(sum) * 1e-16) break;
 		}
-		return Math.max(0, 1 - sum * front);
+		const lower = Math.min(1, sum * front);
+		return { lower, upper: Math.max(0, 1 - lower) };
 	}
 	const tiny = 1e-300;
 	let b = x + 1 - a;
@@ -53,7 +55,18 @@ export function gammaQ(a: number, x: number): number {
 		h *= delta;
 		if (Math.abs(delta - 1) < 1e-16) break;
 	}
-	return Math.min(1, front * h);
+	const upper = Math.min(1, front * h);
+	return { lower: Math.max(0, 1 - upper), upper };
+}
+
+/** The regularized upper incomplete gamma function Q(a, x) = Γ(a, x) / Γ(a). */
+export function gammaQ(a: number, x: number): number {
+	return incompleteGamma(a, x).upper;
+}
+
+/** The regularized lower incomplete gamma function P(a, x) = γ(a, x) / Γ(a). */
+export function gammaP(a: number, x: number): number {
+	return incompleteGamma(a, x).lower;
 }
 
 /** The chance a chi-square variable with `df` degrees of freedom is at least `x`. */

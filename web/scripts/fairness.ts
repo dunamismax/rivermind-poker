@@ -21,13 +21,14 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CLASS_NAMES } from '../src/lib/engine/evaluator.ts';
 import { cryptoRandom } from '../src/lib/server/engine/random.ts';
-import { parseCardList, poissonAtLeast, quadsDealt } from '../src/lib/server/fairness/audit.ts';
+import { parseCardList, poissonAtLeast } from '../src/lib/server/fairness/audit.ts';
 import {
 	BIASED,
 	countDeck,
 	dealHands,
 	emptyRun,
-	testRun
+	testRun,
+	type DealerRun
 } from '../src/lib/server/fairness/dealer.ts';
 import {
 	anyonePocketPair,
@@ -135,6 +136,31 @@ function categoryOdds(): number[] {
 	return ODDS.sevenCards.counts.map((c) => toNumber(fraction(BigInt(c), total)));
 }
 
+/**
+ * How often anyone would have shown four of a kind, and four aces, with every card run
+ * out, against the exact chance for each hand's number of players. Each count is a sum of
+ * independent, rare yes-or-no hands, so near enough Poisson: the p-value is the chance of
+ * seeing at least as many.
+ */
+function printQuads(run: DealerRun): void {
+	let any = 0;
+	let aces = 0;
+	run.byPlayers.forEach((hands, n) => {
+		if (!hands) return;
+		any += hands * toNumber(fractionOf(ODDS.anyone[n as 2].anyQuads));
+		aces += hands * toNumber(fractionOf(ODDS.anyone[n as 2].quadsOfRank));
+	});
+	for (const [label, seen, expected] of [
+		['four of a kind, anyone, run out', run.quads.any, any],
+		['four aces, anyone, run out', run.quads.aces, aces]
+	] as const) {
+		const p = poissonAtLeast(seen, expected);
+		console.log(
+			`${label}: ${seen} hands, ${expected.toFixed(2)} expected, p = ${p.toPrecision(3)}`
+		);
+	}
+}
+
 function dealer(): boolean {
 	const hands = Number(values.hands);
 	const name = values.generator;
@@ -147,7 +173,9 @@ function dealer(): boolean {
 	console.log(
 		`${name}: ${hands} hands at ${seats.join(', ')} seats through Table.startHand in ${seconds.toFixed(0)} s`
 	);
-	return printTests(testRun(run, categoryOdds()));
+	const passed = printTests(testRun(run, categoryOdds()));
+	printQuads(run);
+	return passed;
 }
 
 async function audit(): Promise<boolean> {
@@ -173,10 +201,6 @@ async function audit(): Promise<boolean> {
 		' ORDER BY hh.hand_id';
 	const run = emptyRun();
 	let skipped = 0;
-	let quads = 0;
-	let quadAces = 0;
-	let expectedQuads = 0;
-	let expectedQuadAces = 0;
 	const bySeats = new Map<number, number>();
 	const client = await pool.connect();
 	try {
@@ -201,11 +225,6 @@ async function audit(): Promise<boolean> {
 				}
 				countDeck(run, deck, players);
 				bySeats.set(players, (bySeats.get(players) ?? 0) + 1);
-				const dealt = quadsDealt(deck, players);
-				if (dealt.any) quads += 1;
-				if (dealt.aces) quadAces += 1;
-				expectedQuads += toNumber(fractionOf(ODDS.anyone[players as 2].anyQuads));
-				expectedQuadAces += toNumber(fractionOf(ODDS.anyone[players as 2].quadsOfRank));
 			}
 		}
 		await client.query('COMMIT');
@@ -221,17 +240,7 @@ async function audit(): Promise<boolean> {
 			.join(', ')}`
 	);
 	const passed = printTests(testRun(run, categoryOdds()));
-	// Each count is a sum of independent, rare yes-or-no hands, so near enough Poisson:
-	// the p-value is the chance of seeing at least as many.
-	for (const [label, seen, expected] of [
-		['four of a kind, anyone, run out', quads, expectedQuads],
-		['four aces, anyone, run out', quadAces, expectedQuadAces]
-	] as const) {
-		const p = poissonAtLeast(seen, expected);
-		console.log(
-			`${label}: ${seen} hands, ${expected.toFixed(2)} expected, p = ${p.toPrecision(3)}`
-		);
-	}
+	printQuads(run);
 	console.log('by category, first dealt player, run out:');
 	run.categories.forEach((count, i) => console.log(`  ${CLASS_NAMES[i]}: ${count}`));
 	return passed;

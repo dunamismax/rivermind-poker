@@ -57,7 +57,7 @@ Ranks can complete together (a board A-A-A-K-K with one player's ace and another
 
 The "anyone" columns are exact for pocket pairs and four of a kind, the events players notice. For the other categories this document gives the exact one-player chance and the exact average per table above: an exact "anyone" chance for, say, a flush means counting the ways to deal disjoint hole cards that avoid it on every board, a matching count that buys nothing a reader needs.
 
-So the playtester's two hands of four aces: at a full table, with every hand run out, someone holds four aces about once in 985 hands, and four of a kind of some rank once in 76. Players see only the hands shown, so fewer. Two in a session of a few hundred hands is unusual but not alarming alone; the audit below counts how often it really happened.
+So the playtester's two hands of four aces: at a full table, with every hand run out, someone holds four aces about once in 985 hands, and four of a kind of some rank once in 76. Players see only the hands shown, so fewer. The audit below counts how often it really happened in his session, and across every stored hand.
 
 ## The live dealer tested
 
@@ -97,7 +97,16 @@ set -a; . /etc/web-apps/rivermind_poker/web.env; set +a
 /opt/node-26/bin/node /srv/rivermindpoker.com/current/build/fairness.js audit
 ```
 
-Results: not yet run (P7.9 runs it after the deploy that ships `build/fairness.js`).
+Results (2026-12-02, release `20261202T200525Z-399bc1f62877`):
+
+| Hands | Positions | Pairs | Categories | Four of a kind, anyone | Four aces, anyone |
+| --- | --- | --- | --- | --- | --- |
+| All 6,393 stored (2 to 9 players; 4,641 heads-up, 530 at nine) | 2,489.9 on 2,601 df, p = 0.94 | 2,711.2 on 2,651, p = 0.20 | 9.0 on 7, p = 0.25 | 26 seen, 29.84 expected, p = 0.78 | 5 seen, 2.30 expected, p = 0.083 |
+| The playtester's 139 (2026-12-02, 138 at nine seats) | 2,590.7, p = 0.55 | 2,627.5, p = 0.62 | 2.2 on 5, p = 0.82 | 6 seen, 1.82 expected, p = 0.011 | 2 seen, 0.14 expected, p = 0.0089 |
+
+(The categories test merges the rarest categories until each expects five hands, hence fewer degrees of freedom.) The playtester's session really did run hot: with every hand run out, someone held four of a kind in 6 of his 139 hands where 1.8 were expected, and four aces in 2 where 0.14 were. His decks pass every test, and the site's 6,393 hands match the odds, so the shuffle is not the cause. A run like his is rare for one session (about 1 in 100), but the site has had about 1,600 guests play, and it is the run that gets noticed that gets reported.
+
+That question deserved a direct answer, so the live dealer was also checked for exactly this event at nine seats (`--seats 9`; the dealer runs print the same four-of-a-kind lines as the audit). Over 2,000,000 hands four aces came up 2,150 times against 2,031.6 expected (p = 0.0047), so the count was repeated, independently, per rank: over 20,000,000 more nine-seat hands, four aces came 20,213 times against 20,315.8 expected (z = −0.72), the thirteen ranks fit (chi-square 16.3 on 13 degrees of freedom), and each rank's count on the board fits its exact hypergeometric chance (38.5 on 52). The first excess was chance.
 
 ## No seeded dealer outside tests
 
