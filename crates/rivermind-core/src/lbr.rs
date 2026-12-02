@@ -1236,6 +1236,8 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
         Some("search-resolve") => " searching its river in real time with the Resolve safety gadget",
         Some("search-maxmargin") => " searching its river in real time with the Maxmargin safety gadget",
         Some("turn-search") => " searching its turn and river in real time",
+        Some("turn-search-resolve") => " searching its turn and river in real time with the Resolve safety gadget",
+        Some("turn-search-maxmargin") => " searching its turn and river in real time with the Maxmargin safety gadget",
         _ => "",
     };
     let policy = if search.is_empty() { &report["policy"] } else { &report["policy"]["blueprint"] };

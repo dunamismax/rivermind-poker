@@ -413,27 +413,27 @@ fn add_lanes(acc: &mut Lanes, x: &Lanes) {
     }
 }
 
-/// The safety gadget at the root of a `RiverSolve` (Burch et al., 2014;
-/// Moravčík et al., 2016; Brown and Sandholm, 2017).
+/// The safety gadget at the root of a `RiverSolve` or `TurnSolve`
+/// (Burch et al., 2014; Moravčík et al., 2016; Brown and Sandholm, 2017).
 #[derive(Clone, Debug)]
-struct Gadget {
-    kind: Safety,
+pub(crate) struct Gadget {
+    pub(crate) kind: Safety,
     /// The hero's role (0 = button, 1 = big blind); opponent `1 - hero` owns
     /// the gadget root.
-    hero: usize,
+    pub(crate) hero: usize,
     /// Opponent's blueprint counterfactual best-response value for each hand
     /// against `ranges[hero]` (exact card removal).
-    alt: Vec<F>,
+    pub(crate) alt: Vec<F>,
     /// Regrets of the gadget root:
     /// - `Resolve`: `2 × h` (`[0..h]` = Alt, `[h..2h]` = Enter).
     /// - `Maxmargin`: `h` (one action per opponent hand).
     regrets: Vec<F>,
-    /// Linear-weighted average strategy of the gadget, same layout as `regrets`.
+    /// Weighted average strategy of the gadget, same layout as `regrets`.
     average: Vec<F>,
 }
 
 impl Gadget {
-    fn new(kind: Safety, hero: usize, alt: Vec<F>) -> Gadget {
+    pub(crate) fn new(kind: Safety, hero: usize, alt: Vec<F>) -> Gadget {
         let h = alt.len();
         let len = match kind {
             Safety::Resolve => 2 * h,
@@ -443,8 +443,8 @@ impl Gadget {
         Gadget { kind, hero, alt, regrets: vec![0.0; len], average: vec![0.0; len] }
     }
 
-    /// Opponent's current reach entering the river subgame at node 0.
-    fn current_enter(&self) -> Vec<F> {
+    /// Opponent's current reach entering the subgame at node 0.
+    pub(crate) fn current_enter(&self) -> Vec<F> {
         let h = self.alt.len();
         match self.kind {
             Safety::Resolve => {
@@ -477,7 +477,7 @@ impl Gadget {
     /// Opponent's average strategy at the gadget root: `(avg_alt, avg_enter)`.
     /// For `Maxmargin`, `avg_alt` is empty and `avg_enter` is the average hand
     /// distribution `q`.
-    fn average_strategy(&self) -> (Vec<F>, Vec<F>) {
+    pub(crate) fn average_strategy(&self) -> (Vec<F>, Vec<F>) {
         let h = self.alt.len();
         match self.kind {
             Safety::Resolve => {
@@ -509,8 +509,8 @@ impl Gadget {
     }
 
     /// Update the gadget regrets and averages from opponent's counterfactual
-    /// values `got_enter` at node 0.
-    fn update(&mut self, got_enter: &[F], weight: F) {
+    /// values `got_enter` at node 0, with CFR+ and linear averaging.
+    pub(crate) fn update(&mut self, got_enter: &[F], weight: F) {
         let h = self.alt.len();
         match self.kind {
             Safety::Resolve => {
@@ -538,6 +538,58 @@ impl Gadget {
                     let net = g - a;
                     self.regrets[j] = (self.regrets[j] + net - v_root).max(0.0);
                     self.average[j] += weight * q[j];
+                }
+            }
+            Safety::None => {}
+        }
+    }
+
+    /// Update the gadget regrets and averages under a discounted CFR (or CFR+)
+    /// schedule, matching `TurnSolve`'s `Update`.
+    pub(crate) fn update_discounted(
+        &mut self,
+        got_enter: &[F],
+        discounted: bool,
+        positive: F,
+        negative: F,
+        keep: F,
+        weight: F,
+    ) {
+        if !discounted {
+            self.update(got_enter, weight);
+            return;
+        }
+        let step = |r: F, delta: F| {
+            let factor = if r > 0.0 { positive } else { negative };
+            r * factor + delta
+        };
+        let h = self.alt.len();
+        match self.kind {
+            Safety::Resolve => {
+                for (j, (&g, &a)) in got_enter.iter().zip(&self.alt).enumerate() {
+                    let r0 = self.regrets[j].max(0.0);
+                    let r1 = self.regrets[h + j].max(0.0);
+                    let sum = r0 + r1;
+                    let (p0, p1) = if sum > 0.0 { (r0 / sum, r1 / sum) } else { (0.5, 0.5) };
+                    let v = p0 * a + p1 * g;
+                    self.regrets[j] = step(self.regrets[j], a - v);
+                    self.regrets[h + j] = step(self.regrets[h + j], g - v);
+                    self.average[j] = self.average[j] * keep + weight * p0;
+                    self.average[h + j] = self.average[h + j] * keep + weight * p1;
+                }
+            }
+            Safety::Maxmargin => {
+                let q = self.current_enter();
+                let v_root = q
+                    .iter()
+                    .zip(got_enter)
+                    .zip(&self.alt)
+                    .map(|((&p, &g), &a)| (p as f64) * ((g - a) as f64))
+                    .sum::<f64>() as F;
+                for (j, (&g, &a)) in got_enter.iter().zip(&self.alt).enumerate() {
+                    let net = g - a;
+                    self.regrets[j] = step(self.regrets[j], net - v_root);
+                    self.average[j] = self.average[j] * keep + weight * q[j];
                 }
             }
             Safety::None => {}
@@ -689,6 +741,29 @@ pub fn blueprint_ranges(
     Ok(ranges)
 }
 
+/// The start node on `street` in `bundle.trees[d]` that `path` reached, or the
+/// street entry closest in SPR when the hand left the tree earlier.
+pub(crate) fn street_entry_node(
+    bundle: &ServingBundle,
+    d: usize,
+    path: &[(usize, String)],
+    start: &HandState,
+    street: Street,
+) -> Option<usize> {
+    let tree = &bundle.trees[d];
+    if let Some((node, token)) = path.iter().rev().find(|(v, _)| tree.street[*v] < street as u8)
+        && let Some(child) = tree.child(*node, token).flatten()
+        && tree.street[child] == street as u8
+    {
+        return Some(child);
+    }
+    let seats = start.seat_order();
+    let behind = seats.iter().map(|&s| start.stacks[s]).min().unwrap_or(0);
+    let pot = start.pot();
+    let spr = if pot > 0 { behind as f64 / pot as f64 } else { f64::INFINITY };
+    street_entry(tree, street, spr)
+}
+
 /// The river-start node in `bundle.trees[d]` that `path` reached, or the
 /// street entry closest in SPR when the hand left the tree before the river.
 pub(crate) fn river_entry_node(
@@ -697,18 +772,7 @@ pub(crate) fn river_entry_node(
     path: &[(usize, String)],
     start: &HandState,
 ) -> Option<usize> {
-    let tree = &bundle.trees[d];
-    if let Some((node, token)) = path.iter().rev().find(|(v, _)| tree.street[*v] < Street::River as u8)
-        && let Some(child) = tree.child(*node, token).flatten()
-        && tree.street[child] == Street::River as u8
-    {
-        return Some(child);
-    }
-    let seats = start.seat_order();
-    let behind = seats.iter().map(|&s| start.stacks[s]).min().unwrap_or(0);
-    let pot = start.pot();
-    let spr = if pot > 0 { behind as f64 / pot as f64 } else { f64::INFINITY };
-    street_entry(tree, Street::River, spr)
+    street_entry_node(bundle, d, path, start, Street::River)
 }
 
 /// Opponent `1 - hero`'s counterfactual best-response value for each hand in
@@ -1635,7 +1699,10 @@ impl<'a> SearchPolicy<'a> {
         )?;
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
         let role = role_of(&start, view.seat);
-        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry: None })
+        let entry = (self.settings.safety != Safety::None)
+            .then(|| street_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Turn))
+            .flatten();
+        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry })
     }
 
     /// The depth-limited turn solve of `inputs`, holding the seat's own turn
@@ -1655,6 +1722,17 @@ impl<'a> SearchPolicy<'a> {
             self.settings.rivers_per_iteration,
         )?;
         solve.threads = self.settings.turn_threads.max(1);
+        if self.settings.safety != Safety::None {
+            solve = solve.with_blueprint_safety(
+                self.settings.safety,
+                inputs.role,
+                &inputs.start,
+                inputs.entry,
+                self.blueprint.bundle,
+                inputs.d,
+                self.blueprint.abstraction,
+            )?;
+        }
         solve.run(self.settings.turn_iterations, deadline);
         Ok(solve)
     }

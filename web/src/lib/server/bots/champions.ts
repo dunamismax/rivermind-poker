@@ -107,8 +107,14 @@ export interface ChampionLevel {
  * recorded settings.
  */
 export interface ChampionSearch {
-	/** `search` (the river) or `turn-search` (the turn and the river). */
-	level: 'search' | 'turn-search';
+	/** River or turn+river search, unsafe or with a safety gadget (`registry::SEARCH_LEVELS`). */
+	level:
+		| 'search'
+		| 'search-resolve'
+		| 'search-maxmargin'
+		| 'turn-search'
+		| 'turn-search-resolve'
+		| 'turn-search-maxmargin';
 	/** The settings as the Rust core records them in a report (`describe_settings`). */
 	settings: RecordedSearchSettings;
 	recorded: string;
@@ -127,6 +133,7 @@ export interface RecordedSearchSettings {
 	iterations: number;
 	floor: number;
 	river_sizes: string;
+	safety?: 'resolve' | 'maxmargin';
 	turn?: {
 		iterations: number;
 		rivers_per_iteration: number;
@@ -151,6 +158,7 @@ export function searchSettingsOf(
 	return {
 		iterations: recorded.iterations,
 		...(timeLimitMs === null ? {} : { timeLimitMs }),
+		...(recorded.safety ? { safety: recorded.safety } : {}),
 		turn: turn !== undefined,
 		...(turn === undefined
 			? {}

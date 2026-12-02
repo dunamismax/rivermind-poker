@@ -56,8 +56,23 @@ describe('the recorded settings as the addon takes them', () => {
 			timeLimitMs: 2000,
 			turn: false
 		});
+		expect(searchSettingsOf({ ...river, safety: 'maxmargin' }, 2000)).toEqual({
+			iterations: 400,
+			timeLimitMs: 2000,
+			safety: 'maxmargin',
+			turn: false
+		});
 		expect(searchSettingsOf(turn, null)).toEqual({
 			iterations: 400,
+			turn: true,
+			turnIterations: 100,
+			riversPerIteration: 3,
+			carry: 'both',
+			turnSizes: 'search-turn'
+		});
+		expect(searchSettingsOf({ ...turn, safety: 'resolve' }, null)).toEqual({
+			iterations: 400,
+			safety: 'resolve',
 			turn: true,
 			turnIterations: 100,
 			riversPerIteration: 3,
@@ -194,6 +209,34 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 		).toMatchObject({
 			turn: true,
 			turnIterations: 10
+		});
+		const safeRiver = makeBot({ iterations: 30, safety: 'maxmargin' }).describe();
+		delete safeRiver.time_limit_ms;
+		const safeBot = openSearch(
+			path,
+			level(safeRiver as unknown as RecordedSearchSettings, 'search-maxmargin')
+		);
+		expect(safeBot.describe()).toMatchObject({
+			iterations: 30,
+			safety: 'maxmargin',
+			time_limit_ms: SEARCH_TIME_LIMIT_MS
+		});
+		const safeTurn = makeBot({
+			iterations: 30,
+			safety: 'resolve',
+			turn: true,
+			turnIterations: 10
+		}).describe();
+		delete safeTurn.time_limit_ms;
+		expect(
+			openSearch(
+				path,
+				level(safeTurn as unknown as RecordedSearchSettings, 'turn-search-resolve')
+			).describe()
+		).toMatchObject({
+			iterations: 30,
+			safety: 'resolve',
+			turn: { iterations: 10 }
 		});
 	});
 

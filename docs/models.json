@@ -1952,6 +1952,75 @@
           ]
         }
       ]
+    },
+    {
+      "date": "2026-12-02",
+      "format": "heads-up",
+      "level": "search",
+      "champion": "hu-m1-s0-1024m",
+      "settings": {
+        "floor": 0.002,
+        "iterations": 400,
+        "river_sizes": "search-river"
+      },
+      "report": "evaluations/hu-m1-s0-1024m-search.json",
+      "sha256": "9b5e46738ca43c246c46d0b6a47038175bc226ffe2b1410da10df68382add51a",
+      "deals": 20000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": 57.94,
+          "ci95_bb_per_100": [
+            49.28,
+            66.59
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 244.13,
+          "ci95_bb_per_100": [
+            225.42,
+            262.85
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": 8.93,
+          "ci95_bb_per_100": [
+            -1.01,
+            18.87
+          ],
+          "passed": false,
+          "outcome": "inconclusive"
+        }
+      ],
+      "lbr": {
+        "report": "evaluations/hu-m1-s0-1024m-search-lbr.json",
+        "sha256": "105d7c0b6651885542f9b279538cf6f8b8c94a67d0ef2dbf5cc6d2df9407854c",
+        "lbr_bb_per_100": 91.61,
+        "ci95_bb_per_100": [
+          73.06,
+          110.16
+        ],
+        "incumbent_lbr_bb_per_100": 126.52,
+        "incumbent_ci95_bb_per_100": [
+          120.41,
+          132.63
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "hu-m1-s0-1024m",
+        "incumbent_report": "evaluations/hu-m1-s0-1024m-lbr.json"
+      },
+      "outcome": "inconclusive"
     }
   ],
   "lbr": [

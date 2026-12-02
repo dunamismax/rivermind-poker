@@ -27,6 +27,7 @@ export interface SearchSettings {
 	readonly iterations?: number;
 	/** A searched decision not done in time plays the blueprint, counted as `timed_out`. */
 	readonly timeLimitMs?: number;
+	readonly safety?: 'none' | 'resolve' | 'maxmargin';
 	readonly turn?: boolean;
 	readonly turnIterations?: number;
 	readonly riversPerIteration?: number;

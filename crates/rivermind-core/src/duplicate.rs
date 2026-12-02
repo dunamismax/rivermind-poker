@@ -108,7 +108,9 @@ pub enum Spec {
 
 fn search_spec_name(turn: bool, safety: Safety) -> &'static str {
     match (turn, safety) {
-        (true, _) => "turn-search",
+        (true, Safety::None) => "turn-search",
+        (true, Safety::Resolve) => "turn-search-resolve",
+        (true, Safety::Maxmargin) => "turn-search-maxmargin",
         (false, Safety::None) => "search",
         (false, Safety::Resolve) => "search-resolve",
         (false, Safety::Maxmargin) => "search-maxmargin",
@@ -141,9 +143,15 @@ impl Spec {
             "turn-search" if !rest.is_empty() => {
                 Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true, safety: Safety::None })
             }
+            "turn-search-resolve" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true, safety: Safety::Resolve })
+            }
+            "turn-search-maxmargin" if !rest.is_empty() => {
+                Ok(Spec::Search { bundle: PathBuf::from(rest), turn: true, safety: Safety::Maxmargin })
+            }
             "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
             _ => Err(format!(
-                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle> or medium:<any of them>",
+                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle>, turn-search-resolve:<bundle>, turn-search-maxmargin:<bundle> or medium:<any of them>",
                 SIMPLE.join(", ")
             )),
         }
@@ -859,11 +867,25 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             "Candidate: RiverMind Medium, which plays each hand as {model}{detail} with probability {} and as RiverMind Easy (the heuristic) otherwise, drawn once a hand (`crates/rivermind-core/src/levels.rs`). “Trained data” counts the model’s decisions only.",
             c["share"]
         )
-    } else if matches!(spec, "search" | "search-resolve" | "search-maxmargin" | "turn-search") {
+    } else if matches!(
+        spec,
+        "search"
+            | "search-resolve"
+            | "search-maxmargin"
+            | "turn-search"
+            | "turn-search-resolve"
+            | "turn-search-maxmargin"
+    ) {
         let b = &c["blueprint"];
         let what = match spec {
             "turn-search" => {
                 "solves every turn decision to a depth limit (`crates/rivermind-core/src/turn.rs`) and re-solves every river decision"
+            }
+            "turn-search-resolve" => {
+                "solves every turn decision to a depth limit and re-solves every river decision with the Resolve safety gadget (`crates/rivermind-core/src/turn.rs`)"
+            }
+            "turn-search-maxmargin" => {
+                "solves every turn decision to a depth limit and re-solves every river decision with the Maxmargin safety gadget (`crates/rivermind-core/src/turn.rs`)"
             }
             "search-resolve" => "re-solves every river decision with the Resolve safety gadget",
             "search-maxmargin" => "re-solves every river decision with the Maxmargin safety gadget",
@@ -1044,22 +1066,41 @@ pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, Stri
     match (level, &spec) {
         (None, _) => Ok(spec),
         (Some("medium"), _) => Ok(Spec::Medium(Box::new(spec))),
-        (Some(name @ ("search" | "search-resolve" | "search-maxmargin" | "turn-search")), Spec::Bundle(p)) => {
+        (
+            Some(
+                name @ ("search"
+                | "search-resolve"
+                | "search-maxmargin"
+                | "turn-search"
+                | "turn-search-resolve"
+                | "turn-search-maxmargin"),
+            ),
+            Spec::Bundle(p),
+        ) => {
             let safety = match name {
-                "search-resolve" => Safety::Resolve,
-                "search-maxmargin" => Safety::Maxmargin,
+                "search-resolve" | "turn-search-resolve" => Safety::Resolve,
+                "search-maxmargin" | "turn-search-maxmargin" => Safety::Maxmargin,
                 _ => Safety::None,
             };
-            let searching = Spec::Search { bundle: p.clone(), turn: name == "turn-search", safety };
+            let turn = name.starts_with("turn-search");
+            let searching = Spec::Search { bundle: p.clone(), turn, safety };
             searching.seats()?;
             Ok(searching)
         }
-        (Some("search" | "search-resolve" | "search-maxmargin" | "turn-search"), _) => {
-            Err(format!("search plays a heads-up serving bundle, and {} is not one", directory.display()))
-        }
-        (Some(other), _) => {
-            Err(format!("unknown level {other:?}; use medium, search, search-resolve, search-maxmargin or turn-search"))
-        }
+        (
+            Some(
+                "search"
+                | "search-resolve"
+                | "search-maxmargin"
+                | "turn-search"
+                | "turn-search-resolve"
+                | "turn-search-maxmargin",
+            ),
+            _,
+        ) => Err(format!("search plays a heads-up serving bundle, and {} is not one", directory.display())),
+        (Some(other), _) => Err(format!(
+            "unknown level {other:?}; use medium, search, search-resolve, search-maxmargin, turn-search, turn-search-resolve or turn-search-maxmargin"
+        )),
     }
 }
 
@@ -1197,6 +1238,14 @@ mod tests {
             Spec::Search { bundle: PathBuf::from("/b"), turn: true, safety: Safety::None }
         );
         assert_eq!(
+            Spec::parse("turn-search-resolve:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), turn: true, safety: Safety::Resolve }
+        );
+        assert_eq!(
+            Spec::parse("turn-search-maxmargin:/b").unwrap(),
+            Spec::Search { bundle: PathBuf::from("/b"), turn: true, safety: Safety::Maxmargin }
+        );
+        assert_eq!(
             Spec::parse("search-resolve:/b").unwrap(),
             Spec::Search { bundle: PathBuf::from("/b"), turn: false, safety: Safety::Resolve }
         );
@@ -1207,6 +1256,8 @@ mod tests {
         assert_eq!(Spec::parse("search:/b").unwrap().text(), "search:/b");
         assert_eq!(Spec::parse("search-resolve:/b").unwrap().text(), "search-resolve:/b");
         assert_eq!(Spec::parse("search-maxmargin:/b").unwrap().text(), "search-maxmargin:/b");
+        assert_eq!(Spec::parse("turn-search-resolve:/b").unwrap().text(), "turn-search-resolve:/b");
+        assert_eq!(Spec::parse("turn-search-maxmargin:/b").unwrap().text(), "turn-search-maxmargin:/b");
         let Some(b) = std::env::var("RIVERMIND_TEST_BUNDLE").ok().filter(|b| !b.is_empty()) else { return };
         let plan = [(Spec::parse("calling_station").unwrap(), 100)];
         for spec in [format!("search:{b}"), format!("turn-search:{b}")] {

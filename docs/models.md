@@ -32,6 +32,7 @@ Promoted on 2026-11-21, replacing `hu-m1-s0-128m`. Against the simple bots it wi
 - **Kept in:** `artifacts/models/hu-m1-s0-1024m/` (`checkpoint/` and `bundle/`).
 - **Exploitability (LBR, served bundle):** at least +126.52 (+120.41 to +132.63) big blinds per 100 hands, over 200,000 deals, seed 0 ([report](evaluations/hu-m1-s0-1024m-lbr.md); recorded 2026-12-01).
 - **RiverMind Medium:** each hand played as this served bundle with probability 0.5 and as RiverMind Easy otherwise; +26.23 (+20.01 to +32.45) against RiverMind Easy; +261.93 (+246.94 to +276.92) against the calling station; -38.36 (-48.14 to -28.58) against RiverMind Hard, the champion itself at 100 big blinds, over 20,000 duplicate deals each, seed 0 ([report](evaluations/hu-m1-s0-1024m-medium-2.md); recorded 2026-11-30).
+- **RiverMind Hard with real-time search (its river):** +57.94 (+49.28 to +66.59) against RiverMind Easy; +244.13 (+225.42 to +262.85) against the calling station; +8.93 (-1.01 to +18.87) against the blueprint alone at 100 big blinds, over 20,000 duplicate deals each, seed 0; LBR +91.61 (+73.06 to +110.16) against `hu-m1-s0-1024m`'s +126.52 (+120.41 to +132.63): passed ([report](evaluations/hu-m1-s0-1024m-search-lbr.md)); inconclusive at the gate ([evaluation](evaluations/hu-m1-s0-1024m-search.md); recorded 2026-12-02).
 
 ### 6-max: `6max-s1-s0-3600m`
 

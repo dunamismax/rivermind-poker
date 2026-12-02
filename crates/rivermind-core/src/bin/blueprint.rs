@@ -405,9 +405,21 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
     if !sizes.is_empty() {
         settings.sizes = sizes;
     }
-    if level.as_deref().is_some_and(|l| !matches!(l, "search" | "search-resolve" | "search-maxmargin" | "turn-search"))
-    {
-        return Err("LBR's --level is search, search-resolve, search-maxmargin or turn-search".into());
+    if level.as_deref().is_some_and(|l| {
+        !matches!(
+            l,
+            "search"
+                | "search-resolve"
+                | "search-maxmargin"
+                | "turn-search"
+                | "turn-search-resolve"
+                | "turn-search-maxmargin"
+        )
+    }) {
+        return Err(
+            "LBR's --level is search, search-resolve, search-maxmargin, turn-search, turn-search-resolve or turn-search-maxmargin"
+                .into(),
+        );
     }
     let spec = candidate_for(&model, level.as_deref())?;
     let own = spec.seats()?;
