@@ -707,6 +707,19 @@ AIVAT can also correct a known player's decisions, the value after the action ta
 
 **On the champion's matches (2026-12-01,** [report](evaluations/hu-m1-s0-1024m-served-aivat.md), 20,000 deals each): AIVAT kept 64% of the variance against RiverMind Easy, 80% against the calling station and 68% against `hu-m1-s0-128m`, which narrows each interval by 10 to 20%, worth 1.25 to 1.6 times as many hands. That is far from the threefold narrowing the GTO Wizard Benchmark reports for its AIVAT, which corrects decisions with a learned value function; the duplicate format already removes the luck of the deal, the largest part of what AIVAT can take out.
 
+### Outside benchmarks (P9.2)
+
+`crates/rivermind-benchmark` plays a heads-up bundle against [Slumbot](https://slumbot.com) and the [GTO Wizard Benchmark](https://researcher.gtowizard.com/docs) over their APIs ([CONTRIBUTING.md](../CONTRIBUTING.md#the-rust-core-p93) has the commands). Neither service sends the hand's state, so at each of the bot's decisions the client deals the hand they describe into the Rust engine (the bot's cards and the board where the engine deals them, the opponent's from cards nobody has seen), replays their betting through it, which checks every action, and lets the policy decide from the engine's seat view, exactly as at the site's tables. Only a hand's cards and actions are exchanged. Slumbot is played without logging in, so no run is on its leaderboard; the GTO Wizard Benchmark publishes every hand on its leaderboard, as the owner accepted when applying for the key, and its data is used for evaluation only.
+
+**The champion's baselines (2026-12-02).** `hu-m1-s0-1024m`'s served bundle, the blueprint alone, both at 200 big blinds:
+
+| Opponent | Hands | bb/100 | 95% interval | Report |
+| --- | --- | --- | --- | --- |
+| GTO Wizard AI (AIVAT) | 6,000 | **−22.50** | −29.30 to −15.70 | [GTO Wizard](evaluations/hu-m1-s0-1024m-gtowizard.md) |
+| Slumbot | 20,000 | −10.35 | −36.09 to +15.39 | [Slumbot](evaluations/hu-m1-s0-1024m-slumbot.md) |
+
+GTO Wizard AI beats the champion clearly; the leaderboard's agents with tens of thousands of hands sat between about +2 and −5 bb/100 AIVAT that day. Against Slumbot the result is inconclusive (Slumbot's own baseline, subtracted, gives +18.37, −4.91 to +41.65). Two things weigh on both: the stacks are twice the deepest tree's, so the bot plays the 100 big blind tree with an all-in twice the size it trained on, and the opponents bet sizes the tree lacks. A bet below the tree's smallest size met 17 to 19% of the bot's decisions, against 0.1% from RiverMind Easy at 100 big blinds (actions with no abstract match, 11 to 16%, are as common against Easy, 15.6%). Those are the leaks P5.8's search (off-tree bets solved at their real size) and P9.4's deeper tree with more sizes are meant to close, and these two reports are what they are measured against.
+
 ## The Rust core (P9.3)
 
 `crates/rivermind-core` holds what P5.8's search and P9.3b's trainer build on, each part held to the Python reference byte for byte ([CONTRIBUTING.md](../CONTRIBUTING.md#the-rust-core-p93) has the commands):

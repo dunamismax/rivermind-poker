@@ -1,0 +1,62 @@
+{
+  "report": "slumbot",
+  "model": "hu-m1-s0-1024m",
+  "served_bundle": "artifacts/models/hu-m1-s0-1024m/bundle",
+  "bundle_identity": "64e80f54ac96d0ce12e08c6c772e71247243bb7ff0f7bfd4e7efc7f14f849194",
+  "client": "crates/rivermind-benchmark at 1d23e44",
+  "date": "2026-12-02",
+  "service": {
+    "name": "Slumbot",
+    "api": "https://slumbot.com/slumbot/api",
+    "logged_in": false,
+    "blinds": [
+      50,
+      100
+    ],
+    "stack": 20000
+  },
+  "player": "blueprint",
+  "seed": 0,
+  "results": {
+    "winnings": {
+      "bb_per_100": -10.35,
+      "hands": 20000,
+      "high": 15.39,
+      "low": -36.09
+    },
+    "less_baseline": {
+      "bb_per_100": 18.37,
+      "hands": 20000,
+      "high": 41.65,
+      "low": -4.91
+    },
+    "on_the_button": {
+      "bb_per_100": 13.58,
+      "hands": 9999,
+      "high": 51.95,
+      "low": -24.78
+    },
+    "in_the_big_blind": {
+      "bb_per_100": -34.28,
+      "hands": 10001,
+      "high": 0.05,
+      "low": -68.61
+    }
+  },
+  "baseline_alone": {
+    "bb_per_100": -28.72,
+    "low": -56.41,
+    "high": -1.04,
+    "hands": 20000
+  },
+  "decisions": 53265,
+  "policy": {
+    "below_smallest": 9357,
+    "decisions": 49816,
+    "hands": 18707,
+    "off_tree": 5549,
+    "reentries": 94,
+    "trained": 49816,
+    "trained_share": 1.0
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "report": "gtowizard",
+  "model": "hu-m1-s0-1024m",
+  "served_bundle": "artifacts/models/hu-m1-s0-1024m/bundle",
+  "bundle_identity": "64e80f54ac96d0ce12e08c6c772e71247243bb7ff0f7bfd4e7efc7f14f849194",
+  "client": "crates/rivermind-benchmark at 1d23e44",
+  "date": "2026-12-02",
+  "service": {
+    "name": "GTO Wizard Benchmark",
+    "api": "https://researcher.gtowizard.com",
+    "game": "HUNL 200BB",
+    "blinds": [
+      50,
+      100
+    ],
+    "stack": 20000,
+    "gto_wizard_version": 2,
+    "agent": "RiverMind"
+  },
+  "player": "blueprint",
+  "seed": 0,
+  "results": {
+    "aivat": {
+      "bb_per_100": -22.5,
+      "hands": 6000,
+      "high": -15.7,
+      "low": -29.3
+    },
+    "winnings": {
+      "bb_per_100": -46.16,
+      "hands": 6000,
+      "high": 0.27,
+      "low": -92.59
+    },
+    "on_the_button": {
+      "bb_per_100": -47.7,
+      "hands": 2978,
+      "high": 17.59,
+      "low": -112.98
+    },
+    "in_the_big_blind": {
+      "bb_per_100": -44.65,
+      "hands": 3022,
+      "high": 21.39,
+      "low": -110.68
+    }
+  },
+  "service_results": {
+    "bot_name": "RiverMind",
+    "organization": "RiverMind Poker",
+    "gto_wizard_version": 2,
+    "total_hands": 6001,
+    "aivat_score": -135100.33451,
+    "bb_per_100": -46.14864189301783,
+    "chips_won_loss": -276938.0,
+    "all_hands_chips_bb_per_100": -27.057753356107316,
+    "chance_correction_bb_per_100": -2.9898253141143143,
+    "action_correction_bb_per_100": -1.5549575370771538,
+    "aivat_std_bb_per_100": 3.467616377394035,
+    "aivat_score_bb_per_100": -22.512970256623895
+  },
+  "decisions": 15298,
+  "policy": {
+    "below_smallest": 2569,
+    "decisions": 14775,
+    "hands": 5786,
+    "off_tree": 2378,
+    "reentries": 25,
+    "trained": 14775,
+    "trained_share": 1.0
+  }
+}
