@@ -999,6 +999,62 @@ mod tests {
         Some(ServingBundle::open(path, false).expect("RIVERMIND_TEST_BUNDLE opens"))
     }
 
+    /// Out of time, a searching bot plays exactly as its blueprint, draw for
+    /// draw, and counts each searched decision as timed out (P5.8's serving
+    /// budget); with time to spare it searches as it does with no limit.
+    #[test]
+    fn out_of_time_search_plays_the_blueprint() {
+        use crate::duplicate::deck_for;
+        use crate::policy::BlueprintPolicy;
+        use crate::search::{SearchPolicy, SearchSettings};
+        use crate::view::seat_view;
+        let Some(bundle) = bundle() else { return };
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        let quick = SearchSettings {
+            iterations: 20,
+            turn: true,
+            turn_iterations: 3,
+            rivers_per_iteration: 1,
+            ..Default::default()
+        };
+        let mut late =
+            SearchPolicy::new(&bundle, SearchSettings { time_limit: Some(std::time::Duration::ZERO), ..quick })
+                .unwrap();
+        let mut plain = BlueprintPolicy::new(&bundle).unwrap();
+        let mut roomy = SearchPolicy::new(
+            &bundle,
+            SearchSettings { time_limit: Some(std::time::Duration::from_secs(600)), ..quick },
+        )
+        .unwrap();
+        let mut unlimited = SearchPolicy::new(&bundle, quick).unwrap();
+        let mut decided = 0;
+        for deal in 0..150 {
+            late.new_hand();
+            plain.new_hand();
+            roomy.new_hand();
+            unlimited.new_hand();
+            let rngs = || PythonRandom::new(7 + deal);
+            let (mut a, mut b, mut c, mut d) = (rngs(), rngs(), rngs(), rngs());
+            let mut state = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck_for(4, deal)).unwrap();
+            while let Some(seat) = state.to_act {
+                let view = seat_view(&state, seat);
+                let expected = plain.act(&view, &mut a).unwrap();
+                assert_eq!(late.act(&view, &mut b).unwrap(), expected, "deal {deal}");
+                let searched = unlimited.act(&view, &mut c).unwrap();
+                assert_eq!(roomy.act(&view, &mut d).unwrap(), searched, "deal {deal}");
+                decided += 1;
+                state = apply(&state, expected).unwrap();
+            }
+        }
+        let count = |p: &SearchPolicy, k: &str| p.stats.get(k).copied().unwrap_or(0);
+        assert_eq!(late.blueprint.stats, plain.stats);
+        assert!(count(&late, "timed_out") > 0 && count(&late, "searched") + count(&late, "turn_searched") == 0);
+        assert_eq!(late.times.len() + late.turn_times.len(), count(&late, "timed_out") as usize);
+        assert_eq!(count(&roomy, "timed_out"), 0);
+        assert_eq!(roomy.stats, unlimited.stats);
+        assert!(decided > 300, "{decided} decisions");
+    }
+
     /// A hand checked to the turn: 1,000-chip pot, 9,500 behind each.
     pub(super) fn checked_to_turn(board: &str) -> HandState {
         let board = cards(board).unwrap();

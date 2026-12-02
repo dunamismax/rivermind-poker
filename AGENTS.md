@@ -283,6 +283,7 @@ target/release/blueprint gate <report.json> [--incumbent SPEC] [--lbr R --incumb
 target/release/tables build [--out DIR --name NAME --flop_buckets N ...]   # card tables, Python's files byte for byte (P9.3c); verify <dir>, bucket <dir> <hole> [<board>]
 target/release/benchmark slumbot|gtowizard <bundle> --run <dir> --hands N [--threads 4] [--search [--turn]]   # outside benchmarks (P9.2), resumable; summary <dir>
 target/release/search-match <bundle>         # river search against its blueprint, duplicate and paired (P5.8); --deals 20000 at nice -n 19;
+                                             # --time-limit MS plays the blueprint where a search runs out of time (timed_out);
                                              # --turn searches the turn too, to a depth limit
 RIVERMIND_TEST_BUNDLE=<bundle> cargo test --release --lib turn   # the turn search's tests, which need a heads-up bundle
 ```

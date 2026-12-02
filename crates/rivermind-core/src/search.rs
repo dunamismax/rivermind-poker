@@ -60,8 +60,11 @@ const BOARD_SIZES: [usize; 4] = [0, 3, 4, 5];
 pub struct SearchSettings {
     /// CFR+ iterations, each updating both players once.
     pub iterations: usize,
-    /// Stop early once this much time has gone (serving only: a time limit
-    /// makes the result depend on the machine, so evaluations leave it off).
+    /// Each searched decision's time limit, from the decision's start: a
+    /// search that has not run all its iterations by then is dropped and the
+    /// bot plays its blueprint (counted as `timed_out`). Serving only: a time
+    /// limit makes the result depend on the machine, so evaluations leave it
+    /// off.
     pub time_limit: Option<Duration>,
     /// The least weight a blueprint action keeps in a range.
     pub floor: f64,
@@ -896,8 +899,8 @@ impl<'a> SearchPolicy<'a> {
     }
 
     /// The river solve of `inputs`, holding the seat's own river actions fixed
-    /// for its real hand when `fixed`.
-    fn river_solve(&self, inputs: &Inputs, fixed: bool) -> Result<RiverSolve, PolicyError> {
+    /// for its real hand when `fixed`, stopped at `deadline`.
+    fn river_solve(&self, inputs: &Inputs, fixed: bool, deadline: Option<Instant>) -> Result<RiverSolve, PolicyError> {
         let fixed = fixed.then_some((inputs.role, inputs.hole));
         let mut solve = RiverSolve::new(
             &inputs.start,
@@ -907,7 +910,6 @@ impl<'a> SearchPolicy<'a> {
             inputs.hands.clone(),
             fixed,
         )?;
-        let deadline = self.settings.time_limit.map(|t| Instant::now() + t);
         solve.run(self.settings.iterations, deadline);
         Ok(solve)
     }
@@ -915,7 +917,7 @@ impl<'a> SearchPolicy<'a> {
     /// The solved subgame for the river decision facing `view.seat`.
     pub fn solve(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<RiverSolve, PolicyError> {
         let inputs = self.river_inputs(view, rng, false)?;
-        self.river_solve(&inputs, true)
+        self.river_solve(&inputs, true, self.deadline_from(Instant::now()))
     }
 
     /// Each role's range over the river's `hands` after the turn as this
@@ -958,8 +960,8 @@ impl<'a> SearchPolicy<'a> {
     }
 
     /// The depth-limited turn solve of `inputs`, holding the seat's own turn
-    /// actions fixed for its real hand when `fixed`.
-    fn turn_solve(&self, inputs: &Inputs, fixed: bool) -> Result<TurnSolve, PolicyError> {
+    /// actions fixed for its real hand when `fixed`, stopped at `deadline`.
+    fn turn_solve(&self, inputs: &Inputs, fixed: bool, deadline: Option<Instant>) -> Result<TurnSolve, PolicyError> {
         let mut solve = TurnSolve::new(
             &inputs.start,
             &inputs.real,
@@ -974,7 +976,6 @@ impl<'a> SearchPolicy<'a> {
             self.settings.rivers_per_iteration,
         )?;
         solve.threads = self.settings.turn_threads.max(1);
-        let deadline = self.settings.time_limit.map(|t| Instant::now() + t);
         solve.run(self.settings.turn_iterations, deadline);
         Ok(solve)
     }
@@ -982,7 +983,12 @@ impl<'a> SearchPolicy<'a> {
     /// The solved depth-limited subgame for the turn decision facing `view.seat`.
     pub fn solve_turn(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<TurnSolve, PolicyError> {
         let inputs = self.turn_inputs(view, rng, false)?;
-        self.turn_solve(&inputs, true)
+        self.turn_solve(&inputs, true, self.deadline_from(Instant::now()))
+    }
+
+    /// The time limit's deadline for a decision begun at `started`.
+    fn deadline_from(&self, started: Instant) -> Option<Instant> {
+        self.settings.time_limit.map(|t| started + t)
     }
 
     /// Every hand's probabilities at the decision facing `view.seat`, as this
@@ -997,46 +1003,56 @@ impl<'a> SearchPolicy<'a> {
         }
         if view.street == Street::Turn {
             let inputs = self.turn_inputs(view, rng, true).ok()?;
-            Some(self.turn_solve(&inputs, false).ok()?.model())
+            Some(self.turn_solve(&inputs, false, None).ok()?.model())
         } else {
             let inputs = self.river_inputs(view, rng, true).ok()?;
-            Some(self.river_solve(&inputs, false).ok()?.model())
+            Some(self.river_solve(&inputs, false, None).ok()?.model())
         }
     }
 
-    /// Search the turn: the real hand's probabilities, keeping the solve for
-    /// the river's ranges.
-    fn search_turn(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Option<(Vec<Action>, Vec<f64>)> {
-        let inputs = self.turn_inputs(view, rng, false).ok()?;
-        let solve = self.turn_solve(&inputs, true).ok()?;
+    /// Search the turn by `deadline`, keeping a finished solve for the
+    /// river's ranges.
+    fn search_turn(&mut self, view: &SeatView, rng: &mut PythonRandom, deadline: Option<Instant>) -> Searched {
+        let Ok(inputs) = self.turn_inputs(view, rng, false) else { return Searched::Failed };
+        let Ok(solve) = self.turn_solve(&inputs, true, deadline) else { return Searched::Failed };
+        if solve.iterations < self.settings.turn_iterations {
+            // A partial solve is neither played nor carried into the river.
+            self.last_turn = None;
+            return Searched::TimedOut;
+        }
         let found = solve.strategy_for(inputs.hole);
         if self.record_models && found.is_some() {
             self.last_model = if acted_on_street(view) {
-                self.turn_solve(&inputs, false).ok().map(|s| s.model())
+                self.turn_solve(&inputs, false, None).ok().map(|s| s.model())
             } else {
                 Some(solve.model())
             };
         }
         self.last_turn = Some(solve);
-        found
+        found.map_or(Searched::Failed, |(a, p)| Searched::Found(a, p))
     }
 
-    /// Search the river: the real hand's probabilities.
-    fn search_river(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Option<(Vec<Action>, Vec<f64>)> {
-        let inputs = self.river_inputs(view, rng, false).ok()?;
-        let solve = self.river_solve(&inputs, true).ok()?;
+    /// Search the river by `deadline`.
+    fn search_river(&mut self, view: &SeatView, rng: &mut PythonRandom, deadline: Option<Instant>) -> Searched {
+        let Ok(inputs) = self.river_inputs(view, rng, false) else { return Searched::Failed };
+        let Ok(solve) = self.river_solve(&inputs, true, deadline) else { return Searched::Failed };
+        if solve.iterations < self.settings.iterations {
+            return Searched::TimedOut;
+        }
         let found = solve.strategy_for(inputs.hole);
         if self.record_models && found.is_some() {
             self.last_model = if acted_on_street(view) {
-                self.river_solve(&inputs, false).ok().map(|s| s.model())
+                self.river_solve(&inputs, false, None).ok().map(|s| s.model())
             } else {
                 Some(solve.model())
             };
         }
-        found
+        found.map_or(Searched::Failed, |(a, p)| Searched::Found(a, p))
     }
 
-    /// Choose an action for the seat to act.
+    /// Choose an action for the seat to act. A searched decision that has not
+    /// run all its iterations within the time limit, counted from the
+    /// decision's start, plays the blueprint instead (`timed_out`).
     pub fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
         self.last_model = None;
         self.last_probabilities = None;
@@ -1046,11 +1062,23 @@ impl<'a> SearchPolicy<'a> {
         let turn = view.street == Street::Turn;
         view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let started = Instant::now();
-        let found = if turn { self.search_turn(view, rng) } else { self.search_river(view, rng) };
-        let Some((actions, probabilities)) = found else {
-            self.last_model = None;
-            self.bump("fallback");
-            return self.blueprint.act(view, rng);
+        let deadline = self.deadline_from(started);
+        let searched =
+            if turn { self.search_turn(view, rng, deadline) } else { self.search_river(view, rng, deadline) };
+        let (actions, probabilities) = match searched {
+            Searched::Found(actions, probabilities) => (actions, probabilities),
+            Searched::Failed | Searched::TimedOut => {
+                self.last_model = None;
+                if matches!(searched, Searched::TimedOut) {
+                    self.bump("timed_out");
+                    // What the decision spent before giving up, for the budget's percentiles.
+                    let spent = started.elapsed().as_secs_f64();
+                    if turn { self.turn_times.push(spent) } else { self.times.push(spent) }
+                } else {
+                    self.bump("fallback");
+                }
+                return self.blueprint.act(view, rng);
+            }
         };
         if turn {
             self.turn_times.push(started.elapsed().as_secs_f64());
@@ -1072,6 +1100,16 @@ impl<'a> SearchPolicy<'a> {
         self.last_probabilities = Some(probabilities);
         Ok(actions[choice])
     }
+}
+
+/// How a decision's search went.
+enum Searched {
+    /// The real hand's actions and probabilities.
+    Found(Vec<Action>, Vec<f64>),
+    /// The search could not be built, or its tree lost the real hand.
+    Failed,
+    /// It ran out of time before its iterations were done.
+    TimedOut,
 }
 
 /// The settings `blueprint evaluate` plays a `search:` (river) or

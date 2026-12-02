@@ -14,8 +14,13 @@
 //!     [--turn] [--turn-iterations 100] [--rivers 3] [--carry both|own|blueprint]
 //!     [--turn-threads 1] [--turn-sizes search-turn|search-turn-wide]
 //!     [--candidate search|blueprint] [--control blueprint|river|turn]
-//!     [--control-carry blueprint|own|both]
+//!     [--control-carry blueprint|own|both] [--time-limit MS]
 //!     [--out report.json] [--no-verify]
+//!
+//! `--time-limit` gives each searched decision that many milliseconds from
+//! its start; a search not done by then plays the blueprint, and the report
+//! counts it (`timed_out`). It makes the result depend on the machine, so it
+//! is for measuring the serving budget, not strength.
 //!
 //! `--turn` searches turn decisions too, to a depth limit (`turn.rs`), with
 //! the river's ranges carried from the turn solve (`--carry`, `search.rs`), and
@@ -113,6 +118,10 @@ fn options() -> Result<Options, String> {
             "--iterations" => o.settings.iterations = value()?.parse().map_err(|e| format!("--iterations: {e}"))?,
             "--floor" => o.settings.floor = value()?.parse().map_err(|e| format!("--floor: {e}"))?,
             "--turn" => o.settings.turn = true,
+            "--time-limit" => {
+                let ms: u64 = value()?.parse().map_err(|e| format!("--time-limit: {e}"))?;
+                o.settings.time_limit = Some(std::time::Duration::from_millis(ms));
+            }
             "--turn-iterations" => {
                 o.settings.turn_iterations = value()?.parse().map_err(|e| format!("--turn-iterations: {e}"))?
             }
@@ -167,6 +176,7 @@ struct Deal {
     turn_searched: u64,
     carried: u64,
     fallback: u64,
+    timed_out: u64,
 }
 
 fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, String> {
@@ -197,6 +207,7 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
         turn_searched: 0,
         carried: 0,
         fallback: 0,
+        timed_out: 0,
     };
     for control in [false, true] {
         for rotation in 0..2u64 {
@@ -223,6 +234,7 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
                 out.turn_searched += p.stats.get("turn_searched").copied().unwrap_or(0);
                 out.carried += p.stats.get("carried").copied().unwrap_or(0);
                 out.fallback += p.stats.get("fallback").copied().unwrap_or(0);
+                out.timed_out += p.stats.get("timed_out").copied().unwrap_or(0);
             }
         }
     }
@@ -286,7 +298,7 @@ fn run() -> Result<(), String> {
     let (mut total, mut squares, mut button, mut blind) = (0.0, 0.0, 0.0, 0.0);
     let (mut paired, mut paired_squares) = (0.0, 0.0);
     let (mut times, mut turn_times): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
-    let (mut searched, mut turn_searched, mut carried, mut fallback) = (0, 0, 0, 0);
+    let (mut searched, mut turn_searched, mut carried, mut fallback, mut timed_out) = (0, 0, 0, 0, 0);
     for (_, d) in &deals {
         let value = (d.won[0] + d.won[1]) as f64 / 2.0;
         total += value;
@@ -302,6 +314,7 @@ fn run() -> Result<(), String> {
         turn_searched += d.turn_searched;
         carried += d.carried;
         fallback += d.fallback;
+        timed_out += d.timed_out;
     }
     let interval = |sum: f64, sum_squares: f64| -> (f64, f64) {
         let mean = sum / n;
@@ -323,6 +336,9 @@ fn run() -> Result<(), String> {
     };
     let mut settings =
         json!({"iterations": o.settings.iterations, "floor": o.settings.floor, "river_sizes": "search-river"});
+    if let Some(limit) = o.settings.time_limit {
+        settings["time_limit_ms"] = json!(limit.as_millis() as u64);
+    }
     if o.settings.turn {
         settings["turn"] = json!({
             "iterations": o.settings.turn_iterations,
@@ -357,6 +373,7 @@ fn run() -> Result<(), String> {
         "turn_searches": turn_searched,
         "carried": carried,
         "fallbacks": fallback,
+        "timed_out": timed_out,
         "search_ms": timing(&mut times),
         "turn_search_ms": timing(&mut turn_times),
         "threads": o.threads,
