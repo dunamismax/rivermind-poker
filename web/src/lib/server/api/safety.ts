@@ -121,6 +121,9 @@ export interface Limits {
 	 */
 	readRate: number;
 	readBurst: number;
+	/** Strategy coach lookups per player (P8.6, P10.6): replay coach and practice hints/feedback. */
+	coachRate: number;
+	coachBurst: number;
 	clock: Clock;
 }
 
@@ -147,6 +150,9 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
 	// and "Your hands" a page and the stats: sixty at once, then one a second.
 	readRate: 1,
 	readBurst: 60,
+	// Replay and live practice coach lookups: twenty at once, then one a second.
+	coachRate: 1,
+	coachBurst: 20,
 	clock: monotonic
 });
 
@@ -168,7 +174,9 @@ export const UNLIMITED: Readonly<Limits> = Object.freeze({
 	voiceAddressRate: 1e9,
 	voiceAddressBurst: 1e9,
 	readRate: 1e9,
-	readBurst: 1e9
+	readBurst: 1e9,
+	coachRate: 1e9,
+	coachBurst: 1e9
 });
 
 /** One {@link RateLimiter} per limit in {@link Limits}. */
@@ -181,6 +189,7 @@ export class Limiters {
 	readonly voice: RateLimiter;
 	readonly voiceAddress: RateLimiter;
 	readonly read: RateLimiter;
+	readonly coach: RateLimiter;
 
 	constructor(limits: Readonly<Limits> = DEFAULT_LIMITS) {
 		this.limits = limits;
@@ -192,6 +201,7 @@ export class Limiters {
 		this.voice = new RateLimiter(limits.voiceRate, limits.voiceBurst, clock);
 		this.voiceAddress = new RateLimiter(limits.voiceAddressRate, limits.voiceAddressBurst, clock);
 		this.read = new RateLimiter(limits.readRate, limits.readBurst, clock);
+		this.coach = new RateLimiter(limits.coachRate, limits.coachBurst, clock);
 	}
 
 	/** A bucket for one socket. */

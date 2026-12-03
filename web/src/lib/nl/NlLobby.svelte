@@ -3,8 +3,9 @@
 	import { onMount } from 'svelte';
 	import PlayingCard from '../components/PlayingCard.svelte';
 	import PolicyLinks from '../components/PolicyLinks.svelte';
-	import type { ConfigResponse, TableSummary } from '../protocol-v2.ts';
+	import type { ConfigResponse, DrillKind, TableSummary } from '../protocol-v2.ts';
 	import { fetchConfig, fetchInvite } from './api.ts';
+	import { DRILLS } from './coach.ts';
 	import type { NlConnection } from './connection.svelte.ts';
 	import { avatarClass, championLine } from './faces.ts';
 	import {
@@ -68,6 +69,7 @@
 
 	let practising = $state(false);
 	let practiceError = $state('');
+	let drillsOpen = $state(false);
 
 	// Practice (P6.0b): one click to a heads-up hand against RiverMind Easy,
 	// with practice chips, whatever the wallet holds. A trained bot the server
@@ -79,6 +81,18 @@
 			await connection.practice(bot);
 		} catch (e) {
 			practiceError = `Could not start practice: ${e instanceof Error ? e.message : String(e)}`;
+		} finally {
+			practising = false;
+		}
+	}
+
+	async function startDrill(drill: DrillKind) {
+		practising = true;
+		practiceError = '';
+		try {
+			await connection.practiceSetup({ kind: 'drill', drill });
+		} catch (e) {
+			practiceError = `Could not start drill: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
 			practising = false;
 		}
@@ -395,6 +409,41 @@
 					</button>
 				</div>
 			{/each}
+			<button
+				type="button"
+				class="ui-btn small drills-open w-full"
+				aria-expanded={drillsOpen}
+				aria-controls="practice-drills"
+				onclick={() => (drillsOpen = !drillsOpen)}
+			>
+				Strategy drills
+			</button>
+			{#if drillsOpen}
+				<div
+					id="practice-drills"
+					class="drills ui-inset grid gap-3 px-5 py-4"
+					role="group"
+					aria-label="Focused strategy drills"
+				>
+					<p class="text-s text-mist">
+						Practise focused spots with live Coach mode on — practice chips only, never touching
+						your wallet.
+					</p>
+					{#each DRILLS as item (item.kind)}
+						<button
+							type="button"
+							class="ui-btn small blue w-full justify-between text-left whitespace-normal"
+							disabled={practising}
+							onclick={() => startDrill(item.kind)}
+						>
+							<span class="grid gap-0.5">
+								<span class="text-gold-light">{item.title}</span>
+								<span class="text-xs text-mist text-shadow-none">{item.summary}</span>
+							</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
 			{#if practiceError}<p class="error text-red-light" role="alert">{practiceError}</p>{/if}
 		</section>
 

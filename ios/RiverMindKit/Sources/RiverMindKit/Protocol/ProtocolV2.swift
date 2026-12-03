@@ -455,6 +455,643 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     }
 }
 
+/// A focused basic-strategy drill category (P10.6).
+///
+/// A value this build does not know decodes as itself.
+public struct DrillKind: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let preflopOpen = DrillKind(rawValue: "preflop_open")
+    public static let facing3bet = DrillKind(rawValue: "facing_3bet")
+    public static let shortStack = DrillKind(rawValue: "short_stack")
+    public static let riverBluffCatch = DrillKind(rawValue: "river_bluff_catch")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [DrillKind] = [
+        .preflopOpen,
+        .facing3bet,
+        .shortStack,
+        .riverBluffCatch,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// How a practice table's current hand was set up (P8.6, P10.6).
+///
+/// A value this build does not know decodes as itself.
+public struct SetupKind: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let replay = SetupKind(rawValue: "replay")
+    public static let drill = SetupKind(rawValue: "drill")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [SetupKind] = [
+        .replay,
+        .drill,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// Metadata for a set-up practice hand or focused drill (P8.6, P10.6).
+public struct PracticeSetup: Codable, Sendable, Hashable {
+    public var kind: SetupKind
+    /// Short human-readable label, e.g. "Set-up hand" or "Preflop Opening & Limpers".
+    public var label: String
+    /// Set when `kind` is `drill`.
+    public var drill: DrillKind?
+    /// Set when `kind` is `replay`: the finished hand id this spot came from.
+    public var sourceHandID: String?
+    /// Set when `kind` is `replay`: the action index replayed from.
+    public var sourceActionIndex: Int?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case drill
+        case sourceHandID
+        case sourceActionIndex
+    }
+
+    public init(
+        kind: SetupKind,
+        label: String,
+        drill: DrillKind? = nil,
+        sourceHandID: String? = nil,
+        sourceActionIndex: Int? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.kind = kind
+        self.label = label
+        self.drill = drill
+        self.sourceHandID = sourceHandID
+        self.sourceActionIndex = sourceActionIndex
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case label
+        case drill
+        case sourceHandID = "source_hand_id"
+        case sourceActionIndex = "source_action_index"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(SetupKind.self, forKey: .kind)
+        label = try container.decode(String.self, forKey: .label)
+        drill = try container.decodeIfPresent(DrillKind.self, forKey: .drill)
+        sourceHandID = try container.decodeIfPresent(String.self, forKey: .sourceHandID)
+        sourceActionIndex = try container.decodeIfPresent(Int.self, forKey: .sourceActionIndex)
+        if container.contains(.drill), try container.decodeNil(forKey: .drill) { nulls.insert(.drill) }
+        if container.contains(.sourceHandID), try container.decodeNil(forKey: .sourceHandID) { nulls.insert(.sourceHandID) }
+        if container.contains(.sourceActionIndex), try container.decodeNil(forKey: .sourceActionIndex) { nulls.insert(.sourceActionIndex) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(label, forKey: .label)
+        if let drill { try container.encode(drill, forKey: .drill) } else if nulls.contains(.drill) { try container.encodeNil(forKey: .drill) }
+        if let sourceHandID { try container.encode(sourceHandID, forKey: .sourceHandID) } else if nulls.contains(.sourceHandID) { try container.encodeNil(forKey: .sourceHandID) }
+        if let sourceActionIndex { try container.encode(sourceActionIndex, forKey: .sourceActionIndex) } else if nulls.contains(.sourceActionIndex) { try container.encodeNil(forKey: .sourceActionIndex) }
+    }
+}
+
+/// One action in a bot's strategy distribution for a decision (P8.6, P10.6).
+public struct CoachAction: Codable, Sendable, Hashable {
+    public var action: ActionKind
+    /// Street total for a bet or raise, null for fold, check or call.
+    public var amount: Int?
+    /// Plain-English label, e.g. "Raise to 250" or "Fold".
+    public var label: String
+    /// Share of the time the bot takes this action (0 to 1).
+    public var probability: Double
+
+    public init(
+        action: ActionKind,
+        amount: Int? = nil,
+        label: String,
+        probability: Double
+    ) {
+        self.action = action
+        self.amount = amount
+        self.label = label
+        self.probability = probability
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case action
+        case amount
+        case label
+        case probability
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        action = try container.decode(ActionKind.self, forKey: .action)
+        amount = try container.decodeIfPresent(Int.self, forKey: .amount)
+        label = try container.decode(String.self, forKey: .label)
+        probability = try container.decode(Double.self, forKey: .probability)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(action, forKey: .action)
+        if let amount { try container.encode(amount, forKey: .amount) } else { try container.encodeNil(forKey: .amount) }
+        try container.encode(label, forKey: .label)
+        try container.encode(probability, forKey: .probability)
+    }
+}
+
+/// What a trained champion plays at a decision, framed honestly as that bot's play (D-7).
+public struct CoachBotMix: Codable, Sendable, Hashable {
+    /// Bot kind, e.g. "hard".
+    public var bot: String
+    /// Bot display name, e.g. "RiverMind Hard".
+    public var label: String
+    /// Champion name from the model registry.
+    public var champion: String
+    /// Repository path to the published evaluation (`docs/evaluations/….md`), or null.
+    public var report: String?
+    /// Effective stack depths in big blinds this model was trained on.
+    public var trainedDepths: [Int]
+    /// The trained depth tree/graph chosen for this decision.
+    public var depthUsed: Int
+    /// True when stacks, off-tree bet sizes, re-entry or bucket fallback make the mix approximate.
+    public var approximate: Bool
+    /// Plain-English notes explaining any approximation or caveat.
+    public var notes: [String]
+    /// Action probabilities summing to 1, or empty when no trained strategy covers this spot.
+    public var actions: [CoachAction]
+    /// Why `actions` is empty, when no trained strategy covers this spot.
+    public var unavailableReason: String?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case unavailableReason
+    }
+
+    public init(
+        bot: String,
+        label: String,
+        champion: String,
+        report: String? = nil,
+        trainedDepths: [Int],
+        depthUsed: Int,
+        approximate: Bool,
+        notes: [String],
+        actions: [CoachAction],
+        unavailableReason: String? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.bot = bot
+        self.label = label
+        self.champion = champion
+        self.report = report
+        self.trainedDepths = trainedDepths
+        self.depthUsed = depthUsed
+        self.approximate = approximate
+        self.notes = notes
+        self.actions = actions
+        self.unavailableReason = unavailableReason
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bot
+        case label
+        case champion
+        case report
+        case trainedDepths = "trained_depths"
+        case depthUsed = "depth_used"
+        case approximate
+        case notes
+        case actions
+        case unavailableReason = "unavailable_reason"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bot = try container.decode(String.self, forKey: .bot)
+        label = try container.decode(String.self, forKey: .label)
+        champion = try container.decode(String.self, forKey: .champion)
+        report = try container.decodeIfPresent(String.self, forKey: .report)
+        trainedDepths = try container.decode([Int].self, forKey: .trainedDepths)
+        depthUsed = try container.decode(Int.self, forKey: .depthUsed)
+        approximate = try container.decode(Bool.self, forKey: .approximate)
+        notes = try container.decode([String].self, forKey: .notes)
+        actions = try container.decode([CoachAction].self, forKey: .actions)
+        unavailableReason = try container.decodeIfPresent(String.self, forKey: .unavailableReason)
+        if container.contains(.unavailableReason), try container.decodeNil(forKey: .unavailableReason) { nulls.insert(.unavailableReason) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(bot, forKey: .bot)
+        try container.encode(label, forKey: .label)
+        try container.encode(champion, forKey: .champion)
+        if let report { try container.encode(report, forKey: .report) } else { try container.encodeNil(forKey: .report) }
+        try container.encode(trainedDepths, forKey: .trainedDepths)
+        try container.encode(depthUsed, forKey: .depthUsed)
+        try container.encode(approximate, forKey: .approximate)
+        try container.encode(notes, forKey: .notes)
+        try container.encode(actions, forKey: .actions)
+        if let unavailableReason { try container.encode(unavailableReason, forKey: .unavailableReason) } else if nulls.contains(.unavailableReason) { try container.encodeNil(forKey: .unavailableReason) }
+    }
+}
+
+/// Alignment between the player's action and the bot / basic strategy (never an infallible oracle, D-7).
+///
+/// A value this build does not know decodes as itself.
+public struct CoachRating: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let solid = CoachRating(rawValue: "solid")
+    public static let mixed = CoachRating(rawValue: "mixed")
+    public static let unusual = CoachRating(rawValue: "unusual")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [CoachRating] = [
+        .solid,
+        .mixed,
+        .unusual,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// Comparison of a player's chosen action against RiverMind Hard and basic strategy (P10.6).
+public struct CoachVerdict: Codable, Sendable, Hashable {
+    public var action: ActionKind
+    public var amount: Int?
+    public var label: String
+    public var rating: CoachRating
+    /// One-sentence plain-English comparison.
+    public var summary: String
+    /// Share of the time RiverMind Hard plays this action family, or null when unavailable.
+    public var chosenProbability: Double?
+
+    public init(
+        action: ActionKind,
+        amount: Int? = nil,
+        label: String,
+        rating: CoachRating,
+        summary: String,
+        chosenProbability: Double? = nil
+    ) {
+        self.action = action
+        self.amount = amount
+        self.label = label
+        self.rating = rating
+        self.summary = summary
+        self.chosenProbability = chosenProbability
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case action
+        case amount
+        case label
+        case rating
+        case summary
+        case chosenProbability = "chosen_probability"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        action = try container.decode(ActionKind.self, forKey: .action)
+        amount = try container.decodeIfPresent(Int.self, forKey: .amount)
+        label = try container.decode(String.self, forKey: .label)
+        rating = try container.decode(CoachRating.self, forKey: .rating)
+        summary = try container.decode(String.self, forKey: .summary)
+        chosenProbability = try container.decodeIfPresent(Double.self, forKey: .chosenProbability)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(action, forKey: .action)
+        if let amount { try container.encode(amount, forKey: .amount) } else { try container.encodeNil(forKey: .amount) }
+        try container.encode(label, forKey: .label)
+        try container.encode(rating, forKey: .rating)
+        try container.encode(summary, forKey: .summary)
+        if let chosenProbability { try container.encode(chosenProbability, forKey: .chosenProbability) } else { try container.encodeNil(forKey: .chosenProbability) }
+    }
+}
+
+/// Strategy coaching for one decision from the viewer's own cards and public actions alone (P8.6, P10.6).
+public struct CoachAdvice: Codable, Sendable, Hashable {
+    /// Index in the hand's actions array, or null for a live pre-action hint.
+    public var actionIndex: Int?
+    public var street: Street
+    /// Viewer's table position, e.g. "Button (SB)", "Big Blind", "Cutoff".
+    public var position: String
+    /// Effective stack in big blinds.
+    public var effectiveBB: Double
+    public var pot: Int
+    /// Chips required to call; 0 when checking is legal.
+    public var toCall: Int
+    /// Pot odds required to call as a percentage (0 to 100), or null when `to_call` is 0.
+    public var potOddsPct: Double?
+    /// Post-flop hand strength against a random hand as a percentage (0 to 100), or null pre-flop.
+    public var equityPct: Double?
+    /// Concise description of the viewer's hand, e.g. "AKs" or "top pair".
+    public var handLabel: String
+    /// Plain-English fundamental strategy points for this spot.
+    public var principles: [String]
+    /// RiverMind Hard's strategy mix for this format, or null when no champion is loaded for this table size.
+    public var bot: CoachBotMix?
+    /// Present when evaluating a decision the viewer already made.
+    public var verdict: CoachVerdict?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case verdict
+    }
+
+    public init(
+        actionIndex: Int? = nil,
+        street: Street,
+        position: String,
+        effectiveBB: Double,
+        pot: Int,
+        toCall: Int,
+        potOddsPct: Double? = nil,
+        equityPct: Double? = nil,
+        handLabel: String,
+        principles: [String],
+        bot: CoachBotMix? = nil,
+        verdict: CoachVerdict? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.actionIndex = actionIndex
+        self.street = street
+        self.position = position
+        self.effectiveBB = effectiveBB
+        self.pot = pot
+        self.toCall = toCall
+        self.potOddsPct = potOddsPct
+        self.equityPct = equityPct
+        self.handLabel = handLabel
+        self.principles = principles
+        self.bot = bot
+        self.verdict = verdict
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case actionIndex = "action_index"
+        case street
+        case position
+        case effectiveBB = "effective_bb"
+        case pot
+        case toCall = "to_call"
+        case potOddsPct = "pot_odds_pct"
+        case equityPct = "equity_pct"
+        case handLabel = "hand_label"
+        case principles
+        case bot
+        case verdict
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        actionIndex = try container.decodeIfPresent(Int.self, forKey: .actionIndex)
+        street = try container.decode(Street.self, forKey: .street)
+        position = try container.decode(String.self, forKey: .position)
+        effectiveBB = try container.decode(Double.self, forKey: .effectiveBB)
+        pot = try container.decode(Int.self, forKey: .pot)
+        toCall = try container.decode(Int.self, forKey: .toCall)
+        potOddsPct = try container.decodeIfPresent(Double.self, forKey: .potOddsPct)
+        equityPct = try container.decodeIfPresent(Double.self, forKey: .equityPct)
+        handLabel = try container.decode(String.self, forKey: .handLabel)
+        principles = try container.decode([String].self, forKey: .principles)
+        bot = try container.decodeIfPresent(CoachBotMix.self, forKey: .bot)
+        verdict = try container.decodeIfPresent(CoachVerdict.self, forKey: .verdict)
+        if container.contains(.verdict), try container.decodeNil(forKey: .verdict) { nulls.insert(.verdict) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let actionIndex { try container.encode(actionIndex, forKey: .actionIndex) } else { try container.encodeNil(forKey: .actionIndex) }
+        try container.encode(street, forKey: .street)
+        try container.encode(position, forKey: .position)
+        try container.encode(effectiveBB, forKey: .effectiveBB)
+        try container.encode(pot, forKey: .pot)
+        try container.encode(toCall, forKey: .toCall)
+        if let potOddsPct { try container.encode(potOddsPct, forKey: .potOddsPct) } else { try container.encodeNil(forKey: .potOddsPct) }
+        if let equityPct { try container.encode(equityPct, forKey: .equityPct) } else { try container.encodeNil(forKey: .equityPct) }
+        try container.encode(handLabel, forKey: .handLabel)
+        try container.encode(principles, forKey: .principles)
+        if let bot { try container.encode(bot, forKey: .bot) } else { try container.encodeNil(forKey: .bot) }
+        if let verdict { try container.encode(verdict, forKey: .verdict) } else if nulls.contains(.verdict) { try container.encodeNil(forKey: .verdict) }
+    }
+}
+
+/// `GET /api/hands/{hand_id}/coach`: coaching for the viewer's decisions in a finished hand (P8.6, P10.6).
+public struct HandCoachResponse: Codable, Sendable, Hashable {
+    public var handID: String
+    /// True when "Play it again from here" is available for this hand (heads-up hands).
+    public var canReplayFromHere: Bool
+    /// Coaching entries for the viewer's own decisions, in action order.
+    public var decisions: [CoachAdvice]
+
+    public init(
+        handID: String,
+        canReplayFromHere: Bool,
+        decisions: [CoachAdvice]
+    ) {
+        self.handID = handID
+        self.canReplayFromHere = canReplayFromHere
+        self.decisions = decisions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case handID = "hand_id"
+        case canReplayFromHere = "can_replay_from_here"
+        case decisions
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        handID = try container.decode(String.self, forKey: .handID)
+        canReplayFromHere = try container.decode(Bool.self, forKey: .canReplayFromHere)
+        decisions = try container.decode([CoachAdvice].self, forKey: .decisions)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(handID, forKey: .handID)
+        try container.encode(canReplayFromHere, forKey: .canReplayFromHere)
+        try container.encode(decisions, forKey: .decisions)
+    }
+}
+
+/// `POST /api/practice/coach`: live practice-table coach request (practice tables only, P10.6).
+public struct PracticeCoachRequest: Codable, Sendable, Hashable {
+    public var tableID: String
+    /// Action index in the current/last hand for post-action feedback; omit for a live turn hint.
+    public var actionIndex: Int?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case actionIndex
+    }
+
+    public init(
+        tableID: String,
+        actionIndex: Int? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.tableID = tableID
+        self.actionIndex = actionIndex
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tableID = "table_id"
+        case actionIndex = "action_index"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        actionIndex = try container.decodeIfPresent(Int.self, forKey: .actionIndex)
+        if container.contains(.actionIndex), try container.decodeNil(forKey: .actionIndex) { nulls.insert(.actionIndex) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tableID, forKey: .tableID)
+        if let actionIndex { try container.encode(actionIndex, forKey: .actionIndex) } else if nulls.contains(.actionIndex) { try container.encodeNil(forKey: .actionIndex) }
+    }
+}
+
+/// `POST /api/practice/setup`: start a set-up practice hand from a replay decision or a focused drill (P8.6, P10.6).
+public struct PracticeSetupRequest: Codable, Sendable, Hashable {
+    public var kind: SetupKind
+    /// Bot opponent (must play heads-up); defaults to RiverMind Hard when loaded, else RiverMind Easy.
+    public var bot: String?
+    /// Finished hand id (required when `kind` is `replay`).
+    public var handID: String?
+    /// Viewer's decision action index (required when `kind` is `replay`).
+    public var actionIndex: Int?
+    /// Focused drill category (required when `kind` is `drill`).
+    public var drill: DrillKind?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case bot
+        case handID
+        case actionIndex
+        case drill
+    }
+
+    public init(
+        kind: SetupKind,
+        bot: String? = nil,
+        handID: String? = nil,
+        actionIndex: Int? = nil,
+        drill: DrillKind? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.kind = kind
+        self.bot = bot
+        self.handID = handID
+        self.actionIndex = actionIndex
+        self.drill = drill
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case bot
+        case handID = "hand_id"
+        case actionIndex = "action_index"
+        case drill
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(SetupKind.self, forKey: .kind)
+        bot = try container.decodeIfPresent(String.self, forKey: .bot)
+        handID = try container.decodeIfPresent(String.self, forKey: .handID)
+        actionIndex = try container.decodeIfPresent(Int.self, forKey: .actionIndex)
+        drill = try container.decodeIfPresent(DrillKind.self, forKey: .drill)
+        if container.contains(.bot), try container.decodeNil(forKey: .bot) { nulls.insert(.bot) }
+        if container.contains(.handID), try container.decodeNil(forKey: .handID) { nulls.insert(.handID) }
+        if container.contains(.actionIndex), try container.decodeNil(forKey: .actionIndex) { nulls.insert(.actionIndex) }
+        if container.contains(.drill), try container.decodeNil(forKey: .drill) { nulls.insert(.drill) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        if let bot { try container.encode(bot, forKey: .bot) } else if nulls.contains(.bot) { try container.encodeNil(forKey: .bot) }
+        if let handID { try container.encode(handID, forKey: .handID) } else if nulls.contains(.handID) { try container.encodeNil(forKey: .handID) }
+        if let actionIndex { try container.encode(actionIndex, forKey: .actionIndex) } else if nulls.contains(.actionIndex) { try container.encodeNil(forKey: .actionIndex) }
+        if let drill { try container.encode(drill, forKey: .drill) } else if nulls.contains(.drill) { try container.encodeNil(forKey: .drill) }
+    }
+}
+
 /// `GET /api/config`.
 public struct ConfigResponse: Codable, Sendable, Hashable {
     public var protocolVersion: Int
@@ -1872,6 +2509,8 @@ public struct PracticeResponse: Codable, Sendable, Hashable {
     public var stack: Int
     /// The kind that takes the bot's seat when the hand in progress ends.
     public var nextBot: String?
+    /// Present when the practice table started as a set-up hand or focused drill (P8.6, P10.6).
+    public var setup: PracticeSetup?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -1879,6 +2518,7 @@ public struct PracticeResponse: Codable, Sendable, Hashable {
     /// An optional field that may be written as null.
     public enum Null: Sendable, Hashable {
         case nextBot
+        case setup
     }
 
     public init(
@@ -1888,6 +2528,7 @@ public struct PracticeResponse: Codable, Sendable, Hashable {
         bot: String,
         stack: Int,
         nextBot: String? = nil,
+        setup: PracticeSetup? = nil,
         nulls: Set<Null> = []
     ) {
         self.tableID = tableID
@@ -1896,6 +2537,7 @@ public struct PracticeResponse: Codable, Sendable, Hashable {
         self.bot = bot
         self.stack = stack
         self.nextBot = nextBot
+        self.setup = setup
         self.nulls = nulls
     }
 
@@ -1906,6 +2548,7 @@ public struct PracticeResponse: Codable, Sendable, Hashable {
         case bot
         case stack
         case nextBot = "next_bot"
+        case setup
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1916,7 +2559,9 @@ public struct PracticeResponse: Codable, Sendable, Hashable {
         bot = try container.decode(String.self, forKey: .bot)
         stack = try container.decode(Int.self, forKey: .stack)
         nextBot = try container.decodeIfPresent(String.self, forKey: .nextBot)
+        setup = try container.decodeIfPresent(PracticeSetup.self, forKey: .setup)
         if container.contains(.nextBot), try container.decodeNil(forKey: .nextBot) { nulls.insert(.nextBot) }
+        if container.contains(.setup), try container.decodeNil(forKey: .setup) { nulls.insert(.setup) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1927,6 +2572,7 @@ public struct PracticeResponse: Codable, Sendable, Hashable {
         try container.encode(bot, forKey: .bot)
         try container.encode(stack, forKey: .stack)
         if let nextBot { try container.encode(nextBot, forKey: .nextBot) } else if nulls.contains(.nextBot) { try container.encodeNil(forKey: .nextBot) }
+        if let setup { try container.encode(setup, forKey: .setup) } else if nulls.contains(.setup) { try container.encodeNil(forKey: .setup) }
     }
 }
 
@@ -3616,6 +4262,16 @@ public struct TableView: Codable, Sendable, Hashable {
     public var waitlist: Int
     /// A practice table (P6.0b): its chips are not from the wallet, and a player who runs out gets a fresh practice stack with a `rebuy` message.
     public var practice: Bool?
+    /// Present when this practice table is playing a set-up hand or focused drill (P8.6, P10.6).
+    public var setup: PracticeSetup?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case setup
+    }
 
     public init(
         tableID: String,
@@ -3631,7 +4287,9 @@ public struct TableView: Codable, Sendable, Hashable {
         invite: String? = nil,
         holds: [SeatHold],
         waitlist: Int,
-        practice: Bool? = nil
+        practice: Bool? = nil,
+        setup: PracticeSetup? = nil,
+        nulls: Set<Null> = []
     ) {
         self.tableID = tableID
         self.name = name
@@ -3647,6 +4305,8 @@ public struct TableView: Codable, Sendable, Hashable {
         self.holds = holds
         self.waitlist = waitlist
         self.practice = practice
+        self.setup = setup
+        self.nulls = nulls
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3664,6 +4324,7 @@ public struct TableView: Codable, Sendable, Hashable {
         case holds
         case waitlist
         case practice
+        case setup
     }
 
     public init(from decoder: any Decoder) throws {
@@ -3682,6 +4343,8 @@ public struct TableView: Codable, Sendable, Hashable {
         holds = try container.decode([SeatHold].self, forKey: .holds)
         waitlist = try container.decode(Int.self, forKey: .waitlist)
         practice = try container.decodeIfPresent(Bool.self, forKey: .practice)
+        setup = try container.decodeIfPresent(PracticeSetup.self, forKey: .setup)
+        if container.contains(.setup), try container.decodeNil(forKey: .setup) { nulls.insert(.setup) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -3700,6 +4363,7 @@ public struct TableView: Codable, Sendable, Hashable {
         try container.encode(holds, forKey: .holds)
         try container.encode(waitlist, forKey: .waitlist)
         try container.encodeIfPresent(practice, forKey: .practice)
+        if let setup { try container.encode(setup, forKey: .setup) } else if nulls.contains(.setup) { try container.encodeNil(forKey: .setup) }
     }
 }
 

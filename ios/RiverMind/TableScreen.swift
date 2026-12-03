@@ -61,6 +61,7 @@ struct TableContent: View {
 
     @State private var showingLog = false
     @State private var showingSettings = false
+    @State private var showingCoach = false
     /// The hand log's settings button closes the log, then opens the settings.
     @State private var settingsAfterLog = false
     @State private var menuSeat: Int?
@@ -141,6 +142,10 @@ struct TableContent: View {
         .sheet(isPresented: $showingSettings) {
             SettingsView(preferences: preferences, voice: voicePage == nil ? nil : voice, client: lobby.client)
         }
+        .sheet(isPresented: $showingCoach) {
+            CoachSheet(model: model, table: table)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showingLog, onDismiss: {
             if settingsAfterLog {
                 settingsAfterLog = false
@@ -173,6 +178,7 @@ struct TableContent: View {
             guard code != nil else { return }
             showingLog = false
             showingSettings = false
+            showingCoach = false
             settingsAfterLog = false
             menuSeat = nil
             rebuying = false
@@ -226,6 +232,7 @@ struct TableContent: View {
             model.runout.follow(view)
             voice.update(view: view, relations: model.relations)
             model.ahead.follow(view)
+            model.followCoach(view)
         }
         .onChange(of: model.relations) { _, relations in voice.update(view: table.view, relations: relations) }
         .onChange(of: voice.state?.inVoice) { _, inVoice in if inVoice == false && voice.state?.phase == "out" { showingVoice = false } }
@@ -254,7 +261,7 @@ struct TableContent: View {
             // played with it open and nothing at the foot moves (P5D.8).
             .overlay {
                 if let detail = model.review.detail {
-                    ReviewPanel(model: model, table: table, detail: detail)
+                    ReviewPanel(lobby: lobby, model: model, table: table, detail: detail)
                 }
             }
             .overlay(alignment: .top) {
@@ -271,7 +278,9 @@ struct TableContent: View {
     }
 
     private var bar: some View {
-        TableBar(lobby: lobby, model: model, table: table, showingLog: $showingLog)
+        TableBar(
+            lobby: lobby, model: model, table: table, showingLog: $showingLog, showingCoach: $showingCoach
+        )
             .frame(height: TableMetrics.bar)
     }
 
@@ -426,6 +435,7 @@ struct TableBar: View {
     let model: TableModel
     let table: TableConnection
     @Binding var showingLog: Bool
+    @Binding var showingCoach: Bool
 
     var body: some View {
         let view = table.view
@@ -458,6 +468,10 @@ struct TableBar: View {
                     .foregroundStyle(Palette.ink.color)
                     .fixedSize()
                     .accessibilityLabel("Practice: your wallet is not touched")
+                Button("Coach") { showingCoach = true }
+                    .buttonStyle(.kit(model.liveCoach ? .blue : .slate, small: true))
+                    .accessibilityLabel("Strategy coach")
+                    .accessibilityIdentifier("table.coachButton")
             }
             // The site's bar capitalizes each word of the street (“Pre-Flop”).
             Text(view.map { TableWords.handLine($0).capitalized } ?? "")
@@ -596,6 +610,7 @@ struct TableZone: View {
                         legal: legal, hand: hand, turnSeq: turn.seq,
                         disabled: !table.connected || table.pending, keys: preferences.shortcuts
                     ) { action, amount in
+                        model.notePracticeAction()
                         table.act(action, amount: amount)
                     }
                     .transition(.opacity)  // it never slides: nothing moves under a finger
@@ -843,6 +858,7 @@ struct JoinPanel: View {
 /// it is the guest's turn at the table, and the replayer. Its frame is the felt's, so the
 /// zone and its buttons stay where they are while it is open.
 struct ReviewPanel: View {
+    let lobby: LobbyModel
     let model: TableModel
     let table: TableConnection
     let detail: HandDetail
@@ -871,7 +887,12 @@ struct ReviewPanel: View {
             .lineLimit(1)
             .accessibilityIdentifier("review.line")
             ScrollView {
-                HandReplayView(detail: detail)
+                HandReplayView(detail: detail, client: lobby.client) { actionIndex in
+                    model.review.close()
+                    await model.startSetup(
+                        PracticeSetupRequest(
+                            kind: .replay, handID: detail.hand.handID, actionIndex: actionIndex))
+                }
             }
         }
         .padding(10)

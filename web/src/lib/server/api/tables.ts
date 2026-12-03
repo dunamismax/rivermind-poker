@@ -40,9 +40,14 @@
 import { randomBytes } from 'node:crypto';
 import type { Voice } from './voice.ts';
 import type * as p from '../../protocol-v2.ts';
+import { ChampionPolicy, HARD } from '../bots/champions.ts';
+import { analyzeDecision, decisionBeforeAction } from '../bots/coach.ts';
+import { buildDrillSetup, buildReplaySetup, type SetupHandSpec } from '../bots/drills.ts';
 import { defaultBots } from '../bots/policies.ts';
 import { FormatError } from '../engine/history.ts';
 import { Action } from '../engine/state.ts';
+import { seatView } from '../engine/view.ts';
+import { seatOf } from './hands.ts';
 import {
 	BOT_LABELS,
 	runnerOptions,
@@ -867,6 +872,167 @@ export class Tables {
 		}
 		this.practice.set(playerId, runner.tableId);
 		return { table_id: runner.tableId, seat: 0, created: true, bot, stack };
+	}
+
+	/** The loaded RiverMind Hard champion policy, if this server loaded one (P8.6, P10.6). */
+	hardPolicy(): ChampionPolicy | null {
+		const bot = this.bots[HARD];
+		return bot instanceof ChampionPolicy ? bot : null;
+	}
+
+	/**
+	 * Live practice-only strategy coaching (P10.6). Strictly refused on any wallet
+	 * or multi-human table (D-2). Uses only the viewer's `SeatView`, never opponent
+	 * hole cards or the remaining deck.
+	 */
+	coachPractice(playerId: string, tableId: string, actionIndex: number | null): p.CoachAdvice {
+		const runner = this.lobbyRunner(tableId, playerId);
+		if (runner.practice !== playerId) {
+			throw new HttpError(403, 'Coach mode is available at practice tables only.');
+		}
+		const seat = runner.table.seatOf(playerId);
+		const hand = runner.table.hand;
+		if (seat === null || hand === null) {
+			throw new HttpError(409, 'Wait for a hand to be dealt before asking the coach.');
+		}
+		const hard = this.hardPolicy();
+		if (actionIndex !== null) {
+			const spot = decisionBeforeAction(hand, seat, actionIndex);
+			if (spot === null) {
+				throw new HttpError(400, 'That action is not one of your decisions in this hand.');
+			}
+			return analyzeDecision(spot.view, hard, {
+				actionIndex,
+				chosen: {
+					action: spot.chosen.kind,
+					amount: spot.chosen.kind === 'bet' || spot.chosen.kind === 'raise' ? spot.chosen.to : null
+				}
+			});
+		}
+		if (!runner.table.handInProgress || hand.toAct !== seat) {
+			throw new HttpError(409, 'Wait for your turn to ask for a hint.');
+		}
+		return analyzeDecision(seatView(hand, seat), hard);
+	}
+
+	/**
+	 * Start a set-up practice hand from a finished heads-up decision ("Play it again
+	 * from here", P8.6) or a focused basic-strategy drill (P10.6). Never touches the
+	 * wallet, and always deals opponent cards and undealt board cards afresh.
+	 */
+	async startPracticeSetup(
+		player: PlayerRecord,
+		request: p.PracticeSetupRequest
+	): Promise<p.PracticeResponse> {
+		const defaultBot =
+			Object.hasOwn(this.bots, HARD) && this.site.botPlays(HARD, 2)
+				? HARD
+				: Object.hasOwn(this.bots, PRACTICE_BOT)
+					? PRACTICE_BOT
+					: Object.keys(this.bots)[0];
+		const bot = request.bot ?? defaultBot;
+		if (!Object.hasOwn(this.bots, bot) || !this.site.botPlays(bot, 2)) {
+			const kinds = Object.keys(this.bots).filter((kind) => this.site.botPlays(kind, 2));
+			throw new HttpError(400, `bot must be one of ${pythonList(kinds.sort())} or null`);
+		}
+
+		let spec: SetupHandSpec;
+		const dealer = this.options.dealer();
+		if (request.kind === 'replay') {
+			if (!request.hand_id || request.action_index === null || request.action_index === undefined) {
+				throw new HttpError(400, 'hand_id and action_index are required to replay a decision.');
+			}
+			const played = await this.site.hands.get(request.hand_id);
+			const viewerSeat = played === null ? null : seatOf(played, player.playerId);
+			if (played === null || viewerSeat === null) {
+				throw new HttpError(404, 'No hand of yours has that number.');
+			}
+			try {
+				spec = buildReplaySetup(
+					played.handId,
+					played.record,
+					viewerSeat,
+					request.action_index,
+					dealer
+				);
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
+		} else {
+			if (!request.drill) {
+				throw new HttpError(400, 'drill is required for a drill practice hand.');
+			}
+			spec = buildDrillSetup(request.drill, dealer);
+		}
+
+		const playerId = player.playerId;
+		const before = this.practiceStarts.get(playerId) ?? Promise.resolve();
+		const mine = before.then(
+			() => this.startPracticeSetupNow(player, bot, spec),
+			() => this.startPracticeSetupNow(player, bot, spec)
+		);
+		this.practiceStarts.set(playerId, mine);
+		const forget = () => {
+			if (this.practiceStarts.get(playerId) === mine) this.practiceStarts.delete(playerId);
+		};
+		mine.then(forget, forget);
+		return mine;
+	}
+
+	private async startPracticeSetupNow(
+		player: PlayerRecord,
+		bot: string,
+		spec: SetupHandSpec
+	): Promise<p.PracticeResponse> {
+		const playerId = player.playerId;
+		const existing = this.practiceRunner(playerId);
+		if (existing !== null) {
+			await this.close(existing.tableId, 'Starting a set-up practice hand.');
+			this.practice.delete(playerId);
+		}
+		this.makeRoom(true);
+		const { smallBlind, bigBlind, ante } = spec.config;
+		const minStack = Math.min(spec.startingStacks[0], spec.startingStacks[1]);
+		const maxStack = Math.max(spec.startingStacks[0], spec.startingStacks[1], 100 * bigBlind);
+		const config = tableConfig({
+			seatCount: 2,
+			smallBlind,
+			bigBlind,
+			ante,
+			minBuyIn: Math.max(1, Math.min(minStack, 40 * bigBlind)),
+			maxBuyIn: maxStack
+		});
+		const title =
+			spec.setup.kind === 'drill'
+				? `Practice · ${spec.setup.label}`
+				: `Practice · Set-up vs ${BOT_LABELS[bot] ?? bot}`;
+		const runner = this.manager.create(config, {
+			name: title,
+			lobby: {
+				fill: null,
+				private: true,
+				invite: null,
+				practice: playerId,
+				setup: spec.setup
+			}
+		});
+		runner.queueSetup(spec);
+		try {
+			await runner.seatBot(1, bot, spec.startingStacks[1]);
+			await runner.sit(0, playerId, player.handle, spec.startingStacks[0]);
+		} catch (error) {
+			this.scheduleClose(runner.tableId, 'The set-up table could not be started.');
+			throw error;
+		}
+		this.practice.set(playerId, runner.tableId);
+		return {
+			table_id: runner.tableId,
+			seat: 0,
+			created: true,
+			bot,
+			stack: maxStack,
+			setup: spec.setup
+		};
 	}
 
 	// The lobby (P4.3)

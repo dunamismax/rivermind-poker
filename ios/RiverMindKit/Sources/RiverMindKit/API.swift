@@ -151,6 +151,23 @@ public struct APIClient: Sendable {
         try await send("POST", "/api/practice", body: request)
     }
 
+    /// `POST /api/practice/setup`: start a set-up practice hand from a replay decision or a focused drill (P8.6, P10.6).
+    public func practiceSetup(_ request: PracticeSetupRequest) async throws -> PracticeResponse {
+        try await send("POST", "/api/practice/setup", body: request)
+    }
+
+    /// `POST /api/practice/coach`: practice-only live strategy coach (hint or post-action feedback, P10.6).
+    public func practiceCoach(table: String, actionIndex: Int? = nil) async throws -> CoachAdvice {
+        try await send("POST", "/api/practice/coach", body: PracticeCoachRequest(tableID: table, actionIndex: actionIndex))
+    }
+
+    /// `GET /api/hands/{id}/coach`: strategy coaching for the guest's own decisions in a finished hand (P8.6, P10.6).
+    public func handCoach(_ id: String, action: Int? = nil) async throws -> HandCoachResponse {
+        var query: [URLQueryItem] = []
+        if let action { query.append(URLQueryItem(name: "action", value: String(action))) }
+        return try await send("GET", "/api/hands/\(Self.segment(id))/coach", query: query)
+    }
+
     /// `GET /api/hands`: the hands this guest played, newest first.
     public func hands(limit: Int? = nil, before: String? = nil) async throws -> HandListResponse {
         var query: [URLQueryItem] = []

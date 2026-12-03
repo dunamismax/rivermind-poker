@@ -218,6 +218,35 @@ struct DisplayFixture: Decodable {
     let stats: StatsCases
     let settings: SettingsCases
     let voice: VoiceCases
+    let coach: CoachCases
+
+    struct CoachCases: Decodable {
+        struct RatingCase: Decodable {
+            let rating: CoachRating
+            let label: String
+        }
+        struct ProbCase: Decodable {
+            let p: Double
+            let text: String
+        }
+        struct StatsLineCase: Decodable {
+            let total: Int
+            let solid: Int
+            let mixed: Int
+            let unusual: Int
+            let line: String
+        }
+        let title: String
+        let disclaimer: String
+        let practiceOnly: String
+        let botHeading: String
+        let replayButton: String
+        let setupNote: String
+        let drills: [CoachWords.DrillOption]
+        let ratings: [RatingCase]
+        let probs: [ProbCase]
+        let statsLines: [StatsLineCase]
+    }
 
     struct SettingsCases: Decodable {
         struct Move: Decodable {
@@ -815,6 +844,28 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
         #expect(VoiceWords.levelSegments == voice.segments)
         for case_ in voice.levels {
             #expect(VoiceWords.lit(case_.level) == case_.lit, "level \(case_.level)")
+        }
+    }
+
+    @Test func theCoachWordsMatchThePage() {
+        let coach = fixture.coach
+        #expect(CoachWords.title == coach.title)
+        #expect(CoachWords.disclaimer == coach.disclaimer)
+        #expect(CoachWords.practiceOnly == coach.practiceOnly)
+        #expect(CoachWords.botHeading == coach.botHeading)
+        #expect(CoachWords.replayButton == coach.replayButton)
+        #expect(CoachWords.setupNote == coach.setupNote)
+        #expect(CoachWords.drills == coach.drills)
+        for item in coach.ratings {
+            #expect(CoachWords.ratingLabel(item.rating) == item.label)
+        }
+        for item in coach.probs {
+            #expect(CoachWords.formatProb(item.p) == item.text, "prob \(item.p)")
+        }
+        for item in coach.statsLines {
+            let stats = CoachSessionStats(
+                total: item.total, solid: item.solid, mixed: item.mixed, unusual: item.unusual)
+            #expect(stats.summaryLine == item.line)
         }
     }
 

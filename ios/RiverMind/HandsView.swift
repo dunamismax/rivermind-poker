@@ -160,7 +160,12 @@ struct HandDetailView: View {
                         .kitFont(Metrics.textS)
                         .foregroundStyle(Palette.paperShade.text)
                         .accessibilityIdentifier("hand.meta")
-                    HandReplayView(detail: detail, roomy: true)
+                    HandReplayView(detail: detail, roomy: true, client: lobby.client) { actionIndex in
+                        await lobby.startPracticeSetup(
+                            PracticeSetupRequest(
+                                kind: .replay, handID: detail.hand.handID, actionIndex: actionIndex),
+                            on: table)
+                    }
                         .padding(12)
                         .kitFrame(.inset)
                     if detail.hand.practice == true {

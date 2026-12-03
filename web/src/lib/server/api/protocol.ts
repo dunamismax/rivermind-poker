@@ -27,6 +27,8 @@ export const PROTOCOL_VERSION = 2;
 
 const REACTION_KINDS = Object.keys(REACTIONS) as (keyof typeof REACTIONS)[];
 const ACTIONS = ['fold', 'check', 'call', 'bet', 'raise'] as const;
+const SETUP_KINDS = ['replay', 'drill'] as const;
+const DRILL_KINDS = ['preflop_open', 'facing_3bet', 'short_stack', 'river_bluff_catch'] as const;
 
 // HTTP
 
@@ -46,6 +48,19 @@ export const NewTableRequest = object({
 
 export const PracticeRequest = object({
 	bot: optional(nullable(str({ maxLength: 40 })), null)
+});
+
+export const PracticeCoachRequest = object({
+	table_id: str({ maxLength: 64 }),
+	action_index: optional(nullable(int({ ge: 0, le: 500 })), null)
+});
+
+export const PracticeSetupRequest = object({
+	kind: oneOf(SETUP_KINDS),
+	bot: optional(nullable(str({ maxLength: 40 })), null),
+	hand_id: optional(nullable(str({ maxLength: 40 })), null),
+	action_index: optional(nullable(int({ ge: 0, le: 500 })), null),
+	drill: optional(nullable(oneOf(DRILL_KINDS)), null)
 });
 
 export const SeatRequest = object({
@@ -111,6 +126,8 @@ export type Checks = [
 	Check<Same<Infer<typeof DeleteGuestRequest>, Filled<p.DeleteGuestRequest>>>,
 	Check<Same<Infer<typeof NewTableRequest>, Filled<p.NewTableRequest>>>,
 	Check<Same<Infer<typeof PracticeRequest>, Filled<p.PracticeRequest>>>,
+	Check<Same<Infer<typeof PracticeCoachRequest>, Filled<p.PracticeCoachRequest>>>,
+	Check<Same<Infer<typeof PracticeSetupRequest>, Filled<p.PracticeSetupRequest>>>,
 	Check<Same<Infer<typeof SeatRequest>, Filled<p.SeatRequest>>>,
 	Check<Same<Infer<typeof WaitlistRequest>, Filled<p.WaitlistRequest>>>,
 	Check<Same<Infer<typeof QuickSeatRequest>, Filled<p.QuickSeatRequest>>>,

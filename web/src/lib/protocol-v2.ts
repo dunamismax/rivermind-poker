@@ -84,6 +84,130 @@ export interface Card {
 /** Any message after the hello. */
 export type ClientMessage = JoinTableMessage | LeaveTableMessage | SitMessage | SitOutMessage | SitInMessage | RebuyMessage | ActMessage | RefreshMessage | ReactMessage;
 
+/** A focused basic-strategy drill category (P10.6). */
+export type DrillKind = 'preflop_open' | 'facing_3bet' | 'short_stack' | 'river_bluff_catch';
+
+/** How a practice table's current hand was set up (P8.6, P10.6). */
+export type SetupKind = 'replay' | 'drill';
+
+/** Metadata for a set-up practice hand or focused drill (P8.6, P10.6). */
+export interface PracticeSetup {
+	kind: SetupKind;
+	/** Short human-readable label, e.g. "Set-up hand" or "Preflop Opening & Limpers". */
+	label: string;
+	/** Set when `kind` is `drill`. */
+	drill?: DrillKind | null;
+	/** Set when `kind` is `replay`: the finished hand id this spot came from. */
+	source_hand_id?: string | null;
+	/** Set when `kind` is `replay`: the action index replayed from. */
+	source_action_index?: number | null;
+}
+
+/** One action in a bot's strategy distribution for a decision (P8.6, P10.6). */
+export interface CoachAction {
+	action: ActionKind;
+	/** Street total for a bet or raise, null for fold, check or call. */
+	amount: number | null;
+	/** Plain-English label, e.g. "Raise to 250" or "Fold". */
+	label: string;
+	/** Share of the time the bot takes this action (0 to 1). */
+	probability: number;
+}
+
+/** What a trained champion plays at a decision, framed honestly as that bot's play (D-7). */
+export interface CoachBotMix {
+	/** Bot kind, e.g. "hard". */
+	bot: string;
+	/** Bot display name, e.g. "RiverMind Hard". */
+	label: string;
+	/** Champion name from the model registry. */
+	champion: string;
+	/** Repository path to the published evaluation (`docs/evaluations/….md`), or null. */
+	report: string | null;
+	/** Effective stack depths in big blinds this model was trained on. */
+	trained_depths: number[];
+	/** The trained depth tree/graph chosen for this decision. */
+	depth_used: number;
+	/** True when stacks, off-tree bet sizes, re-entry or bucket fallback make the mix approximate. */
+	approximate: boolean;
+	/** Plain-English notes explaining any approximation or caveat. */
+	notes: string[];
+	/** Action probabilities summing to 1, or empty when no trained strategy covers this spot. */
+	actions: CoachAction[];
+	/** Why `actions` is empty, when no trained strategy covers this spot. */
+	unavailable_reason?: string | null;
+}
+
+/** Alignment between the player's action and the bot / basic strategy (never an infallible oracle, D-7). */
+export type CoachRating = 'solid' | 'mixed' | 'unusual';
+
+/** Comparison of a player's chosen action against RiverMind Hard and basic strategy (P10.6). */
+export interface CoachVerdict {
+	action: ActionKind;
+	amount: number | null;
+	label: string;
+	rating: CoachRating;
+	/** One-sentence plain-English comparison. */
+	summary: string;
+	/** Share of the time RiverMind Hard plays this action family, or null when unavailable. */
+	chosen_probability: number | null;
+}
+
+/** Strategy coaching for one decision from the viewer's own cards and public actions alone (P8.6, P10.6). */
+export interface CoachAdvice {
+	/** Index in the hand's actions array, or null for a live pre-action hint. */
+	action_index: number | null;
+	street: Street;
+	/** Viewer's table position, e.g. "Button (SB)", "Big Blind", "Cutoff". */
+	position: string;
+	/** Effective stack in big blinds. */
+	effective_bb: number;
+	pot: number;
+	/** Chips required to call; 0 when checking is legal. */
+	to_call: number;
+	/** Pot odds required to call as a percentage (0 to 100), or null when `to_call` is 0. */
+	pot_odds_pct: number | null;
+	/** Post-flop hand strength against a random hand as a percentage (0 to 100), or null pre-flop. */
+	equity_pct: number | null;
+	/** Concise description of the viewer's hand, e.g. "AKs" or "top pair". */
+	hand_label: string;
+	/** Plain-English fundamental strategy points for this spot. */
+	principles: string[];
+	/** RiverMind Hard's strategy mix for this format, or null when no champion is loaded for this table size. */
+	bot: CoachBotMix | null;
+	/** Present when evaluating a decision the viewer already made. */
+	verdict?: CoachVerdict | null;
+}
+
+/** `GET /api/hands/{hand_id}/coach`: coaching for the viewer's decisions in a finished hand (P8.6, P10.6). */
+export interface HandCoachResponse {
+	hand_id: string;
+	/** True when "Play it again from here" is available for this hand (heads-up hands). */
+	can_replay_from_here: boolean;
+	/** Coaching entries for the viewer's own decisions, in action order. */
+	decisions: CoachAdvice[];
+}
+
+/** `POST /api/practice/coach`: live practice-table coach request (practice tables only, P10.6). */
+export interface PracticeCoachRequest {
+	table_id: string;
+	/** Action index in the current/last hand for post-action feedback; omit for a live turn hint. */
+	action_index?: number | null;
+}
+
+/** `POST /api/practice/setup`: start a set-up practice hand from a replay decision or a focused drill (P8.6, P10.6). */
+export interface PracticeSetupRequest {
+	kind: SetupKind;
+	/** Bot opponent (must play heads-up); defaults to RiverMind Hard when loaded, else RiverMind Easy. */
+	bot?: string | null;
+	/** Finished hand id (required when `kind` is `replay`). */
+	hand_id?: string | null;
+	/** Viewer's decision action index (required when `kind` is `replay`). */
+	action_index?: number | null;
+	/** Focused drill category (required when `kind` is `drill`). */
+	drill?: DrillKind | null;
+}
+
 /** `GET /api/config`. */
 export interface ConfigResponse {
 	protocol: number;
@@ -366,6 +490,8 @@ export interface PracticeResponse {
 	stack: number;
 	/** The kind that takes the bot's seat when the hand in progress ends. */
 	next_bot?: string | null;
+	/** Present when the practice table started as a set-up hand or focused drill (P8.6, P10.6). */
+	setup?: PracticeSetup | null;
 }
 
 /** `POST /api/quick-seat`: a seat at the busiest matching public table, or a new table with bots. */
@@ -679,6 +805,8 @@ export interface TableView {
 	waitlist: number;
 	/** A practice table (P6.0b): its chips are not from the wallet, and a player who runs out gets a fresh practice stack with a `rebuy` message. */
 	practice?: boolean;
+	/** Present when this practice table is playing a set-up hand or focused drill (P8.6, P10.6). */
+	setup?: PracticeSetup | null;
 }
 
 /** The clock of the seat to act, in seconds since the epoch on the server. */

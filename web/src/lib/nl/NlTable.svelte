@@ -6,14 +6,27 @@
 	import PlayingCard from '../components/PlayingCard.svelte';
 	import type {
 		BotOption,
+		CoachAdvice,
+		DrillKind,
 		HandDetail,
 		RelationKind,
 		ReportReason,
 		TableView
 	} from '../protocol-v2.ts';
 	import ActionPanel from './ActionPanel.svelte';
-	import { fetchConfig, fetchHand, findHand } from './api.ts';
+	import { fetchConfig, fetchHand, fetchPracticeCoach, findHand } from './api.ts';
 	import { potLines } from './bet.ts';
+	import CoachCard from './CoachCard.svelte';
+	import {
+		COACH_SETUP_NOTE,
+		COACH_TITLE,
+		DRILLS,
+		EMPTY_COACH_STATS,
+		RATING_LABELS,
+		coachStatsLine,
+		recordCoachRating,
+		type CoachSessionStats
+	} from './coach.ts';
 	import type { NlConnection } from './connection.svelte.ts';
 	import { chipFor } from './faces.ts';
 	import { inviteLink as inviteLinkFor } from './lobby.ts';
@@ -120,6 +133,7 @@
 	function toggleSettings(event: MouseEvent) {
 		settingsOpener = event.currentTarget as HTMLElement;
 		settingsOpen = !settingsOpen;
+		coachOpen = false;
 		sharing = false;
 		picked = null;
 		if (settingsOpen) giveKeys('#table-settings');
@@ -127,6 +141,122 @@
 	function closeSettings() {
 		settingsOpen = false;
 		settingsOpener?.focus({ preventScroll: true });
+	}
+
+	// Practice-only live strategy coach (P10.6): strictly unavailable on wallet / multi-human tables.
+	let coachOpen = $state(false);
+	let coachOpener: HTMLElement | null = null;
+	let liveCoach = $state(false);
+	let coachAdvice = $state<CoachAdvice | null>(null);
+	let coachLoading = $state(false);
+	let coachError = $state('');
+	let coachStats = $state<CoachSessionStats>(EMPTY_COACH_STATS);
+	/** Pending post-action feedback waiting for the server view to include our action. */
+	let pendingFeedback = $state<{ handNo: number; actionIndex: number } | null>(null);
+	let setupTableInitialized = '';
+	$effect(() => {
+		if (!view.practice) {
+			coachOpen = false;
+			liveCoach = false;
+			coachAdvice = null;
+			return;
+		}
+		if (view.setup && setupTableInitialized !== view.table_id) {
+			setupTableInitialized = view.table_id;
+			liveCoach = true;
+		}
+	});
+	// Fetch post-action feedback as soon as the server view confirms our action landed.
+	$effect(() => {
+		const target = pendingFeedback;
+		const h = view.hand;
+		if (!view.practice || !target || !h) return;
+		if (h.hand_no !== target.handNo) {
+			pendingFeedback = null;
+			return;
+		}
+		if (h.actions.length <= target.actionIndex) return;
+		pendingFeedback = null;
+		void requestPracticeCoach(target.actionIndex);
+	});
+
+	function toggleCoach(event: MouseEvent) {
+		if (!view.practice) return;
+		coachOpener = event.currentTarget as HTMLElement;
+		coachOpen = !coachOpen;
+		settingsOpen = false;
+		sharing = false;
+		picked = null;
+		if (coachOpen) giveKeys('#table-coach');
+	}
+	function closeCoach() {
+		coachOpen = false;
+		coachOpener?.focus({ preventScroll: true });
+	}
+
+	async function requestPracticeCoach(actionIndex: number | null) {
+		if (!view.practice) return;
+		coachLoading = true;
+		coachError = '';
+		try {
+			const advice = await fetchPracticeCoach(view.table_id, actionIndex);
+			coachAdvice = advice;
+			if (advice.verdict) {
+				coachStats = recordCoachRating(coachStats, advice.verdict.rating);
+			}
+		} catch (e) {
+			coachError = e instanceof Error ? e.message : String(e);
+		} finally {
+			coachLoading = false;
+		}
+	}
+
+	async function startDrillFromTable(drill: DrillKind) {
+		if (!view.practice) return;
+		coachError = '';
+		coachAdvice = null;
+		try {
+			await connection.practiceSetup({ kind: 'drill', drill, bot: opponent });
+			liveCoach = true;
+		} catch (e) {
+			coachError = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	async function repeatSetupSpot() {
+		const setup = view.setup;
+		if (!view.practice || !setup) return;
+		coachError = '';
+		coachAdvice = null;
+		try {
+			if (setup.kind === 'replay' && setup.source_hand_id && setup.source_action_index != null) {
+				await connection.practiceSetup({
+					kind: 'replay',
+					bot: opponent,
+					hand_id: setup.source_hand_id,
+					action_index: setup.source_action_index
+				});
+			} else if (setup.kind === 'drill' && setup.drill) {
+				await connection.practiceSetup({ kind: 'drill', drill: setup.drill, bot: opponent });
+			}
+		} catch (e) {
+			coachError = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	async function replayFromReview(actionIndex: number) {
+		if (!review) return;
+		const handId = review.hand.hand_id;
+		review = null;
+		coachAdvice = null;
+		await connection.practiceSetup({
+			kind: 'replay',
+			hand_id: handId,
+			action_index: actionIndex
+		});
+		liveCoach = true;
+		coachOpen = true;
+		giveKeys('#table-coach');
 	}
 
 	/**
@@ -145,6 +275,10 @@
 	function keydown(event: KeyboardEvent) {
 		if (event.key === 'Escape' && settingsOpen) {
 			closeSettings();
+			return;
+		}
+		if (event.key === 'Escape' && coachOpen) {
+			closeCoach();
 			return;
 		}
 		if (event.key === 'Escape' && picked !== null) {
@@ -597,6 +731,25 @@
 			>
 				Practice
 			</span>
+			{#if view.setup}
+				<span
+					class="setup-tag tag bg-ink px-3 text-s whitespace-nowrap text-gold-light pocket:hidden side:hidden"
+					title={COACH_SETUP_NOTE}
+				>
+					{view.setup.kind === 'drill' ? 'Drill' : 'Set-up'}
+				</span>
+			{/if}
+			<button
+				type="button"
+				class={['ui-btn small coach-open side:px-2', liveCoach && 'blue']}
+				aria-expanded={coachOpen}
+				aria-controls="table-coach"
+				onclick={toggleCoach}
+			>
+				Coach{#if liveCoach && coachAdvice?.verdict}<span class="pocket:hidden side:hidden">
+						· {RATING_LABELS[coachAdvice.verdict.rating]}
+					</span>{/if}
+			</button>
 		{/if}
 		<div
 			class="meta flex-1 text-center text-mist capitalize text-shadow-ink phone:text-s pocket:min-w-0 pocket:truncate side:order-last side:basis-[70%] side:truncate side:text-left"
@@ -649,6 +802,81 @@
 					<button type="button" class="ui-btn small" onclick={closeSettings}>Close</button>
 				</div>
 				<SettingsPanel {voice} />
+			</div>
+		{/if}
+		{#if view.practice && coachOpen}
+			<div
+				id="table-coach"
+				class="table-coach ui-inset {popover} grid outline-none max-h-[min(640px,calc(100svh_-_120px))] w-[min(100%,560px)] gap-4 overflow-y-auto pocket:fixed pocket:top-[calc(max(4px,env(safe-area-inset-top))_+_48px)] pocket:max-h-[calc(100svh_-_64px)]"
+				role="dialog"
+				aria-label={COACH_TITLE}
+				tabindex="-1"
+			>
+				<div class="flex items-center justify-between gap-4">
+					<h2 class="text-m text-gold text-shadow-ink">{COACH_TITLE}</h2>
+					<button type="button" class="ui-btn small" onclick={closeCoach}>Close</button>
+				</div>
+				{#if view.setup}
+					<p class="text-s text-gold-light">{view.setup.label} · {COACH_SETUP_NOTE}</p>
+				{/if}
+				<div class="flex flex-wrap items-center gap-3">
+					<label class="flex cursor-pointer items-center gap-2 text-s text-paper">
+						<input type="checkbox" class="size-8 accent-gold" bind:checked={liveCoach} />
+						Auto-feedback after each action
+					</label>
+					<button
+						type="button"
+						class="ui-btn small blue"
+						disabled={!myTurn || coachLoading}
+						onclick={() => requestPracticeCoach(null)}
+					>
+						{coachLoading ? 'Checking…' : 'Hint'}
+					</button>
+					{#if view.setup}
+						<button type="button" class="ui-btn small amber" onclick={repeatSetupSpot}>
+							{view.setup.kind === 'drill' ? 'Next drill' : 'Repeat spot'}
+						</button>
+					{/if}
+				</div>
+				{#if coachError}
+					<p class="text-s text-red-light" role="alert">{coachError}</p>
+				{/if}
+				{#if coachAdvice}
+					<CoachCard advice={coachAdvice} compact />
+				{:else}
+					<p class="text-s text-mist">
+						Tap <strong>Hint</strong> on your turn, or enable auto-feedback to see basic-strategy principles
+						and what RiverMind Hard plays after each decision.
+					</p>
+				{/if}
+				<div
+					class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-deep-slate pt-3 text-s text-paper-shade"
+				>
+					<span role="status">{coachStatsLine(coachStats)}</span>
+					{#if coachStats.total > 0}
+						<button
+							type="button"
+							class="ui-btn small"
+							onclick={() => (coachStats = EMPTY_COACH_STATS)}
+						>
+							Reset
+						</button>
+					{/if}
+				</div>
+				<div class="grid gap-2 border-t-2 border-deep-slate pt-3">
+					<h3 class="text-s text-gold-light">Focused drills</h3>
+					<div class="flex flex-wrap gap-2">
+						{#each DRILLS as item (item.kind)}
+							<button
+								type="button"
+								class={['ui-btn small', view.setup?.drill === item.kind && 'amber']}
+								onclick={() => startDrillFromTable(item.kind)}
+							>
+								{item.shortTitle}
+							</button>
+						{/each}
+					</div>
+				</div>
 			</div>
 		{/if}
 		{#if picked !== null && pickedInfo}
@@ -964,7 +1192,12 @@
 				turnSeq={view.turn.seq}
 				disabled={!connection.connected || connection.pending}
 				keys={preferences.shortcuts}
-				onact={(action, amount) => connection.act(action, amount)}
+				onact={(action, amount) => {
+					if (view.practice && liveCoach && hand) {
+						pendingFeedback = { handNo: hand.hand_no, actionIndex: hand.actions.length };
+					}
+					connection.act(action, amount);
+				}}
 			/>
 		{:else if busted && view.practice}
 			<div
@@ -1181,7 +1414,7 @@
 					{/if}
 				</p>
 			</div>
-			<HandReplay detail={review} />
+			<HandReplay detail={review} onreplay={replayFromReview} />
 		</section>
 	{:else}
 		<section

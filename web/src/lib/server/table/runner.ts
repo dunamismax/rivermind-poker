@@ -40,6 +40,8 @@
 // fallback bot under that bot's label, so nobody's seat or chips are lost.
 
 import { randomBytes, randomInt } from 'node:crypto';
+import type * as p from '../../protocol-v2.ts';
+import { buildDrillSetup, type SetupHandSpec } from '../bots/drills.ts';
 import { PythonRandom } from '../bots/mt.ts';
 import { defaultBots, type BotRandom } from '../bots/policies.ts';
 import type { Random } from '../engine/random.ts';
@@ -193,6 +195,8 @@ export interface LobbyState {
 	 * before P6A.18 has none, and the table counts from its restore.
 	 */
 	human_at?: number;
+	/** Set-up / drill practice metadata (P8.6, P10.6), omitted for normal tables. */
+	setup?: p.PracticeSetup;
 }
 
 export interface RunnerSettings {
@@ -203,6 +207,8 @@ export interface RunnerSettings {
 	practice?: string | null;
 	/** When a person last used the table (`LobbyState.human_at`); now by default. */
 	humanAt?: number;
+	/** Set-up or drill practice metadata (P8.6, P10.6). */
+	setup?: p.PracticeSetup | null;
 }
 
 export class TableRunner {
@@ -243,6 +249,12 @@ export class TableRunner {
 	private readonly policies = new Map<string, BotPolicy>();
 	/** At a practice table: the kind that takes the bot's seat when its hand ends (P5.7a). */
 	private nextBot: string | null = null;
+	/** Set-up / drill metadata shown in `TableView.setup` when active (P8.6, P10.6). */
+	setup: p.PracticeSetup | null;
+	/** Repeatable drill category for a drill practice table, or null. */
+	readonly drill: p.DrillKind | null;
+	/** One-shot set-up hand queued to be dealt next on this practice table. */
+	private pendingSetup: SetupHandSpec | null = null;
 
 	constructor(
 		tableId: string,
@@ -267,6 +279,14 @@ export class TableRunner {
 		this.botRng = new PythonRandom(this.rng.botSeed());
 		this.lastActive = options.clock.now();
 		this.humanAt = settings.humanAt ?? this.lastActive;
+		this.setup = settings.setup ?? null;
+		this.drill = settings.setup?.kind === 'drill' ? (settings.setup.drill ?? null) : null;
+	}
+
+	/** Queue a set-up hand to be dealt as the next hand on this practice table (P8.6, P10.6). */
+	queueSetup(spec: SetupHandSpec): void {
+		this.pendingSetup = spec;
+		this.setup = spec.setup;
 	}
 
 	// Lifecycle
@@ -301,6 +321,7 @@ export class TableRunner {
 		const state: LobbyState = { fill: this.fill, private: this.private, invite: this.invite };
 		if (this.practice !== null) state.practice = this.practice;
 		state.human_at = this.humanAt;
+		if (this.setup !== null) state.setup = this.setup;
 		return state;
 	}
 
@@ -601,7 +622,20 @@ export class TableRunner {
 			if (wait) await this.pause(wait);
 			await this.lock.run(async () => {
 				if (this.isClosed || !this.mayDeal()) return;
-				table.startHand(this.rng, this.options.dealSalts?.() ?? null);
+				const salts = this.options.dealSalts?.() ?? null;
+				if (this.pendingSetup !== null) {
+					const spec = this.pendingSetup;
+					this.pendingSetup = null;
+					this.setup = spec.setup;
+					table.startSetupHand(spec, salts);
+				} else if (this.drill !== null) {
+					const spec = buildDrillSetup(this.drill, this.rng);
+					this.setup = spec.setup;
+					table.startSetupHand(spec, salts);
+				} else {
+					if (this.setup !== null) this.setup = null;
+					table.startHand(this.rng, salts);
+				}
 				await this.changed();
 			});
 			return;
@@ -801,7 +835,9 @@ export class TableManager {
 			humanAt:
 				typeof lobby.human_at === 'number' && Number.isFinite(lobby.human_at)
 					? lobby.human_at
-					: undefined
+					: undefined,
+			setup:
+				lobby.setup && typeof lobby.setup === 'object' ? (lobby.setup as p.PracticeSetup) : null
 		});
 		runner.adoptBots();
 		this.tables.set(tableId, runner);

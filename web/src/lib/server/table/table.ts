@@ -39,6 +39,7 @@
 // offers each free seat to the first player waiting.
 
 import { cardStr } from '../../engine/cards.ts';
+import type { SetupHandSpec } from '../bots/drills.ts';
 import { dealCommitment } from './deal.ts';
 import type { Random } from '../engine/random.ts';
 import { initialButton, nextButton } from '../engine/seating.ts';
@@ -766,6 +767,87 @@ export class Table {
 			}))
 		});
 		this.afterChange(null, state);
+		return state;
+	}
+
+	/**
+	 * Deal a set-up practice hand from a replay decision or focused drill (P8.6, P10.6):
+	 * resets the two seats' stacks to `spec.startingStacks`, deals `spec.deck`, replays
+	 * `spec.actions` emitting public events, and stops on the guest's turn to act.
+	 */
+	startSetupHand(spec: SetupHandSpec, salts: readonly string[] | null = null): HandState {
+		if (this.handInProgress) {
+			throw new TableError('hand_in_progress', 'a hand is already in progress');
+		}
+		const p0 = this.seats[0];
+		const p1 = this.seats[1];
+		if (p0 === null || p1 === null || p0.sittingOut || p0.leaving || p1.sittingOut || p1.leaving) {
+			throw new TableError('bad_request', 'a set-up hand needs both practice seats active');
+		}
+		p0.stack = spec.startingStacks[0];
+		p1.stack = spec.startingStacks[1];
+		let state = startHand(handConfigOf(this.config), [...spec.startingStacks], spec.button, {
+			deck: spec.deck
+		});
+		for (const seat of [0, 1]) {
+			const player = this.seats[seat] as Player;
+			player.actedThisHand = false;
+			player.timedOutThisHand = false;
+			player.disconnectedThisHand = !player.connected;
+			player.timeBank = Math.min(
+				this.config.timeBankSeconds,
+				player.timeBank + this.config.bankRefillSeconds
+			);
+		}
+		this.hand = state;
+		this.deal = salts === null ? null : { salts, commitment: dealCommitment(state.deck, salts) };
+		this.handPlayers = this.seats.map((p) => p?.playerId ?? null);
+		this.handNo += 1;
+		this.button = spec.button;
+		this.emit('hand_started', {
+			hand_no: this.handNo,
+			button: spec.button,
+			small_blind_seat: state.smallBlindSeat,
+			big_blind_seat: state.bigBlindSeat,
+			dealt_in: [0, 1],
+			stacks: [...state.startingStacks],
+			posts: state.posts.map((p) => ({
+				seat: p.seat,
+				kind: p.kind,
+				amount: p.amount,
+				all_in: p.allIn
+			}))
+		});
+		for (const act of spec.actions) {
+			const before = state;
+			state = apply(before, act);
+			this.hand = state;
+			if (state.actions.length > before.actions.length) {
+				const record = state.actions[state.actions.length - 1];
+				this.emit('action', {
+					seat: record.seat,
+					street: STREET_LABELS[record.street],
+					action: record.kind,
+					to: record.to,
+					added: record.added,
+					all_in: record.allIn,
+					pot: potTotal(state)
+				});
+			}
+			if (state.board.length > before.board.length) {
+				this.emit('board', {
+					street: STREET_LABELS[state.street],
+					cards: state.board.slice(before.board.length).map(cardStr),
+					board: state.board.map(cardStr)
+				});
+			}
+		}
+		if (isOver(state)) {
+			this.turn = null;
+			this.finishHand(state);
+		} else {
+			this.startTurn();
+		}
 		return state;
 	}
 

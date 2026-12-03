@@ -11,8 +11,16 @@ struct HandReplayView: View {
     @Environment(\.cardBack) private var cardBack
     /// On a screen of its own: larger cards.
     var roomy = false
+    /// Optional client for on-demand "What would Hard do?" coaching (P8.6, P10.6).
+    var client: APIClient?
+    /// Optional handler for "Play it again from here" (heads-up decisions).
+    var onReplay: ((Int) async -> Void)?
 
     @State private var chosen: (hand: String, index: Int)?
+    @State private var coachCache: (hand: String, data: HandCoachResponse)?
+    @State private var coachLoading = false
+    @State private var coachError: String?
+    @State private var replaying = false
 
     private var steps: [ReplayStep] { Replay.steps(detail) }
 
@@ -20,6 +28,16 @@ struct HandReplayView: View {
         let last = max(0, steps.count - 1)
         guard let chosen, chosen.hand == detail.hand.handID else { return last }
         return min(chosen.index, last)
+    }
+
+    private func viewerActionIndex(in steps: [ReplayStep], at stepIndex: Int) -> Int? {
+        guard stepIndex < steps.count, steps[stepIndex].kind == .action else { return nil }
+        guard let viewerSeat = detail.seats.first(where: { $0.you })?.seat,
+              steps[stepIndex].acting == viewerSeat
+        else { return nil }
+        var count = 0
+        for i in 0..<stepIndex where steps[i].kind == .action { count += 1 }
+        return count
     }
 
     var body: some View {
@@ -57,9 +75,62 @@ struct HandReplayView: View {
                         seatRow(seat, acting: step.acting == seat.seat)
                     }
                 }
+                if let actionIndex = viewerActionIndex(in: steps, at: index), client != nil || onReplay != nil {
+                    coachSection(actionIndex: actionIndex)
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("replay")
+        }
+    }
+
+    @ViewBuilder private func coachSection(actionIndex: Int) -> some View {
+        let cached = coachCache?.hand == detail.hand.handID ? coachCache?.data : nil
+        let advice = cached?.decisions.first { $0.actionIndex == actionIndex }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if let client, cached == nil {
+                    Button(coachLoading ? "Checking…" : "What would Hard do?") {
+                        Task { await loadCoach(using: client) }
+                    }
+                    .buttonStyle(.kit(.blue, small: true))
+                    .disabled(coachLoading)
+                    .accessibilityIdentifier("replay.coachAsk")
+                }
+                if detail.seats.count == 2, let onReplay {
+                    Button(replaying ? "Setting up…" : CoachWords.replayButton) {
+                        Task {
+                            replaying = true
+                            defer { replaying = false }
+                            await onReplay(actionIndex)
+                        }
+                    }
+                    .buttonStyle(.kit(.amber, small: true))
+                    .disabled(replaying)
+                    .accessibilityIdentifier("replay.playAgain")
+                }
+            }
+            if let coachError {
+                Text(coachError)
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.redLight.color)
+            }
+            if let advice {
+                CoachCardView(advice: advice)
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    private func loadCoach(using client: APIClient) async {
+        coachLoading = true
+        coachError = nil
+        defer { coachLoading = false }
+        do {
+            let data = try await client.handCoach(detail.hand.handID)
+            coachCache = (detail.hand.handID, data)
+        } catch {
+            coachError = error.localizedDescription
         }
     }
 

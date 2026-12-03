@@ -91,6 +91,14 @@ public final class TableModel {
     public var ahead = AheadOfTurn()
     /// An all-in runout shown a street at a time (P6A.16): the table draws `runout.shown(view)`.
     public let runout = RunoutStage()
+    /// Practice-only strategy coach state (P10.6). Strictly unused on wallet tables.
+    public var liveCoach = false
+    public private(set) var coachAdvice: CoachAdvice?
+    public private(set) var coachLoading = false
+    public private(set) var coachError: String?
+    public private(set) var coachStats = CoachSessionStats.empty
+    private var pendingCoachAction: (handNo: Int, actionIndex: Int)?
+    private var setupInitializedTable: String?
 
     public init(
         connection: TableConnection, client: APIClient, config: @escaping @MainActor () -> ConfigResponse? = { nil }
@@ -183,6 +191,71 @@ public final class TableModel {
         } failed: { error in
             self.asked = nil
             self.connection.notify("Could not change the opponent: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Practice-only live strategy coach (P10.6)
+
+    /// Note an action the guest is taking so post-action feedback fetches once the server records it.
+    public func notePracticeAction() {
+        guard let view = connection.view, view.practice == true, liveCoach, let hand = view.hand else { return }
+        pendingCoachAction = (hand.handNo, hand.actions.count)
+    }
+
+    /// Keep coach state in sync with the newest table view (auto-enabling on set-up/drill tables).
+    public func followCoach(_ view: TableView?) {
+        guard let view, view.practice == true else {
+            liveCoach = false
+            coachAdvice = nil
+            pendingCoachAction = nil
+            return
+        }
+        if view.setup != nil && setupInitializedTable != view.tableID {
+            setupInitializedTable = view.tableID
+            liveCoach = true
+        }
+        if let pending = pendingCoachAction, let hand = view.hand {
+            if hand.handNo != pending.handNo {
+                pendingCoachAction = nil
+            } else if hand.actions.count > pending.actionIndex {
+                pendingCoachAction = nil
+                let idx = pending.actionIndex
+                Task { await self.askCoach(actionIndex: idx) }
+            }
+        }
+    }
+
+    /// Ask the server for a practice-only live hint (`actionIndex == nil`) or post-action feedback.
+    public func askCoach(actionIndex: Int? = nil) async {
+        guard let view = connection.view, view.practice == true else { return }
+        coachLoading = true
+        coachError = nil
+        defer { coachLoading = false }
+        do {
+            let advice = try await client.practiceCoach(table: view.tableID, actionIndex: actionIndex)
+            coachAdvice = advice
+            if let verdict = advice.verdict {
+                coachStats = coachStats.recording(verdict.rating)
+            }
+        } catch {
+            coachError = error.localizedDescription
+        }
+    }
+
+    public func resetCoachStats() {
+        coachStats = .empty
+    }
+
+    /// Launch a focused drill or repeat the current set-up spot directly on the practice table.
+    public func startSetup(_ request: PracticeSetupRequest) async {
+        coachError = nil
+        coachAdvice = nil
+        do {
+            let started = try await client.practiceSetup(request)
+            liveCoach = true
+            connection.follow(started.tableID)
+        } catch {
+            coachError = error.localizedDescription
         }
     }
 

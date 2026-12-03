@@ -3,16 +3,20 @@
 // Vite does in development.
 
 import type {
+	CoachAdvice,
 	ConfigResponse,
 	DeleteGuestRequest,
 	DeleteGuestResponse,
+	HandCoachResponse,
 	HandDetail,
 	HandListResponse,
 	StatsResponse,
 	HttpError,
 	NewTableRequest,
 	NewTableResponse,
+	PracticeCoachRequest,
 	PracticeResponse,
+	PracticeSetupRequest,
 	QuickSeatRequest,
 	RelationKind,
 	RelationsResponse,
@@ -148,6 +152,54 @@ export async function startPractice(
 		throw new ApiError('Unexpected /api/practice response', 200);
 	}
 	return value as unknown as PracticeResponse;
+}
+
+/**
+ * Start a set-up practice hand from a replay decision ("Play it again from here",
+ * P8.6) or a focused basic-strategy drill (P10.6). Never touches the wallet.
+ */
+export async function startPracticeSetup(
+	request: PracticeSetupRequest,
+	fetcher: typeof fetch = fetch
+): Promise<PracticeResponse> {
+	const value = await post('/api/practice/setup', request, fetcher);
+	if (!isRecord(value) || typeof value.table_id !== 'string' || typeof value.seat !== 'number') {
+		throw new ApiError('Unexpected /api/practice/setup response', 200);
+	}
+	return value as unknown as PracticeResponse;
+}
+
+/** Live practice-only strategy coaching (hint or post-action feedback, P10.6). */
+export async function fetchPracticeCoach(
+	tableId: string,
+	actionIndex: number | null = null,
+	fetcher: typeof fetch = fetch
+): Promise<CoachAdvice> {
+	const payload: PracticeCoachRequest =
+		actionIndex === null ? { table_id: tableId } : { table_id: tableId, action_index: actionIndex };
+	const value = await post('/api/practice/coach', payload, fetcher);
+	if (!isRecord(value) || !Array.isArray(value.principles)) {
+		throw new ApiError('Unexpected /api/practice/coach response', 200);
+	}
+	return value as unknown as CoachAdvice;
+}
+
+/** Post-hand strategy coaching for the guest's own decisions in a finished hand (P8.6, P10.6). */
+export async function fetchHandCoach(
+	handId: string,
+	actionIndex: number | null = null,
+	fetcher: typeof fetch = fetch
+): Promise<HandCoachResponse> {
+	const query = actionIndex === null ? '' : `?action=${encodeURIComponent(String(actionIndex))}`;
+	const value = await body(
+		await fetcher(`/api/hands/${encodeURIComponent(handId)}/coach${query}`, {
+			credentials: 'same-origin'
+		})
+	);
+	if (!isRecord(value) || !Array.isArray(value.decisions)) {
+		throw new ApiError('Unexpected /api/hands/coach response', 200);
+	}
+	return value as unknown as HandCoachResponse;
 }
 
 /** The session's play-chip balance and its newest ledger entries. */

@@ -5,18 +5,27 @@
 	// result, so the hand reads as it ended; Back and the left arrow walk it
 	// backwards. `replay.ts` builds the steps from the hand the viewer was sent,
 	// which holds only the cards they may see.
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import PlayingCard from '../components/PlayingCard.svelte';
+	import type { HandCoachResponse, HandDetail } from '../protocol-v2.ts';
+	import { fetchHandCoach, startPracticeSetup } from './api.ts';
+	import CoachCard from './CoachCard.svelte';
+	import { COACH_REPLAY_BUTTON } from './coach.ts';
+	import { TABLE_KEY } from './connection.svelte.ts';
 	import DealCheck from './DealCheck.svelte';
-	import type { HandDetail } from '../protocol-v2.ts';
 	import { buildReplay, stageOf, stepForKey } from './replay.ts';
 
 	let {
 		detail,
-		roomy = false
+		roomy = false,
+		onreplay
 	}: {
 		detail: HandDetail;
 		/** On a page of its own: whole cards and larger text where the screen has room. */
 		roomy?: boolean;
+		/** Optional override for "Play it again from here" (used inside the table's review panel). */
+		onreplay?: (actionIndex: number) => Promise<void> | void;
 	} = $props();
 
 	const steps = $derived(buildReplay(detail));
@@ -31,6 +40,69 @@
 	const last = $derived(steps.length - 1);
 	/** Five places: the cards dealt so far, then empty slots. */
 	const board = $derived(Array.from({ length: 5 }, (_, place) => step.board[place]));
+	/** Seat number of the viewer in this hand. */
+	const viewerSeat = $derived(detail.seats.find((s) => s.you)?.seat ?? null);
+	/** 0-based index into `detail.actions` when the current step is one of the viewer's own decisions. */
+	const viewerActionIndex = $derived.by(() => {
+		if (step.kind !== 'action' || viewerSeat === null || step.acting !== viewerSeat) return null;
+		let count = 0;
+		for (let i = 0; i < index; i++) if (steps[i].kind === 'action') count++;
+		return count;
+	});
+	const isHeadsUp = $derived(detail.seats.length === 2);
+
+	// Replay coach (P8.6, P10.6): fetched on demand once per hand and cached per hand_id.
+	let coachCache = $state<{ hand: string; data: HandCoachResponse } | null>(null);
+	let coachLoading = $state(false);
+	let coachError = $state<string | null>(null);
+	let replaying = $state(false);
+	const coachData = $derived(coachCache?.hand === detail.hand.hand_id ? coachCache.data : null);
+	const currentAdvice = $derived(
+		coachData && viewerActionIndex !== null
+			? (coachData.decisions.find((d) => d.action_index === viewerActionIndex) ?? null)
+			: null
+	);
+
+	async function askCoach() {
+		if (coachLoading) return;
+		coachLoading = true;
+		coachError = null;
+		try {
+			const data = await fetchHandCoach(detail.hand.hand_id);
+			coachCache = { hand: detail.hand.hand_id, data };
+		} catch (e) {
+			coachError = e instanceof Error ? e.message : String(e);
+		} finally {
+			coachLoading = false;
+		}
+	}
+
+	async function replayFromHere(actionIndex: number) {
+		if (replaying) return;
+		replaying = true;
+		coachError = null;
+		try {
+			if (onreplay) {
+				await onreplay(actionIndex);
+				return;
+			}
+			const started = await startPracticeSetup({
+				kind: 'replay',
+				hand_id: detail.hand.hand_id,
+				action_index: actionIndex
+			});
+			try {
+				localStorage.setItem(TABLE_KEY, JSON.stringify(started.table_id));
+			} catch {
+				// Ignore storage errors in restricted contexts.
+			}
+			await goto(resolve('/'));
+		} catch (e) {
+			coachError = e instanceof Error ? e.message : String(e);
+		} finally {
+			replaying = false;
+		}
+	}
 
 	let root = $state<HTMLElement>();
 	let back = $state<HTMLButtonElement>();
@@ -226,6 +298,38 @@
 			</li>
 		{/each}
 	</ul>
+	{#if viewerActionIndex !== null}
+		<div class="replay-coach grid gap-3 border-t-2 border-deep-slate pt-3">
+			<div class="flex flex-wrap items-center gap-3">
+				{#if !coachData}
+					<button
+						type="button"
+						class="ui-btn small blue"
+						disabled={coachLoading}
+						onclick={askCoach}
+					>
+						{coachLoading ? 'Checking…' : 'What would Hard do?'}
+					</button>
+				{/if}
+				{#if isHeadsUp}
+					<button
+						type="button"
+						class="ui-btn small amber"
+						disabled={replaying}
+						onclick={() => replayFromHere(viewerActionIndex)}
+					>
+						{replaying ? 'Setting up…' : COACH_REPLAY_BUTTON}
+					</button>
+				{/if}
+			</div>
+			{#if coachError}
+				<p class="text-s text-red-light" role="alert">{coachError}</p>
+			{/if}
+			{#if currentAdvice}
+				<CoachCard advice={currentAdvice} compact={!roomy} />
+			{/if}
+		</div>
+	{/if}
 </div>
 <!-- The deal's check (P7.9) sits below the replay, outside it: its result is a status of its own. -->
 {#if detail.deal}<DealCheck {detail} />{/if}

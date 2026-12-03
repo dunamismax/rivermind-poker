@@ -380,6 +380,27 @@ struct PracticeSection: View {
             ForEach(LobbyWords.practiceBots(config.bots)) { bot in
                 TrainedBotRow(model: model, table: table, bot: bot)
             }
+            DisclosureGroup("Strategy drills") {
+                ForEach(CoachWords.drills) { drill in
+                    Button {
+                        Task {
+                            await model.startPracticeSetup(
+                                PracticeSetupRequest(kind: .drill, drill: drill.kind), on: table)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(drill.title).foregroundStyle(Palette.goldLight.color)
+                            Text(drill.summary)
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.mist.text)
+                        }
+                    }
+                    .disabled(model.busy != nil)
+                    .accessibilityIdentifier("lobby.drill.\(drill.kind.rawValue)")
+                }
+            }
+            .foregroundStyle(Palette.paper.color)
+            .accessibilityIdentifier("lobby.drills")
         } header: {
             Text("Practice")
         }

@@ -27,6 +27,8 @@ import type {
 	ActionKind,
 	ClientMessage,
 	NewTableRequest,
+	PracticeResponse,
+	PracticeSetupRequest,
 	Reaction,
 	RelationItem,
 	RelationKind,
@@ -51,6 +53,7 @@ import {
 	reportSeat,
 	setRelation,
 	startPractice,
+	startPracticeSetup,
 	startSession,
 	takeSeat
 } from './api.ts';
@@ -233,6 +236,17 @@ export class NlConnection {
 		this.#autoSit = null;
 		if (this.tableId !== started.table_id || !this.#socket) this.#follow(started.table_id);
 		return started.next_bot ?? null;
+	}
+
+	/**
+	 * Start a set-up practice hand from a finished hand decision ("Play it again
+	 * from here", P8.6) or a focused basic-strategy drill (P10.6), and follow it.
+	 */
+	async practiceSetup(request: PracticeSetupRequest): Promise<PracticeResponse> {
+		const started = await this.#withSession(() => startPracticeSetup(request, this.#fetch));
+		this.#autoSit = null;
+		this.#follow(started.table_id);
+		return started;
 	}
 
 	/** A fresh practice stack, for a player out of chips at a practice table. */

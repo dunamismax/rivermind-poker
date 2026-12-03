@@ -15,6 +15,15 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-03 (`P10.6` Strategy Trainer)
+
+**2026-12-03 · Shipped `v1.0.0` (TestFlight build 12 under D-34, `web/package.json` `1.0.0`, closed Phase 5D & Phase 7) and entered maintenance mode.**
+- **Recorded D-34 (TestFlight-only iOS 1.0, no public App Store release):** removed the public App Store Smart App Banner from `web/src/app.html` (`content.e2e.ts`) and dead App Store link from `README.md`, restored TestFlight `UpdateLink` (`itms-beta://beta.itunes.apple.com/v1/app/6840760635`, `"Open TestFlight"`) in `ios/RiverMind/LobbyView.swift`, and updated `docs/ios.md`, `CONTRIBUTING.md`, `AGENTS.md`, `CHANGELOG.md` and `BUILD.md`.
+- **Cut, verified and distributed TestFlight build 12 (`1.0.0 (12)`):** bumped `AppBuild.number` and `CURRENT_PROJECT_VERSION` to `12`, raised `OLDEST_APP_BUILD` to `12` (`site.ts`, `contract.json`, `protocol.json`), recorded `build-12.json` on the seeded deck and pruned `build-11.json`; `ios/release.sh upload` archived, verified and uploaded `RiverMind Poker 1.0.0 (12)` (2.9 MB, Apple Distribution, Xcode accounts untouched); build 12 (`2fc81652-7b44-4abf-a659-8f2b0135abb3`) reached `VALID` and `IN_BETA_TESTING` in both TestFlight `Owner` and `Friends` groups (not submitted to public App Review).
+- **Local gates passed cleanly:** web `check`, `lint`, Vitest with PostgreSQL (117 files, 1,416 passed, 8 skipped), `build`, and Chromium desktop/phone e2e with PostgreSQL (110 passed, 10 skipped); `ios/test.sh` with PostgreSQL (`RiverMindKit` 157/157 in 33 suites, app UI 26 passed, 9 skipped, 0 failed); `node --test` on CI/deploy/App Store scripts (84/84).
+- **Closed `P5D.17` and `P7.7` (archived Phase 5D & Phase 7 to `docs/build-history.md`):** set `"version": "1.0.0"` in `web/package.json`, dated `CHANGELOG.md` (`2026-12-03`), ticked every item in the 1.0 release checklist, and transitioned `BUILD.md` **Now** to maintenance mode.
+- **Deployed `af507fa` (`v1.0.0`) live, verified CI & tagged `v1.0.0`:** `deploy/update.sh` staged `20261203T024755Z-af507fa7125b` (host Vitest 117 files / 1,413 passed / 11 skipped, `rivermind.node` 34.6 s, candidate peak 335 MiB, live 282 MiB / peak 282.2 MiB, restart 3 s, all smokes passed; voice & Caddy unchanged); verified live `/api/config` (`oldest_app_build: 12`), no Smart App Banner on `/`, and `pnpm e2e:live` (27 passed, 3 skipped, 6.4 m). GitHub CI run `47022161652` passed 12/12 active jobs (`e2e (webkit)` passed on rerun after a `replay.e2e.ts:83` `playUntil` timeout flake). Tagged `v1.0.0` on GitHub & Codeberg, published GitHub release notes, and completed maintenance-mode local disk cleanup.
+
 ### P10.1 closed and handoff rotated from BUILD.md on 2026-12-03
 
 - [x] **P10.1 · Open human hand-history corpus and behavioral prior (`pi_human`)** · Depends on: none · Uses Q-18

@@ -29,11 +29,14 @@ import {
 import { CLIENT_HEADER, clientKind } from './clients.ts';
 import { HttpError } from './errors.ts';
 import { seatOf } from './hands.ts';
+import { analyzeHandRecord } from '../bots/coach.ts';
 import {
 	DeleteGuestRequest,
 	NewTableRequest,
 	PROTOCOL_VERSION,
+	PracticeCoachRequest,
 	PracticeRequest,
+	PracticeSetupRequest,
 	QuickSeatRequest,
 	RelationRequest,
 	ReportRequest,
@@ -223,6 +226,18 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return player;
 	}
 
+	/** The player, for a strategy coach lookup, with its own rate limit (P8.6, P10.6). */
+	async function coachReaderOf(request: Request): Promise<PlayerRecord> {
+		const player = await playerOf(request);
+		if (!limiters.coach.allow(player.playerId)) {
+			const wait = limiters.coach.retryAfter(player.playerId);
+			throw new HttpError(429, TOO_MANY, {
+				'retry-after': String(Math.max(1, Math.round(wait)))
+			});
+		}
+		return player;
+	}
+
 	async function relationsResponse(playerId: string): Promise<Response> {
 		const mine = await site.relationsOf(playerId);
 		const response: p.RelationsResponse = {
@@ -341,6 +356,38 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 	};
 
 	/**
+	 * Strategy coaching for a finished hand the player was dealt into (P8.6, P10.6).
+	 * Answers only for finished hands, only for the asking guest's own seat, and uses
+	 * only their own hole cards and public actions (zero hidden-card leakage).
+	 */
+	const handCoach: Route = async (request, [handId]) => {
+		const params = new URL(request.url).searchParams;
+		const onlyAction = queryIntOrNull(params, 'action');
+		const player = await coachReaderOf(request);
+		const played = await site.hands.get(handId);
+		const seat = played === null ? null : seatOf(played, player.playerId);
+		if (played === null || seat === null) {
+			throw new HttpError(404, 'No hand of yours has that number.');
+		}
+		const hard = tables?.hardPolicy() ?? null;
+		const { canReplayFromHere, decisions } = analyzeHandRecord(
+			played.record,
+			seat,
+			hard,
+			onlyAction
+		);
+		if (onlyAction !== null && decisions.length === 0) {
+			throw new HttpError(400, 'That action is not one of your decisions in this hand.');
+		}
+		const response: p.HandCoachResponse = {
+			hand_id: played.handId,
+			can_replay_from_here: canReplayFromHere,
+			decisions
+		};
+		return json(response);
+	};
+
+	/**
 	 * Delete this guest and their data (P5D.11, App Review's guideline 5.1.1(v)). The
 	 * session ends at once; the rest goes when no hand under way holds their seat.
 	 */
@@ -389,6 +436,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/wallet$/, methods: { GET: wallet } },
 		{ pattern: /^\/api\/hands$/, methods: { GET: handList } },
 		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },
+		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach } },
 		{ pattern: /^\/api\/hands\/([^/]+)$/, methods: { GET: hand } },
 		{ pattern: /^\/api\/relations$/, methods: { GET: relations } },
 		{ pattern: /^\/api\/relations\/([^/]+)$/, methods: { DELETE: removeRelation } }
@@ -473,6 +521,20 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const asked = await body(request, PracticeRequest, true);
 			const player = await playerOf(request);
 			return json(await tables.startPractice(player, asked?.bot ?? null));
+		};
+
+		/** Practice-only live strategy coach (P10.6): strictly refused on wallet tables. */
+		const practiceCoach: Route = async (request) => {
+			const asked = await body(request, PracticeCoachRequest);
+			const player = await coachReaderOf(request);
+			return json(tables.coachPractice(player.playerId, asked.table_id, asked.action_index));
+		};
+
+		/** Start a set-up practice hand from a replay decision or a focused drill (P8.6, P10.6). */
+		const practiceSetup: Route = async (request) => {
+			const asked = await body(request, PracticeSetupRequest);
+			const player = await playerOf(request);
+			return json(await tables.startPracticeSetup(player, asked));
 		};
 
 		/** Report the person in a seat for review (P4.5). */
@@ -573,6 +635,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			},
 			{ pattern: /^\/api\/quick-seat$/, methods: { POST: quickSeat } },
 			{ pattern: /^\/api\/practice$/, methods: { POST: practice } },
+			{ pattern: /^\/api\/practice\/coach$/, methods: { POST: practiceCoach } },
+			{ pattern: /^\/api\/practice\/setup$/, methods: { POST: practiceSetup } },
 			{ pattern: /^\/api\/reports$/, methods: { POST: report } },
 			{ pattern: /^\/api\/tables\/([^/]+)\/voice$/, methods: { POST: voiceToken } },
 			{ pattern: /^\/api\/voice$/, methods: { GET: voiceOffer } }

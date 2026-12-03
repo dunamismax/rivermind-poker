@@ -316,7 +316,8 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 		invite: runner.invite,
 		holds: table.holds().map(([seat, hold]) => seatHold(seat, hold)),
 		waitlist: table.waitlist.length,
-		practice: runner.practice !== null
+		practice: runner.practice !== null,
+		...(runner.setup !== null ? { setup: runner.setup } : {})
 	};
 }
 

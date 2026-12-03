@@ -82,6 +82,20 @@ import {
 	SIMPLE_BOTS,
 	TABLE_RULES
 } from '../../nl/content.ts';
+import {
+	COACH_BOT_HEADING,
+	COACH_DISCLAIMER,
+	COACH_PRACTICE_ONLY,
+	COACH_REPLAY_BUTTON,
+	COACH_SETUP_NOTE,
+	COACH_TITLE,
+	DRILLS,
+	EMPTY_COACH_STATS,
+	RATING_LABELS,
+	coachStatsLine,
+	formatProb,
+	recordCoachRating
+} from '../../nl/coach.ts';
 import { NO_STATS, practiceLine, STATS_NOTE, STATS_TITLE, statLines } from '../../nl/stats.ts';
 import {
 	PRE_ACTIONS,
@@ -1169,6 +1183,31 @@ describe('the iPhone app display fixture', () => {
 					kind,
 					text: relationText(kind)
 				}))
+			},
+			coach: {
+				title: COACH_TITLE,
+				disclaimer: COACH_DISCLAIMER,
+				practiceOnly: COACH_PRACTICE_ONLY,
+				botHeading: COACH_BOT_HEADING,
+				replayButton: COACH_REPLAY_BUTTON,
+				setupNote: COACH_SETUP_NOTE,
+				drills: DRILLS,
+				ratings: (['solid', 'mixed', 'unusual'] as const).map((rating) => ({
+					rating,
+					label: RATING_LABELS[rating]
+				})),
+				probs: [0, 0.004, 0.005, 0.255, 0.5, 0.744, 0.996, 1].map((p) => ({
+					p,
+					text: formatProb(p)
+				})),
+				statsLines: [
+					EMPTY_COACH_STATS,
+					recordCoachRating(EMPTY_COACH_STATS, 'solid'),
+					recordCoachRating(
+						recordCoachRating(recordCoachRating(EMPTY_COACH_STATS, 'solid'), 'mixed'),
+						'unusual'
+					)
+				].map((s) => ({ ...s, line: coachStatsLine(s) }))
 			}
 		};
 		const list = (items: readonly unknown[]) =>

@@ -48,6 +48,7 @@ public final class LobbyModel {
     /// What is on its way.
     public enum Busy: Sendable, Hashable {
         case practice(bot: String?)
+        case setup
         case quickSeat
         case table(String)
         case newTable
@@ -91,6 +92,14 @@ public final class LobbyModel {
     /// The lobby's practice button: as `practice`, with its failure shown.
     public func startPractice(bot: String? = nil, on table: TableConnection) async {
         await run(.practice(bot: bot)) { try await self.practice(bot: bot, on: table) }
+    }
+
+    /// Start a set-up practice hand from a finished replay decision or a focused drill (P8.6, P10.6).
+    public func startPracticeSetup(_ request: PracticeSetupRequest, on table: TableConnection) async {
+        await run(.setup) {
+            let started = try await self.client.practiceSetup(request)
+            table.follow(started.tableID)
+        }
     }
 
     // MARK: - The wallet and the tables
