@@ -2021,6 +2021,76 @@
         "incumbent_report": "evaluations/hu-m1-s0-1024m-lbr.json"
       },
       "outcome": "inconclusive"
+    },
+    {
+      "date": "2026-12-03",
+      "format": "heads-up",
+      "level": "search-maxmargin",
+      "champion": "hu-m1-s0-1024m",
+      "settings": {
+        "floor": 0.002,
+        "iterations": 400,
+        "river_sizes": "search-river",
+        "safety": "maxmargin"
+      },
+      "report": "evaluations/hu-m1-s0-1024m-search-maxmargin.json",
+      "sha256": "d71237b666dfeb0f689c087e030b62680eda10d83309db4b2de33493840adf1d",
+      "deals": 40000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": 52.54,
+          "ci95_bb_per_100": [
+            46.44,
+            58.64
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 240.57,
+          "ci95_bb_per_100": [
+            228.5,
+            252.63
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": -1.93,
+          "ci95_bb_per_100": [
+            -8.78,
+            4.92
+          ],
+          "passed": false,
+          "outcome": "inconclusive"
+        }
+      ],
+      "lbr": {
+        "report": "evaluations/hu-m1-s0-1024m-search-maxmargin-lbr.json",
+        "sha256": "2bf257a3c45b5ce3e5cde97dd08a4218f77db6d5238ed6a251bd18de546f53c4",
+        "lbr_bb_per_100": 91.93,
+        "ci95_bb_per_100": [
+          72.98,
+          110.89
+        ],
+        "incumbent_lbr_bb_per_100": 126.52,
+        "incumbent_ci95_bb_per_100": [
+          120.41,
+          132.63
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "hu-m1-s0-1024m",
+        "incumbent_report": "evaluations/hu-m1-s0-1024m-lbr.json"
+      },
+      "outcome": "inconclusive"
     }
   ],
   "lbr": [
