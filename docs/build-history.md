@@ -15,6 +15,15 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-03 (D-35 plan revision)
+
+**2026-12-03 · Closed P7.8 (crossplay, 5-mode voice crossplay, screenshots) and refreshed docs for D-33; awaiting owner gates on P5D.17 and P7.7.**
+- **Closed `P7.8` (archived to `docs/build-history.md`):** stopped pre-D-33 background LBR (`pid 76078`) with SIGTERM, then verified all remaining ported Node scripts end to end: `ios/crossplay.sh` (hands #8–#10 matched across app, Chromium and WebKit), `ios/voice-crossplay.sh` in all 5 modes (`call`, `unreachable`, `controls`, `network`, `full`), and `ios/screenshots.sh` (4 iPhone 1320×2868 + 4 iPad 2064×2752). Confirmed `git ls-files '*.py'` is empty and no script calls `python3`.
+- **Fixed `ios/voice-crossplay.sh`:** booted the simulator (`simctl boot` + `bootstatus`) before `simctl uninstall` so a shut-down simulator no longer silently skips uninstall and retains `rivermind.voice` localStorage (`choice: "join"`), which had caused auto-join in `call`/`unreachable`/`controls`/`network`; also formatted the `call` listener's `decoded` object with `JSON.stringify`.
+- **Verified CI & refreshed docs for D-33:** CI run `46998648105` on `59e3f6e` passed 10/10 active jobs; `node --test` on CI/deploy/App Store scripts passed (84/84); updated stale D-31/Python wording in `README.md`, `CHANGELOG.md` and `CONTRIBUTING.md`.
+- **Checked App Store Connect (`node ios/appstore.mjs status`) and `artifacts/`:** version 1.0.0 is `PREPARE_FOR_SUBMISSION` (build 9 attached, listing & 8 screenshots complete, FRA off, App Review contact missing; App Privacy & compliance forms `SECURITYASF395E`/`AIGENERATEFD1DE` remain owner website items). Local `artifacts/` totals ~21 GB (`artifacts/models/` 16 GB, `artifacts/bundles/` 3.9 GB, `artifacts/tables/` 803 MB, `artifacts/trees/` 245 MB, `artifacts/rm06/` 170 MB).
+- **Deployed `dbae64a` live (`20261203T004404Z-dbae64a0e782`):** `deploy/update.sh` skipped host Vitest via green CI (`47005401185` inheriting `46998648105`), built `rivermind.node` in 33 s, candidate peak 335 MiB, live 281.9 MiB (peak 282.1 MiB), restart 3 s, all smokes passed (voice and Caddy unchanged); `pnpm e2e:live` passed 27/27 (3 skipped, 6.3 m). **Waiting on owner:** `P5D.17` (App Store vs web-only + 3 ASC items) and `P7.7` (`v1.0.0` tag, release notes, local `artifacts/` cleanup).
+
 ### Phase 5D and Phase 7 closed (`v1.0.0` release, D-34) and handoff rotated from BUILD.md on 2026-12-03
 
 #### Phase 5D · Native iOS app (closed 2026-12-03 under D-34: TestFlight 1.0.0 build 12; public App Store declined)
