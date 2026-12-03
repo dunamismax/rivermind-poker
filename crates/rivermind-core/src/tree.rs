@@ -26,7 +26,7 @@ use std::fmt::Write as _;
 
 use sha2::{Digest, Sha256};
 
-use crate::abstraction::{Abstraction, HU_M1, abstract_actions, street_level};
+use crate::abstraction::{Abstraction, ActionContext, HU_M1, abstract_actions_in, action_context, street_level};
 use crate::state::{HandConfig, HandState, apply, legal_actions, start_hand};
 
 pub const SMALL_BLIND: i64 = 50;
@@ -367,16 +367,23 @@ pub fn start_state(depth: i64, seats: usize) -> HandState {
 
 /// Compile an abstraction's tree for stacks of `depth` big blinds.
 pub fn compile_tree(depth: i64, abstraction: &Abstraction) -> Tree {
-    let mut builder = Builder::new(abstraction, depth);
+    compile_tree_bounded(depth, abstraction, None).expect("unbounded compilation cannot hit a limit")
+}
+
+/// Compile an abstraction's tree, stopping early with `Err(limit)` if the
+/// decision-node count exceeds `max_nodes` (useful when sizing new graphs).
+pub fn compile_tree_bounded(depth: i64, abstraction: &Abstraction, max_nodes: Option<usize>) -> Result<Tree, usize> {
+    let mut builder = Builder::new(abstraction, depth, max_nodes);
     let root = start_state(depth, abstraction.seats);
-    builder.visit(&root, 0, 0, true, String::new());
-    builder.finish()
+    builder.visit(&root, 0, 0, true, String::new())?;
+    Ok(builder.finish())
 }
 
 /// The children of a node, before they are laid out flat.
 struct Builder<'a> {
     abstraction: &'a Abstraction,
     heads_up: bool,
+    max_nodes: Option<usize>,
     tree: Tree,
     children: Vec<Vec<i32>>,
     token_index: HashMap<Vec<String>, u32>,
@@ -386,11 +393,12 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(abstraction: &'a Abstraction, depth: i64) -> Builder<'a> {
-        let heads_up = std::ptr::eq(abstraction, &HU_M1) || abstraction.name == HU_M1.name;
+    fn new(abstraction: &'a Abstraction, depth: i64, max_nodes: Option<usize>) -> Builder<'a> {
+        let heads_up = std::ptr::eq(abstraction, &HU_M1) || matches!(abstraction.name, "hu-m1" | "hu-m2");
         Builder {
             abstraction,
             heads_up,
+            max_nodes,
             tree: Tree {
                 abstraction: abstraction.name.to_string(),
                 depth,
@@ -481,25 +489,38 @@ impl<'a> Builder<'a> {
         !(index as i32)
     }
 
-    fn visit(&mut self, state: &HandState, came_from: u32, by: u8, opens: bool, past: String) -> i32 {
+    fn visit(&mut self, state: &HandState, came_from: u32, by: u8, opens: bool, past: String) -> Result<i32, usize> {
         if state.is_over() {
-            return self.terminal(state);
+            return Ok(self.terminal(state));
         }
         let s = state.street;
         let level = street_level(&state.actions, s);
+        let rules = self.abstraction.rules();
+        let seat_to_act = state.to_act.expect("a hand in play has a player to act");
+        let ctx = if rules.is_legacy() {
+            ActionContext::default()
+        } else {
+            action_context(&state.actions, &state.seat_order(), &state.folded, seat_to_act, s)
+        };
         let key = if self.abstraction.merged && !self.heads_up {
-            let key = merge_key(state, level);
+            let key = merge_key(state, level, if rules.is_legacy() { None } else { Some(ctx) });
             if let Some(&found) = self.nodes.get(&key) {
-                return found as i32;
+                return Ok(found as i32);
             }
             Some(key)
         } else {
             None
         };
+        if let Some(limit) = self.max_nodes
+            && self.tree.player.len() >= limit
+        {
+            return Err(limit);
+        }
         let legal = legal_actions(state).expect("a hand in play has a player to act");
         let seat = legal.seat;
         let pot = state.pot();
-        let actions = abstract_actions(&legal, s, level, pot, state.current_bet, &state.street_bets, self.abstraction);
+        let actions =
+            abstract_actions_in(&legal, s, level, pot, state.current_bet, &state.street_bets, self.abstraction, ctx);
         let v = self.tree.player.len() as u32;
         if let Some(key) = key {
             self.nodes.insert(key, v);
@@ -557,21 +578,24 @@ impl<'a> Builder<'a> {
                 String::new()
             };
             let opens = child.street != s;
-            found.push(self.visit(&child, v, i as u8, opens, step));
+            found.push(self.visit(&child, v, i as u8, opens, step)?);
         }
         self.children[v as usize] = found;
-        v as i32
+        Ok(v as i32)
     }
 }
 
 /// Everything that decides a betting state's actions and what follows them
 /// (`tree._merge_key`): folded seats count only through what they left in
-/// the pot; `acted_at` and `min_raise` carry the rights to raise.
-fn merge_key(state: &HandState, level: usize) -> Box<[i64]> {
+/// the pot; `acted_at` and `min_raise` carry the rights to raise. For v2+
+/// abstractions (`ctx.is_some()`), pre-flop limper count and IP/OOP 3-bet
+/// posture are included explicitly so states with distinct context-aware
+/// sizes never merge.
+fn merge_key(state: &HandState, level: usize, ctx: Option<ActionContext>) -> Box<[i64]> {
     let seat = state.to_act.expect("a hand in play has a player to act");
     let live: Vec<usize> = (0..state.folded.len()).filter(|&i| !state.folded[i]).collect();
     let other = (0..state.street_bets.len()).filter(|&i| i != seat).map(|i| state.street_bets[i]).max().unwrap_or(0);
-    let mut key = Vec::with_capacity(8 + 4 * live.len());
+    let mut key = Vec::with_capacity(10 + 4 * live.len());
     key.extend([state.street as i64, seat as i64, live.len() as i64]);
     key.extend(live.iter().map(|&i| i as i64));
     key.extend(live.iter().map(|&i| state.contributions[i]));
@@ -579,6 +603,9 @@ fn merge_key(state: &HandState, level: usize) -> Box<[i64]> {
     key.extend(live.iter().map(|&i| state.street_bets[i]));
     key.extend(live.iter().map(|&i| state.acted_at[i].unwrap_or(-1)));
     key.extend([state.current_bet, state.min_raise, other, level as i64]);
+    if let Some(ctx) = ctx {
+        key.extend([ctx.limpers as i64, i64::from(ctx.oop_three_bet), ctx.preflop_active as i64]);
+    }
     key.into_boxed_slice()
 }
 
@@ -702,5 +729,63 @@ mod tests {
             }
         }
         assert_ne!(twin.sha256(), hu.sha256());
+    }
+
+    #[test]
+    fn hu_m2_trees_compile_with_200bb_limper_iso_and_5bet() {
+        use crate::abstraction::HU_M2;
+        let t50 = compile_tree(50, &HU_M2);
+        let t100 = compile_tree(100, &HU_M2);
+        let t200 = compile_tree(200, &HU_M2);
+        assert!(!t50.multiway && !t100.multiway && !t200.multiway);
+        assert_eq!((t50.len(), t100.len(), t200.len()), (4_958, 11_050, 22_276));
+        // BB iso-raising SB's limp on 50/100: pot=200, owed=0, r0=350 (3.5x), r1=550 (5.5x).
+        let after_limp = t100.node("c").unwrap();
+        assert_eq!(t100.tokens_of(after_limp), ["k", "r0", "r1", "a"]);
+        assert_eq!(t100.measure_of(after_limp)[1], Some((350.0 - 100.0) / 200.0));
+        assert_eq!(t100.measure_of(after_limp)[2], Some((550.0 - 100.0) / 200.0));
+        // 200 bb has a non-all-in 5-bet (open -> 3bet -> 4bet -> 5bet) and non-all-in turn/river re-raises.
+        assert!(t200.node("r0r0r0r0").is_some());
+        assert!(t200.node("r0c/kb0r0r0").is_some());
+        assert!(t200.node("r0c/kk/kb0r0r0").is_some());
+        assert!(t200.node("r0c/kk/kk/kb0r0r0").is_some());
+    }
+
+    #[test]
+    fn v2_merged_graph_matches_unmerged_tree_with_limpers_and_oop_3bets() {
+        // Walk a 3-seat merged graph using `6max-s2` rules (limper iso-raise + OOP 4x vs IP 3x 3-bet +
+        // post-flop re-raise) against its unmerged counterpart to prove `merge_key` never merges states
+        // that differ in actions, sizes or terminal payoffs.
+        let merged = Abstraction {
+            name: "6max-s2",
+            seats: 3,
+            preflop: &[&[(5, 2), (9, 2)], &[(3, 1)], &[(9, 4)]],
+            postflop: [&[&[(3, 4)], &[(1, 1)], &[(3, 4)]], &[&[(3, 4)]], &[&[(3, 4)]]],
+            depths: &[50],
+            merged: true,
+        };
+        let unmerged = Abstraction { merged: false, ..merged };
+        let g = compile_tree(50, &merged);
+        let u = compile_tree(50, &unmerged);
+        assert!(g.len() < u.len(), "merged graph should actually collapse states");
+        // Verify every path in the unmerged tree maps to identical tokens, measures, players and terminals in `g`.
+        fn check(g: &Tree, u: &Tree, gv: usize, uv: usize) {
+            assert_eq!((g.player[gv], g.street[gv]), (u.player[uv], u.street[uv]));
+            assert_eq!(g.tokens_of(gv), u.tokens_of(uv));
+            assert_eq!(g.measure_of(gv), u.measure_of(uv));
+            for (&gc, &uc) in g.children_of(gv).iter().zip(u.children_of(uv)) {
+                assert_eq!(gc < 0, uc < 0);
+                if gc < 0 {
+                    let (gt, ut) = (!gc as usize, !uc as usize);
+                    assert_eq!(
+                        (g.terminal_kind[gt], g.terminal_value[gt], g.terminal_pot[gt], g.terminal_live[gt]),
+                        (u.terminal_kind[ut], u.terminal_value[ut], u.terminal_pot[ut], u.terminal_live[ut])
+                    );
+                } else {
+                    check(g, u, gc as usize, uc as usize);
+                }
+            }
+        }
+        check(&g, &u, 0, 0);
     }
 }

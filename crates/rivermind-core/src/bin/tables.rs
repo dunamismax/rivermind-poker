@@ -1,11 +1,13 @@
 //! Card tables in Rust (P9.3c), replacing `rivermind-poker tables`.
 //!
 //!   tables build [--out artifacts/tables/hu-m1] [--name hu-m1] [--seed 0]
+//!     [--method equity|emd] [--emd_river_clusters 50] [--emd_turn_clusters 32]
 //!     [--flop_buckets 1000] [--turn_buckets 1000] [--river_buckets 1000]
 //!     [--sample 500000] [--max_iter 300] [--threads N] [--limit N]
-//!     Build a table set with exact equities and seeded k-means: the files
-//!     Python's `tables build` wrote, byte for byte. `--limit` builds only the
-//!     first classes of each street, for tests.
+//!     Build a table set with exact equities and seeded k-means (`--method equity`
+//!     writes the files Python's `tables build` wrote, byte for byte; `--method emd`
+//!     builds Ganzfried & Sandholm (2014) potential-aware EMD tables, P9.13).
+//!     `--limit` builds only the first classes of each street, for tests.
 //!   tables verify <dir>
 //!     Check every file against the manifest's SHA-256s; exits 1 on a missing,
 //!     extra or changed file.
@@ -20,7 +22,7 @@ use std::process::ExitCode;
 
 use rivermind_core::bundle::BundleTables;
 use rivermind_core::cards::cards;
-use rivermind_core::tables::{Settings, build, verify, write_synthetic};
+use rivermind_core::tables::{Method, Settings, build, verify, write_synthetic};
 use serde_json::json;
 
 fn main() -> ExitCode {
@@ -52,6 +54,9 @@ fn build_command(args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--out" => out = PathBuf::from(value()?),
             "--name" => settings.abstraction = value()?,
+            "--method" => settings.method = Method::named(&value()?)?,
+            "--emd_river_clusters" => settings.emd_river_clusters = number(value()?)?,
+            "--emd_turn_clusters" => settings.emd_turn_clusters = number(value()?)?,
             "--seed" => settings.seed = number(value()?)? as u64,
             "--flop_buckets" => settings.flop_buckets = number(value()?)?,
             "--turn_buckets" => settings.turn_buckets = number(value()?)?,

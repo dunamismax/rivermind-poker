@@ -97,22 +97,28 @@ use rivermind_core::nine::{Settings, train_checkpoint};
 use rivermind_core::pyjson::Py;
 use rivermind_core::registry::{self, Candidate, Override, Published};
 use rivermind_core::train::{latest_checkpoint, read_manifest};
-use rivermind_core::tree::compile_tree;
+use rivermind_core::tree::{compile_tree, compile_tree_bounded};
 use serde_json::{Value, json};
 
 fn abstraction(name: &str) -> Result<&'static Abstraction, String> {
-    abstraction_named(name).ok_or(format!("unknown abstraction {name:?}; use hu-m1 or 6max-s1"))
+    abstraction_named(name)
+        .ok_or(format!("unknown abstraction {name:?}; use hu-m1, hu-m2, 6max-s1, 6max-s2 or 9max-s2"))
 }
 
 fn tree(args: &[String]) -> Result<(), String> {
     let mut chosen = "hu-m1".to_string();
     let mut against: Option<PathBuf> = None;
     let mut depths: Vec<i64> = Vec::new();
+    let mut max_nodes: Option<usize> = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--abstraction" => chosen = it.next().ok_or("--abstraction needs a value")?.clone(),
             "--against" => against = Some(PathBuf::from(it.next().ok_or("--against needs a bundle")?)),
+            "--max-nodes" => {
+                let n = it.next().ok_or("--max-nodes needs a number")?;
+                max_nodes = Some(n.parse().map_err(|_| format!("--max-nodes: not a number: {n}"))?);
+            }
             "--depths" => {
                 let list = it.next().ok_or("--depths needs a list such as 50,100")?;
                 depths = list
@@ -124,7 +130,19 @@ fn tree(args: &[String]) -> Result<(), String> {
         }
     }
     let abstraction = abstraction(&chosen)?;
-    let trees = Game::compile(abstraction, &depths, [0; 4]).trees;
+    let target_depths = if depths.is_empty() { abstraction.depths } else { &depths };
+    let trees: Vec<_> = if let Some(limit) = max_nodes {
+        let mut out = Vec::with_capacity(target_depths.len());
+        for &d in target_depths {
+            out.push(
+                compile_tree_bounded(d, abstraction, Some(limit))
+                    .map_err(|n| format!("{chosen} at {d} bb exceeded --max-nodes {n}"))?,
+            );
+        }
+        out
+    } else {
+        Game::compile(abstraction, &depths, [0; 4]).trees
+    };
     let summaries: Vec<Value> = trees.iter().map(|t| t.summary()).collect();
     println!("{}", serde_json::to_string_pretty(&summaries).unwrap());
     if let Some(bundle) = against {

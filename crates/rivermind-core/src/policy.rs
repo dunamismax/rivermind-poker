@@ -24,7 +24,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::abstraction::{Abstraction, abstract_actions, abstraction_named, street_level};
+use crate::abstraction::{
+    Abstraction, ActionContext, abstract_actions_in, abstraction_named, action_context, street_level,
+};
 use crate::bundle::{FORMAT, ServingBundle, Tree};
 use crate::cards::Card;
 use crate::pyrandom::PythonRandom;
@@ -310,13 +312,20 @@ pub(crate) fn depth_class(depths: &[i64], effective: f64) -> usize {
     if depths.len() == 1 {
         return 0;
     }
-    let want = if effective < SPLIT_DEPTH_BB { 50 } else { 100 };
-    depths.iter().position(|&d| d == want).unwrap_or_else(|| {
-        let distance = |d: i64| (d as f64 - effective).abs();
-        (0..depths.len())
-            .min_by(|&x, &y| distance(depths[x]).partial_cmp(&distance(depths[y])).unwrap_or(std::cmp::Ordering::Equal))
-            .unwrap_or(0)
-    })
+    if depths == [50, 100] || depths == [100, 50] {
+        let want = if effective < SPLIT_DEPTH_BB { 50 } else { 100 };
+        if let Some(idx) = depths.iter().position(|&d| d == want) {
+            return idx;
+        }
+    }
+    if effective <= 0.0 {
+        return depths.iter().enumerate().min_by_key(|&(_, &d)| d).map_or(0, |(i, _)| i);
+    }
+    let eff_ln = effective.ln();
+    let distance = |d: i64| ((d as f64).ln() - eff_ln).abs();
+    (0..depths.len())
+        .min_by(|&x, &y| distance(depths[x]).partial_cmp(&distance(depths[y])).unwrap_or(std::cmp::Ordering::Equal))
+        .unwrap_or(0)
 }
 
 /// The engine action for an abstract choice at node `node` of depth class
@@ -331,7 +340,12 @@ pub(crate) fn real_action(
     token: &str,
 ) -> Action {
     let legal = view.legal.expect("the seat to act has legal actions");
-    let options = abstract_actions(
+    let ctx = if abstraction.rules().is_legacy() {
+        ActionContext::default()
+    } else {
+        action_context(&view.actions, &view.seat_order, &view.folded, view.seat, view.street)
+    };
+    let options = abstract_actions_in(
         &legal,
         view.street,
         street_level(&view.actions, view.street),
@@ -339,6 +353,7 @@ pub(crate) fn real_action(
         view.current_bet,
         &view.street_bets,
         abstraction,
+        ctx,
     );
     if let Some(option) = options.iter().find(|o| o.token == token) {
         return option.action;
@@ -636,7 +651,7 @@ pub fn coverage(stats: &BTreeMap<String, u64>) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::pseudo_harmonic;
+    use super::{depth_class, pseudo_harmonic};
 
     #[test]
     fn maps_by_the_pseudo_harmonic_rule() {
@@ -644,5 +659,23 @@ mod tests {
         assert_eq!(pseudo_harmonic(0.5, 1.0, 1.0), 0.0);
         // Halfway is nearer the smaller size: (1 - 0.75) × 1.5 / (0.5 × 1.75).
         assert!((pseudo_harmonic(0.5, 1.0, 0.75) - 0.428_571_428_571_428_6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn depth_class_selects_200bb_and_preserves_legacy_split() {
+        // Legacy [50, 100] preserves exact SPLIT_DEPTH_BB = 71.0.
+        assert_eq!(depth_class(&[50, 100], 70.9), 0);
+        assert_eq!(depth_class(&[50, 100], 71.0), 1);
+        assert_eq!(depth_class(&[50, 100], 200.0), 1);
+        // v2 [50, 100, 200] selects 50 (<70.7), 100 (70.7..141.4), and 200 (>=141.4).
+        assert_eq!(depth_class(&[50, 100, 200], 40.0), 0);
+        assert_eq!(depth_class(&[50, 100, 200], 70.0), 0);
+        assert_eq!(depth_class(&[50, 100, 200], 71.0), 1);
+        assert_eq!(depth_class(&[50, 100, 200], 100.0), 1);
+        assert_eq!(depth_class(&[50, 100, 200], 141.0), 1);
+        assert_eq!(depth_class(&[50, 100, 200], 142.0), 2);
+        assert_eq!(depth_class(&[50, 100, 200], 150.0), 2);
+        assert_eq!(depth_class(&[50, 100, 200], 200.0), 2);
+        assert_eq!(depth_class(&[50, 100, 200], 300.0), 2);
     }
 }

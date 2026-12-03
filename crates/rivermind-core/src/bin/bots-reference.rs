@@ -22,6 +22,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use rivermind_core::abstraction::abstraction_named;
 use rivermind_core::bundle::{BundleTables, ServingBundle, bucket_report};
 use rivermind_core::fuzz::parse_seats;
 use rivermind_core::levels::medium;
@@ -52,7 +53,7 @@ fn blueprint_of(path: &Path, six: Option<&Path>) -> Result<(Box<dyn Bot>, Table)
         return Ok((Box::new(bot), Table::Multiway(SEATS)));
     }
     let bundle = leak(ServingBundle::open(path, true).map_err(|e| e.to_string())?);
-    if bundle.manifest["abstraction"] == "hu-m1" {
+    if abstraction_named(bundle.manifest["abstraction"].as_str().unwrap_or("hu-m1")).map(|a| a.seats) == Some(2) {
         Ok((Box::new(BlueprintPolicy::new(bundle).map_err(|e| e.to_string())?), Table::HeadsUp))
     } else {
         let bot = MultiwayPolicy::new(bundle, None).map_err(|e| e.to_string())?;

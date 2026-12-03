@@ -843,4 +843,60 @@ mod tests {
         assert!((bb_eff - 38.0).abs() < 1e-9);
         assert_eq!(depth_class(&[50, 100], bb_eff), 0);
     }
+
+    #[test]
+    fn v2_bundles_mmap_and_play_across_2_6_and_native_9_seats() {
+        use crate::bundle::ServingBundle;
+        use crate::cards::DECK_SIZE;
+        use crate::policy::BlueprintPolicy;
+        use crate::pyrandom::PythonRandom;
+        use crate::reference::synthetic_bundle;
+        use crate::state::{HandConfig, apply, start_hand};
+        use crate::view::seat_view;
+
+        let dir = std::env::temp_dir().join(format!("rivermind-v2-mmap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 1. hu-m2 across all three depths (50, 100, 200 bb): mmap verify + 200 bb play + 0% ghost all-in on 4.5 bb.
+        let hu_dir = dir.join("hu-m2");
+        synthetic_bundle(&hu_dir, 0, "hu-m2", &[50, 100, 200]).unwrap();
+        let hu_bundle = ServingBundle::open(&hu_dir, true).unwrap();
+        assert_eq!(hu_bundle.trees.iter().map(|t| t.depth).collect::<Vec<_>>(), [50, 100, 200]);
+        let mut hu_bot = BlueprintPolicy::new(&hu_bundle).unwrap();
+        let mut rng = PythonRandom::new(7);
+        let cfg = HandConfig::new(50, 100, 0).unwrap();
+        let deck: Vec<u8> = (0..DECK_SIZE as u8).collect();
+        let state = start_hand(cfg, &[Some(20_000), Some(20_000)], 0, &deck).unwrap();
+        assert_eq!(hu_bot.depth_index(&seat_view(&state, 0)), 2);
+        // Opponent opens to 4.5 bb (450): must map to r1 with 0% ghost-all-in!
+        let opened45 = apply(&state, Action::raise_to(450)).unwrap();
+        let (d, node) = hu_bot.locate(&seat_view(&opened45, 1), &mut rng).unwrap();
+        assert_eq!(d, 2);
+        assert_eq!(hu_bundle.trees[d].history.as_ref().unwrap()[node], "r1");
+        let act = hu_bot.act(&seat_view(&opened45, 1), &mut rng).unwrap();
+        assert!(apply(&opened45, act).is_ok());
+
+        // 2. Native 9max-s2 (no bolted-on early table): mmap verify + self-play at 9 seats and 7 seats with zero lost/early.
+        let nine_dir = dir.join("9max-s2");
+        synthetic_bundle(&nine_dir, 0, "9max-s2", &[50]).unwrap();
+        let nine_bundle = ServingBundle::open(&nine_dir, true).unwrap();
+        let mut nine_bot = MultiwayPolicy::new(&nine_bundle, None).unwrap();
+        assert_eq!(nine_bot.table(), 9);
+        assert!(nine_bot.nine.is_none());
+        for seats in [9usize, 7] {
+            let mut st = start_hand(cfg, &vec![Some(5_000); seats], 0, &deck).unwrap();
+            let mut steps = 0;
+            while !st.is_over() && steps < 40 {
+                let s = st.to_act.unwrap();
+                let view = seat_view(&st, s);
+                let action = nine_bot.act(&view, &mut rng).unwrap();
+                st = apply(&st, action).unwrap();
+                steps += 1;
+            }
+            assert!(st.is_over(), "9max-s2 {seats}-seat hand finished cleanly");
+        }
+        assert_eq!(nine_bot.stats.get("early").copied().unwrap_or(0), 0);
+        assert_eq!(nine_bot.stats.get("lost").copied().unwrap_or(0), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
