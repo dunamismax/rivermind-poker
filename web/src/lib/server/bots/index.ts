@@ -6,13 +6,24 @@
 // counterpart does; scripts/bots-parity.ts checks that they agree.
 
 export {
+	HU_M1,
+	HU_M2,
+	NINE_MAX_S2,
+	SIX_MAX_S1,
+	SIX_MAX_S2,
 	abstractActions,
+	abstractActionsIn,
 	abstractionNamed,
+	actionContext,
+	isLegacyRules,
+	sizingRules,
 	streetLevel,
 	type AbstractAction,
-	type Abstraction
+	type Abstraction,
+	type ActionContext,
+	type SizingRules
 } from './abstraction.ts';
-export { BlueprintPolicy, pseudoHarmonic, type Stats } from './blueprint.ts';
+export { BlueprintPolicy, depthClass, pseudoHarmonic, type Stats } from './blueprint.ts';
 export {
 	BundleError,
 	CardTables,

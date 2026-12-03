@@ -66,6 +66,7 @@ import {
 	championFor,
 	ChampionPolicy,
 	HARD,
+	isNineEarlyBundle,
 	loadChampion,
 	loadNineChampion,
 	MEDIUM,
@@ -300,27 +301,50 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 	}
 	let nine: LoadedNine | null = null;
 	const nineChampion = championFor(registry, NINE_SEATS);
-	if (nineChampion !== null && multi !== null && nineChampion.builds_on !== multi.champion.name) {
-		// A newer six-seat champion: the nine-seat model must be trained again on it before it is served.
-		log.warn(
-			`The ${nineChampion.format} model ${nineChampion.name} builds on ${nineChampion.builds_on}, ` +
-				`not the six-seat champion ${multi.champion.name}; the trained bots play at most six seats`
-		);
-	} else if (nineChampion !== null) {
-		try {
-			if (multi === null)
-				throw new Error(`it builds on ${nineChampion.builds_on}, which is not loaded`);
-			const started = performance.now();
-			nine = { champion: nineChampion, bundle: loadNineChampion(models, nineChampion, multi) };
-			const seconds = ((performance.now() - started) / 1000).toFixed(1);
-			log.info(
-				`${BOT_LABELS[HARD]} plays ${nineChampion.name}: early table ${nine.bundle.path} checked against the registry in ${seconds} s ` +
-					`(early.u8 ${nineChampion.bundle.files['early.u8']}, on ${multi.champion.name})`
+	if (nineChampion !== null && nineChampion.builds_on !== undefined) {
+		if (multi !== null && nineChampion.builds_on !== multi.champion.name) {
+			// A newer six-seat champion: the nine-seat model must be trained again on it before it is served.
+			log.warn(
+				`The ${nineChampion.format} model ${nineChampion.name} builds on ${nineChampion.builds_on}, ` +
+					`not the six-seat champion ${multi.champion.name}; the trained bots play at most six seats`
 			);
+		} else {
+			try {
+				if (multi === null)
+					throw new Error(`it builds on ${nineChampion.builds_on}, which is not loaded`);
+				const started = performance.now();
+				const earlyBundle = loadNineChampion(models, nineChampion, multi);
+				nine = { champion: nineChampion, bundle: earlyBundle };
+				const seconds = ((performance.now() - started) / 1000).toFixed(1);
+				log.info(
+					`${BOT_LABELS[HARD]} plays ${nineChampion.name}: early table ${earlyBundle.path} checked against the registry in ${seconds} s ` +
+						`(early.u8 ${nineChampion.bundle.files['early.u8']}, on ${multi.champion.name})`
+				);
+			} catch (error) {
+				failed.push(nineChampion.name);
+				log.error(
+					`Could not load the ${nineChampion.format} model ${nineChampion.name} from ${models}; ` +
+						`the trained bots play at most ${multi?.champion.seats ?? 2} seats`,
+					error
+				);
+			}
+		}
+	} else if (nineChampion !== null) {
+		// Native 9-seat blueprint (P9.13 `9max-s2`, format 2 graph without `early.u8`).
+		try {
+			const started = performance.now();
+			const bundle = loadChampion(models, nineChampion);
+			if (!bundle.graphs.length || bundle.seats !== NINE_SEATS) {
+				throw new Error(
+					`native nine-seat champion ${nineChampion.name} must be a format 2 nine-seat bundle`
+				);
+			}
+			nine = { champion: nineChampion, bundle };
+			logLoaded({ champion: nineChampion, bundle }, log, started);
 		} catch (error) {
 			failed.push(nineChampion.name);
 			log.error(
-				`Could not load the ${nineChampion.format} model ${nineChampion.name} from ${models}; ` +
+				`Could not load the ${nineChampion.format} champion ${nineChampion.name} from ${models}; ` +
 					`the trained bots play at most ${multi?.champion.seats ?? 2} seats`,
 				error
 			);
@@ -332,7 +356,11 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 	if (MediumPolicy.recorded(one)) {
 		const mediumMulti = multi !== null && MediumPolicy.recorded(multi.champion) ? multi : null;
 		const mediumNine =
-			mediumMulti !== null && nine !== null && MediumPolicy.recorded(nine.champion) ? nine : null;
+			nine !== null &&
+			MediumPolicy.recorded(nine.champion) &&
+			(!isNineEarlyBundle(nine.bundle) || mediumMulti !== null)
+				? nine
+				: null;
 		const policy = new MediumPolicy(one, heads.bundle, mediumMulti, mediumNine);
 		found.bots[MEDIUM] = policy;
 		found.trained[MEDIUM] = trainedBot(
@@ -342,11 +370,15 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 			describeMedium,
 			mediumNine
 		);
+		const extra = [
+			mediumMulti ? `${mediumMulti.champion.name} with three or more dealt in` : '',
+			mediumNine
+				? `${mediumNine.champion.name} with ${mediumMulti ? 'seven' : 'three'} or more`
+				: ''
+		].filter(Boolean);
 		log.info(
 			`${BOT_LABELS[MEDIUM]} plays half its hands as ${one.name}` +
-				(mediumMulti ? ` (or ${mediumMulti.champion.name} with three or more dealt in` : '') +
-				(mediumNine ? `, ${mediumNine.champion.name} with seven or more` : '') +
-				(mediumMulti ? ')' : '') +
+				(extra.length ? ` (or ${extra.join(', ')})` : '') +
 				` and half as ${BOT_LABELS.heuristic}`
 		);
 		if (multi !== null && mediumMulti === null) {
@@ -375,7 +407,7 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 		`${BOT_LABELS[HARD]} plays tables of ${sizes(hard.seats)} seats: ${one.name} with two dealt in` +
 			(search ? ` (searching ${search.settings.turn ? 'its turn and river' : 'its river'})` : '') +
 			(multi ? `, ${multi.champion.name} with three or more` : '') +
-			(hard.nine ? `, ${hard.nine.champion.name} with seven or more` : '')
+			(hard.nine ? `, ${hard.nine.champion.name} with ${multi ? 'seven' : 'three'} or more` : '')
 	);
 	return found;
 }
@@ -433,19 +465,23 @@ function trainedBot(
 	nine: LoadedNine | null = null
 ): TrainedBot {
 	const bot: TrainedBot = { seats: [...seats], champion: describe(heads.champion) };
-	if (multi !== null) {
+	if (multi !== null || (nine !== null && !isNineEarlyBundle(nine.bundle))) {
 		bot.champions = [
 			describe(heads.champion, [2]),
-			describe(
-				multi.champion,
-				seats.filter((n) => n >= MULTIWAY_LEAST && n <= multi.champion.seats)
-			),
+			...(multi === null
+				? []
+				: [
+						describe(
+							multi.champion,
+							seats.filter((n) => n >= MULTIWAY_LEAST && n <= multi.champion.seats)
+						)
+					]),
 			...(nine === null
 				? []
 				: [
 						describe(
 							nine.champion,
-							seats.filter((n) => n > multi.champion.seats)
+							seats.filter((n) => n > (multi?.champion.seats ?? 2))
 						)
 					])
 		];

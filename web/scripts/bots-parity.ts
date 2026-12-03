@@ -423,5 +423,74 @@ try {
 } finally {
 	if (multiwayScratch) rmSync(multiwayScratch, { recursive: true, force: true });
 }
+
+// 9. Playtest-hardened v2 abstractions (P9.13): hu-m2 (50/100/200 bb), 6max-s2, and native 9max-s2 (no early.u8).
+if (
+	values.bundle === undefined &&
+	values['multiway-bundle'] === undefined &&
+	values['nine-model'] === undefined
+) {
+	const v2Scratch = mkdtempSync(join(tmpdir(), 'rivermind-v2-'));
+	try {
+		const hu2Path = join(v2Scratch, 'hu-m2');
+		await reference([
+			'synthetic',
+			hu2Path,
+			'--seed',
+			seed,
+			'--abstraction',
+			'hu-m2',
+			'--depths',
+			'50,100,200'
+		]).exited;
+		const hu2Bundle = loadBundle(hu2Path);
+		report.hu_m2_hands = await checkBlueprint(
+			'hu-m2',
+			['blueprint', hu2Path, '--decisions', values.decisions, '--seed', seed],
+			new BlueprintPolicy(hu2Bundle)
+		);
+		report.hu_m2 = blueprintReport;
+
+		const six2Path = join(v2Scratch, '6max-s2');
+		await reference([
+			'synthetic',
+			six2Path,
+			'--seed',
+			seed,
+			'--abstraction',
+			'6max-s2',
+			'--depths',
+			'50'
+		]).exited;
+		const six2Bundle = loadBundle(six2Path);
+		report.six_max_s2_hands = await checkBlueprint(
+			'6max-s2',
+			['multiway', six2Path, '--decisions', values['multiway-decisions'], '--seed', seed],
+			new MultiwayBlueprintPolicy(six2Bundle)
+		);
+		report.six_max_s2 = blueprintReport;
+
+		const nine2Path = join(v2Scratch, '9max-s2');
+		await reference([
+			'synthetic',
+			nine2Path,
+			'--seed',
+			seed,
+			'--abstraction',
+			'9max-s2',
+			'--depths',
+			'50'
+		]).exited;
+		const nine2Bundle = loadBundle(nine2Path);
+		report.nine_max_s2_hands = await checkBlueprint(
+			'9max-s2',
+			['multiway', nine2Path, '--decisions', values['nine-decisions'], '--seed', seed],
+			new MultiwayBlueprintPolicy(nine2Bundle)
+		);
+		report.nine_max_s2 = blueprintReport;
+	} finally {
+		rmSync(v2Scratch, { recursive: true, force: true });
+	}
+}
 report.seconds = Math.round((performance.now() - started) / 100) / 10;
 console.log(JSON.stringify({ parity: 'ok', ...report }, null, 2));

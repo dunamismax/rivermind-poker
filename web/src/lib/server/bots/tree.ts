@@ -10,10 +10,20 @@ import {
 	handConfig,
 	legalActions,
 	potTotal,
+	seatOrder,
 	startHand,
 	type HandState
 } from '../engine/state.ts';
-import { abstractActions, NAME, streetLevel, type Abstraction } from './abstraction.ts';
+import {
+	abstractActionsIn,
+	actionContext,
+	DEFAULT_ACTION_CONTEXT,
+	HU_M1,
+	isLegacyRules,
+	sizingRules,
+	streetLevel,
+	type Abstraction
+} from './abstraction.ts';
 import {
 	graphFromDocument,
 	graphSha256,
@@ -94,17 +104,23 @@ export function compileGraph(depth: number, abstraction: Abstraction): GraphDocu
 		return ~t;
 	};
 
+	const rules = sizingRules(abstraction);
+	const legacy = isLegacyRules(rules);
+
 	const visit = (state: HandState, opens: boolean): number => {
 		if (state.result !== null) return terminal(state);
 		const s = state.street;
 		const level = streetLevel(state.actions, s);
 		const seat = state.toAct!;
 		const pot = potTotal(state);
-		const other = Math.max(...state.streetBets.filter((_, i) => i !== seat));
+		const other = Math.max(0, ...state.streetBets.filter((_, i) => i !== seat));
+		const ctx = legacy
+			? DEFAULT_ACTION_CONTEXT
+			: actionContext(state.actions, seatOrder(state), state.folded, seat, s);
 		let key: string | null = null;
 		if (abstraction.merged) {
 			const seats = liveSeats(state);
-			key = [
+			const parts: unknown[] = [
 				s,
 				seat,
 				seats,
@@ -116,19 +132,24 @@ export function compileGraph(depth: number, abstraction: Abstraction): GraphDocu
 				state.minRaise,
 				other,
 				level
-			].join('|');
+			];
+			if (!legacy) {
+				parts.push(ctx.limpers, ctx.oopThreeBet ? 1 : 0, ctx.preflopActive);
+			}
+			key = parts.join('|');
 			const found = nodes.get(key);
 			if (found !== undefined) return found;
 		}
 		const legal = legalActions(state);
-		const actions = abstractActions(
+		const actions = abstractActionsIn(
 			legal,
 			s,
 			level,
 			pot,
 			state.currentBet,
 			state.streetBets,
-			abstraction
+			abstraction,
+			ctx
 		);
 		const v = player.length;
 		if (key !== null) nodes.set(key, v);
@@ -199,8 +220,8 @@ export function compileGraph(depth: number, abstraction: Abstraction): GraphDocu
 	return doc;
 }
 
-/** Build the hu-m1 tree for stacks of `depth` big blinds, as trees.json stores it. */
-export function compileTree(depth: number): Tree {
+/** Build a heads-up abstraction's tree (`hu-m1` or `hu-m2`) for stacks of `depth` big blinds, as trees.json stores it. */
+export function compileTree(depth: number, abstraction: Abstraction = HU_M1): Tree {
 	const player: number[] = [];
 	const street: number[] = [];
 	const offset: number[] = [];
@@ -212,6 +233,7 @@ export function compileTree(depth: number): Tree {
 	const measure: (number | null)[][] = [];
 	const spr: number[] = [];
 	const width: [number, number, number, number] = [0, 0, 0, 0];
+	const legacy = isLegacyRules(sizingRules(abstraction));
 
 	const terminal = (state: HandState): number => {
 		const result = state.result!;
@@ -231,13 +253,18 @@ export function compileTree(depth: number): Tree {
 		const legal = legalActions(state);
 		const s = state.street;
 		const pot = potTotal(state);
-		const actions = abstractActions(
+		const ctx = legacy
+			? DEFAULT_ACTION_CONTEXT
+			: actionContext(state.actions, seatOrder(state), state.folded, legal.seat, s);
+		const actions = abstractActionsIn(
 			legal,
 			s,
 			streetLevel(state.actions, s),
 			pot,
 			state.currentBet,
-			state.streetBets
+			state.streetBets,
+			abstraction,
+			ctx
 		);
 		const v = player.length;
 		player.push(legal.seat);
@@ -265,7 +292,7 @@ export function compileTree(depth: number): Tree {
 
 	visit(startState(depth), '');
 	const tree = {
-		abstraction: NAME,
+		abstraction: abstraction.name,
 		depth,
 		small_blind: SMALL_BLIND,
 		big_blind: BIG_BLIND,

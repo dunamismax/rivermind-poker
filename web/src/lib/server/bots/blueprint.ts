@@ -15,7 +15,16 @@
 
 import { Action, PREFLOP, RIVER, type ActionRecord, type Street } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
-import { abstractActions, streetLevel } from './abstraction.ts';
+import {
+	abstractActionsIn,
+	abstractionNamed,
+	actionContext,
+	DEFAULT_ACTION_CONTEXT,
+	isLegacyRules,
+	sizingRules,
+	streetLevel,
+	type Abstraction
+} from './abstraction.ts';
 import type { Bundle, CardTables, Tree } from './bundle.ts';
 import type { BotRandom, Policy } from './policies.ts';
 
@@ -27,6 +36,42 @@ export const MEMORY = 256;
 /** Probability of mapping a size x between abstract sizes a < b to a (Ganzfried and Sandholm, 2013). */
 export function pseudoHarmonic(a: number, b: number, x: number): number {
 	return ((b - x) * (1 + a)) / ((b - a) * (1 + x));
+}
+
+/**
+ * The depth class for an effective stack of `effective` big blinds among trees
+ * of `depths` big blinds (`policy::depth_class` in Rust, P9.13). Preserves
+ * exact `SPLIT_DEPTH_BB = 71` for legacy `[50, 100]` bundles and selects the
+ * nearest depth in log-space otherwise (`50/100/200` bb).
+ */
+export function depthClass(depths: readonly number[], effective: number): number {
+	if (depths.length === 1) return 0;
+	if (
+		depths.length === 2 &&
+		((depths[0] === 50 && depths[1] === 100) || (depths[0] === 100 && depths[1] === 50))
+	) {
+		const want = effective < SPLIT_DEPTH_BB ? 50 : 100;
+		const idx = depths.indexOf(want);
+		if (idx !== -1) return idx;
+	}
+	if (effective <= 0) {
+		let best = 0;
+		for (let i = 1; i < depths.length; i++) {
+			if (depths[i] < depths[best]) best = i;
+		}
+		return best;
+	}
+	const effLn = Math.log(effective);
+	let best = 0;
+	let bestDist = Math.abs(Math.log(depths[0]) - effLn);
+	for (let i = 1; i < depths.length; i++) {
+		const dist = Math.abs(Math.log(depths[i]) - effLn);
+		if (dist < bestDist) {
+			best = i;
+			bestDist = dist;
+		}
+	}
+	return best;
 }
 
 interface Hand {
@@ -165,9 +210,11 @@ export class BlueprintPolicy implements Policy {
 	private readonly tokenIndex: Map<string, number>[][];
 
 	readonly bundle: Bundle;
+	readonly abstraction: Abstraction;
 
 	constructor(bundle: Bundle, { name = 'blueprint' }: { name?: string } = {}) {
 		this.bundle = bundle;
+		this.abstraction = abstractionNamed(bundle.manifest.abstraction ?? 'hu-m1');
 		this.name = name;
 		this.trees = bundle.trees;
 		this.tables = bundle.tables;
@@ -194,15 +241,10 @@ export class BlueprintPolicy implements Policy {
 			effective = Math.min(effective, (view.stacks[s] ?? 0) + view.contributions[s]);
 		}
 		effective /= big;
-		const depths = this.trees.map((t) => t.depth);
-		if (depths.length === 1) return 0;
-		const want = effective < SPLIT_DEPTH_BB ? 50 : 100;
-		if (depths.includes(want)) return depths.indexOf(want);
-		let best = 0;
-		depths.forEach((d, i) => {
-			if (Math.abs(d - effective) < Math.abs(depths[best] - effective)) best = i;
-		});
-		return best;
+		return depthClass(
+			this.trees.map((t) => t.depth),
+			effective
+		);
 	}
 
 	private hand(view: SeatView): Hand {
@@ -456,13 +498,18 @@ export class BlueprintPolicy implements Policy {
 	/** The engine action for an abstract choice, sized from the real pot and stacks. */
 	private realAction(view: SeatView, tree: Tree, node: number, token: string): Action {
 		const legal = view.legal!;
-		const options = abstractActions(
+		const ctx = isLegacyRules(sizingRules(this.abstraction))
+			? DEFAULT_ACTION_CONTEXT
+			: actionContext(view.actions, view.seatOrder, view.folded, view.seat, view.street);
+		const options = abstractActionsIn(
 			legal,
 			view.street,
 			streetLevel(view.actions, view.street),
 			view.pot,
 			view.currentBet,
-			view.streetBets
+			view.streetBets,
+			this.abstraction,
+			ctx
 		);
 		for (const option of options) if (option.token === token) return option.action;
 		if (token === 'f' || token === 'k' || token === 'c') {

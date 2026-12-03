@@ -118,7 +118,7 @@ describe('the 6max-s1 graph', () => {
 		expect(doc.player[0]).toBe(3);
 		expect(doc.token_sets[doc.tokens[0]]).toEqual(['f', 'c', 'r0', 'a']);
 		expect(doc.live[0]).toBe(0b111111);
-		expect(Object.keys(ABSTRACTIONS)).toEqual(['hu-m1', '6max-s1']);
+		expect(Object.keys(ABSTRACTIONS)).toEqual(['hu-m1', '6max-s1', 'hu-m2', '6max-s2', '9max-s2']);
 	});
 
 	it('is rebuilt from its columns, and refused when they disagree', () => {

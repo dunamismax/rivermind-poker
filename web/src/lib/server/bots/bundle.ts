@@ -129,6 +129,9 @@ export function graphFromDocument(doc: GraphDocument): Graph {
 	) {
 		throw new BundleError("the graph's columns have different lengths");
 	}
+	if (doc.token_sets.length > 256) {
+		throw new BundleError('the graph has more than 256 token sets');
+	}
 	const tokens = Uint8Array.from(doc.tokens);
 	const first = new Int32Array(n + 1);
 	for (let v = 0; v < n; v++) {

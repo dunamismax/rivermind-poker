@@ -17,8 +17,17 @@
 
 import { Action, PREFLOP, RIVER, type ActionRecord, type Street } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
-import { abstractActions, abstractionNamed, streetLevel, type Abstraction } from './abstraction.ts';
-import { MEMORY, pseudoHarmonic, SPLIT_DEPTH_BB, type Stats } from './blueprint.ts';
+import {
+	abstractActionsIn,
+	abstractionNamed,
+	actionContext,
+	DEFAULT_ACTION_CONTEXT,
+	isLegacyRules,
+	sizingRules,
+	streetLevel,
+	type Abstraction
+} from './abstraction.ts';
+import { depthClass, MEMORY, pseudoHarmonic, type Stats } from './blueprint.ts';
 import type { Bundle, CardTables, Graph } from './bundle.ts';
 import type { BotRandom, Policy } from './policies.ts';
 
@@ -210,15 +219,10 @@ export class MultiwayBlueprintPolicy implements Policy {
 			if (s !== view.seat && !view.folded[s]) others = Math.max(others, startOf(s));
 		}
 		const effective = Math.min(startOf(view.seat), others) / big;
-		const depths = this.graphs.map((g) => g.depth);
-		if (depths.length === 1) return 0;
-		const want = effective < SPLIT_DEPTH_BB ? 50 : 100;
-		if (depths.includes(want)) return depths.indexOf(want);
-		let best = 0;
-		depths.forEach((d, i) => {
-			if (Math.abs(d - effective) < Math.abs(depths[best] - effective)) best = i;
-		});
-		return best;
+		return depthClass(
+			this.graphs.map((g) => g.depth),
+			effective
+		);
 	}
 
 	/** Each real seat's seat in the graph, by its position from the button. */
@@ -553,14 +557,18 @@ export class MultiwayBlueprintPolicy implements Policy {
 	/** The engine action for an abstract choice, sized from the real pot and stacks. */
 	private realAction(view: SeatView, d: number, node: number, token: string): Action {
 		const legal = view.legal!;
-		const options = abstractActions(
+		const ctx = isLegacyRules(sizingRules(this.abstraction))
+			? DEFAULT_ACTION_CONTEXT
+			: actionContext(view.actions, view.seatOrder, view.folded, view.seat, view.street);
+		const options = abstractActionsIn(
 			legal,
 			view.street,
 			streetLevel(view.actions, view.street),
 			view.pot,
 			view.currentBet,
 			view.streetBets,
-			this.abstraction
+			this.abstraction,
+			ctx
 		);
 		for (const option of options) if (option.token === token) return option.action;
 		if (token === 'f' || token === 'k' || token === 'c') {

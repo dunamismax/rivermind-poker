@@ -37,15 +37,19 @@ import {
 } from '../engine/state.ts';
 import { opponents, seatView, streetActions, type SeatView } from '../engine/view.ts';
 import {
+	DEFAULT_ACTION_CONTEXT,
 	HU_M1,
-	abstractActions,
+	abstractActionsIn,
 	abstractionNamed,
+	actionContext,
+	isLegacyRules,
+	sizingRules,
 	streetLevel,
 	type Abstraction
 } from './abstraction.ts';
-import { SPLIT_DEPTH_BB, pseudoHarmonic } from './blueprint.ts';
+import { depthClass, pseudoHarmonic } from './blueprint.ts';
 import type { Bundle, Graph, Tree } from './bundle.ts';
-import { HARD, type Champion, type ChampionPolicy } from './champions.ts';
+import { HARD, isNineEarlyBundle, type Champion, type ChampionPolicy } from './champions.ts';
 import { PythonRandom } from './mt.ts';
 import {
 	ACTIONS as NINE_ACTIONS,
@@ -340,15 +344,7 @@ function realSpr(r: InspectReal, headsUp: boolean): number {
 }
 
 function pickDepthIndex(depths: readonly number[], effectiveBb: number): number {
-	if (depths.length === 1) return 0;
-	if (depths.length === 2 && depths.includes(50) && depths.includes(100)) {
-		return depths.indexOf(effectiveBb < SPLIT_DEPTH_BB ? 50 : 100);
-	}
-	let best = 0;
-	depths.forEach((d, i) => {
-		if (Math.abs(d - effectiveBb) < Math.abs(depths[best] - effectiveBb)) best = i;
-	});
-	return best;
+	return depthClass(depths, effectiveBb);
 }
 
 function depthNotes(depths: readonly number[], effectiveBb: number, notes: string[]): boolean {
@@ -376,14 +372,18 @@ function mapRealAction(
 	abstraction: Abstraction
 ): { action: Action; resized: boolean } {
 	const legal = view.legal!;
-	const options = abstractActions(
+	const ctx = isLegacyRules(sizingRules(abstraction))
+		? DEFAULT_ACTION_CONTEXT
+		: actionContext(view.actions, view.seatOrder, view.folded, view.seat, view.street);
+	const options = abstractActionsIn(
 		legal,
 		view.street,
 		streetLevel(view.actions, view.street),
 		view.pot,
 		view.currentBet,
 		view.streetBets,
-		abstraction
+		abstraction,
+		ctx
 	);
 	for (const option of options) {
 		if (option.token === token) return { action: option.action, resized: false };
@@ -1025,13 +1025,14 @@ function inspectChampion(hard: ChampionPolicy | null, view: SeatView): p.CoachBo
 	if (hard.multi !== null && dealt >= 3 && dealt <= hard.multi.champion.seats) {
 		return inspectMultiway(hard.multi.bundle, hard.multi.champion, view, null);
 	}
-	if (
-		hard.multi !== null &&
-		hard.nine !== null &&
-		dealt > hard.multi.champion.seats &&
-		dealt <= NINE_SEATS
-	) {
-		return inspectMultiway(hard.multi.bundle, hard.nine.champion, view, hard.nine.bundle);
+	if (hard.nine !== null && dealt <= NINE_SEATS) {
+		if (isNineEarlyBundle(hard.nine.bundle)) {
+			if (hard.multi !== null && dealt > hard.multi.champion.seats) {
+				return inspectMultiway(hard.multi.bundle, hard.nine.champion, view, hard.nine.bundle);
+			}
+		} else if (dealt >= 3) {
+			return inspectMultiway(hard.nine.bundle, hard.nine.champion, view, null);
+		}
 	}
 	return null;
 }

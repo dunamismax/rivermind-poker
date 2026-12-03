@@ -289,10 +289,15 @@ export interface LoadedChampion {
 	bundle: Bundle;
 }
 
-/** A nine-seat champion and its checked early table. */
+/** Whether a loaded nine-seat bundle is the legacy `9max-o1` early table (`early.u8`) rather than a native 9-seat graph bundle (`9max-s2`). */
+export function isNineEarlyBundle(bundle: NineBundle | Bundle): bundle is NineBundle {
+	return 'early' in bundle;
+}
+
+/** A nine-seat champion and its checked bundle (either legacy `early.u8` or native 9-seat graph). */
 export interface LoadedNine {
 	champion: Champion;
-	bundle: NineBundle;
+	bundle: NineBundle | Bundle;
 }
 
 /** Load a nine-seat champion from `models`, refusing anything but the registered early table on `six`, the champion it builds on. */
@@ -333,33 +338,44 @@ export const MULTIWAY_LEAST = 3;
 /**
  * The trained bot at one table: the heads-up champion for a hand of two, the
  * six-seat champion, when there is one, for a hand of three to six, and the
- * nine-seat model on it, when there is one, for a hand of seven to nine.
+ * nine-seat model (either legacy `early.u8` on `multi` or a native 9-seat
+ * graph bundle), when there is one, for a hand of seven to nine (or three to
+ * nine when no six-seat champion is loaded beside a native nine-seat bundle).
  */
 export class TablePolicy implements Policy {
 	readonly name: string;
 	readonly heads: BlueprintPolicy;
 	readonly multi: MultiwayBlueprintPolicy | null;
-	readonly nine: NineSeatPolicy | null;
+	readonly nine: NineSeatPolicy | MultiwayBlueprintPolicy | null;
 
 	constructor(
 		name: string,
 		heads: Bundle,
 		multi: Bundle | null = null,
-		nine: NineBundle | null = null
+		nine: NineBundle | Bundle | null = null
 	) {
 		this.name = name;
 		this.heads = new BlueprintPolicy(heads, { name });
 		this.multi = multi === null ? null : new MultiwayBlueprintPolicy(multi, { name });
-		this.nine = multi === null || nine === null ? null : new NineSeatPolicy(multi, nine, { name });
+		if (nine === null) {
+			this.nine = null;
+		} else if (isNineEarlyBundle(nine)) {
+			this.nine = multi === null ? null : new NineSeatPolicy(multi, nine, { name });
+		} else {
+			this.nine = new MultiwayBlueprintPolicy(nine, { name });
+		}
 	}
 
 	/** The players dealt in that this bot has a model for. */
 	plays(dealt: number): boolean {
-		return (
-			dealt === 2 ||
-			(this.multi !== null && MULTIWAY_LEAST <= dealt && dealt <= this.multi.seats) ||
-			(this.nine !== null && this.multi !== null && this.multi.seats < dealt && dealt <= NINE_SEATS)
-		);
+		if (dealt === 2) return true;
+		if (this.multi !== null && MULTIWAY_LEAST <= dealt && dealt <= this.multi.seats) return true;
+		if (this.nine !== null) {
+			const least = this.multi !== null ? this.multi.seats + 1 : MULTIWAY_LEAST;
+			const most = this.nine instanceof NineSeatPolicy ? NINE_SEATS : this.nine.seats;
+			return least <= dealt && dealt <= most;
+		}
+		return false;
 	}
 
 	/** Every model's decision statistics, added together. */
@@ -385,7 +401,12 @@ export class TablePolicy implements Policy {
 	act(view: SeatView, rng: BotRandom): Action {
 		const dealt = view.seatOrder.length;
 		if (!this.plays(dealt)) throw new Error(`${this.name} has no model for ${dealt} players`);
-		const model = dealt === 2 ? this.heads : dealt <= this.multi!.seats ? this.multi! : this.nine!;
+		const model =
+			dealt === 2
+				? this.heads
+				: this.multi !== null && dealt <= this.multi.seats
+					? this.multi
+					: this.nine!;
 		const action = model.act(view, rng);
 		this.lastProbabilities = model.lastProbabilities;
 		return action;
@@ -448,8 +469,14 @@ export class SearchingTablePolicy {
 /** The table sizes a bot made from these champions plays: two, three to the multiway champion's size, and up to nine with the nine-seat model. */
 export function seatsFor(multi: LoadedChampion | null, nine: LoadedNine | null = null): number[] {
 	const seats = [2];
-	if (multi === null) return seats;
-	const most = nine !== null ? NINE_SEATS : multi.champion.seats;
+	const hasNativeNine = nine !== null && !isNineEarlyBundle(nine.bundle);
+	if (multi === null && !hasNativeNine) return seats;
+	const most =
+		nine !== null
+			? isNineEarlyBundle(nine.bundle)
+				? NINE_SEATS
+				: nine.bundle.seats
+			: multi!.champion.seats;
 	for (let n = MULTIWAY_LEAST; n <= most; n++) seats.push(n);
 	return seats;
 }
@@ -479,7 +506,8 @@ export class ChampionPolicy {
 		this.champion = champion;
 		this.bundle = bundle;
 		this.multi = multi;
-		this.nine = multi === null ? null : nine;
+		this.nine =
+			nine === null ? null : isNineEarlyBundle(nine.bundle) && multi === null ? null : nine;
 		this.search = search;
 		this.shared = this.forTable();
 	}
@@ -529,7 +557,8 @@ export class MediumPolicy implements Policy {
 		this.champion = champion;
 		this.bundle = bundle;
 		this.multi = multi;
-		this.nine = multi === null ? null : nine;
+		this.nine =
+			nine === null ? null : isNineEarlyBundle(nine.bundle) && multi === null ? null : nine;
 		this.shared = this.forTable();
 	}
 

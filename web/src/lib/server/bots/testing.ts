@@ -151,6 +151,8 @@ export function writeChampion(
 	}: { name?: string; strategy?: Uint8Array; medium?: boolean; others?: readonly Champion[] } = {}
 ): { champion: Champion; registry: ChampionRegistry; bundle: TestBundle } {
 	const multiway = 'token_sets' in trees[0];
+	const seats = multiway ? (trees[0] as GraphDocument).seats : 2;
+	const format = seats === 2 ? 'heads-up' : seats === 6 ? '6-max' : '9-max';
 	const bundle = writeBundle(join(models, name, 'bundle'), trees, {
 		strategy: strategy ?? randomStrategy(strategySize(trees))
 	});
@@ -164,10 +166,10 @@ export function writeChampion(
 		gate: true
 	});
 	const champion: Champion = {
-		format: multiway ? '6-max' : 'heads-up',
-		seats: multiway ? 6 : 2,
+		format,
+		seats,
 		name,
-		abstraction: multiway ? trees[0].abstraction : 'hu-m1',
+		abstraction: trees[0].abstraction,
 		iterations: 1_000,
 		promoted: '2026-11-21',
 		replaced: 'older-champion',
