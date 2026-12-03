@@ -40,7 +40,7 @@ use rivermind_core::cards::cards_str;
 use rivermind_core::duplicate::seed_int;
 use rivermind_core::policy::{BlueprintPolicy, PolicyError};
 use rivermind_core::pyrandom::PythonRandom;
-use rivermind_core::search::{Carry, SearchPolicy, SearchSettings};
+use rivermind_core::search::{Carry, Safety, SearchPolicy, SearchSettings};
 use rivermind_core::state::{Action, legal_actions};
 use rivermind_core::train::{stop_on_signals, stop_requested};
 use rivermind_core::view::seat_view;
@@ -389,12 +389,34 @@ fn run(o: Options) -> Fallible<()> {
         "service": o.service,
         "bundle": o.bundle.display().to_string(),
         "bundle_identity": identity,
-        "player": match &o.search { None => "blueprint", Some(s) if s.turn => "turn and river search", Some(_) => "river search" },
+        "player": match &o.search {
+            None => "blueprint",
+            Some(s) => match (s.flop, s.turn, s.safety) {
+                (true, _, Safety::None) => "flop, turn and river search",
+                (true, _, Safety::Resolve) => "flop, turn and river search (resolve)",
+                (true, _, Safety::Maxmargin) => "flop, turn and river search (maxmargin)",
+                (false, true, Safety::None) => "turn and river search",
+                (false, true, Safety::Resolve) => "turn and river search (resolve)",
+                (false, true, Safety::Maxmargin) => "turn and river search (maxmargin)",
+                (false, false, Safety::None) => "river search",
+                (false, false, Safety::Resolve) => "river search (resolve)",
+                (false, false, Safety::Maxmargin) => "river search (maxmargin)",
+            },
+        },
         "search": o.search.as_ref().map(|s| {
             let mut search = json!({"iterations": s.iterations, "floor": s.floor, "turn": s.turn,
                 "turn_iterations": s.turn_iterations, "rivers_per_iteration": s.rivers_per_iteration});
+            if s.safety != Safety::None {
+                search["safety"] = json!(s.safety.name());
+            }
             if s.turn {
                 search["carry"] = json!(s.carry.name());
+            }
+            if s.flop {
+                search["flop"] = json!(true);
+                search["flop_iterations"] = json!(s.flop_iterations);
+                search["runouts_per_iteration"] = json!(s.runouts_per_iteration);
+                search["flop_runout_pool"] = json!(s.flop_runout_pool);
             }
             search
         }),
@@ -513,7 +535,8 @@ fn write_summary(run: &Path) -> Fallible<()> {
 
 fn parse(args: Vec<String>) -> Fallible<Options> {
     let usage = "usage: benchmark slumbot|gtowizard <bundle> --run <dir> --hands N [--seed 0] [--threads 1] \
-                 [--search [--iterations 400] [--turn [--carry both]]] | benchmark summary <dir>";
+                 [--search [--safety none|resolve|maxmargin] [--iterations 400] [--turn [--carry both]] [--flop]] | \
+                 benchmark summary <dir>";
     let (service, bundle) = match args.as_slice() {
         [s, b, ..] if s == "slumbot" || s == "gtowizard" => (s.clone(), PathBuf::from(b)),
         _ => return Err(usage.into()),
@@ -530,10 +553,22 @@ fn parse(args: Vec<String>) -> Fallible<Options> {
             "--seed" => o.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
             "--threads" => o.threads = value()?.parse().map_err(|e| format!("--threads: {e}"))?,
             "--search" => searching = true,
+            "--safety" => {
+                let name = value()?;
+                searching = true;
+                search.safety =
+                    Safety::named(&name).ok_or(format!("--safety is none, resolve or maxmargin, not {name}"))?;
+            }
             "--turn" => {
                 searching = true;
                 search.turn = true;
             }
+            "--flop" => {
+                searching = true;
+                search.turn = true;
+                search.flop = true;
+            }
+            "--turn-threads" => search.turn_threads = value()?.parse().map_err(|e| format!("--turn-threads: {e}"))?,
             "--iterations" => search.iterations = value()?.parse().map_err(|e| format!("--iterations: {e}"))?,
             "--carry" => {
                 let name = value()?;

@@ -22,7 +22,7 @@ use rivermind_core::levels::medium;
 use rivermind_core::multiway::{ACTIONS, EarlyTable, MultiwayPolicy, is_early_first, load_nine, rows};
 use rivermind_core::policy::{BlueprintPolicy, Served, served};
 use rivermind_core::pyrandom::PythonRandom;
-use rivermind_core::search::{SearchPolicy, evaluation_settings};
+use rivermind_core::search::{Safety, SearchPolicy, SearchSettings, evaluation_settings};
 use rivermind_core::simple::{Bot, CallingStation, Heuristic, Shover, chen_score};
 use rivermind_core::state::{Action, ActionKind, HandConfig, HandState, Street, apply, start_hand};
 use rivermind_core::view::{SeatView, seat_view};
@@ -380,7 +380,7 @@ fn replay_q8_scenario(
     let located = bp.locate(&view, &mut rng_bp);
     println!("Blueprint locate: {:?}, stats={:?}, path_len={}", located, bp.stats, bp.last_path.len());
 
-    // 2. River search (evaluation_settings(false): 400 iters)
+    // 2. River search (unsafe and Maxmargin)
     let mut river_search = SearchPolicy::new(hu, evaluation_settings(false)).map_err(|e| e.to_string())?;
     let mut rng_rs = PythonRandom::new(0);
     let rsolve = river_search.solve(&view, &mut rng_rs).map_err(|e| e.to_string())?;
@@ -390,29 +390,47 @@ fn replay_q8_scenario(
         rsolve.exploitability()
     );
 
-    // 3. Turn+river search (evaluation_settings(true): play through the turn so ranges carry!)
+    let mut safe_river =
+        SearchPolicy::new(hu, SearchSettings { safety: Safety::Maxmargin, ..evaluation_settings(false) })
+            .map_err(|e| e.to_string())?;
+    let mut rng_srs = PythonRandom::new(0);
+    let srsolve = safe_river.solve(&view, &mut rng_srs).map_err(|e| e.to_string())?;
+    println!(
+        "River search-maxmargin solved: {} nodes, exploitability={:.2} chips",
+        srsolve.decision_nodes(),
+        srsolve.exploitability()
+    );
+
+    // 3. Turn+river search (unsafe and Maxmargin: play through the turn so ranges carry!)
     let mut turn_search = SearchPolicy::new(hu, evaluation_settings(true)).map_err(|e| e.to_string())?;
     let mut rng_ts = PythonRandom::new(0);
+    let mut safe_turn =
+        SearchPolicy::new(hu, SearchSettings { safety: Safety::Maxmargin, ..evaluation_settings(true) })
+            .map_err(|e| e.to_string())?;
+    let mut rng_sts = PythonRandom::new(0);
     // Walk state to BTN's turn decision(s), solve turn, then solve river with carried ranges
     let mut s_walk = start_hand(cfg, &[Some(20_000), Some(20_000)], 0, &deck).map_err(|e| e.to_string())?;
     for &a in actions {
         if s_walk.to_act == Some(0) && s_walk.street == Street::Turn {
             let tv = seat_view(&s_walk, 0);
             let _ = turn_search.act(&tv, &mut rng_ts);
+            let _ = safe_turn.act(&tv, &mut rng_sts);
         }
         s_walk = apply(&s_walk, a).map_err(|e| e.to_string())?;
     }
     let tview = seat_view(&s_walk, 0);
     let tsolve = turn_search.solve(&tview, &mut rng_ts).map_err(|e| e.to_string())?;
+    let stsolve = safe_turn.solve(&tview, &mut rng_sts).map_err(|e| e.to_string())?;
     println!(
-        "Turn+river search solved: {} nodes, exploitability={:.2} chips",
+        "Turn+river search solved: {} nodes, exploitability={:.2} chips (maxmargin: {:.2} chips)",
         tsolve.decision_nodes(),
-        tsolve.exploitability()
+        tsolve.exploitability(),
+        stsolve.exploitability()
     );
 
     println!(
-        "  {:<18} {:<6} | {:<24} | {:<24} | {:<24}",
-        "Hand", "Cards", "HU Blueprint (hu-m1)", "HU River Search", "HU Turn+River Search"
+        "  {:<18} {:<6} | {:<18} | {:<16} | {:<18} | {:<16} | {:<18}",
+        "Hand", "Cards", "HU Blueprint", "River Unsafe", "River Maxmargin", "Turn Unsafe", "Turn Maxmargin"
     );
     for &(desc, htext) in test_hands {
         let c = cards(htext).ok_or_else(|| format!("bad hand {htext}"))?;
@@ -451,8 +469,13 @@ fn replay_q8_scenario(
             None => "N/A".into(),
         };
         let rs_str = fmt_solve(rsolve.strategy_for(hole));
+        let srs_str = fmt_solve(srsolve.strategy_for(hole));
         let ts_str = fmt_solve(tsolve.strategy_for(hole));
-        println!("  {:<18} {:<6} | {:<24} | {:<24} | {:<24}", desc, htext, bp_str, rs_str, ts_str);
+        let sts_str = fmt_solve(stsolve.strategy_for(hole));
+        println!(
+            "  {:<18} {:<6} | {:<18} | {:<16} | {:<18} | {:<16} | {:<18}",
+            desc, htext, bp_str, rs_str, srs_str, ts_str, sts_str
+        );
     }
     Ok(())
 }
