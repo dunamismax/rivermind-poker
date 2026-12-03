@@ -103,6 +103,7 @@ export const BOTS = {
 	'calling-station': 'haze',
 	medium: 'blue',
 	hard: 'red',
+	lifelike: 'gold',
 	bot: 'amber'
 };
 

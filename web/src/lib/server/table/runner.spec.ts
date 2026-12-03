@@ -7,11 +7,18 @@ import {
 	CallingStationPolicy,
 	defaultBots,
 	HeuristicPolicy,
-	RandomPolicy
+	RandomPolicy,
+	ShovePolicy
 } from '../bots/policies.ts';
+import type { ReadonlyTableSession } from '../bots/session-tracker.ts';
 import { Action, potTotal } from '../engine/state.ts';
 import { ManualClock } from './clock.ts';
-import { NATURAL_BOT_PACE, NATURAL_HAND_PAUSE } from './pace.ts';
+import {
+	MAX_NATURAL_WAIT,
+	MIN_NATURAL_WAIT,
+	NATURAL_BOT_PACE,
+	NATURAL_HAND_PAUSE
+} from './pace.ts';
 import {
 	cryptoDealer,
 	Lock,
@@ -368,6 +375,78 @@ describe('table runners', () => {
 		lost.sit(0, 'bot:deep:1', 'Deep bot 1', 10_000, 'deep');
 		expect(() => bare.restore('other', lost)).toThrow(/does not run: deep/);
 		await manager.shutdown();
+	});
+
+	it('observes in-memory per-table session reads and clears on seat change and close (P9.15, P10.3)', async () => {
+		let seenSession: ReadonlyTableSession | undefined;
+		const folder: BotPolicy = {
+			name: 'folder',
+			act: (view) => (view.legal?.canCheck ? Action.check() : Action.fold()),
+			forTable(session) {
+				seenSession = session;
+				return this;
+			}
+		};
+		const manager = new TableManager({ shover: new ShovePolicy(), folder }, options(13));
+		const runner = manager.create(heads);
+		await runner.seatBot(0, 'shover');
+		await runner.seatBot(1, 'folder');
+		await runner.waitUntil((t) => t.handNo >= 6 && !t.handInProgress, 30);
+
+		expect(seenSession).toBe(runner.session);
+		expect(runner.session.handsObserved).toBeGreaterThanOrEqual(6);
+		// Shover in seat 0 is flagged after repeated open-shoves.
+		const shoverRead = runner.session.seatRead(0);
+		expect(shoverRead.handsObserved).toBeGreaterThanOrEqual(6);
+		expect(shoverRead.flags.repeatedOpenShover).toBe(true);
+		// Strictly in-memory: never serialized into lobbyState (Q-6).
+		expect('session' in runner.lobbyState()).toBe(false);
+
+		// Replacing seat 0 resets that seat's session stats while leaving seat 1 intact.
+		const bot0 = runner.table.seats[0]!.playerId;
+		await runner.leave(bot0);
+		await runner.waitUntil((t) => t.seatOf(bot0) === null);
+		expect(runner.session.seatRead(0).handsObserved).toBe(0);
+		expect(runner.session.seatRead(0).flags.repeatedOpenShover).toBe(false);
+		expect(runner.session.seatRead(1).handsObserved).toBeGreaterThanOrEqual(6);
+
+		await manager.shutdown();
+		// Closing the table wipes all in-memory session state.
+		expect(runner.session.handsObserved).toBe(0);
+		expect(runner.session.seatRead(1).handsObserved).toBe(0);
+	});
+
+	it('calibrates natural bot waits from optional policy decision entropy via thinkRandom (P10.3)', async () => {
+		const slept: number[] = [];
+		const think = new PythonRandom(77);
+		const lowEntropyFold: BotPolicy = {
+			name: 'quick_folder',
+			act: (view) => (view.legal?.canCheck ? Action.check() : Action.fold()),
+			lastDecision: () => ({ probabilities: [0.99, 0.01] })
+		};
+		const manager = new TableManager(
+			{ quick_folder: lowEntropyFold, calling_station: new CallingStationPolicy() },
+			options(19, {
+				handPause: 0,
+				botDelay: NATURAL_BOT_PACE,
+				thinkRandom: () => think.random(),
+				sleep: (seconds) => {
+					slept.push(seconds);
+					return tick();
+				}
+			})
+		);
+		const runner = manager.create(heads);
+		await runner.seatBot(0, 'quick_folder');
+		await runner.seatBot(1, 'calling_station');
+		await runner.waitUntil((t) => t.handNo >= 15 && !t.handInProgress, 30);
+		await manager.shutdown();
+
+		expect(slept.length).toBeGreaterThan(10);
+		for (const wait of slept) {
+			expect(wait).toBeGreaterThanOrEqual(MIN_NATURAL_WAIT - 0.05);
+			expect(wait).toBeLessThanOrEqual(MAX_NATURAL_WAIT);
+		}
 	});
 });
 

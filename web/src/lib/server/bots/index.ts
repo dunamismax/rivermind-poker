@@ -25,6 +25,19 @@ export {
 export { MultiwayBlueprintPolicy } from './multiway.ts';
 export { PythonRandom } from './mt.ts';
 export {
+	ARCHETYPES,
+	ARCHETYPE_BY_ID,
+	MAX_POD_NAME_LENGTH,
+	TablePersonaRoster,
+	archetypeByIndex,
+	assignTablePersonas,
+	type ArchetypeId,
+	type ArchetypeProfile,
+	type ArchetypeReferenceStats,
+	type PersonaSeed,
+	type SeatPersona
+} from './personas.ts';
+export {
 	CallingStationPolicy,
 	defaultBots,
 	HeuristicPolicy,
@@ -34,3 +47,19 @@ export {
 	type BotRandom,
 	type Policy
 } from './policies.ts';
+export {
+	DEFAULT_TRACKER_CONFIG,
+	FORMAT_PRIORS,
+	TableSessionTracker,
+	sessionFormatForSeats,
+	type FormatPriors,
+	type ObservedFinishedHand,
+	type RateEstimate,
+	type ReadonlyTableSession,
+	type SeatReadFlags,
+	type SeatSessionRead,
+	type SessionFormat,
+	type SessionTrackerConfig,
+	type ShownShowdown,
+	type TrackedSeatOccupant
+} from './session-tracker.ts';

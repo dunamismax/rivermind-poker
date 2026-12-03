@@ -44,6 +44,7 @@ import type * as p from '../../protocol-v2.ts';
 import { buildDrillSetup, type SetupHandSpec } from '../bots/drills.ts';
 import { PythonRandom } from '../bots/mt.ts';
 import { defaultBots, type BotRandom } from '../bots/policies.ts';
+import { TableSessionTracker, type ReadonlyTableSession } from '../bots/session-tracker.ts';
 import type { Random } from '../engine/random.ts';
 import type { Action } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
@@ -55,6 +56,7 @@ import {
 	NATURAL_BOT_PACE,
 	NATURAL_HAND_PAUSE,
 	type BotPace,
+	type BotThinkContext,
 	type HandPause
 } from './pace.ts';
 import { Table, TableError, type Departure, type TableConfig, type TableEvent } from './table.ts';
@@ -73,8 +75,10 @@ export const FALLBACK_BOT = 'heuristic';
 export interface BotPolicy {
 	readonly name: string;
 	act(view: SeatView, rng: BotRandom): Action | Promise<Action>;
-	/** A policy for one table, when the bot keeps a memory of its hands. */
-	forTable?(): BotPolicy;
+	/** A policy for one table, when the bot keeps a memory of its hands or reads session stats. */
+	forTable?(session?: ReadonlyTableSession): BotPolicy;
+	/** Optional decision metadata (e.g. action distribution / entropy) for natural pacing (P10.3). */
+	lastDecision?(): BotThinkContext | null;
 }
 
 /** The name a bot of `kind` wears in `seat` (D-7). */
@@ -247,6 +251,8 @@ export class TableRunner {
 	private botCount = 0;
 	/** This table's own policies, for bots that keep a memory of their hands. */
 	private readonly policies = new Map<string, BotPolicy>();
+	/** In-memory per-table public opponent stats observer (P9.15, P10.3; never persisted, Q-6). */
+	readonly session: TableSessionTracker;
 	/** At a practice table: the kind that takes the bot's seat when its hand ends (P5.7a). */
 	private nextBot: string | null = null;
 	/** Set-up / drill metadata shown in `TableView.setup` when active (P8.6, P10.6). */
@@ -281,6 +287,8 @@ export class TableRunner {
 		this.humanAt = settings.humanAt ?? this.lastActive;
 		this.setup = settings.setup ?? null;
 		this.drill = settings.setup?.kind === 'drill' ? (settings.setup.drill ?? null) : null;
+		this.session = TableSessionTracker.forTable(table.config.seatCount);
+		this.session.syncSeats(table.seats);
 	}
 
 	/** Queue a set-up hand to be dealt as the next hand on this practice table (P8.6, P10.6). */
@@ -301,6 +309,7 @@ export class TableRunner {
 		this.wake.set();
 		this.stopped.set();
 		await this.lock.run(() => {});
+		this.session.reset();
 		this.task = null;
 	}
 
@@ -423,7 +432,7 @@ export class TableRunner {
 		let policy = this.policies.get(kind);
 		if (policy === undefined) {
 			const shared = this.bots[kind];
-			policy = shared.forTable?.() ?? shared;
+			policy = shared.forTable?.(this.session) ?? shared;
 			this.policies.set(kind, policy);
 		}
 		return policy;
@@ -565,6 +574,8 @@ export class TableRunner {
 		}
 		const events = table.drainEvents();
 		if (!events.length || this.isClosed) return;
+		for (const finished of table.finished) this.session.observeHand(finished);
+		this.session.syncSeats(table.seats);
 		this.lastActive = this.options.clock.now();
 		for (const hook of this.beforePublish) await hook(this, events);
 		// Whatever the hooks did not take is not kept: tables play on for days.
@@ -699,7 +710,8 @@ export class TableRunner {
 		const chosen = action as Action | null;
 		if (typeof pace !== 'number') {
 			const thought = (performance.now() - began) / 1000;
-			const wait = botWaitFor(pace, state, chosen, this.options.thinkRandom) - thought;
+			const context = chosen === null ? undefined : (policy.lastDecision?.() ?? undefined);
+			const wait = botWaitFor(pace, state, chosen, this.options.thinkRandom, context) - thought;
 			const left = turn === null ? wait : Math.min(wait, turn.final - this.options.clock.now());
 			if (left > 0) await this.pause(left);
 			if (this.isClosed) return;

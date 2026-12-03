@@ -103,7 +103,7 @@ extension LookRendering {
             }
             let backs = CardBack.allCases.map { "back-\($0.rawValue)" }
             let chips = ["white", "red", "blue", "green", "black", "violet", "gold"].map { "chip-\($0)" }
-            let avatars = (0..<6).map { "avatar-person-\($0)" } + ["heuristic", "random", "calling-station", "medium", "hard", "bot"].map { "avatar-\($0)" }
+            let avatars = (0..<6).map { "avatar-person-\($0)" } + ["heuristic", "random", "calling-station", "medium", "hard", "lifelike", "bot"].map { "avatar-\($0)" }
             for group in [backs, chips, avatars] {
                 for (i, name) in group.enumerated() { pairs.append((name, group[(i + 1) % group.count])) }
             }

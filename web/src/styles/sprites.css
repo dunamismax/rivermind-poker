@@ -62,6 +62,9 @@
 .avatar-hard {
 	background-image: url('../lib/art/ui/avatar-hard.svg');
 }
+.avatar-lifelike {
+	background-image: url('../lib/art/ui/avatar-lifelike.svg');
+}
 .avatar-bot {
 	background-image: url('../lib/art/ui/avatar-bot.svg');
 }

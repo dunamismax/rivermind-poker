@@ -15,6 +15,15 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-03 (`P9.15`/`P10.3`/`P10.4` Web/TS infrastructure)
+
+**2026-12-03 · Recorded D-35 (settling Q-21 & Q-22): resumed Phase 9 (Pinnacle Hard & rebuilt blueprints) and added Phase 10 (coherent Easy/Medium, `RiverMind Lifelike` with cardroom personas/names, playtest iteration & strategy trainer).**
+- **Reviewed codebase, playtest & 2026-12-03 follow-up:** synthesized [docs/playtest-2026-12-02.md](docs/playtest-2026-12-02.md) (including 2026-12-03 follow-up notes on preflop `500` fixation / missing `+1 BB per limper` iso-raising / nuclear 3-bets and the basic-strategy trainer idea) and [docs/evaluations/betting-audit-2026-12-02.md](docs/evaluations/betting-audit-2026-12-02.md), confirming `SIX_MAX_S1` (`abstraction.rs`) has only a single `2.5×` open with zero limper adjustment and a single `3×` 3-bet before all-in.
+- **Recorded D-35 and settled Q-21 / Q-22:** superseded D-33's maintenance-mode freeze to make bot improvement and the four-bot lineup (**Easy**, **Medium**, **Hard**, **`RiverMind Lifelike`** with distinct multi-seat cardroom personas & names, always badged `Bot` under D-7) the next active focus; preserved D-34 (TestFlight-only iOS), D-32 (Rust-only offline work), Q-5/Q-17 (MacBook training) and Q-18 (openly licensed data only).
+- **Resumed Phase 9 (`P9.12`–`P9.15`):** ship heads-up safe search (`P9.12`), rebuild potential-aware EMD tables and 200 bb / 2.5×–4× open + `+1 BB/limper` / IP 3× & OOP 3.5×–4× 3-bet / non-all-in postflop re-raise / native 9-seat blueprints (`P9.13`), add Pluribus-style multiway depth-limited search (`P9.14`), and add safe session adaptation (`P9.15`).
+- **Added Phase 10 (`P10.1`–`P10.6`):** ingest CC-BY-4.0 PHH human hands in pure Rust (`P10.1`), rebuild Easy & Medium as coherent opponents (`P10.2`), train `RiverMind Lifelike` via `piKL` KL-regularized search with distinct named cardroom personas and table reads (`P10.3`), wire it across web/practice/iOS (`P10.4`), run structured playtests (`P10.5`), and build an interactive practice & replay basic-strategy poker trainer (`P10.6`).
+- **Docs only (no deployment change):** updated `BUILD.md`, `AGENTS.md`, `docs/roadmap.md`, `docs/playtest-2026-12-02.md`, and rotated the oldest handoff entry to `docs/build-history.md`. **Next:** `P9.12` (finish & ship HU safe search), `P9.13` (rebuilt abstractions/blueprints), and `P10.1` (PHH human corpus & prior).
+
 ### Handoff rotated from BUILD.md on 2026-12-03 (`P10.6` Strategy Trainer)
 
 **2026-12-03 · Shipped `v1.0.0` (TestFlight build 12 under D-34, `web/package.json` `1.0.0`, closed Phase 5D & Phase 7) and entered maintenance mode.**

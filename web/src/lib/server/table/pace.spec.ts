@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { boardBeforeRunout, RUNOUT_BEAT, runoutSteps } from '../../engine/runout.ts';
+import { PythonRandom } from '../bots/mt.ts';
 import { Action, apply } from '../engine/state.ts';
 import { checkDown, deal, play } from '../engine/testing.ts';
 import {
 	botSpan,
 	botWaitFor,
+	decisionEntropy,
+	entropyBotSpan,
 	handPauseFor,
+	MAX_NATURAL_WAIT,
+	MIN_NATURAL_WAIT,
 	NATURAL_BOT_PACE,
 	NATURAL_HAND_PAUSE,
+	normalizedEntropy,
+	streetComplexity,
 	type BotPace
 } from './pace.ts';
 
@@ -107,5 +114,109 @@ describe('a bot’s wait', () => {
 			expect(low).toBeLessThan(high);
 		}
 		expect(NATURAL_BOT_PACE.quick[1]).toBeLessThanOrEqual(1.5);
+	});
+});
+
+describe('decision-entropy-calibrated pacing (P10.3)', () => {
+	it('computes Shannon entropy and normalized entropy cleanly', () => {
+		expect(decisionEntropy([])).toBe(0);
+		expect(decisionEntropy([1])).toBe(0);
+		expect(decisionEntropy([1, 0, 0])).toBe(0);
+		expect(decisionEntropy([0.5, 0.5])).toBeCloseTo(Math.LN2, 6);
+		expect(decisionEntropy([2, 2, 2])).toBeCloseTo(Math.log(3), 6); // normalizes weights
+
+		expect(normalizedEntropy([1])).toBe(0);
+		expect(normalizedEntropy([1, 0, 0])).toBe(0);
+		expect(normalizedEntropy([0.5, 0.5])).toBeCloseTo(1, 6);
+		expect(normalizedEntropy([1 / 3, 1 / 3, 1 / 3])).toBeCloseTo(1, 6);
+		expect(normalizedEntropy([0.99, 0.01])).toBeLessThan(0.1);
+	});
+
+	it('increases public streetComplexity across streets and pot size without touching hole cards', () => {
+		const pfA = deal([10_000, 10_000], 0, { 0: 'As Ah', 1: '7c 2d' });
+		const pfB = deal([10_000, 10_000], 0, { 0: '3d 2s', 1: 'Ks Kh' });
+		expect(streetComplexity(pfA)).toBe(streetComplexity(pfB));
+
+		const flop = play(pfA, 'S0:c S1:k');
+		const turn = play(flop, 'S1:k S0:k');
+		const river = play(turn, 'S1:k S0:k');
+		expect(streetComplexity(pfA)).toBeLessThan(streetComplexity(flop));
+		expect(streetComplexity(flop)).toBeLessThan(streetComplexity(turn));
+		expect(streetComplexity(turn)).toBeLessThan(streetComplexity(river));
+
+		const bigRiver = play(
+			deal([10_000, 10_000], 0),
+			'S0:r600 S1:c S1:k S0:b900 S1:c S1:k S0:b2000 S1:c'
+		);
+		expect(streetComplexity(bigRiver)).toBeGreaterThan(streetComplexity(river));
+	});
+
+	it('snaps off low-entropy preflop folds quickly and pauses thoughtfully on close river spots', () => {
+		const preflop = deal([10_000, 10_000], 0);
+		const river = play(
+			deal([10_000, 10_000], 0),
+			'S0:r300 S1:c S1:k S0:b400 S1:c S1:k S0:b900 S1:c S1:b3200'
+		);
+
+		const snapFoldSpan = entropyBotSpan(NATURAL_BOT_PACE, preflop, Action.fold(), {
+			probabilities: [0.99, 0.01]
+		});
+		const closeRiverSpan = entropyBotSpan(NATURAL_BOT_PACE, river, Action.call(), {
+			probabilities: [0.34, 0.33, 0.33]
+		});
+
+		expect(snapFoldSpan[0]).toBeGreaterThanOrEqual(MIN_NATURAL_WAIT);
+		expect(snapFoldSpan[1]).toBeLessThan(1.25);
+		expect(closeRiverSpan[0]).toBeGreaterThan(snapFoldSpan[1]);
+		expect(closeRiverSpan[1]).toBeLessThanOrEqual(MAX_NATURAL_WAIT);
+
+		// Sample across many draws from thinkRandom: averages separate cleanly while staying clamped.
+		const rng = new PythonRandom(123);
+		const draw = () => rng.random();
+		const mean = (fn: () => number, n = 400) => {
+			let sum = 0;
+			let min = Infinity;
+			let max = -Infinity;
+			for (let i = 0; i < n; i++) {
+				const v = fn();
+				sum += v;
+				if (v < min) min = v;
+				if (v > max) max = v;
+			}
+			return { avg: sum / n, min, max };
+		};
+
+		const quickFolds = mean(() =>
+			botWaitFor(NATURAL_BOT_PACE, preflop, Action.fold(), draw, { probabilities: [0.99, 0.01] })
+		);
+		const toughRiver = mean(() =>
+			botWaitFor(NATURAL_BOT_PACE, river, Action.call(), draw, {
+				probabilities: [0.34, 0.33, 0.33]
+			})
+		);
+
+		expect(quickFolds.min).toBeGreaterThanOrEqual(MIN_NATURAL_WAIT);
+		expect(toughRiver.max).toBeLessThanOrEqual(MAX_NATURAL_WAIT);
+		expect(quickFolds.avg).toBeLessThan(0.95);
+		expect(toughRiver.avg).toBeGreaterThan(2.2);
+	});
+
+	it('maintains anti-tell span overlap across entropy levels and preserves numeric/legacy compatibility', () => {
+		const flop = play(deal([10_000, 10_000], 0), 'S0:r300 S1:c S1:b400');
+		const lowH = entropyBotSpan(NATURAL_BOT_PACE, flop, Action.call(), { normalizedEntropy: 0.05 });
+		const midH = entropyBotSpan(NATURAL_BOT_PACE, flop, Action.call(), { normalizedEntropy: 0.5 });
+		const highH = entropyBotSpan(NATURAL_BOT_PACE, flop, Action.call(), {
+			normalizedEntropy: 0.95
+		});
+
+		// Adjacent spans overlap meaningfully so single-hand timing never leaks exact hole cards.
+		expect(lowH[1]).toBeGreaterThan(midH[0]);
+		expect(midH[1]).toBeGreaterThan(highH[0]);
+		// Numeric pace always returns the exact flat number (test servers).
+		expect(botWaitFor(0.1, flop, Action.call(), () => 0.5, { normalizedEntropy: 1 })).toBe(0.1);
+		// Missing / empty context falls back identically to the base botSpan formula.
+		expect(botWaitFor(NATURAL_BOT_PACE, flop, Action.call(), () => 0.5, {})).toBe(
+			botWaitFor(NATURAL_BOT_PACE, flop, Action.call(), () => 0.5)
+		);
 	});
 });
