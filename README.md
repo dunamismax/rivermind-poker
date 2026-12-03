@@ -95,8 +95,9 @@ labelled bots, or both.
 RiverMind Poker is also a native iPhone app, written in Swift and SwiftUI. It
 is one more client of the same server, so people in the app and people in any
 browser share every table, invite and voice room. It has no purchases, no ads
-and no third-party SDKs. It is in testing on TestFlight (build 10) while App
-Store release preparation finishes; [docs/ios.md](docs/ios.md) is its design.
+and no third-party SDKs. Version 1.0.0 (build 11) is heading to the
+[App Store](https://apps.apple.com/app/id6840760635), whose page opens once Apple
+approves it; [docs/ios.md](docs/ios.md) is its design.
 
 <table>
   <tr>
@@ -166,8 +167,8 @@ design, the card abstraction, training and evaluation.
 ## Status and roadmap
 
 **Pre-1.0, live and playable.** The site’s features and hardening for 1.0 are
-complete, and the native iPhone app is in testing on TestFlight (build 10). Only
-App Store release closeout and the owner-approved `v1.0.0` tag remain.
+complete, and the native iPhone app (version 1.0.0, build 11) is preparing for
+App Store review. Only App Store release closeout and the `v1.0.0` tag remain.
 
 [BUILD.md](BUILD.md) has every open step with its acceptance criteria, starting
 at **Now**, and [docs/roadmap.md](docs/roadmap.md) explains why the phases come
@@ -185,7 +186,7 @@ in this order.
 | 5A | One-click practice, an evaluated heads-up opponent, replay from the table | Done |
 | 5B | 6-max and 9-max bots, difficulty levels | Done |
 | 5C | A clean, professional look, now the site’s only one | Done |
-| 5D | A native iPhone app on the App Store, with cross-play | In progress: build 10 in TestFlight; ready for App Store closeout |
+| 5D | A native iPhone app on the App Store, with cross-play | In progress: build 11 attached for App Store review |
 | 6 | The rest of the site: stats, settings, acting ahead of the turn, accessibility, content pages, friend invites | Done |
 | 6A | Fixes from a code review | Done |
 | 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | In progress: hardening complete; 1.0 release closeout remains |

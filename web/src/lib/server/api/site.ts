@@ -60,10 +60,10 @@ export const PRACTICE_BLINDS = [50, 100] as const;
 /**
  * The oldest build of the iPhone app (`CFBundleVersion`) this server serves, sent in
  * `GET /api/config` (P5D.11). Raise it only when a change has to break older builds,
- * and drop their recorded sessions in `app-sessions/` with it. Build 9 is the first App
+ * and drop their recorded sessions in `app-sessions/` with it. Build 11 is the App
  * Store release (P5D.17); the TestFlight builds before it were retired with it.
  */
-export const OLDEST_APP_BUILD = 9;
+export const OLDEST_APP_BUILD = 11;
 
 export interface SiteOptions {
 	/** Signs session cookies. Keep it private and stable: changing it signs everyone out. */

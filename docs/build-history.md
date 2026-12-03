@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-03 (P5D.17 build 11)
+
+**2026-12-02 · D-33 recorded: revoke D-31, stop Phase 9 R&D, ship `v1.0.0` with current champions and shift Rust poker focus to FeltPrep.**
+- **Decision (`D-33`):** Revoked `D-31` and superseded `D-29` for 1.0 across `BUILD.md`, `AGENTS.md`, `docs/roadmap.md`, and `docs/ios.md`. Phase 9 Rust MCCFR/search R&D (`P5.8`, `P9.4`–`P9.10`) is stopped and archived to `docs/build-history.md`; RiverMind Hard ships `v1.0.0` with the current promoted strongest champions (`hu-m1-s0-1024m`, `6max-s1-s0-3600m`, `9max-o1-e50-s0`).
+- **New 1.0 closeout order:** Finish `P7.8` coordinator crossplay/screenshot runs, complete `P5D.17` App Store release (restore Smart App Banner / `UpdateLink` / README link + 3 owner App Store Connect forms, or confirm web-only), and close `P7.7` (`1.0.0` version bump, `CHANGELOG.md`, owner-approved `v1.0.0` tag, local `artifacts/` disk cleanup), then enter maintenance mode.
+- **Unrelated work & background job left untouched:** Existing uncommitted `P5.8` flop-search scratch edits in `crates/` and `web/` and pre-D-33 background run `pid 76078` (`blueprint lbr ... search-maxmargin`) were preserved untouched per shared-checkout rules; no further Phase 9 runs should be started.
+- **Strategic focus:** Primary Rust poker engineering moves to `feltprep`, with potential post-1.0 integration of FeltPrep's solver engine back into RiverMind Poker.
+
 ### P7.8 closed and handoff rotated from BUILD.md on 2026-12-03
 
 - [x] **P7.8 · No Python left** · Track A · Owner, 2026-12-01 (asked at P9.3c's end: "Port later (Track A step)")
