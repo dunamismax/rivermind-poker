@@ -1,0 +1,52 @@
+{
+  "decisions": 26659,
+  "in_the_big_blind": {
+    "bb_per_100": -30.13,
+    "hands": 5000,
+    "high": 23.89,
+    "low": -84.14
+  },
+  "less_baseline": {
+    "bb_per_100": 6.68,
+    "hands": 10000,
+    "high": 40.49,
+    "low": -27.13
+  },
+  "on_the_button": {
+    "bb_per_100": 15.93,
+    "hands": 5000,
+    "high": 73.99,
+    "low": -42.13
+  },
+  "policy": {
+    "below_smallest": 5099,
+    "decisions": 23285,
+    "hands": 10000,
+    "off_tree": 3029,
+    "reentries": 60,
+    "searched": 3374,
+    "trained": 23285,
+    "trained_share": 1.0
+  },
+  "run": {
+    "bundle": "artifacts/models/hu-m1-s0-1024m/bundle",
+    "bundle_identity": "64e80f54ac96d0ce12e08c6c772e71247243bb7ff0f7bfd4e7efc7f14f849194",
+    "player": "river search (maxmargin)",
+    "search": {
+      "floor": 0.002,
+      "iterations": 400,
+      "rivers_per_iteration": 3,
+      "safety": "maxmargin",
+      "turn": false,
+      "turn_iterations": 100
+    },
+    "seed": 0,
+    "service": "slumbot"
+  },
+  "winnings": {
+    "bb_per_100": -7.1,
+    "hands": 10000,
+    "high": 32.55,
+    "low": -46.75
+  }
+}

@@ -416,6 +416,77 @@
               }
             ]
           }
+        },
+        "search": {
+          "level": "search",
+          "settings": {
+            "floor": 0.002,
+            "iterations": 400,
+            "river_sizes": "search-river"
+          },
+          "recorded": "2026-12-03",
+          "evaluation": {
+            "candidate": "search",
+            "report": "evaluations/hu-m1-s0-1024m-search-50k",
+            "deals": 50000,
+            "seed": 0,
+            "blinds": [
+              50,
+              100
+            ],
+            "evaluated_at": "d701571cd9440a6ea4abe5dd61a27a1af7e824a2",
+            "results": [
+              {
+                "opponent": "heuristic",
+                "name": null,
+                "stack_bb": 100,
+                "hands": 100000,
+                "bb_per_100": 54.93,
+                "ci95": [
+                  49.45,
+                  60.42
+                ],
+                "gate": true
+              },
+              {
+                "opponent": "calling_station",
+                "name": null,
+                "stack_bb": 100,
+                "hands": 100000,
+                "bb_per_100": 252.93,
+                "ci95": [
+                  241.12,
+                  264.73
+                ],
+                "gate": true
+              },
+              {
+                "opponent": "blueprint",
+                "name": "hu-m1-s0-1024m",
+                "stack_bb": 100,
+                "hands": 100000,
+                "bb_per_100": 7.03,
+                "ci95": [
+                  0.81,
+                  13.25
+                ],
+                "gate": true
+              }
+            ]
+          },
+          "lbr": {
+            "report": "evaluations/hu-m1-s0-1024m-search-lbr",
+            "lbr_bb_per_100": 91.61,
+            "ci95": [
+              73.06,
+              110.16
+            ],
+            "blueprint_lbr_bb_per_100": 126.52,
+            "blueprint_ci95": [
+              120.41,
+              132.63
+            ]
+          }
         }
       }
     },
