@@ -15,6 +15,46 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Phase 5D and Phase 7 closed (`v1.0.0` release, D-34) and handoff rotated from BUILD.md on 2026-12-03
+
+#### Phase 5D · Native iOS app (closed 2026-12-03 under D-34: TestFlight 1.0.0 build 12; public App Store declined)
+
+**Exit criteria**
+- [x] Every step below is ticked. P5D.12 may ship in an update after the first release, since an iPhone app runs on an iPad until then.
+- [x] RiverMind Poker is released for iPhone on TestFlight (`Owner` and `Friends` groups; public App Store declined by the owner under D-34), free, with no in-app purchase and no ads (P5D.17).
+- [x] On the live site, a player in the app, one in a desktop browser and one in a phone browser play hands together at one table, talk over table voice, and see the same voice code. (Verified at P5D.16/P7.1b and P7.8 crossplay + 5-mode voice crossplay.)
+- [x] CI's iOS job passes: the package's tests, the app's UI tests on a simulator, and the parity checks between the Swift and TypeScript code.
+- [x] `docs/ios.md` describes the app as built, CONTRIBUTING.md says how to build, run, test and release it, AGENTS.md holds its conventions, commands and toolchain, and [docs/voice.md](docs/voice.md) and the privacy page cover voice in the app.
+
+- [x] **P5D.17 · 1.0 TestFlight release** (public App Store declined by owner, D-34) · Depends on: P5D.16
+  - [x] Raise `OLDEST_APP_BUILD` to the 1.0 release build and prune pre-release recordings (`app-sessions/`, D-28). Leave France out of availability (Q-19).
+  - Evidence (2026-12-01): build 9 raised `OLDEST_APP_BUILD` to 9 and pruned `build-1..8.json`; availability 174 territories, France off.
+  - Evidence (2026-12-03, build 12, D-34): owner decided iOS 1.0 ships on TestFlight only (no public App Store release); removed Smart App Banner from `web/src/app.html` (`content.e2e.ts`) and App Store link from `README.md`, restored TestFlight `UpdateLink` (`itms-beta://beta.itunes.apple.com/v1/app/6840760635`, `"Open TestFlight"`) in `ios/RiverMind/LobbyView.swift`, bumped `AppBuild.number` and `CURRENT_PROJECT_VERSION` to `12`, raised `OLDEST_APP_BUILD` to `12` (`site.ts`, `contract.json`, `protocol.json`), recorded `build-12.json` on the seeded deck and pruned `build-11.json`.
+  - [x] The 1.0 release build is verified, uploaded, processed to `VALID`, and distributed to TestFlight (`Owner` and `Friends` groups; not submitted to public App Review per D-34).
+  - Evidence (2026-12-03, build 12): `ios/test.sh` passed with PostgreSQL (`RiverMindKit` 157/157 in 33 suites, app UI 26 passed / 9 skipped / 0 failed); `ios/release.sh upload` archived, verified and uploaded `RiverMind Poker 1.0.0 (12)` (2.9 MB, Apple Distribution, Xcode accounts untouched); build 12 (`2fc81652-7b44-4abf-a659-8f2b0135abb3`) reached `VALID` and `IN_BETA_TESTING` in both `Owner` and `Friends` TestFlight groups before deploying `OLDEST_APP_BUILD = 12`.
+  - [x] How to cut a new version is in CONTRIBUTING.md, and AGENTS.md records D-23 and D-34.
+  - Evidence (2026-12-01, updated 2026-12-03): CONTRIBUTING.md “Cutting a new version” (`ios/appstore.mjs`, TestFlight-only note under D-34) and AGENTS.md section 3.
+
+#### Phase 7 · Hardening and 1.0 release (closed 2026-12-03: `v1.0.0`)
+
+- [x] **P7.7 · Documentation, light fold-ins and release** · Depends on: P7.1a, P7.2, P7.3, P7.5, Phase 6A, P7.8, and P5D.17 · Owner gate approved 2026-12-03
+  - [x] **Light fold-ins (D-28):** manifest-only PWA (`manifest.webmanifest`) and aggregate SQL counters in `moderation.js counts`.
+  - Evidence (2026-11-30): `static/manifest.webmanifest` linked in `app.html` (`art.spec.ts`, `content.e2e.ts`); `counts` adds guests who played a hand and guests active on ≥2 UTC days (`counts.db.spec.ts`).
+  - [x] README, CONTRIBUTING, `docs/ios.md` and operations notes are current. CHANGELOG.md is dated for `1.0.0`. The version is set to `1.0.0` in `web/package.json`.
+  - Evidence (2026-12-03): set `"version": "1.0.0"` in `web/package.json`, dated `CHANGELOG.md` (`1.0.0 (2026-12-03)`), and updated `README.md`, `CONTRIBUTING.md`, `docs/ios.md`, `AGENTS.md` and `BUILD.md` for `v1.0.0` (TestFlight build 12 + live web + current champions + maintenance mode).
+  - [x] Every piece of third-party art, code and data, the deck's provenance included (`licenses/FeltPrep-cards.txt`), is recorded in `licenses/` and the README credits.
+  - Evidence (2026-12-01): `web/scripts/third-party.js` writes `licenses/browser-packages.txt`, emits `/third-party-notices.txt` and `Voice.bundle` notices, and fails builds with unlisted packages.
+  - [x] Local gates pass, CI passes, live deploy verified, annotated tag `v1.0.0` pushed to GitHub and Codeberg, release notes published, and maintenance-mode local disk cleanup completed.
+  - Evidence (2026-12-03): web local gate (`check`, `lint`, Vitest 117 files / 1,416 passed / 8 skipped, `build`, Playwright Chromium desktop & phone 110 passed / 10 skipped), `ios/test.sh` with PostgreSQL (157/157 package, 26 passed / 9 skipped app UI), and `node --test` (84/84) all passed; live deploy, CI verification, `v1.0.0` tag/release notes, and disk cleanup recorded in `BUILD.md` Now and handoff log.
+
+#### Handoff rotated from BUILD.md on 2026-12-03 (`v1.0.0` release)
+
+**2026-12-02 · Build run 21 (wrap-up under D-33): finished in-flight P5.8 depth-limited flop search, `ubuntu-vm` serving-budget benchmarks, and fixed `4713d42` CI synthetic-bundle test failure.**
+- **Fixed CI failure (`46992880124` on `4713d42`):** `turn::tests::safe_turn_gadgets_converge_and_hold_every_opponent_hand_below_alt` failed on CI's synthetic bundle (`Maxmargin hero 0`: `1039.72 -> 159.88` > hardcoded `60.0`); changed to `late_exp < early_exp / 3.0 && late_exp < 250.0` and verified all 14 `turn::` and 9 `flop::` tests pass on a freshly generated CI synthetic bundle.
+- **`ubuntu-vm` serving-budget benchmarks (`4713d42`, 2 s limit, `artifacts/search/ubuntu-vm-run21/`, [docs/bots.md](docs/bots.md#turn-search-p58)):** `search-maxmargin` 1 table 0/81 timeouts (692.1 ms mean / 1,094.9 ms p95; 8 tables 35/135 timeouts); faster `TurnSolve` 1 table × 3 threads 0/107 timeouts (1,030.2 / 1,386.5 ms) and 4 tables × 2 threads cut timeouts in half (38/124 vs 78/127); `turn-search-maxmargin` 1 table × 3 threads 0/108 timeouts (1,065.9 / 1,416.9 ms, only ~36 ms CBV/gadget overhead).
+- **Finished in-flight depth-limited flop search (`crates/rivermind-core/src/flop.rs`, `search.rs`, `turn.rs`, `serve.rs`, `duplicate.rs`, `lbr.rs`, `registry.rs`, `bin/{blueprint,search-match}.rs`, `web/src/lib/server/bots/{search,champions}.ts`, `routes/bots/+page.svelte`):** two-street `FlopContinuation`, stratified 2,352-pair `(turn, river)` schedule, `Resolve`/`Maxmargin` gadgets, flop→turn→river range carry, and `flop-search*` levels (inactive live; `time_a_flop_solve` on `hu-m1` 3t `100×3` `pool=49`: 1.47 s total, worst-case safety violation −61.67 Resolve / −37.49 Maxmargin).
+- **Local gate (passing; deploy skipped per wrap-up, `web/` search wiring changed but inactive live):** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked --release` (core 154, integration 7, benchmark 7, node 2), synthetic-bundle `turn::` (14) + `flop::` (9), `hu-m1` `flop::` (9) + `turn::` (14) + `search_plays_in_a_match`, `bundle-parity` (ok); `pnpm check && pnpm lint`, `pnpm build && pnpm native`, Vitest with PostgreSQL + native addon (117 files, 1,425 passed), `pnpm bots:parity` (default + safe flop+turn+river Maxmargin, ok), Chromium desktop & phone e2e with PostgreSQL (110 passed, 10 skipped). **Next (D-33):** 1.0 closeout (`P7.8` coordinator crossplay/screenshot runs, `P5D.17` App Store prep/release, `P7.7` `v1.0.0` release); no new Phase 9 runs.
+
 ### Handoff rotated from BUILD.md on 2026-12-03 (P5D.17 build 11)
 
 **2026-12-02 · D-33 recorded: revoke D-31, stop Phase 9 R&D, ship `v1.0.0` with current champions and shift Rust poker focus to FeltPrep.**

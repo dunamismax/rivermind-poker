@@ -95,9 +95,8 @@ labelled bots, or both.
 RiverMind Poker is also a native iPhone app, written in Swift and SwiftUI. It
 is one more client of the same server, so people in the app and people in any
 browser share every table, invite and voice room. It has no purchases, no ads
-and no third-party SDKs. Version 1.0.0 (build 11) is heading to the
-[App Store](https://apps.apple.com/app/id6840760635), whose page opens once Apple
-approves it; [docs/ios.md](docs/ios.md) is its design.
+and no third-party SDKs. Version 1.0.0 (build 12) is distributed through
+TestFlight (not the public App Store); [docs/ios.md](docs/ios.md) is its design.
 
 <table>
   <tr>
@@ -166,13 +165,15 @@ design, the card abstraction, training and evaluation.
 
 ## Status and roadmap
 
-**Pre-1.0, live and playable.** The site’s features and hardening for 1.0 are
-complete, and the native iPhone app (version 1.0.0, build 11) is preparing for
-App Store review. Only App Store release closeout and the `v1.0.0` tag remain.
+**Version 1.0.0, live and in maintenance mode.** The site at
+[rivermindpoker.com](https://rivermindpoker.com) and the native iPhone app
+(version 1.0.0, build 12 on TestFlight) are released with the current promoted
+champions (`hu-m1-s0-1024m`, `6max-s1-s0-3600m`, `9max-o1-e50-s0`). Active Rust
+poker solver engineering has moved to FeltPrep (D-33).
 
-[BUILD.md](BUILD.md) has every open step with its acceptance criteria, starting
-at **Now**, and [docs/roadmap.md](docs/roadmap.md) explains why the phases come
-in this order.
+[BUILD.md](BUILD.md) records the maintenance state and optional post-1.0
+backlog, and [docs/roadmap.md](docs/roadmap.md) explains why the phases came in
+this order.
 
 | Phase | What | Status |
 | --- | --- | --- |
@@ -186,10 +187,10 @@ in this order.
 | 5A | One-click practice, an evaluated heads-up opponent, replay from the table | Done |
 | 5B | 6-max and 9-max bots, difficulty levels | Done |
 | 5C | A clean, professional look, now the site’s only one | Done |
-| 5D | A native iPhone app on the App Store, with cross-play | In progress: build 11 attached for App Store review |
+| 5D | A native iPhone app on TestFlight, with cross-play | Done (1.0.0 build 12 on TestFlight; public App Store declined, D-34) |
 | 6 | The rest of the site: stats, settings, acting ahead of the turn, accessibility, content pages, friend invites | Done |
 | 6A | Fixes from a code review | Done |
-| 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | In progress: hardening complete; 1.0 release closeout remains |
+| 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | Done (`v1.0.0` released 2026-12-03) |
 | 8 | After 1.0: a guest transfer code, “What would Hard do?” in replay, shared replay links | Optional post-1.0 backlog |
 | 9 | Much stronger bots: better measurement, a Rust core and trainer, real-time search | Deferred (D-33): Rust core, trainer and CLI complete; further solver R&D moved to FeltPrep |
 

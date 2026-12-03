@@ -2,9 +2,9 @@
 
 What changed in each release of RiverMind Poker. Dates are UTC. The step names (`P5.9`) refer to [BUILD.md](BUILD.md) and, once finished, [docs/build-history.md](docs/build-history.md).
 
-## 1.0.0 (not yet released)
+## 1.0.0 (2026-12-03)
 
-The first release: a free, play-money poker site at https://rivermindpoker.com and a native iPhone app, both clients of one server. The `v1.0.0` tag waits for the owner's approval and the App Store's (`P7.7`, `P5D.17`).
+The first release: a free, play-money poker site at https://rivermindpoker.com and a native iPhone app distributed via TestFlight (version 1.0.0, build 12; public App Store declined, D-34), both clients of one server.
 
 ### Playing
 
@@ -26,7 +26,7 @@ The first release: a free, play-money poker site at https://rivermindpoker.com a
 
 ### The iPhone app
 
-- A native SwiftUI app, a client of the same server: its players share every table, invite and voice room with browser players (D-19).
+- A native SwiftUI app distributed via TestFlight (version 1.0.0, build 12; public App Store declined, D-34), a client of the same server: its players share every table, invite and voice room with browser players (D-19).
 
 ### Running it
 
