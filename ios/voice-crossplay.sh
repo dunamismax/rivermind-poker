@@ -132,6 +132,9 @@ names=$(node -p 'require(process.argv[1]).names.join("|")' "$work/table.json")
 echo "table: $table, with $names"
 
 # A fresh install each run: a new guest, and a voice page that remembers no choice.
+# Boot the simulator first: `simctl uninstall` fails silently while it is shut down.
+xcrun simctl boot "$udid" 2>/dev/null || true
+xcrun simctl bootstatus "$udid" -b >/dev/null
 xcrun simctl uninstall "$udid" com.rivermindpoker.app 2>/dev/null || true
 status=0
 case "$mode" in
@@ -285,7 +288,7 @@ if (app.indexOf(web.withApp) > app.indexOf(web.afterLeave)) fail(`the app showed
 if (new Set([web.before, web.withApp, web.afterLeave, web.afterApp]).size !== 4) fail(`a code stayed the same as the group changed: ${JSON.stringify(web)}`);
 for (const one of web.tap ?? []) {
 	console.log(`listener: producer ${one.producer.slice(0, 8)}, ${one.packets} packets, senders ${JSON.stringify(one.senders)}, ` +
-		`${one.unsealed} unsealed, decoded ${one.decoded}`);
+		`${one.unsealed} unsealed, decoded ${JSON.stringify(one.decoded)}`);
 }
 console.log(`voice cross-play: the app (seat ${web.appSeat}) shared “${web.withApp}” with Chromium, ` +
 	`Firefox and WebKit, then “${web.afterLeave}” once WebKit left; Firefox heard the app speak; ` +

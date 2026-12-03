@@ -22,7 +22,7 @@ The first release: a free, play-money poker site at https://rivermindpoker.com a
 
 ### Bots
 
-- RiverMind Easy, Medium and Hard, always labelled as bots (D-7). Hard is a champion trained offline with Monte Carlo CFR: heads-up (`hu-m1-s0-1024m`), six seats (`6max-s1-s0-3600m`) and, at seven to nine, a model built on the six-seat one (`9max-o1`). Every claim about a bot's strength links to a published evaluation in [docs/evaluations](docs/evaluations/), and [docs/models.md](docs/models.md) lists every run put to the promotion gate.
+- RiverMind Easy, Medium and Hard, always labelled as bots (D-7). Hard is a champion trained offline with Monte Carlo CFR: heads-up (`hu-m1-s0-1024m`), six seats (`6max-s1-s0-3600m`) and, at seven to nine, a model built on the six-seat one (`9max-o1-e50-s0`). Every claim about a bot's strength links to a published evaluation in [docs/evaluations](docs/evaluations/), and [docs/models.md](docs/models.md) lists every run put to the promotion gate.
 
 ### The iPhone app
 
@@ -30,6 +30,6 @@ The first release: a free, play-money poker site at https://rivermindpoker.com a
 
 ### Running it
 
-- SvelteKit on Node with PostgreSQL 18 and Drizzle, behind Caddy, on the owner's server (D-14); the Python code is the reference engine and the offline training.
+- SvelteKit on Node with PostgreSQL 18 and Drizzle, behind Caddy, on the owner's server (D-14); the Rust core in `crates/` holds the reference engine and offline training, evaluation and bundle tooling, with serving bundles memory-mapped through `rivermind.node` (D-32, P9.3a, P9.3c).
 - Restart-safe tables (hands in progress survive a deploy), fix-forward deploys with a checked release candidate, backups verified by a restore, aggregate counts and uptime monitoring, a load test ([docs/load-test.md](docs/load-test.md)) and a security review ([docs/security-review.md](docs/security-review.md)).
 - No third-party tracking, no ads and no free-text chat.
