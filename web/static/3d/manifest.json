@@ -15,7 +15,7 @@
 	"tableDimensions": {
 		"length": 2.44,
 		"width": 1.22,
-		"feltY": 0.0,
+		"feltY": 0,
 		"floorY": -0.76,
 		"railHeight": 0.055,
 		"railWidth": 0.12,
@@ -44,10 +44,14 @@
 				"source": "assets-3d/blender/poker-table.blend",
 				"raw": "assets-3d/raw/poker-table-raw.glb",
 				"step": "P11.2",
-				"status": "authored-raw",
-				"dimensions": [2.44, 0.815, 1.22],
+				"status": "ready",
+				"dimensions": [
+					2.44,
+					0.815,
+					1.22
+				],
 				"triangles": 11068,
-				"bytes": null,
+				"bytes": 123052,
 				"materials": [
 					"felt-baize",
 					"betting-line-brass",
@@ -57,7 +61,13 @@
 					"pedestal-wood",
 					"cup-liner"
 				],
-				"license": "GPL-3.0-or-later"
+				"license": "GPL-3.0-or-later",
+				"compression": [
+					"KHR_mesh_quantization",
+					"EXT_meshopt_compression",
+					"weld",
+					"prune"
+				]
 			},
 			{
 				"id": "table-props",
@@ -65,10 +75,14 @@
 				"source": "assets-3d/blender/cardroom-lookdev.blend",
 				"raw": "assets-3d/raw/table-props-raw.glb",
 				"step": "P11.2",
-				"status": "authored-raw",
-				"dimensions": [1.56, 2.11, 0.34],
+				"status": "ready",
+				"dimensions": [
+					1.56,
+					2.11,
+					0.34
+				],
 				"triangles": 2506,
-				"bytes": null,
+				"bytes": 29336,
 				"materials": [
 					"ivory-acrylic",
 					"dealer-ink",
@@ -78,7 +92,13 @@
 					"matte-ebony",
 					"pendant-bulb"
 				],
-				"license": "GPL-3.0-or-later"
+				"license": "GPL-3.0-or-later",
+				"compression": [
+					"KHR_mesh_quantization",
+					"EXT_meshopt_compression",
+					"weld",
+					"prune"
+				]
 			},
 			{
 				"id": "lounge-room",
@@ -86,12 +106,26 @@
 				"source": "assets-3d/blender/cardroom-lookdev.blend",
 				"raw": "assets-3d/raw/lounge-room-raw.glb",
 				"step": "P11.2",
-				"status": "authored-raw",
-				"dimensions": [9.0, 3.2, 7.0],
+				"status": "ready",
+				"dimensions": [
+					9,
+					3.2,
+					7
+				],
 				"triangles": 108,
-				"bytes": null,
-				"materials": ["lounge-wall", "lounge-trim", "lounge-floor"],
-				"license": "GPL-3.0-or-later"
+				"bytes": 5464,
+				"materials": [
+					"lounge-wall",
+					"lounge-trim",
+					"lounge-floor"
+				],
+				"license": "GPL-3.0-or-later",
+				"compression": [
+					"KHR_mesh_quantization",
+					"EXT_meshopt_compression",
+					"weld",
+					"prune"
+				]
 			},
 			{
 				"id": "clay-chip",
@@ -99,12 +133,26 @@
 				"source": "assets-3d/blender/clay-chip.blend",
 				"raw": "assets-3d/raw/clay-chip-raw.glb",
 				"step": "P11.3",
-				"status": "authored-raw",
-				"dimensions": [0.039, 0.0033, 0.039],
+				"status": "ready",
+				"dimensions": [
+					0.039,
+					0.0033,
+					0.039
+				],
 				"triangles": 512,
-				"bytes": null,
-				"materials": ["clay-chip-body", "clay-chip-stripe", "clay-chip-inlay"],
-				"license": "GPL-3.0-or-later"
+				"bytes": 10744,
+				"materials": [
+					"clay-chip-body",
+					"clay-chip-stripe",
+					"clay-chip-inlay"
+				],
+				"license": "GPL-3.0-or-later",
+				"compression": [
+					"KHR_mesh_quantization",
+					"EXT_meshopt_compression",
+					"weld",
+					"prune"
+				]
 			},
 			{
 				"id": "playing-card",
@@ -112,12 +160,26 @@
 				"source": "assets-3d/blender/playing-card.blend",
 				"raw": "assets-3d/raw/playing-card-raw.glb",
 				"step": "P11.3",
-				"status": "authored-raw",
-				"dimensions": [0.066, 0.00032, 0.0883],
+				"status": "ready",
+				"dimensions": [
+					0.066,
+					0.00032,
+					0.0883
+				],
 				"triangles": 188,
-				"bytes": null,
-				"materials": ["card-face", "card-back", "card-edge"],
-				"license": "GPL-3.0-or-later"
+				"bytes": 5456,
+				"materials": [
+					"card-face",
+					"card-back",
+					"card-edge"
+				],
+				"license": "GPL-3.0-or-later",
+				"compression": [
+					"KHR_mesh_quantization",
+					"EXT_meshopt_compression",
+					"weld",
+					"prune"
+				]
 			}
 		],
 		"textures": [
@@ -127,10 +189,13 @@
 				"source": "web/src/lib/art/cards/faces/*.svg",
 				"raw": "assets-3d/raw/textures/cards-faces.png",
 				"step": "P11.3",
-				"status": "authored-raw",
-				"resolution": [2048, 2048],
+				"status": "ready",
+				"resolution": [
+					2048,
+					2048
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 178046,
 				"license": "GPL-3.0-or-later (FeltPrep contribution, licenses/FeltPrep-cards.txt)"
 			},
 			{
@@ -139,10 +204,13 @@
 				"source": "web/src/lib/art/cards/backs/*.svg",
 				"raw": "assets-3d/raw/textures/cards-backs.png",
 				"step": "P11.3",
-				"status": "authored-raw",
-				"resolution": [1024, 512],
+				"status": "ready",
+				"resolution": [
+					1024,
+					512
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 36774,
 				"license": "GPL-3.0-or-later (FeltPrep contribution, licenses/FeltPrep-cards.txt)"
 			},
 			{
@@ -151,10 +219,13 @@
 				"source": "assets-3d/blender/poker-table.blend",
 				"raw": "assets-3d/raw/textures/table-felt-orm.png",
 				"step": "P11.2",
-				"status": "authored-raw",
-				"resolution": [1024, 1024],
+				"status": "ready",
+				"resolution": [
+					1024,
+					1024
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 383417,
 				"license": "GPL-3.0-or-later"
 			},
 			{
@@ -163,10 +234,13 @@
 				"source": "assets-3d/blender/poker-table.blend",
 				"raw": "assets-3d/raw/textures/table-felt-normal.png",
 				"step": "P11.2",
-				"status": "authored-raw",
-				"resolution": [1024, 1024],
+				"status": "ready",
+				"resolution": [
+					1024,
+					1024
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 1307,
 				"license": "GPL-3.0-or-later"
 			},
 			{
@@ -174,10 +248,13 @@
 				"path": "/3d/textures/felt-weave-normal.ktx2",
 				"source": "assets-3d/raw/textures/felt-weave-normal.png",
 				"step": "P11.4",
-				"status": "planned",
-				"resolution": [512, 512],
+				"status": "ready",
+				"resolution": [
+					512,
+					512
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 256494,
 				"license": "GPL-3.0-or-later"
 			},
 			{
@@ -185,10 +262,13 @@
 				"path": "/3d/textures/felt-weave-orm.ktx2",
 				"source": "assets-3d/raw/textures/felt-weave-orm.png",
 				"step": "P11.4",
-				"status": "planned",
-				"resolution": [512, 512],
+				"status": "ready",
+				"resolution": [
+					512,
+					512
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 135302,
 				"license": "GPL-3.0-or-later"
 			},
 			{
@@ -196,10 +276,13 @@
 				"path": "/3d/textures/wood-walnut-base.ktx2",
 				"source": "assets-3d/raw/textures/wood-walnut-base.png",
 				"step": "P11.4",
-				"status": "planned",
-				"resolution": [1024, 1024],
+				"status": "ready",
+				"resolution": [
+					1024,
+					1024
+				],
 				"encoding": "ETC1S",
-				"bytes": null,
+				"bytes": 30886,
 				"license": "GPL-3.0-or-later"
 			},
 			{
@@ -207,10 +290,13 @@
 				"path": "/3d/textures/wood-walnut-normal.ktx2",
 				"source": "assets-3d/raw/textures/wood-walnut-normal.png",
 				"step": "P11.4",
-				"status": "planned",
-				"resolution": [1024, 1024],
+				"status": "ready",
+				"resolution": [
+					1024,
+					1024
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 358888,
 				"license": "GPL-3.0-or-later"
 			},
 			{
@@ -218,10 +304,13 @@
 				"path": "/3d/textures/leather-grain-normal.ktx2",
 				"source": "assets-3d/raw/textures/leather-grain-normal.png",
 				"step": "P11.4",
-				"status": "planned",
-				"resolution": [512, 512],
+				"status": "ready",
+				"resolution": [
+					512,
+					512
+				],
 				"encoding": "UASTC",
-				"bytes": null,
+				"bytes": 232748,
 				"license": "GPL-3.0-or-later"
 			}
 		],
@@ -231,9 +320,12 @@
 				"path": "/3d/env/cardroom.hdr",
 				"source": "assets-3d/raw/env/cardroom.exr",
 				"step": "P11.4",
-				"status": "planned",
-				"resolution": [512, 256],
-				"bytes": null,
+				"status": "ready",
+				"resolution": [
+					512,
+					256
+				],
+				"bytes": 345723,
 				"license": "GPL-3.0-or-later"
 			}
 		],
@@ -242,102 +334,110 @@
 				"id": "card-deal",
 				"path": "/3d/audio/card-deal.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 1577,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "card-slide",
 				"path": "/3d/audio/card-slide.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 2207,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "card-flip",
 				"path": "/3d/audio/card-flip.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 1605,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "chip-single",
 				"path": "/3d/audio/chip-single.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 1774,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "chip-stack",
 				"path": "/3d/audio/chip-stack.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 3213,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "chip-shuffle",
 				"path": "/3d/audio/chip-shuffle.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 5739,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "check-knock",
 				"path": "/3d/audio/check-knock.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 2318,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "pot-sweep",
 				"path": "/3d/audio/pot-sweep.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 4678,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "allin-stinger",
 				"path": "/3d/audio/allin-stinger.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 5266,
 				"license": "GPL-3.0-or-later"
 			},
 			{
 				"id": "showdown-stinger",
 				"path": "/3d/audio/showdown-stinger.ogg",
 				"step": "P11.4",
-				"status": "planned",
+				"status": "ready",
 				"channels": 1,
 				"sampleRate": 48000,
-				"bytes": null,
+				"bytes": 7573,
 				"license": "GPL-3.0-or-later"
 			}
 		]
+	},
+	"totals": {
+		"modelsBytes": 174052,
+		"texturesBytes": 1613862,
+		"cardsAtlasJsonBytes": 15368,
+		"envBytes": 345723,
+		"audioBytes": 35950,
+		"totalBytes": 2184955
 	}
 }

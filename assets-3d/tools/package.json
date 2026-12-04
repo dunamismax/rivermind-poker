@@ -1,0 +1,16 @@
+{
+	"name": "rivermind-poker-3d-tools",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"description": "Offline 3D glTF/KTX2 asset compression toolchain (never bundled into browser code)",
+	"license": "GPL-3.0-or-later",
+	"dependencies": {
+		"@gltf-transform/core": "4.5.1",
+		"@gltf-transform/extensions": "4.5.1",
+		"@gltf-transform/functions": "4.5.1",
+		"ktx2-encoder": "0.6.0",
+		"meshoptimizer": "1.3.0",
+		"pngjs": "7.0.0"
+	}
+}
