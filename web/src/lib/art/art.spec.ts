@@ -234,11 +234,11 @@ test('the icons are the mark, drawn as their generator draws them, and the page 
 	expect([...svgs.keys(), ...images.keys()].sort()).toEqual(
 		[...Object.keys(icons.ICONS), card].sort()
 	);
-	// Nothing else is in static/ but robots.txt and the web app manifest.
+	// Nothing else is in static/ but robots.txt, the web app manifest, and 3d/.
 	expect(readdirSync(new URL('static/', WEB)).sort()).toEqual(
 		[...Object.keys(icons.ICONS), card]
 			.map((p) => p.replace('static/', ''))
-			.concat('robots.txt', 'manifest.webmanifest')
+			.concat('robots.txt', 'manifest.webmanifest', '3d')
 			.sort()
 	);
 	const colours = new Set(palette.values());
