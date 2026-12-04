@@ -26,7 +26,7 @@ export function appBuild(header: string | null | undefined): number | null {
 }
 
 /** What is counted. */
-export const COUNTED = ['guest_made', 'session', 'socket', 'guest_deleted'] as const;
+export const COUNTED = ['guest_made', 'session', 'socket', 'guest_deleted', 'signed_in'] as const;
 export type Counted = (typeof COUNTED)[number];
 
 export type CountsByClient = Record<Counted, Record<ClientKind, number>>;

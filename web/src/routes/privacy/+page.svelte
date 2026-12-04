@@ -7,7 +7,13 @@
 	import ContentLinks from '#lib/components/ContentLinks.svelte';
 	import PageMeta from '#lib/components/PageMeta.svelte';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
-	import { ACCESS_LOG_DAYS, POLICIES_UPDATED, SESSION_DAYS, SOURCE } from '#lib/nl/policies.ts';
+	import {
+		ACCESS_LOG_DAYS,
+		POLICIES_UPDATED,
+		SESSION_DAYS,
+		SOURCE,
+		USERNAME_COOLDOWN_DAYS
+	} from '#lib/nl/policies.ts';
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
@@ -24,9 +30,9 @@
 		<h2 class="mb-5 text-l text-gold text-shadow-ink">Privacy</h2>
 		<p class="lead text-paper">
 			RiverMind Poker is a free game of no-limit hold’em for play chips, run by one person on a
-			server of their own. It has no accounts, no ads and no trackers, and it never sells or shares
-			what it keeps. This page lists everything it keeps, in the browser and in the iPhone app, for
-			how long, and why.
+			server of their own. Accounts are optional, and it has no ads and no trackers, and it never
+			sells or shares what it keeps. This page lists everything it keeps, in the browser and in the
+			iPhone app, for how long, and why.
 		</p>
 		<p class="mt-4 text-s text-haze">Last changed {POLICIES_UPDATED}.</p>
 
@@ -58,6 +64,42 @@
 				make one. It lasts {SESSION_DAYS} days after your last visit. In the iPhone app the same value
 				is kept in the phone’s Keychain instead. Your settings (the card back, the table’s speed, sounds
 				and keys, and voice’s settings) stay in your browser’s own storage and are never sent to the site.
+			</p>
+		</section>
+
+		<section aria-labelledby="account">
+			<h3 id="account" class={heading}>Signing in with Google (optional)</h3>
+			<p>
+				You never have to sign in. If you choose to sign in with Google, your guest becomes your
+				account, so that you can play as you on any browser and in the iPhone app. Then:
+			</p>
+			<ul class="{list} my-4">
+				<li>
+					The site asks Google only for the <code>openid</code> scope. Google tells it an account number
+					that tells your Google account apart, and nothing else: the site never sees your email address,
+					your name or your picture, and never asks Google for them.
+				</li>
+				<li>
+					The site keeps that number, linked to your account, and when the account was made. Your
+					account keeps everything your guest kept: its chips, hands, stats, mutes, blocks and
+					reports.
+				</li>
+				<li>
+					If you choose a username, the site keeps it and when it last changed (a username can
+					change once every {USERNAME_COOLDOWN_DAYS} days), and others see it at the table and in their
+					hands. Before you choose one, others see your guest’s name.
+				</li>
+				<li>
+					Signing in on a device that already has a guest of its own leaves that guest as it is:
+					players are never merged, and no chips move between them.
+				</li>
+				<li>
+					While you sign in, Google’s own sign-in page is shown by Google, under Google’s privacy
+					policy. The site loads nothing from Google on its other pages.
+				</li>
+			</ul>
+			<p>
+				Signing out ends the session on that device. Signing out everywhere ends it on every device.
 			</p>
 		</section>
 
@@ -95,8 +137,8 @@
 			<h3 id="app" class={heading}>In the iPhone app</h3>
 			<ul class={list}>
 				<li>
-					The app keeps what a browser keeps, and nothing more: the guest in the Keychain, and your
-					settings (card back, sounds, haptics, voice) on the phone.
+					The app keeps what a browser keeps, and nothing more: the guest or account’s session in
+					the Keychain, and your settings (card back, sounds, haptics, voice) on the phone.
 				</li>
 				<li>
 					It tells the server its build number, which is the same for every copy of that build, so
@@ -108,7 +150,11 @@
 					you choose to share crash reports with developers in your iPhone’s settings, Apple passes
 					them on.
 				</li>
-				<li>The app’s guest is not your browser’s: each has its own name and chips.</li>
+				<li>
+					The app’s guest is not your browser’s: each has its own name and chips, unless you sign in
+					to the same account in both. Signing in in the app opens Google’s page in Apple’s own
+					sign-in sheet; the app never sees your Google password.
+				</li>
 			</ul>
 		</section>
 
@@ -122,7 +168,8 @@
 				<li>Nothing is sold, and nothing is shared with anyone else.</li>
 				<li>
 					Chips can never be bought, so the site never asks for payment details. It never asks for
-					your real name, email address, phone number or location.
+					your real name, email address, phone number or location, and does not get them from
+					Google.
 				</li>
 			</ul>
 		</section>
@@ -130,11 +177,13 @@
 		<section aria-labelledby="keeping">
 			<h3 id="keeping" class={heading}>How long, and deleting it</h3>
 			<p>
-				Your guest and what it has are kept until you delete it.
-				<a class="text-gold-light" href={resolve('/guest')}>Your guest</a> (in the app, the lobby’s “Delete
-				this guest”) deletes it and everything it has, for good: its name, chips and their history, its
-				hands, mutes, blocks and reports. In the hands of the others who played with it, its seat shows
-				as “Former guest”, so they can still replay their own hands.
+				Your guest or account and what it has are kept until you delete it.
+				<a class="text-gold-light" href={resolve('/profile')}>Your profile</a> (in the app, “Delete this
+				guest” or “Delete this account” in the lobby) deletes it and everything it has, for good: its
+				name and username, chips and their history, its hands, mutes, blocks and reports, and its link
+				to your Google account. In the hands of the others who played with it, its seat shows as “Former
+				guest”, so they can still replay their own hands. Signing in with the same Google account afterwards
+				makes a new, empty account.
 			</p>
 		</section>
 

@@ -70,6 +70,11 @@ RuntimeDirectoryMode=0700
 Environment=RIVERMIND_ADMIN_SOCKET=%t/%N/admin.sock
 # DATABASE_URL for the rivermind_poker_web role, from deploy/setup-database.sh.
 EnvironmentFile=/etc/web-apps/rivermind_poker/web.env
+# Sign in with Google (P11.1): RIVERMIND_GOOGLE_CLIENT_ID and RIVERMIND_GOOGLE_CLIENT_SECRET,
+# in a root-only file of their own (setup-database.sh rewrites web.env). Optional: without
+# it the site offers no sign-in and guests play as always. The client's redirect URI is
+# https://rivermindpoker.com/api/auth/google/callback (ORIGIN above).
+EnvironmentFile=-/etc/web-apps/rivermind_poker/google.env
 # The secret that signs session cookies, made by the first table server, so
 # every guest stays signed in. It stays root-only where it is; systemd hands
 # this service a read-only copy that the dynamic user can read.

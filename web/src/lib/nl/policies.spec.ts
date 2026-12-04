@@ -1,12 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SESSION_SECONDS } from '../server/api/auth.ts';
-import { ACCESS_LOG_DAYS, SESSION_DAYS } from './policies.ts';
+import { USERNAME_COOLDOWN_DAYS as COOLDOWN } from '../server/api/accounts.ts';
+import { ACCESS_LOG_DAYS, SESSION_DAYS, USERNAME_COOLDOWN_DAYS } from './policies.ts';
 
 // What the privacy policy and the terms state must be what the code does (P5D.15).
 describe('the facts the policies state', () => {
 	it('gives the session cookie’s life as auth.ts sets it', () => {
 		expect(SESSION_DAYS * 24 * 3600).toBe(SESSION_SECONDS);
+	});
+
+	it('gives the username cooldown as accounts.ts sets it', () => {
+		expect(USERNAME_COOLDOWN_DAYS).toBe(COOLDOWN);
 	});
 
 	it('gives the access log’s life as the Caddy site keeps it', () => {

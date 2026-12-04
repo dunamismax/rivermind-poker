@@ -297,6 +297,26 @@ public final class LobbyModel {
         }
     }
 
+    /// The app signed in or out (P11.1), so the session may now be another player's. A table
+    /// followed as the player before is let go, and the lobby shows the player the app now
+    /// is, without passing through `.loading`, so a profile pushed over it stays.
+    public func accountChanged(leaving table: TableConnection? = nil) async {
+        guard case let .ready(config, before) = state else { return await load() }
+        do {
+            let guest = try await client.startSession()
+            if guest.playerID != before.playerID {
+                table?.disconnect()
+                table?.forgetTable()
+            }
+            balance = guest.balance
+            state = .ready(config, guest: guest)
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     /// Deletes this guest and their data (P5D.11), after the screen has asked twice. The
     /// table connection lets go of the table first, so it does not try to rejoin.
     public func deleteGuest(leaving table: TableConnection? = nil) async {

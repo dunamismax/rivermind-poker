@@ -74,6 +74,25 @@
 			</ul>
 		</section>
 
+		<section aria-labelledby="accounts">
+			<h3 id="accounts" class={heading}>Accounts and usernames</h3>
+			<ul class={list}>
+				<li>
+					An account is optional: you can always play as a guest. Signing in with Google makes your
+					guest your account. Keep one account; an account cannot be merged with another, and chips
+					never move between players.
+				</li>
+				<li>
+					A username is yours while your account lasts. It must not pretend to be the site, its
+					staff, a bot or another person, and must not be rude or hateful. The person who runs the
+					site can replace a username that breaks these terms with a random name.
+				</li>
+				<li>
+					You can delete your account at any time from your profile; it goes with everything it has.
+				</li>
+			</ul>
+		</section>
+
 		<section aria-labelledby="voice">
 			<h3 id="voice" class={heading}>Table voice is for adults</h3>
 			<ul class={list}>

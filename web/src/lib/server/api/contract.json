@@ -561,7 +561,7 @@
 				"headers": {
 					"content-type": "application/json"
 				},
-				"body": "{\"protocol\":2,\"bots\":[{\"kind\":\"random\",\"label\":\"Random bot\"},{\"kind\":\"calling_station\",\"label\":\"Calling bot\"},{\"kind\":\"heuristic\",\"label\":\"RiverMind Easy\"}],\"seat_counts\":[2,3,4,5,6,7,8,9],\"stakes\":[{\"small_blind\":25,\"big_blind\":50},{\"small_blind\":50,\"big_blind\":100},{\"small_blind\":100,\"big_blind\":200},{\"small_blind\":500,\"big_blind\":1000}],\"reactions\":[{\"kind\":\"hello\",\"text\":\"Hi!\"},{\"kind\":\"nice_hand\",\"text\":\"Nice hand\"},{\"kind\":\"well_played\",\"text\":\"Well played\"},{\"kind\":\"good_game\",\"text\":\"Good game\"},{\"kind\":\"unlucky\",\"text\":\"Unlucky\"},{\"kind\":\"thanks\",\"text\":\"Thanks\"},{\"kind\":\"wow\",\"text\":\"Wow\"},{\"kind\":\"thinking\",\"text\":\"Thinking…\"}],\"practice_stack\":10000,\"oldest_app_build\":12}"
+				"body": "{\"protocol\":2,\"bots\":[{\"kind\":\"random\",\"label\":\"Random bot\"},{\"kind\":\"calling_station\",\"label\":\"Calling bot\"},{\"kind\":\"heuristic\",\"label\":\"RiverMind Easy\"}],\"seat_counts\":[2,3,4,5,6,7,8,9],\"stakes\":[{\"small_blind\":25,\"big_blind\":50},{\"small_blind\":50,\"big_blind\":100},{\"small_blind\":100,\"big_blind\":200},{\"small_blind\":500,\"big_blind\":1000}],\"reactions\":[{\"kind\":\"hello\",\"text\":\"Hi!\"},{\"kind\":\"nice_hand\",\"text\":\"Nice hand\"},{\"kind\":\"well_played\",\"text\":\"Well played\"},{\"kind\":\"good_game\",\"text\":\"Good game\"},{\"kind\":\"unlucky\",\"text\":\"Unlucky\"},{\"kind\":\"thanks\",\"text\":\"Thanks\"},{\"kind\":\"wow\",\"text\":\"Wow\"},{\"kind\":\"thinking\",\"text\":\"Thinking…\"}],\"practice_stack\":10000,\"oldest_app_build\":12,\"sign_in\":[]}"
 			}
 		},
 		{
@@ -772,7 +772,7 @@
 					"content-type": "application/json",
 					"set-cookie": "rm_session=*; HttpOnly; Max-Age=15552000; Path=/; SameSite=lax; Secure"
 				},
-				"body": "{\"player_id\":\"*\",\"name\":\"*\",\"created\":true,\"balance\":20000}"
+				"body": "{\"player_id\":\"*\",\"name\":\"*\",\"created\":true,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 			}
 		},
 		{
@@ -790,7 +790,7 @@
 					"content-type": "application/json",
 					"set-cookie": "rm_session=s1.p_contractAlice01.1795000000.2dbb4e8df9d1f807115e99c4638e757a5b8ce35c48a925768db2ad0e9bd3bf73; HttpOnly; Max-Age=15552000; Path=/; SameSite=lax; Secure"
 				},
-				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000}"
+				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 			}
 		},
 		{
@@ -806,7 +806,7 @@
 				"headers": {
 					"content-type": "application/json"
 				},
-				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000}"
+				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 			}
 		},
 		{
@@ -823,7 +823,7 @@
 					"content-type": "application/json",
 					"set-cookie": "rm_session=s1.p_contractAlice01.1795000000.2dbb4e8df9d1f807115e99c4638e757a5b8ce35c48a925768db2ad0e9bd3bf73; HttpOnly; Max-Age=15552000; Path=/; SameSite=lax; Secure"
 				},
-				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000}"
+				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 			}
 		},
 		{
@@ -841,7 +841,7 @@
 				"headers": {
 					"content-type": "application/json"
 				},
-				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000}"
+				"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 			}
 		},
 		{
@@ -860,7 +860,7 @@
 					"content-type": "application/json",
 					"set-cookie": "rm_session=*; HttpOnly; Max-Age=15552000; Path=/; SameSite=lax"
 				},
-				"body": "{\"player_id\":\"*\",\"name\":\"*\",\"created\":true,\"balance\":20000}"
+				"body": "{\"player_id\":\"*\",\"name\":\"*\",\"created\":true,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 			}
 		},
 		{

@@ -126,10 +126,15 @@ export class TableServer {
 	 *   wallets, tables and hands in (the P5.9 journey). Without one, everything lives in memory.
 	 * @param voicePort Table voice (P4C.6): a voice service from the source on this port,
 	 *   which the Node server offers to pages and passes /voice on to.
+	 * @param env More of the Node server's environment, such as a sign-in provider (P11.1).
 	 */
 	constructor(
 		readonly port: number,
-		{ databaseUrl = '', voicePort = 0 }: { databaseUrl?: string; voicePort?: number } = {}
+		{
+			databaseUrl = '',
+			voicePort = 0,
+			env = {}
+		}: { databaseUrl?: string; voicePort?: number; env?: NodeJS.ProcessEnv } = {}
 	) {
 		this.url = `http://127.0.0.1:${port}`;
 		let voice: NodeJS.ProcessEnv = {};
@@ -180,7 +185,8 @@ export class TableServer {
 				PORT: String(port),
 				ORIGIN: this.url,
 				...tables,
-				...voice
+				...voice,
+				...env
 			}
 		);
 	}

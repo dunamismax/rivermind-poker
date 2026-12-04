@@ -37,7 +37,7 @@
 					"headers": {
 						"content-type": "application/json"
 					},
-					"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000}"
+					"body": "{\"player_id\":\"p_contractAlice01\",\"name\":\"Guest 8735\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 				}
 			}
 		},
@@ -52,7 +52,7 @@
 					"headers": {
 						"content-type": "application/json"
 					},
-					"body": "{\"player_id\":\"p_contractBob0001\",\"name\":\"Guest 4879\",\"created\":false,\"balance\":20000}"
+					"body": "{\"player_id\":\"p_contractBob0001\",\"name\":\"Guest 4879\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 				}
 			}
 		},
@@ -67,7 +67,7 @@
 					"headers": {
 						"content-type": "application/json"
 					},
-					"body": "{\"player_id\":\"p_contractCarol01\",\"name\":\"Guest 6542\",\"created\":false,\"balance\":20000}"
+					"body": "{\"player_id\":\"p_contractCarol01\",\"name\":\"Guest 6542\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 				}
 			}
 		},
@@ -82,7 +82,7 @@
 					"headers": {
 						"content-type": "application/json"
 					},
-					"body": "{\"player_id\":\"p_contractDave001\",\"name\":\"Guest 5266\",\"created\":false,\"balance\":20000}"
+					"body": "{\"player_id\":\"p_contractDave001\",\"name\":\"Guest 5266\",\"created\":false,\"balance\":20000,\"signed_in\":false,\"username\":null}"
 				}
 			}
 		},

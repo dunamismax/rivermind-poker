@@ -12,14 +12,17 @@ test('a guest deletes themself and starts again as someone new', async ({
 	await page.goto('/');
 	const link = page
 		.getByRole('navigation', { name: 'More' })
-		.getByRole('link', { name: 'Your guest' });
-	await expect(link).toHaveAttribute('href', '/guest');
+		.getByRole('link', { name: 'Your profile' });
+	await expect(link).toHaveAttribute('href', '/profile');
 	await sitDown(page, 2);
 	const me = await nameOf(page);
 	const tableId = await tableIdOf(page);
 	const before = (await (await page.request.post('/api/session')).json()) as { player_id: string };
 
+	// The old address still opens the page (P11.1).
 	await page.goto('/guest');
+	await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+	await page.goto('/profile');
 	await expect(page.locator('.who .name')).toHaveText(me);
 	await noOverflow(page);
 

@@ -54,7 +54,9 @@ The app speaks exactly what a page speaks. Nothing on the server is for the app 
 | --- | --- | --- |
 | `GET /api/config` | protocol version, bots with their evaluations, seat counts, stakes, reactions, the practice stack, the oldest app build served | P5D.1, P5D.11 |
 | `POST /api/session` | make or renew the guest, and its `rm_session` cookie | P5D.2 |
-| `DELETE /api/guest` | delete the guest and their data | P5D.11 |
+| `DELETE /api/guest` | delete the guest and their data, or the account and its data | P5D.11, P11.1 |
+| `GET /api/account`, `PUT /api/account/username`, `POST /api/account/sign-out` | the profile: guest or account, the username, signing out | P11.1 |
+| `GET /api/auth/google/start?app_challenge=…` (in the sign-in sheet), `POST /api/auth/app` | signing in with Google, and redeeming the sheet's hand-off code | P11.1 |
 | `GET /api/wallet` | the play-chip balance and top-up rules | P5D.6 |
 | `GET /api/tables`, `POST /api/tables` | the open tables, and a new one | P5D.6 |
 | `POST`, `DELETE /api/tables/{id}/seat`, `/waitlist` | sitting down and waiting, and giving either up | P5D.6 |
@@ -97,9 +99,22 @@ The site's guest is a signed `rm_session` cookie (`HttpOnly`, `SameSite=Lax`, 18
 - A 401 means the session ended (it expired, or the server's secret changed): the client makes the guest again with `POST /api/session` and asks once more, as a page's reload does. A 429 is reported with its `Retry-After` and never retried. The client asks once for each thing a person does, as a page does, so it stays within the API's limit (a burst of 60 requests, then 2 a second, per guest) and Caddy's (30 new guests, tables and practice tables, and 60 seatings, a minute per address); a test walks every route against a local server in under 30 requests.
 - The app's guest is not the browser's (Q-15): the app says so where a player would look for their chips.
 
+## Signing in with Google (P11.1)
+
+Signing in is optional; the app plays as a guest until the person signs in from **Your profile** (`ProfileView.swift`, `AccountModel` and `AppSignIn` in `Account.swift`). The app holds no SDK of Google's (Q-6). The flow:
+
+1. `AppSignIn.begin` makes a secret (32 random bytes, base64url) and its PKCE `S256` challenge, kept in memory for this one sign-in.
+2. SwiftUI's `WebAuthenticationSession` (Apple's sign-in sheet, `.shared` browser session, so a person already signed in to Google in Safari need not type their password) opens `https://rivermindpoker.com/api/auth/google/start?app_challenge=<challenge>`. The site runs the web flow (OpenID Connect with PKCE, `state` and `nonce`, scope `openid` only: Google gives the site an account number and nothing else) in that sheet, whose browser holds none of the app's cookies.
+3. At the end the site sends the sheet to `com.rivermindpoker.app://signed-in?code=<hand-off code>` (or `?error=cancelled|failed|expired`), which closes it. The scheme needs no `CFBundleURLTypes` entry: the sheet catches it itself, so no other app can.
+4. The app posts the code and the secret to `POST /api/auth/app` with its own `rm_session`. The code is signed by the server, good once, for two minutes, and only with the secret behind its challenge. The answer sets the account's `rm_session`, which the client keeps in the Keychain as always.
+
+What signing in does is the site's rule (`signin.ts`): a guest who signs in for the first time becomes the account, keeping its chips, hands and stats; signing in to an account that already exists makes the app play as that account and leaves the app's guest as it was (never merged, no chips move, D-1); a device already signed in to one account that signs in to another plays as that other account. The lobby then reloads, and a table followed as the old player is let go (`LobbyModel.accountChanged`). Signing out (`POST /api/account/sign-out`, optionally everywhere) clears the cookie, and the app starts again as a new guest. Usernames (3 to 20 letters, digits and underscores, unique whatever their capitals, one change every 30 days) are chosen on the profile and become the player's name at the table.
+
+App Store note: guideline 4.8 asks an app that offers a third-party sign-in to offer Sign in with Apple too. The app is distributed through TestFlight only (D-34); before any public App Store submission, Sign in with Apple would have to be added (`player_accounts.provider` already allows more than one provider).
+
 ## Deleting the guest
 
-App Review's guideline 5.1.1(v) asks for a way to delete one's data, and the site offers the same (P5D.11): “Delete this guest” in the app's lobby and the “Your guest” page (`/guest`) on the site, each asking twice, call `DELETE /api/guest` with `{"confirm": true}`. The rule, in `Tables.deleteGuest` and `Site.erase`:
+App Review's guideline 5.1.1(v) asks for a way to delete one's data, and the site offers the same (P5D.11): “Delete this guest” (“Delete this account” once signed in, P11.1) in the app's lobby and “Your profile” (`/profile`, also at its old address `/guest`) on the site, each asking twice, call `DELETE /api/guest` with `{"confirm": true}`. The rule, in `Tables.deleteGuest` and `Site.erase`:
 
 - **At once,** the guest is marked deleted (`players.deleted_at`), so no session or socket opens as them; the answer clears the cookie, and the app forgets its Keychain item and its table. Their open sockets are told `unauthorized` and closed, their practice table closes, they give up held seats and waitlist places, and they leave every seat.
 - **A hand under way** keeps their seat until it ends, as any leaving player's does: they check or fold till then. Its chips come back to their wallet as every departure's do, so every ledger adds up throughout. The answer says `erased: false` then.
@@ -252,6 +267,8 @@ App Store Connect asks for a privacy label, an age rating and the app's use of e
 | What a person does at a table and in the lobby (seat, act, react, rebuy, quick seat, practice) | over `/ws` and the API | the guest's balance and ledger, and the hands it played |
 | Mutes, blocks and reports (a reason from a fixed list, no free text, Q-4) | the API | the relation or report, and with a report a keyed hash of the network address |
 | “Delete this guest” | `DELETE /api/guest` | erases the guest and its data (P5D.11) |
+| Signing in with Google, only if the person chooses to (P11.1) | the sign-in sheet talks to Google and the site; the app sends a one-time code and its secret | the Google account number (`sub`), linked to the player, and when the account was made; never an email address, name or picture |
+| A username, if chosen | `PUT /api/account/username` | the username and when it last changed |
 | Voice: MLS handshakes, mediasoup's requests and each Opus frame sealed with SFrame | `/voice` and the media port | nothing: the service relays frames it cannot open and logs counts, durations and errors |
 | The network address, with every request | by the connection itself | Caddy's access log, deleted after seven days; keyed hashes in safety signals and reports |
 
@@ -261,7 +278,7 @@ The app holds no other identifier: no advertising identifier, no device identifi
 
 | Data type | Linked to the person | Purpose | Why |
 | --- | --- | --- | --- |
-| Identifiers → User ID | yes | App Functionality | the guest's random id and the name the site gives it |
+| Identifiers → User ID | yes | App Functionality | the guest's random id and the name the site gives it; for a person who signs in, the Google account number and the username they choose (P11.1) |
 | User Content → Gameplay Content | yes | App Functionality | the hands, the balance and its ledger |
 | User Content → Other User Content | yes | App Functionality | mutes, blocks and reports (reasons from a fixed list) |
 | Other Data → Other Data Types | yes | App Functionality | keyed hashes of the network address in safety signals and reports, against collusion and abuse |

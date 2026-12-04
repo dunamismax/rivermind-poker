@@ -222,6 +222,14 @@ struct LobbyList: View {
             OpenInviteSection(model: model)
             Section {
                 NavigationLink {
+                    ProfileView(lobby: model, table: table)
+                } label: {
+                    Label(
+                        guest.signedIn == true ? "Your profile: \(guest.name)" : "Your profile",
+                        systemImage: guest.signedIn == true ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                }
+                .accessibilityIdentifier("lobby.profile")
+                NavigationLink {
                     HandsView(lobby: model, table: table)
                 } label: {
                     Label("Your hands", systemImage: "rectangle.stack")
@@ -240,7 +248,7 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.fairness")
             } footer: {
-                Text("Step through any hand you played, see how each bot was measured, and how the cards are dealt.")
+                Text("Sign in or choose a username, step through any hand you played, see how each bot was measured, and how the cards are dealt.")
             }
             Section {
                 Text(model.server.origin.host() ?? model.server.origin.absoluteString)
@@ -252,7 +260,7 @@ struct LobbyList: View {
             } footer: {
                 Text("Protocol \(config.protocolVersion)")
             }
-            DeleteGuestSection(model: model, table: table)
+            DeleteGuestSection(model: model, table: table, account: guest.signedIn == true)
             PoliciesSection(server: model.server, reading: $reading)
             // The play-money note closes the list (P6A.1); the site keeps its own at the top (D-1).
             Section {
@@ -754,18 +762,27 @@ struct OpenInviteSection: View {
 struct DeleteGuestSection: View {
     let model: LobbyModel
     let table: TableConnection
+    /// An account (P11.1) is deleted the same way, with its username and its link to Google.
+    var account = false
     @State private var asking = false
     @State private var deleting = false
 
     var body: some View {
         Section {
-            Button("Delete this guest", role: .destructive) { asking = true }
+            Button(account ? "Delete this account" : "Delete this guest", role: .destructive) { asking = true }
                 .disabled(deleting)
                 .accessibilityIdentifier("lobby.delete")
         } footer: {
-            Text("Removes its name, chips, hands, mutes, blocks and reports for good. In other players’ hands its seat shows as “Former guest”.")
+            Text(
+                account
+                    ? "Removes its username, chips, hands, mutes, blocks, reports and link to your Google account for good. In other players’ hands its seat shows as “Former guest”."
+                    : "Removes its name, chips, hands, mutes, blocks and reports for good. In other players’ hands its seat shows as “Former guest”."
+            )
         }
-        .confirmationDialog("Delete this guest for good?", isPresented: $asking, titleVisibility: .visible) {
+        .confirmationDialog(
+            account ? "Delete this account for good?" : "Delete this guest for good?", isPresented: $asking,
+            titleVisibility: .visible
+        ) {
             Button("Delete for good", role: .destructive) {
                 deleting = true
                 Task {
@@ -774,9 +791,11 @@ struct DeleteGuestSection: View {
                 }
             }
             .accessibilityIdentifier("lobby.delete.confirm")
-            Button("Keep my guest", role: .cancel) {}
+            Button(account ? "Keep my account" : "Keep my guest", role: .cancel) {}
         } message: {
-            Text("Its chips and hands go with it, and the app starts again as a new guest. If it is in a hand, it checks or folds until the hand ends.")
+            Text(
+                "Its chips and hands go with it, and the app starts again as a new guest. If it is in a hand, it checks or folds until the hand ends."
+            )
         }
     }
 }

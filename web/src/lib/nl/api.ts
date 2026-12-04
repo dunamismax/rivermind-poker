@@ -3,6 +3,7 @@
 // Vite does in development.
 
 import type {
+	AccountResponse,
 	CoachAdvice,
 	ConfigResponse,
 	DeleteGuestRequest,
@@ -26,7 +27,9 @@ import type {
 	SeatResponse,
 	SessionRequest,
 	SessionResponse,
+	SignOutRequest,
 	TableListResponse,
+	UsernameRequest,
 	TableSummary,
 	WaitlistResponse,
 	WalletResponse
@@ -91,6 +94,56 @@ export async function startSession(
 		throw new ApiError('Unexpected /api/session response', 200);
 	}
 	return value as unknown as SessionResponse;
+}
+
+// Accounts (P11.1)
+
+function isAccount(value: unknown): value is AccountResponse {
+	return isRecord(value) && typeof value.name === 'string' && typeof value.signed_in === 'boolean';
+}
+
+/** Who this browser plays as: a guest, or an account signed in here. */
+export async function fetchAccount(fetcher: typeof fetch = fetch): Promise<AccountResponse> {
+	const value = await body(
+		await fetcher('/api/account', { credentials: 'same-origin', cache: 'no-store' })
+	);
+	if (!isAccount(value)) throw new ApiError('Unexpected /api/account response', 200);
+	return value;
+}
+
+/** Choose or change the account's username. */
+export async function setUsername(
+	username: string,
+	fetcher: typeof fetch = fetch
+): Promise<AccountResponse> {
+	const request: UsernameRequest = { username };
+	const value = await body(
+		await fetcher('/api/account/username', {
+			method: 'PUT',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(request)
+		})
+	);
+	if (!isAccount(value)) throw new ApiError('Unexpected /api/account/username response', 200);
+	return value;
+}
+
+/** Sign this browser out, and every other device too with `everywhere`. */
+export async function signOut(everywhere = false, fetcher: typeof fetch = fetch): Promise<void> {
+	const request: SignOutRequest = { everywhere };
+	const response = await fetcher('/api/account/sign-out', {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(request)
+	});
+	if (!response.ok) await body(response);
+}
+
+/** Where a link to sign in with Google goes, coming back to `returnTo` on this site. */
+export function googleSignInHref(returnTo = '/profile'): string {
+	return `/api/auth/google/start?return=${encodeURIComponent(returnTo)}`;
 }
 
 /**

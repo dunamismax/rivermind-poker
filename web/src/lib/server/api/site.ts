@@ -10,10 +10,24 @@
 import type { Database } from '../db/index.ts';
 import type * as p from '../../protocol-v2.ts';
 import { BOT_LABELS } from '../table/runner.ts';
+import {
+	DatabaseAccounts,
+	MemoryAccounts,
+	usernameChangeAt,
+	usernameProblem,
+	type AccountStore
+} from './accounts.ts';
 import { publicRef, readSession, type Secret } from './auth.ts';
+import type { GoogleConfig } from './google.ts';
 import { ClientCounts } from './clients.ts';
 import { DatabaseHands, MemoryHands, type HandArchive } from './hands.ts';
-import { DatabasePlayers, MemoryPlayers, type PlayerRecord, type PlayerStore } from './players.ts';
+import {
+	DatabasePlayers,
+	MemoryPlayers,
+	type PlayerRecord,
+	type PlayerStore,
+	type UsernameResult
+} from './players.ts';
 import {
 	addressTag,
 	DatabaseSafety,
@@ -71,6 +85,10 @@ export interface SiteOptions {
 	/** With a database every store is in PostgreSQL; without one, in memory. */
 	db?: Database | null;
 	players?: PlayerStore;
+	/** Accounts linked to players (P11.1). */
+	accounts?: AccountStore;
+	/** The Google client people sign in with (P11.1); without one the site offers no sign-in. */
+	google?: GoogleConfig | null;
 	wallet?: Wallet;
 	safety?: SafetyStore;
 	hands?: HandArchive;
@@ -90,6 +108,8 @@ export interface SiteOptions {
 export class Site {
 	readonly secret: Secret;
 	readonly players: PlayerStore;
+	readonly accounts: AccountStore;
+	readonly google: GoogleConfig | null;
 	readonly wallet: Wallet;
 	readonly safety: SafetyStore;
 	readonly hands: HandArchive;
@@ -122,6 +142,8 @@ export class Site {
 		const memoryPlayers = db ? null : new MemoryPlayers();
 		this.players = options.players ?? (db ? new DatabasePlayers(db) : memoryPlayers!);
 		const clock = options.clock ?? wallClock;
+		this.accounts = options.accounts ?? (db ? new DatabaseAccounts(db) : new MemoryAccounts(clock));
+		this.google = options.google ?? null;
 		this.wallet = options.wallet ?? (db ? new DatabaseWallet(db) : new MemoryWallet(clock));
 		this.safety =
 			options.safety ??
@@ -174,7 +196,53 @@ export class Site {
 		const session = readSession(this.secret, cookie, this.clock());
 		if (!session) return null;
 		const player = await this.player(session.playerId);
-		return player ? { player, issued: session.issued } : null;
+		if (!player) return null;
+		// Signing out everywhere ends every session issued before it (P11.1).
+		if (player.sessionsAfter && session.issued < player.sessionsAfter) return null;
+		return { player, issued: session.issued };
+	}
+
+	/** The sign-in providers this server offers (P11.1), as `GET /api/config` lists them. */
+	signInProviders(): 'google'[] {
+		return this.google ? ['google'] : [];
+	}
+
+	/**
+	 * Choose or change a player's username (P11.1): refused with the reason the person
+	 * is shown when the name is not allowed, during the cooldown after a change (except
+	 * for a change of case alone), or when someone else has it.
+	 */
+	async setUsername(
+		player: PlayerRecord,
+		username: string
+	): Promise<UsernameResult | { ok: false; reason: 'invalid' | 'cooldown'; message: string }> {
+		const problem = usernameProblem(username);
+		if (problem) return { ok: false, reason: 'invalid', message: problem };
+		const now = this.clock();
+		const caseOnly = player.username?.toLowerCase() === username.toLowerCase();
+		if (player.username === username) return { ok: true, record: player };
+		const wait = usernameChangeAt(player.usernameChangedAt, now);
+		if (wait !== null && !caseOnly) {
+			const days = Math.ceil((wait - now) / 86400);
+			return {
+				ok: false,
+				reason: 'cooldown',
+				message: `You can change your username again in ${days} day${days === 1 ? '' : 's'}.`
+			};
+		}
+		const result = await this.players.setUsername(
+			player.playerId,
+			username,
+			caseOnly ? (player.usernameChangedAt ?? now) : now
+		);
+		if (result.ok) this.known.set(player.playerId, result.record);
+		return result;
+	}
+
+	/** End every session of a player, on every device (P11.1). */
+	async endSessions(playerId: string): Promise<void> {
+		await this.players.endSessions(playerId, this.clock());
+		this.known.delete(playerId);
 	}
 
 	/**
@@ -183,6 +251,8 @@ export class Site {
 	 */
 	async markDeleted(playerId: string): Promise<void> {
 		await this.players.markDeleted(playerId);
+		// An account's identity can sign in afresh at once, as someone new (P11.1).
+		await this.accounts.unlink(playerId);
 		this.known.delete(playerId);
 	}
 

@@ -1113,6 +1113,9 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
     /// The oldest build of the iPhone app (its `CFBundleVersion`) this server still
     /// serves (P5D.11). An older build asks to be updated instead of playing. Pages ignore it.
     public var oldestAppBuild: Int?
+    /// The sign-in providers this server offers (P11.1): `google`, or none where no
+    /// client is configured. Guests play without signing in either way.
+    public var signIn: [SignInProvider]?
 
     public init(
         protocolVersion: Int,
@@ -1121,7 +1124,8 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         stakes: [Stakes],
         reactions: [ReactionOption],
         practiceStack: Int? = nil,
-        oldestAppBuild: Int? = nil
+        oldestAppBuild: Int? = nil,
+        signIn: [SignInProvider]? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.bots = bots
@@ -1130,6 +1134,7 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         self.reactions = reactions
         self.practiceStack = practiceStack
         self.oldestAppBuild = oldestAppBuild
+        self.signIn = signIn
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1140,6 +1145,7 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         case reactions
         case practiceStack = "practice_stack"
         case oldestAppBuild = "oldest_app_build"
+        case signIn = "sign_in"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1151,6 +1157,7 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         reactions = try container.decode([ReactionOption].self, forKey: .reactions)
         practiceStack = try container.decodeIfPresent(Int.self, forKey: .practiceStack)
         oldestAppBuild = try container.decodeIfPresent(Int.self, forKey: .oldestAppBuild)
+        signIn = try container.decodeIfPresent([SignInProvider].self, forKey: .signIn)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1162,7 +1169,38 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         try container.encode(reactions, forKey: .reactions)
         try container.encodeIfPresent(practiceStack, forKey: .practiceStack)
         try container.encodeIfPresent(oldestAppBuild, forKey: .oldestAppBuild)
+        try container.encodeIfPresent(signIn, forKey: .signIn)
     }
+}
+
+/// A way to sign in (P11.1).
+///
+/// A value this build does not know decodes as itself.
+public struct SignInProvider: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let google = SignInProvider(rawValue: "google")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [SignInProvider] = [
+        .google,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
 }
 
 /// A hand's deal, committed and opened (P7.9, `src/lib/deal.ts`): each leaf is the
@@ -3646,17 +3684,35 @@ public struct SessionResponse: Codable, Sendable, Hashable {
     public var created: Bool
     /// Play chips in the wallet, after any grant or top-up this visit paid.
     public var balance: Int
+    /// Whether the player is an account, signed in on this device (P11.1).
+    public var signedIn: Bool?
+    /// The username they chose, which is also their `name`; null until they choose one (P11.1).
+    public var username: String?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case username
+    }
 
     public init(
         playerID: String,
         name: String,
         created: Bool,
-        balance: Int
+        balance: Int,
+        signedIn: Bool? = nil,
+        username: String? = nil,
+        nulls: Set<Null> = []
     ) {
         self.playerID = playerID
         self.name = name
         self.created = created
         self.balance = balance
+        self.signedIn = signedIn
+        self.username = username
+        self.nulls = nulls
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3664,6 +3720,8 @@ public struct SessionResponse: Codable, Sendable, Hashable {
         case name
         case created
         case balance
+        case signedIn = "signed_in"
+        case username
     }
 
     public init(from decoder: any Decoder) throws {
@@ -3672,6 +3730,9 @@ public struct SessionResponse: Codable, Sendable, Hashable {
         name = try container.decode(String.self, forKey: .name)
         created = try container.decode(Bool.self, forKey: .created)
         balance = try container.decode(Int.self, forKey: .balance)
+        signedIn = try container.decodeIfPresent(Bool.self, forKey: .signedIn)
+        username = try container.decodeIfPresent(String.self, forKey: .username)
+        if container.contains(.username), try container.decodeNil(forKey: .username) { nulls.insert(.username) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -3680,6 +3741,165 @@ public struct SessionResponse: Codable, Sendable, Hashable {
         try container.encode(name, forKey: .name)
         try container.encode(created, forKey: .created)
         try container.encode(balance, forKey: .balance)
+        try container.encodeIfPresent(signedIn, forKey: .signedIn)
+        if let username { try container.encode(username, forKey: .username) } else if nulls.contains(.username) { try container.encodeNil(forKey: .username) }
+    }
+}
+
+/// `GET /api/account`: who this device plays as (P11.1). A guest has no account;
+/// one who signs in keeps their guest's chips, hands and stats as their account's.
+public struct AccountResponse: Codable, Sendable, Hashable {
+    /// The name others see: the username, or the guest's handle until one is chosen.
+    public var name: String
+    /// Whether this device is signed in to an account.
+    public var signedIn: Bool
+    /// How the account signs in; null for a guest.
+    public var provider: SignInProvider?
+    /// When the account was made, in seconds since the epoch; null for a guest.
+    public var since: Double?
+    /// The chosen username, or null.
+    public var username: String?
+    /// When the username may next change, in seconds since the epoch, or null when it may
+    /// change now. A change of case alone is always allowed.
+    public var usernameChangeAt: Double?
+    /// The sign-in providers this server offers.
+    public var signIn: [SignInProvider]
+
+    public init(
+        name: String,
+        signedIn: Bool,
+        provider: SignInProvider? = nil,
+        since: Double? = nil,
+        username: String? = nil,
+        usernameChangeAt: Double? = nil,
+        signIn: [SignInProvider]
+    ) {
+        self.name = name
+        self.signedIn = signedIn
+        self.provider = provider
+        self.since = since
+        self.username = username
+        self.usernameChangeAt = usernameChangeAt
+        self.signIn = signIn
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case signedIn = "signed_in"
+        case provider
+        case since
+        case username
+        case usernameChangeAt = "username_change_at"
+        case signIn = "sign_in"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        signedIn = try container.decode(Bool.self, forKey: .signedIn)
+        provider = try container.decodeIfPresent(SignInProvider.self, forKey: .provider)
+        since = try container.decodeIfPresent(Double.self, forKey: .since)
+        username = try container.decodeIfPresent(String.self, forKey: .username)
+        usernameChangeAt = try container.decodeIfPresent(Double.self, forKey: .usernameChangeAt)
+        signIn = try container.decode([SignInProvider].self, forKey: .signIn)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(signedIn, forKey: .signedIn)
+        if let provider { try container.encode(provider, forKey: .provider) } else { try container.encodeNil(forKey: .provider) }
+        if let since { try container.encode(since, forKey: .since) } else { try container.encodeNil(forKey: .since) }
+        if let username { try container.encode(username, forKey: .username) } else { try container.encodeNil(forKey: .username) }
+        if let usernameChangeAt { try container.encode(usernameChangeAt, forKey: .usernameChangeAt) } else { try container.encodeNil(forKey: .usernameChangeAt) }
+        try container.encode(signIn, forKey: .signIn)
+    }
+}
+
+/// `PUT /api/account/username`: choose or change the username (P11.1). Only for an account.
+public struct UsernameRequest: Codable, Sendable, Hashable {
+    /// 3 to 20 letters, digits and underscores, starting with a letter; unique whatever its case.
+    public var username: String
+
+    public init(
+        username: String
+    ) {
+        self.username = username
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case username
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        username = try container.decode(String.self, forKey: .username)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(username, forKey: .username)
+    }
+}
+
+/// `POST /api/account/sign-out`: sign this device out (P11.1). The session cookie is cleared,
+/// and the next `POST /api/session` makes a new guest. The account keeps everything.
+public struct SignOutRequest: Codable, Sendable, Hashable {
+    /// Also end every other device's session of this account.
+    public var everywhere: Bool?
+
+    public init(
+        everywhere: Bool? = nil
+    ) {
+        self.everywhere = everywhere
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case everywhere
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        everywhere = try container.decodeIfPresent(Bool.self, forKey: .everywhere)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(everywhere, forKey: .everywhere)
+    }
+}
+
+/// `POST /api/auth/app`: the app finishes a sign-in begun in a web authentication session
+/// (P11.1). `code` came back on the app's callback URL; `verifier` is the secret whose
+/// SHA-256 (base64url) the app sent as `app_challenge` to `/api/auth/google/start`. The
+/// answer sets the session cookie of the account, and is the account.
+public struct AppSignInRequest: Codable, Sendable, Hashable {
+    public var code: String
+    public var verifier: String
+
+    public init(
+        code: String,
+        verifier: String
+    ) {
+        self.code = code
+        self.verifier = verifier
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case verifier
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = try container.decode(String.self, forKey: .code)
+        verifier = try container.decode(String.self, forKey: .verifier)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(code, forKey: .code)
+        try container.encode(verifier, forKey: .verifier)
     }
 }
 

@@ -49,6 +49,12 @@
  *                              (P5.8); otherwise Hard searches its heads-up hands with the
  *                              recorded settings through the addon (RIVERMIND_NATIVE),
  *                              each decision limited to SEARCH_TIME_LIMIT_MS.
+ *   RIVERMIND_GOOGLE_CLIENT_ID and RIVERMIND_GOOGLE_CLIENT_SECRET
+ *                              a Google OAuth client (P11.1): with both, people may sign in
+ *                              with Google, back at ORIGIN (or RIVERMIND_PUBLIC_ORIGIN)
+ *                              /api/auth/google/callback; without them the site offers no
+ *                              sign-in and guests play as always. google.ts names the
+ *                              variables that point it at another provider, for tests.
  *   RIVERMIND_CHAMPIONS        a registry extract to check bundles against instead of
  *                              the one this build was made with; for tests that serve
  *                              a synthetic bundle.
@@ -59,6 +65,7 @@
  * too but never starts it: it only answers `candidateChecks` on /healthz.
  */
 import { randomBytes } from 'node:crypto';
+import { googleFromEnv } from './google.ts';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
@@ -761,9 +768,14 @@ export function createRuntime(env: Env = process.env): Runtime {
 		console.warn('No DATABASE_URL: players, wallets and tables will not survive a restart');
 	const db = pool ? createDatabase(pool) : null;
 	const { bots: trainedBots, trained, failed } = loadTrained(env);
+	const google = googleFromEnv(env);
+	console.log(
+		google ? 'Sign in with Google is offered' : 'No Google client: sign-in is not offered'
+	);
 	const site = new Site({
 		secret,
 		db,
+		google,
 		trained,
 		practiceStack: numberFrom(env, 'RIVERMIND_PRACTICE_STACK', 1)
 	});

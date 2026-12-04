@@ -26,7 +26,7 @@ describe('the server-written head', () => {
 	});
 
 	it('keeps a guest’s own pages and the design reference out of search', () => {
-		for (const path of ['/hands', '/guest', '/settings', '/style']) {
+		for (const path of ['/hands', '/guest', '/profile', '/settings', '/style']) {
 			expect(unlisted(at(path))).toBe(true);
 			expect(serverHead(at(path))).toBe(
 				'<title>RiverMind Poker</title>\n<meta name="robots" content="noindex" />'

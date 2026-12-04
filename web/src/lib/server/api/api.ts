@@ -30,7 +30,18 @@ import { CLIENT_HEADER, clientKind } from './clients.ts';
 import { HttpError } from './errors.ts';
 import { seatOf } from './hands.ts';
 import { analyzeHandRecord } from '../bots/coach.ts';
+import { usernameChangeAt } from './accounts.ts';
+import { SignInFailed } from './google.ts';
 import {
+	APP_CALLBACK,
+	isChallenge,
+	SIGN_IN_COOKIE,
+	SIGN_IN_COOKIE_PATH,
+	SignIn,
+	type SignInOutcome
+} from './signin.ts';
+import {
+	AppSignInRequest,
 	DeleteGuestRequest,
 	NewTableRequest,
 	PROTOCOL_VERSION,
@@ -42,6 +53,8 @@ import {
 	ReportRequest,
 	SeatRequest,
 	SessionRequest,
+	SignOutRequest,
+	UsernameRequest,
 	WaitlistRequest
 } from './protocol.ts';
 import { addressTag, clientAddress, REACTIONS, suspendIfDue } from './safety.ts';
@@ -79,6 +92,8 @@ export interface ApiOptions {
 	 * reach the voice service, and only with one configured (`tables.voice`).
 	 */
 	voiceOffered?: boolean;
+	/** How sign-in reaches Google (P11.1): the global `fetch` unless a test gives its own provider. */
+	fetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
 export { HttpError };
@@ -184,6 +199,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 	const limiters = site.limiters;
 	const tables = options.tables ?? null;
 	const voiceOffered = options.voiceOffered ?? false;
+	const signIn = new SignIn(site, options.fetch);
 
 	function address(request: Request, info: RequestInfo): string {
 		return clientAddress(info.peer, request.headers.get('x-forwarded-for'));
@@ -261,7 +277,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 				text
 			})),
 			practice_stack: site.practiceStack,
-			oldest_app_build: site.oldestAppBuild ?? OLDEST_APP_BUILD
+			oldest_app_build: site.oldestAppBuild ?? OLDEST_APP_BUILD,
+			sign_in: site.signInProviders()
 		};
 		return json(response);
 	};
@@ -295,14 +312,180 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		if (created) site.counts.add('guest_made', client);
 		await site.players.seen(record.playerId);
 		const balance = await site.wallet.visit(record.playerId, now);
+		const account = created ? null : await site.accounts.of(record.playerId);
 		const response: p.SessionResponse = {
 			player_id: record.playerId,
 			name: record.handle,
 			created,
-			balance
+			balance,
+			signed_in: account !== null,
+			username: record.username ?? null
 		};
 		return json(response, 200, headers);
 	};
+
+	// Accounts (P11.1)
+
+	async function accountResponse(player: PlayerRecord): Promise<p.AccountResponse> {
+		const account = await site.accounts.of(player.playerId);
+		return {
+			name: player.handle,
+			signed_in: account !== null,
+			provider: account?.provider ?? null,
+			since: account?.since ?? null,
+			username: player.username ?? null,
+			username_change_at: usernameChangeAt(player.usernameChangedAt, site.clock()),
+			sign_in: site.signInProviders()
+		};
+	}
+
+	const account: Route = async (request) => {
+		const player = await playerOf(request);
+		return json(await accountResponse(player), 200, { 'cache-control': 'no-store' });
+	};
+
+	const setUsername: Route = async (request) => {
+		const asked = await body(request, UsernameRequest);
+		const player = await playerOf(request);
+		if (!(await site.accounts.of(player.playerId))) {
+			throw new HttpError(403, 'Sign in to choose a username.');
+		}
+		const result = await site.setUsername(player, asked.username.trim());
+		if (!result.ok) {
+			if (result.reason === 'taken')
+				throw new HttpError(409, 'That username is taken. Try another.');
+			throw new HttpError(result.reason === 'cooldown' ? 429 : 400, result.message);
+		}
+		return json(await accountResponse(result.record), 200, { 'cache-control': 'no-store' });
+	};
+
+	/** Sign this device out, and with `everywhere` every other device too; the account keeps everything. */
+	const signOut: Route = async (request) => {
+		const asked = await body(request, SignOutRequest, true);
+		const player = await playerOf(request);
+		if (!(await site.accounts.of(player.playerId))) {
+			throw new HttpError(400, 'A guest has no account to sign out of.');
+		}
+		if (asked?.everywhere) await site.endSessions(player.playerId);
+		const secure = cookieIsSecure(new URL(request.url), request.headers.get('host'));
+		return new Response(null, {
+			status: 204,
+			headers: { 'set-cookie': clearedSessionCookie(secure), 'cache-control': 'no-store' }
+		});
+	};
+
+	function signInCookie(value: string, secure: boolean, maxAge: number): string {
+		return `${SIGN_IN_COOKIE}=${value}; HttpOnly; Max-Age=${maxAge}; Path=${SIGN_IN_COOKIE_PATH}; SameSite=lax${secure ? '; Secure' : ''}`;
+	}
+
+	function redirect(location: string, cookies: string[]): Response {
+		const headers = new Headers({
+			location,
+			'cache-control': 'no-store',
+			'referrer-policy': 'no-referrer'
+		});
+		for (const cookie of cookies) headers.append('set-cookie', cookie);
+		return new Response(null, { status: 302, headers });
+	}
+
+	/** A page path with one more query parameter. */
+	function withParam(path: string, name: string, value: string): string {
+		const url = new URL(path, 'http://site.invalid');
+		url.searchParams.set(name, value);
+		return url.pathname + url.search;
+	}
+
+	/** Begin signing in with Google: to Google's page, with the flow in a signed cookie. */
+	const googleStart: Route = async (request) => {
+		const params = new URL(request.url).searchParams;
+		const app = params.get('app_challenge');
+		if (app !== null && !isChallenge(app)) {
+			throw new HttpError(400, 'app_challenge is the SHA-256 of a secret, in base64url.');
+		}
+		if (!signIn.offered) {
+			if (app !== null) throw new HttpError(404, 'Sign-in is not offered here.');
+			return redirect(withParam('/profile', 'sign_in_error', 'unavailable'), []);
+		}
+		const started = signIn.start(params.get('return'), app);
+		const secure = cookieIsSecure(new URL(request.url), request.headers.get('host'));
+		return redirect(started.location, [signInCookie(started.cookie, secure, 600)]);
+	};
+
+	/** Google sends the browser back here, with a code to redeem or an error. */
+	const googleCallback: Route = async (request, _params, info) => {
+		const url = new URL(request.url);
+		const secure = cookieIsSecure(url, request.headers.get('host'));
+		const cleared = signInCookie('', secure, 0);
+		const from = `signin:${networkOf(address(request, info))}`;
+		if (!limiters.http.allow(from)) {
+			throw new HttpError(429, TOO_MANY, {
+				'retry-after': String(Math.max(1, Math.round(limiters.http.retryAfter(from))))
+			});
+		}
+		const client = clientKind(request.headers.get(CLIENT_HEADER));
+		try {
+			const done = await signIn.finish(url.searchParams, cookies(request).get(SIGN_IN_COOKIE));
+			if (done.app) {
+				const code = signIn.handoff(done.identity, done.app);
+				return redirect(`${APP_CALLBACK}?code=${encodeURIComponent(code)}`, [cleared]);
+			}
+			const current = await site.sessionPlayer(cookies(request).get(COOKIE_NAME));
+			const { player, outcome } = await signIn.resolve(done.identity, current?.player ?? null);
+			site.counts.add('signed_in', client);
+			logSignIn(outcome);
+			const session = sessionCookie(signedSession(player), secure);
+			return redirect(withParam(done.returnTo, 'signed_in', outcome), [cleared, session]);
+		} catch (error) {
+			if (!(error instanceof SignInFailed)) throw error;
+			const failed = error as SignInFailed & { returnTo?: string; app?: string | null };
+			if (failed.reason !== 'cancelled') console.warn(`A sign-in failed: ${failed.message}`);
+			if (failed.app) {
+				return redirect(`${APP_CALLBACK}?error=${encodeURIComponent(failed.reason)}`, [cleared]);
+			}
+			return redirect(withParam(failed.returnTo ?? '/profile', 'sign_in_error', failed.reason), [
+				cleared
+			]);
+		}
+	};
+
+	/** The app redeems its hand-off code with its secret and its own session cookie. */
+	const appSignIn: Route = async (request) => {
+		const asked = await body(request, AppSignInRequest);
+		const identity = signIn.redeemHandoff(asked.code, asked.verifier);
+		if (!identity) throw new HttpError(400, 'That sign-in has expired. Sign in again.');
+		const current = await site.sessionPlayer(cookies(request).get(COOKIE_NAME));
+		const { player, outcome } = await signIn.resolve(identity, current?.player ?? null);
+		site.counts.add('signed_in', clientKind(request.headers.get(CLIENT_HEADER)));
+		logSignIn(outcome);
+		const secure = cookieIsSecure(new URL(request.url), request.headers.get('host'));
+		return json(await accountResponse(player), 200, {
+			'set-cookie': sessionCookie(signedSession(player), secure),
+			'cache-control': 'no-store'
+		});
+	};
+
+	/**
+	 * A new session for a player who just signed in: issued now, or, right after they signed
+	 * out everywhere in this same second, at the first second their sessions count again.
+	 */
+	function signedSession(player: PlayerRecord): string {
+		return issueSession(
+			site.secret,
+			player.playerId,
+			Math.max(site.clock(), player.sessionsAfter ?? 0)
+		);
+	}
+
+	function logSignIn(outcome: SignInOutcome): void {
+		// Who never goes in the log: only what kind of sign-in it was (Q-6).
+		console.log(
+			outcome === 'upgraded'
+				? 'A guest signed in and became an account'
+				: outcome === 'new'
+					? 'A new account signed in'
+					: 'An account signed in'
+		);
+	}
 
 	const wallet: Route = async (request) => {
 		const player = await playerOf(request);
@@ -433,6 +616,12 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/config$/, methods: { GET: config } },
 		{ pattern: /^\/api\/session$/, methods: { POST: session } },
 		{ pattern: /^\/api\/guest$/, methods: { DELETE: deleteGuest } },
+		{ pattern: /^\/api\/account$/, methods: { GET: account } },
+		{ pattern: /^\/api\/account\/username$/, methods: { PUT: setUsername } },
+		{ pattern: /^\/api\/account\/sign-out$/, methods: { POST: signOut } },
+		{ pattern: /^\/api\/auth\/google\/start$/, methods: { GET: googleStart } },
+		{ pattern: /^\/api\/auth\/google\/callback$/, methods: { GET: googleCallback } },
+		{ pattern: /^\/api\/auth\/app$/, methods: { POST: appSignIn } },
 		{ pattern: /^\/api\/wallet$/, methods: { GET: wallet } },
 		{ pattern: /^\/api\/hands$/, methods: { GET: handList } },
 		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },

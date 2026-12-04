@@ -38,6 +38,15 @@ export const SessionRequest = object({
 
 export const DeleteGuestRequest = object({ confirm: bool() });
 
+export const UsernameRequest = object({ username: str({ maxLength: 64 }) });
+
+export const SignOutRequest = object({ everywhere: optional(bool(), false) });
+
+export const AppSignInRequest = object({
+	code: str({ maxLength: 2000 }),
+	verifier: str({ maxLength: 128 })
+});
+
 export const NewTableRequest = object({
 	seats: optional(int({ ge: 2, le: 9 }), 6),
 	bots: optional(nullable(str()), 'heuristic' as string | null),
@@ -126,6 +135,9 @@ type Check<T extends true> = T;
 export type Checks = [
 	Check<Same<Infer<typeof SessionRequest>, Filled<p.SessionRequest>>>,
 	Check<Same<Infer<typeof DeleteGuestRequest>, Filled<p.DeleteGuestRequest>>>,
+	Check<Same<Infer<typeof UsernameRequest>, Filled<p.UsernameRequest>>>,
+	Check<Same<Infer<typeof SignOutRequest>, Filled<p.SignOutRequest>>>,
+	Check<Same<Infer<typeof AppSignInRequest>, Filled<p.AppSignInRequest>>>,
 	Check<Same<Infer<typeof NewTableRequest>, Filled<p.NewTableRequest>>>,
 	Check<Same<Infer<typeof PracticeRequest>, Filled<p.PracticeRequest>>>,
 	Check<Same<Infer<typeof PracticeCoachRequest>, Filled<p.PracticeCoachRequest>>>,

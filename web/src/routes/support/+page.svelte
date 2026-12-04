@@ -38,7 +38,9 @@
 				<dd>
 					Your guest lives in this browser’s cookie, or in the app on your phone. Another browser, a
 					private window, cleared cookies or the iPhone app each start a guest of their own, with
-					its own chips. There is no way to move chips between guests.
+					its own chips. There is no way to move chips between guests. To play as one player
+					everywhere, sign in with Google from your profile in each browser and in the app; your
+					guest becomes your account the first time.
 				</dd>
 				<dt>Voice says it cannot connect.</dt>
 				<dd>
@@ -63,8 +65,9 @@
 				</dd>
 				<dt>How do I delete my data?</dt>
 				<dd>
-					<a class="text-gold-light" href={resolve('/guest')}>Your guest</a> deletes your guest and everything
-					it has, for good. In the app it is “Delete this guest”, near the end of the lobby.
+					<a class="text-gold-light" href={resolve('/profile')}>Your profile</a> deletes your guest or
+					account and everything it has, for good. In the app it is “Delete this guest” (or “Delete this
+					account”), near the end of the lobby.
 				</dd>
 			</dl>
 		</section>

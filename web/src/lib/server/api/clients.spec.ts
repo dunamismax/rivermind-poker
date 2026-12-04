@@ -60,7 +60,8 @@ describe('the kind of client', () => {
 			guest_made: { site: 1, ios: 1 },
 			session: { site: 1, ios: 2 },
 			socket: { site: 0, ios: 1 },
-			guest_deleted: { site: 0, ios: 1 }
+			guest_deleted: { site: 0, ios: 1 },
+			signed_in: { site: 0, ios: 0 }
 		});
 		socket.closed();
 	});

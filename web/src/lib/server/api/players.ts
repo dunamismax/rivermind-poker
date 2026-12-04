@@ -11,6 +11,7 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.ts';
 import { players } from '../db/schema.ts';
 import { guestName, newPlayerId } from './auth.ts';
+import { epochOf } from './time.ts';
 import { handleAllowed } from './safety.ts';
 
 export const ADJECTIVES = [
@@ -42,7 +43,16 @@ export function randomHandle(): string {
 export interface PlayerRecord {
 	readonly playerId: string;
 	readonly handle: string;
+	/** The username a player with an account chose, which is then their handle (P11.1). */
+	readonly username?: string | null;
+	/** When the username last changed, in seconds since the epoch (P11.1). */
+	readonly usernameChangedAt?: number | null;
+	/** Sessions issued before this, in whole seconds since the epoch, are refused (P11.1). */
+	readonly sessionsAfter?: number | null;
 }
+
+/** What {@link PlayerStore.setUsername} did. */
+export type UsernameResult = { ok: true; record: PlayerRecord } | { ok: false; reason: 'taken' };
 
 export interface PlayerStore {
 	/** A new player with a handle no one else has. */
@@ -52,8 +62,21 @@ export interface PlayerStore {
 	get(playerId: string): Promise<PlayerRecord | null>;
 	/** Record a visit. */
 	seen(playerId: string): Promise<void>;
-	/** Give a player a new random handle, as moderation does for a reported one (P4.5). */
+	/**
+	 * Give a player a new random handle, as moderation does for a reported one (P4.5).
+	 * A chosen username goes with the old handle (P11.1).
+	 */
 	rename(playerId: string): Promise<PlayerRecord>;
+	/**
+	 * Make `username` the player's username and handle (P11.1), unless another player has
+	 * it in any case. The caller checks the name and the cooldown.
+	 */
+	setUsername(playerId: string, username: string, now: number): Promise<UsernameResult>;
+	/**
+	 * Refuse every session issued up to `now`, this whole second included: signing out
+	 * everywhere (P11.1). A session issued afterwards is issued no earlier than the next second.
+	 */
+	endSessions(playerId: string, now: number): Promise<void>;
 	/**
 	 * Mark a guest as asking to be deleted (P5D.11): from now on `get` does not find
 	 * them, so no session opens as them, until `erase` removes them.
@@ -73,6 +96,8 @@ export interface PlayerStore {
 export class MemoryPlayers implements PlayerStore {
 	private readonly byId = new Map<string, PlayerRecord>();
 	private readonly handles = new Set<string>();
+	/** Usernames in lower case. */
+	private readonly usernames = new Set<string>();
 	private readonly deleted = new Set<string>();
 
 	private add(playerId: string, handle: string): PlayerRecord | null {
@@ -125,9 +150,32 @@ export class MemoryPlayers implements PlayerStore {
 		if (!record || !this.deleted.has(playerId)) return;
 		this.byId.delete(playerId);
 		this.handles.delete(record.handle);
+		if (record.username) this.usernames.delete(record.username.toLowerCase());
 	}
 
 	async seen(): Promise<void> {}
+
+	async setUsername(playerId: string, username: string, now: number): Promise<UsernameResult> {
+		const old = this.byId.get(playerId);
+		if (!old) throw new Error(`unknown player ${playerId}`);
+		const lower = username.toLowerCase();
+		const mine = old.username?.toLowerCase() === lower;
+		if (!mine && (this.usernames.has(lower) || this.handles.has(username))) {
+			return { ok: false, reason: 'taken' };
+		}
+		this.handles.delete(old.handle);
+		if (old.username) this.usernames.delete(old.username.toLowerCase());
+		this.handles.add(username);
+		this.usernames.add(lower);
+		const record = { ...old, handle: username, username, usernameChangedAt: now };
+		this.byId.set(playerId, record);
+		return { ok: true, record };
+	}
+
+	async endSessions(playerId: string, now: number): Promise<void> {
+		const old = this.byId.get(playerId);
+		if (old) this.byId.set(playerId, { ...old, sessionsAfter: Math.floor(now) + 1 });
+	}
 
 	async rename(playerId: string): Promise<PlayerRecord> {
 		const old = this.byId.get(playerId);
@@ -136,8 +184,9 @@ export class MemoryPlayers implements PlayerStore {
 			const handle = randomHandle();
 			if (this.handles.has(handle)) continue;
 			this.handles.delete(old.handle);
+			if (old.username) this.usernames.delete(old.username.toLowerCase());
 			this.handles.add(handle);
-			const record = { playerId, handle };
+			const record = { ...old, handle, username: null };
 			this.byId.set(playerId, record);
 			return record;
 		}
@@ -191,10 +240,53 @@ export class DatabasePlayers implements PlayerStore {
 
 	async get(playerId: string): Promise<PlayerRecord | null> {
 		const rows = await this.db
-			.select({ handle: players.handle })
+			.select({
+				handle: players.handle,
+				username: players.username,
+				usernameChangedAt: epochOf(players.usernameChangedAt),
+				sessionsAfter: epochOf(players.sessionsAfter)
+			})
 			.from(players)
 			.where(and(eq(players.id, playerId), isNull(players.deletedAt)));
-		return rows.length ? { playerId, handle: rows[0].handle } : null;
+		if (!rows.length) return null;
+		const row = rows[0];
+		// A guest's record is just its id and handle; an account's carries what it set.
+		return {
+			playerId,
+			handle: row.handle,
+			...(row.username !== null && { username: row.username }),
+			...(row.usernameChangedAt !== null && { usernameChangedAt: row.usernameChangedAt }),
+			...(row.sessionsAfter !== null && { sessionsAfter: Math.floor(row.sessionsAfter) })
+		};
+	}
+
+	async setUsername(playerId: string, username: string, now: number): Promise<UsernameResult> {
+		const old = await this.get(playerId);
+		if (!old) throw new Error(`unknown player ${playerId}`);
+		try {
+			await this.db
+				.update(players)
+				.set({ handle: username, username, usernameChangedAt: new Date(now * 1000) })
+				.where(eq(players.id, playerId));
+		} catch (error) {
+			// Another player has the name, in some case (uq_players_username_lower), or as a handle.
+			const failed = error as { code?: string; cause?: { code?: string } };
+			if (failed.code === '23505' || failed.cause?.code === '23505') {
+				return { ok: false, reason: 'taken' };
+			}
+			throw error;
+		}
+		return {
+			ok: true,
+			record: { ...old, handle: username, username, usernameChangedAt: now }
+		};
+	}
+
+	async endSessions(playerId: string, now: number): Promise<void> {
+		await this.db
+			.update(players)
+			.set({ sessionsAfter: new Date((Math.floor(now) + 1) * 1000) })
+			.where(eq(players.id, playerId));
 	}
 
 	async markDeleted(playerId: string): Promise<void> {
@@ -238,10 +330,10 @@ export class DatabasePlayers implements PlayerStore {
 					.from(players)
 					.where(eq(players.handle, handle));
 				if (taken.length) return false;
-				await tx.update(players).set({ handle }).where(eq(players.id, playerId));
+				await tx.update(players).set({ handle, username: null }).where(eq(players.id, playerId));
 				return true;
 			});
-			if (renamed) return { playerId, handle };
+			if (renamed) return { ...(await this.get(playerId))!, handle };
 		}
 		throw new Error('could not find a free handle');
 	}

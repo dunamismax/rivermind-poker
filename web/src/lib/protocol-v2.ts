@@ -223,7 +223,15 @@ export interface ConfigResponse {
 	 * serves (P5D.11). An older build asks to be updated instead of playing. Pages ignore it.
 	 */
 	oldest_app_build?: number;
+	/**
+	 * The sign-in providers this server offers (P11.1): `google`, or none where no
+	 * client is configured. Guests play without signing in either way.
+	 */
+	sign_in?: SignInProvider[];
 }
+
+/** A way to sign in (P11.1). */
+export type SignInProvider = 'google';
 
 /**
  * A hand's deal, committed and opened (P7.9, `src/lib/deal.ts`): each leaf is the
@@ -684,6 +692,60 @@ export interface SessionResponse {
 	created: boolean;
 	/** Play chips in the wallet, after any grant or top-up this visit paid. */
 	balance: number;
+	/** Whether the player is an account, signed in on this device (P11.1). */
+	signed_in?: boolean;
+	/** The username they chose, which is also their `name`; null until they choose one (P11.1). */
+	username?: string | null;
+}
+
+/**
+ * `GET /api/account`: who this device plays as (P11.1). A guest has no account;
+ * one who signs in keeps their guest's chips, hands and stats as their account's.
+ */
+export interface AccountResponse {
+	/** The name others see: the username, or the guest's handle until one is chosen. */
+	name: string;
+	/** Whether this device is signed in to an account. */
+	signed_in: boolean;
+	/** How the account signs in; null for a guest. */
+	provider: SignInProvider | null;
+	/** When the account was made, in seconds since the epoch; null for a guest. */
+	since: number | null;
+	/** The chosen username, or null. */
+	username: string | null;
+	/**
+	 * When the username may next change, in seconds since the epoch, or null when it may
+	 * change now. A change of case alone is always allowed.
+	 */
+	username_change_at: number | null;
+	/** The sign-in providers this server offers. */
+	sign_in: SignInProvider[];
+}
+
+/** `PUT /api/account/username`: choose or change the username (P11.1). Only for an account. */
+export interface UsernameRequest {
+	/** 3 to 20 letters, digits and underscores, starting with a letter; unique whatever its case. */
+	username: string;
+}
+
+/**
+ * `POST /api/account/sign-out`: sign this device out (P11.1). The session cookie is cleared,
+ * and the next `POST /api/session` makes a new guest. The account keeps everything.
+ */
+export interface SignOutRequest {
+	/** Also end every other device's session of this account. */
+	everywhere?: boolean;
+}
+
+/**
+ * `POST /api/auth/app`: the app finishes a sign-in begun in a web authentication session
+ * (P11.1). `code` came back on the app's callback URL; `verifier` is the secret whose
+ * SHA-256 (base64url) the app sent as `app_challenge` to `/api/auth/google/start`. The
+ * answer sets the session cookie of the account, and is the account.
+ */
+export interface AppSignInRequest {
+	code: string;
+	verifier: string;
 }
 
 export interface SitInMessage {

@@ -60,6 +60,7 @@ test('every page has no serious or critical issue', async ({ page }) => {
 		...PUBLIC_PAGES.map((p) => p.path),
 		'/hands',
 		'/guest',
+		'/profile',
 		'/settings',
 		'/style'
 	]) {

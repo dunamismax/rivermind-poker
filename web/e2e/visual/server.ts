@@ -59,6 +59,12 @@ class FixedPlayers implements PlayerStore {
 
 	async markDeleted(): Promise<void> {}
 
+	async setUsername(): Promise<{ ok: false; reason: 'taken' }> {
+		return { ok: false, reason: 'taken' };
+	}
+
+	async endSessions(): Promise<void> {}
+
 	async pendingDeletions(): Promise<string[]> {
 		return [];
 	}

@@ -3,10 +3,13 @@
 // they describe (`policies.spec.ts`).
 
 /** When the privacy policy and the terms last changed. */
-export const POLICIES_UPDATED = '29 November 2026';
+export const POLICIES_UPDATED = '4 December 2026';
 
 /** How long the session cookie lasts after the last visit, in days (`SESSION_SECONDS`). */
 export const SESSION_DAYS = 180;
+
+/** Days between two changes of username (`USERNAME_COOLDOWN_DAYS`, P11.1). */
+export const USERNAME_COOLDOWN_DAYS = 30;
 
 /** How long the web server's access log keeps a request (`roll_keep_for` in the Caddy site). */
 export const ACCESS_LOG_DAYS = 7;

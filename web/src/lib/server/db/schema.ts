@@ -33,6 +33,7 @@ import {
 	text,
 	timestamp,
 	unique,
+	uniqueIndex,
 	varchar
 } from 'drizzle-orm/pg-core';
 
@@ -73,13 +74,52 @@ export const players = pgTable(
 		 * When the guest asked to be deleted (P5D.11). From then no session opens as
 		 * them, and the row and its data go once their chips are back from every table.
 		 */
-		deletedAt: stamp('deleted_at')
+		deletedAt: stamp('deleted_at'),
+		/**
+		 * The username a player with an account chose (P11.1), which is then also their
+		 * handle; null for a guest, and until they choose one. Unique whatever its case.
+		 */
+		username: text('username'),
+		/** When the username last changed, for the cooldown between changes (P11.1). */
+		usernameChangedAt: stamp('username_changed_at'),
+		/** Sessions issued before this are refused: signing out everywhere sets it (P11.1). */
+		sessionsAfter: stamp('sessions_after')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_players', columns: [t.id] }),
 		unique('uq_players_handle').on(t.handle),
+		uniqueIndex('uq_players_username_lower').on(sql`lower(${t.username})`),
 		check('ck_players_handle', sql`char_length(handle) BETWEEN 1 AND 32`),
-		check('ck_players_balance', sql`balance >= 0`)
+		check('ck_players_balance', sql`balance >= 0`),
+		check(
+			'ck_players_username',
+			sql`username IS NULL OR (char_length(username) BETWEEN 3 AND 20 AND username = handle)`
+		)
+	]
+);
+
+/**
+ * A player's account (P11.1): the provider's account number for a person who signed
+ * in, linked to the one player they are. Only the number is kept, never an email
+ * address or a name. A player has at most one account, and an account one player.
+ */
+export const playerAccounts = pgTable(
+	'player_accounts',
+	{
+		provider: varchar('provider', { length: 16 }).$type<'google'>().notNull(),
+		subject: varchar('subject', { length: 255 }).notNull(),
+		playerId: varchar('player_id', { length: 64 }).notNull(),
+		createdAt: now('created_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_player_accounts', columns: [t.provider, t.subject] }),
+		unique('uq_player_accounts_player_id').on(t.playerId),
+		foreignKey({
+			name: 'fk_player_accounts_player_id_players',
+			columns: [t.playerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		check('ck_player_accounts_provider', sql`provider IN ('google')`)
 	]
 );
 

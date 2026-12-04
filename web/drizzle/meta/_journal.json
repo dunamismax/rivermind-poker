@@ -29,6 +29,13 @@
       "when": 1796039022089,
       "tag": "0003_hand_player_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796419862608,
+      "tag": "0004_accounts",
+      "breakpoints": true
     }
   ]
 }
