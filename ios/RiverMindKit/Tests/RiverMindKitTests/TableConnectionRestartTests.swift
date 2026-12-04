@@ -23,17 +23,20 @@ struct TableConnectionRestartTests {
         let before = try #require(connection.view)
         let hand = try #require(before.hand)
         let seat = try #require(before.you.seat)
+        let joinsBefore = connection.joins
 
         var request = URLRequest(url: restartControl!.appending(path: "restart"))
         request.httpMethod = "POST"
         request.timeoutInterval = 120
         let restart = Task.detached { try await URLSession.shared.data(for: request) }
-        await eventually(30) { connection.status == .closed }
+        await eventually(30) { connection.status == .closed || connection.joins > joinsBefore }
         let (_, response) = try await restart.value
         #expect((response as? HTTPURLResponse)?.statusCode == 204)
 
         // Rejoined by itself, with the hand in progress intact and the guest still to act.
-        await eventually(30) { connection.status == .open && connection.view?.you.legal != nil }
+        await eventually(30) {
+            connection.joins > joinsBefore && connection.status == .open && connection.view?.you.legal != nil
+        }
         let after = try #require(connection.view)
         #expect(after.hand?.handNo == hand.handNo)
         #expect(after.hand?.board == hand.board)

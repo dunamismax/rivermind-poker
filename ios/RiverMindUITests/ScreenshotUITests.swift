@@ -34,8 +34,7 @@ final class ScreenshotUITests: XCTestCase {
 
     /// Scrolls until `target` can be tapped.
     private func reveal(_ app: XCUIApplication, _ target: XCUIElement) {
-        for _ in 0..<12 where !(target.exists && target.isHittable) { app.swipeUp() }
-        XCTAssertTrue(target.exists && target.isHittable, "\(target) is not on screen")
+        XCTAssertTrue(app.reveal(target), "\(target) is not on screen")
     }
 
     /// Waits for the guest's turn, calling or checking through `turns` turns first.

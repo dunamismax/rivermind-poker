@@ -31,8 +31,7 @@ final class AccessibilityUITests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 12) {
-        for _ in 0..<swipes where !(element.exists && element.isHittable) { app.swipeUp() }
-        XCTAssertTrue(element.exists && element.isHittable, "\(element) is not on screen")
+        XCTAssertTrue(app.reveal(element, swipes: swipes), "\(element) is not on screen")
     }
 
     /// Audits what is on screen, failing with each issue but these, which docs/ios.md
@@ -139,23 +138,32 @@ final class AccessibilityUITests: XCTestCase {
         let hands = app.buttons["lobby.hands"]
         reveal(hands, in: app)
         hands.tap()
-        XCTAssertTrue(element(app, "hands").waitForExistence(timeout: UIWait.screen))
-        audit(app, "your hands")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        if element(app, "hands").waitForExistence(timeout: UIWait.screen) {
+            audit(app, "your hands")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        } else {
+            XCTFail("your hands did not open")
+        }
 
         let bots = app.buttons["lobby.bots"]
         reveal(bots, in: app)
         bots.tap()
-        XCTAssertTrue(element(app, "bots").waitForExistence(timeout: UIWait.screen))
-        audit(app, "bots")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        if element(app, "bots").waitForExistence(timeout: UIWait.screen) {
+            audit(app, "bots")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        } else {
+            XCTFail("bots did not open")
+        }
 
         let fairness = app.buttons["lobby.fairness"]
         reveal(fairness, in: app)
         fairness.tap()
-        XCTAssertTrue(element(app, "fairness").waitForExistence(timeout: UIWait.screen))
-        audit(app, "fairness")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        if element(app, "fairness").waitForExistence(timeout: UIWait.screen) {
+            audit(app, "fairness")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        } else {
+            XCTFail("fairness did not open")
+        }
 
         let settings = app.buttons["lobby.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: UIWait.sheet))
@@ -266,6 +274,11 @@ final class AccessibilityUITests: XCTestCase {
             audit(app, "the seat menu")
             app.buttons["seatMenu.close"].tap()
         }
+
+        let coach = app.buttons["table.coachButton"]
+        app.tap(coach, until: element(app, "coach.sheet"))
+        audit(app, "the coach sheet")
+        app.buttons["coach.done"].tap()
 
         let settings = app.buttons["table.settings"]
         app.tap(log, until: settings)

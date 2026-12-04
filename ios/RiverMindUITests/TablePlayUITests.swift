@@ -222,6 +222,8 @@ final class TablePlayUITests: XCTestCase {
             server: try environment("RIVERMIND_SERVER"),
             ["RIVERMIND_TABLE_SEATS": "2", "RIVERMIND_TABLE_BOTS": "calling_station", "RIVERMIND_TABLE_BUY_IN": "40"])
         XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(element(app, "table.seat.0").waitForExistence(timeout: UIWait.screen))
+        XCTAssertFalse(app.buttons["table.coachButton"].exists, "wallet tables must not offer strategy coaching")
         var frames = Frames()
         let reviewHand = app.buttons["table.reviewHand"]
         play(app, frames: &frames) { _ in reviewHand.exists && reviewHand.isHittable && !self.element(app, "table.actions").exists }
@@ -293,8 +295,12 @@ final class TablePlayUITests: XCTestCase {
         XCTAssertTrue(scrollTo(app, bots))
         bots.tap()
         XCTAssertTrue(element(app, "bots").waitForExistence(timeout: UIWait.sheet))
-        let easy = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "RiverMind Easy plays its cards with a plan")).firstMatch
+        let easy = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "RiverMind Easy plays a coherent recreational game")).firstMatch
         XCTAssertTrue(easy.waitForExistence(timeout: 5))
+        let easyReport = app.buttons["bots.report.easy_medium"]
+        XCTAssertTrue(scrollTo(app, easyReport), "Easy & Medium evaluation link is missing")
+        let lifelikeReport = app.buttons["bots.report.lifelike"]
+        XCTAssertTrue(scrollTo(app, lifelikeReport), "Lifelike evaluation link is missing")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let fairness = app.buttons["lobby.fairness"]
         XCTAssertTrue(scrollTo(app, fairness))
@@ -326,6 +332,33 @@ final class TablePlayUITests: XCTestCase {
         XCTAssertTrue(again.waitForExistence(timeout: UIWait.sheet))
         again.tap()
         XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
+        leave(app)
+    }
+
+    /// P10.6: starting a focused strategy drill from the lobby sits at a practice table
+    /// with the live Strategy Coach sheet and Hint available.
+    func testPracticeCoachAndStrategyDrill() throws {
+        let app = launch(server: try environment("RIVERMIND_SERVER"))
+        app.toLobby()
+        let drills = app.buttons["lobby.drills"]
+        let drillsDisclosure = drills.exists ? drills : element(app, "lobby.drills")
+        XCTAssertTrue(scrollTo(app, drillsDisclosure), "Strategy drills disclosure is missing")
+        drillsDisclosure.tap()
+        let openDrill = app.buttons["lobby.drill.preflop_open"]
+        XCTAssertTrue(scrollTo(app, openDrill), "Preflop open drill is missing")
+        openDrill.tap()
+
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
+        expect(element(app, "table.stakes"), "label ENDSWITH %@", "practice chips")
+        XCTAssertTrue(app.buttons["table.call"].waitForExistence(timeout: UIWait.screen))
+
+        let coach = app.buttons["table.coachButton"]
+        app.tap(coach, until: element(app, "coach.sheet"))
+        let hint = app.buttons["coach.hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: UIWait.sheet))
+        hint.tap()
+        XCTAssertTrue(element(app, "coach.card").waitForExistence(timeout: UIWait.screen), "coach advice card did not appear")
+        app.buttons["coach.done"].tap()
         leave(app)
     }
 

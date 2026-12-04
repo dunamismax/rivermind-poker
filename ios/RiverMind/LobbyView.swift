@@ -380,7 +380,7 @@ struct PracticeSection: View {
             ForEach(LobbyWords.practiceBots(config.bots)) { bot in
                 TrainedBotRow(model: model, table: table, bot: bot)
             }
-            DisclosureGroup("Strategy drills") {
+            DisclosureGroup {
                 ForEach(CoachWords.drills) { drill in
                     Button {
                         Task {
@@ -398,9 +398,11 @@ struct PracticeSection: View {
                     .disabled(model.busy != nil)
                     .accessibilityIdentifier("lobby.drill.\(drill.kind.rawValue)")
                 }
+            } label: {
+                Text("Strategy drills")
+                    .foregroundStyle(Palette.paper.color)
+                    .accessibilityIdentifier("lobby.drills")
             }
-            .foregroundStyle(Palette.paper.color)
-            .accessibilityIdentifier("lobby.drills")
         } header: {
             Text("Practice")
         }

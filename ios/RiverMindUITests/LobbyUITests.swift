@@ -38,8 +38,7 @@ final class LobbyUITests: XCTestCase {
         app.launchToLobby()
         for (id, words) in [("lobby.learn", "Four rounds of betting"), ("lobby.hand-rankings", "Ties and kickers"), ("lobby.rules", "Who shows first"), ("lobby.privacy", "everything it keeps"), ("lobby.terms", "Play chips only, forever"), ("lobby.support", "Report a player")] {
             let link = app.buttons[id]
-            for _ in 0..<12 where !(link.exists && link.isHittable) { app.swipeUp() }
-            XCTAssertTrue(link.isHittable, "\(id) is not on screen")
+            XCTAssertTrue(app.reveal(link), "\(id) is not on screen")
             link.tap()
             let text = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
             XCTAssertTrue(text.waitForExistence(timeout: UIWait.screen), "\(id) did not show \(words)")
@@ -80,7 +79,7 @@ final class LobbyUITests: XCTestCase {
 
         // The button is at the end of the lobby, and asks again before it deletes.
         let delete = app.buttons["lobby.delete"]
-        for _ in 0..<5 where !delete.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.reveal(delete), "lobby.delete is not on screen")
         delete.tap()
         // The sheet's button appears twice in its accessibility tree.
         let confirm = app.buttons.matching(identifier: "Delete for good").firstMatch
