@@ -67,6 +67,8 @@ import {
 	ChampionPolicy,
 	HARD,
 	isNineEarlyBundle,
+	LIFELIKE,
+	LifelikePolicy,
 	loadChampion,
 	loadNineChampion,
 	MEDIUM,
@@ -74,6 +76,7 @@ import {
 	MULTIWAY_LEAST,
 	openSearch,
 	readRegistry,
+	RECOMMENDED_TAU,
 	REGISTRY,
 	SEARCH_TIME_LIMIT_MS,
 	type Champion,
@@ -82,6 +85,7 @@ import {
 	type LoadedChampion,
 	type LoadedNine
 } from '../bots/champions.ts';
+import { nativeLifelike } from '../bots/native.ts';
 import { SEATS as NINE_SEATS } from '../bots/nine.ts';
 import type { SearchPolicy } from '../bots/search.ts';
 import { defaultBots } from '../bots/policies.ts';
@@ -205,6 +209,105 @@ export function describeSearch(champion: Champion, seats?: readonly number[]): p
 	return {
 		...described(champion, rows, seats, level.evaluation.report),
 		promoted: level.recorded
+	};
+}
+
+/** Published P10.3 evaluation report for `RiverMind Lifelike` (`tau = 0.50`, D-7). */
+export const LIFELIKE_REPORT = 'docs/evaluations/pikl-lifelike-pareto.md';
+
+const LIFELIKE_EVAL_RESULTS: Readonly<Record<number, readonly p.BotResult[]>> = {
+	2: [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 3_000,
+			bb_per_100: 83.73,
+			ci95: [38.38, 129.08]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 3_000,
+			bb_per_100: 215.51,
+			ci95: [133.07, 297.94]
+		},
+		{
+			opponent: 'medium',
+			label: BOT_LABELS.medium,
+			hands: 3_000,
+			bb_per_100: 50.97,
+			ci95: [-4.67, 106.6]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 3_000,
+			bb_per_100: -15.32,
+			ci95: [-70.61, 39.96]
+		}
+	],
+	6: [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 3_600,
+			bb_per_100: 37.87,
+			ci95: [12.05, 63.68]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 3_600,
+			bb_per_100: 411.81,
+			ci95: [174.99, 648.64]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 3_600,
+			bb_per_100: -6.09,
+			ci95: [-35.84, 23.65]
+		}
+	],
+	9: [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 3_600,
+			bb_per_100: 6.46,
+			ci95: [-27.32, 40.23]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 3_600,
+			bb_per_100: 916.4,
+			ci95: [640.16, 1192.64]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 3_600,
+			bb_per_100: 16.29,
+			ci95: [-15.17, 47.76]
+		}
+	]
+};
+
+/**
+ * `RiverMind Lifelike` (`piKL`, `tau = 0.50`, P10.3/P10.4) as `GET /api/config`
+ * describes it: its published 100 bb evaluation from `docs/evaluations/pikl-lifelike-pareto.md`.
+ */
+export function describeLifelike(champion: Champion, seats?: readonly number[]): p.BotChampion {
+	const results = LIFELIKE_EVAL_RESULTS[champion.seats] ?? LIFELIKE_EVAL_RESULTS[2];
+	return {
+		...(seats ? { seats: [...seats] } : {}),
+		report: LIFELIKE_REPORT,
+		name: `pikl-${champion.name}`,
+		promoted: '2026-12-03',
+		iterations: champion.iterations,
+		stack_bb: 100,
+		results: results.map((r) => ({ ...r, ci95: [...r.ci95] }))
 	};
 }
 
@@ -409,7 +512,61 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 			(multi ? `, ${multi.champion.name} with three or more` : '') +
 			(hard.nine ? `, ${hard.nine.champion.name} with ${multi ? 'seven' : 'three'} or more` : '')
 	);
+	const lifelike = loadLifelike(env, models, heads, multi, hard.nine, log, failed);
+	if (lifelike !== null) {
+		found.bots[LIFELIKE] = lifelike;
+		found.trained[LIFELIKE] = trainedBot(lifelike.seats, heads, multi, describeLifelike, hard.nine);
+	}
+	if (failed.length) found.failed = failed;
 	return found;
+}
+
+/**
+ * `RiverMind Lifelike` (`piKL`, P10.4): served through the Rust addon over the
+ * loaded champion bundles (2 to 9 seats) and the embedded CC-BY-4.0 PHH human
+ * behavioral prior. Skipped when `RIVERMIND_NATIVE` is unset or `RIVERMIND_LIFELIKE=off`.
+ */
+function loadLifelike(
+	env: Env,
+	models: string,
+	heads: LoadedChampion,
+	multi: LoadedChampion | null,
+	nine: LoadedNine | null,
+	log: Log,
+	failed: string[]
+): LifelikePolicy | null {
+	if (env.RIVERMIND_LIFELIKE === 'off') {
+		log.info(`${BOT_LABELS[LIFELIKE]} is not offered: RIVERMIND_LIFELIKE is off`);
+		return null;
+	}
+	if (!env.RIVERMIND_NATIVE) {
+		log.info(`${BOT_LABELS[LIFELIKE]} is not offered: RIVERMIND_NATIVE is unset`);
+		return null;
+	}
+	try {
+		const started = performance.now();
+		const addon = nativeLifelike(env);
+		if (addon === null) return null;
+		const policy = new LifelikePolicy(
+			{
+				heads: bundlePath(models, heads.champion),
+				...(multi ? { multi: bundlePath(models, multi.champion) } : {}),
+				...(nine ? { nine: bundlePath(models, nine.champion) } : {}),
+				tau: RECOMMENDED_TAU
+			},
+			{ addon }
+		);
+		const seconds = ((performance.now() - started) / 1000).toFixed(1);
+		log.info(
+			`${BOT_LABELS[LIFELIKE]} plays tables of ${sizes(policy.seats)} seats ` +
+				`(piKL tau=${policy.tau.toFixed(2)}, opened in ${seconds} s)`
+		);
+		return policy;
+	} catch (error) {
+		failed.push(LIFELIKE);
+		log.error(`Could not open ${BOT_LABELS[LIFELIKE]}; it is not offered`, error);
+		return null;
+	}
 }
 
 /**

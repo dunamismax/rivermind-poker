@@ -77,6 +77,8 @@ import {
 	BOT_RULES,
 	BOTS_LEAD,
 	CONDUCT,
+	LIFELIKE_ABOUT,
+	LIFELIKE_REPORT_PATH,
 	measuredText,
 	REPOSITORY,
 	SIMPLE_BOTS,
@@ -87,6 +89,7 @@ import {
 	COACH_DISCLAIMER,
 	COACH_PRACTICE_ONLY,
 	COACH_REPLAY_BUTTON,
+	COACH_REPLAY_LIFELIKE_BUTTON,
 	COACH_SETUP_NOTE,
 	COACH_TITLE,
 	DRILLS,
@@ -389,6 +392,14 @@ function seatCases(views: p.TableView[]) {
 			});
 		}
 	}
+	infos.push({
+		...SEAT,
+		seat: 2,
+		name: 'Claire',
+		kind: 'bot',
+		ref: null,
+		bot: 'lifelike'
+	});
 	const seen = new Set<string>();
 	return infos
 		.filter((info) => {
@@ -660,6 +671,7 @@ function faceCases(rng: Random) {
 		'heuristic',
 		'medium',
 		'hard',
+		'lifelike',
 		'random',
 		'calling_station',
 		'new_kind',
@@ -733,6 +745,12 @@ function lobbyCases(rng: Random) {
 			champion: CHAMPION
 		},
 		{ kind: 'hard', label: 'RiverMind Hard', seats: [2, 3, 4, 5, 6], champion: CHAMPION },
+		{
+			kind: 'lifelike',
+			label: 'RiverMind Lifelike',
+			seats: [2, 3, 4, 5, 6, 7, 8, 9],
+			champion: CHAMPION
+		},
 		{ kind: 'six_only', label: 'Six', seats: [3, 4, 5, 6], champion: CHAMPION },
 		{ kind: 'new_kind', label: 'New', seats: [9] }
 	];
@@ -1103,6 +1121,8 @@ describe('the iPhone app display fixture', () => {
 				botsLead: BOTS_LEAD,
 				simpleBots: SIMPLE_BOTS,
 				botCaveats: BOT_CAVEATS,
+				lifelikeAbout: LIFELIKE_ABOUT,
+				lifelikeReportPath: LIFELIKE_REPORT_PATH,
 				measured: [2, 3, 6, 9].map((seats) => ({ seats, text: measuredText(seats) })),
 				repository: REPOSITORY
 			},
@@ -1190,6 +1210,7 @@ describe('the iPhone app display fixture', () => {
 				practiceOnly: COACH_PRACTICE_ONLY,
 				botHeading: COACH_BOT_HEADING,
 				replayButton: COACH_REPLAY_BUTTON,
+				replayLifelikeButton: COACH_REPLAY_LIFELIKE_BUTTON,
 				setupNote: COACH_SETUP_NOTE,
 				drills: DRILLS,
 				ratings: (['solid', 'mixed', 'unusual'] as const).map((rating) => ({

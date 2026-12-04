@@ -20,6 +20,9 @@ export type MapFile = (path: string) => ArrayBuffer;
 /** A table's searching bot, held by the addon. */
 export type SearchHandle = object & { readonly __searchHandle: unique symbol };
 
+/** A table's `RiverMind Lifelike` (`piKL`) bot, held by the addon (P10.4). */
+export type LifelikeHandle = object & { readonly __lifelikeHandle: unique symbol };
+
 export interface NativeSearch {
 	searchOpen(bundle: string, settings: string): SearchHandle;
 	searchDescribe(bot: SearchHandle): string;
@@ -27,7 +30,14 @@ export interface NativeSearch {
 	searchAct(bot: SearchHandle, request: string): Promise<string>;
 }
 
-export interface NativeAddon extends NativeSearch {
+export interface NativeLifelike {
+	lifelikeOpen(config: string): LifelikeHandle;
+	lifelikeDescribe(bot: LifelikeHandle): string;
+	lifelikeNewHand(bot: LifelikeHandle): void;
+	lifelikeAct(bot: LifelikeHandle, request: string): Promise<string>;
+}
+
+export interface NativeAddon extends NativeSearch, NativeLifelike {
 	map: MapFile;
 }
 
@@ -68,4 +78,22 @@ export function nativeSearch(env: NodeJS.ProcessEnv = process.env): NativeSearch
 		}
 	}
 	return addon as NativeSearch;
+}
+
+/** The addon's `RiverMind Lifelike` (`piKL`) bot, or null when RIVERMIND_NATIVE is unset. */
+export function nativeLifelike(env: NodeJS.ProcessEnv = process.env): NativeLifelike | null {
+	const path = env.RIVERMIND_NATIVE;
+	if (!path) return null;
+	const addon = load(path);
+	for (const name of [
+		'lifelikeOpen',
+		'lifelikeDescribe',
+		'lifelikeNewHand',
+		'lifelikeAct'
+	] as const) {
+		if (typeof addon[name] !== 'function') {
+			throw new Error(`${path} is an addon without RiverMind Lifelike: it has no ${name}()`);
+		}
+	}
+	return addon as NativeLifelike;
 }

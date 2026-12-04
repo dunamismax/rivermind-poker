@@ -9,7 +9,14 @@
 	import { resolve } from '$app/paths';
 	import PlayingCard from '#lib/components/PlayingCard.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
-	import { ApiError, fetchHand, fetchHands, fetchStats, startSession } from '#lib/nl/api.ts';
+	import {
+		ApiError,
+		fetchConfig,
+		fetchHand,
+		fetchHands,
+		fetchStats,
+		startSession
+	} from '#lib/nl/api.ts';
 	import HandReplay from '#lib/nl/HandReplay.svelte';
 	import { NO_STATS, STATS_NOTE, STATS_TITLE, practiceLine, statLines } from '#lib/nl/stats.ts';
 	import type { HandDetail, HandSummary, StatsResponse } from '#lib/protocol-v2.ts';
@@ -22,6 +29,7 @@
 	let opening = $state<string | null>(null);
 	/** The competitive stats (P6.2), once loaded. */
 	let stats = $state<StatsResponse | null>(null);
+	let lifelikeAvailable = $state(false);
 	const lines = $derived(stats ? statLines(stats) : []);
 	const practice = $derived(stats ? practiceLine(stats) : null);
 
@@ -60,6 +68,15 @@
 					.then((s) => (stats = s))
 					.catch(() => {
 						// The page works without them.
+					});
+				fetchConfig()
+					.then((c) => {
+						lifelikeAvailable = c.bots.some(
+							(b) => b.kind === 'lifelike' && (!b.seats || b.seats.includes(2))
+						);
+					})
+					.catch(() => {
+						// Replay setup still defaults cleanly without config.
 					});
 			}
 		} catch (e) {
@@ -148,7 +165,7 @@
 					.small_blind}/{open.hand.big_blind} · Pot {open.hand.pot.toLocaleString('en-US')}
 			</p>
 			<div class="my-6">
-				<HandReplay detail={open} roomy />
+				<HandReplay detail={open} roomy {lifelikeAvailable} />
 			</div>
 			<h4 class="mt-8 mb-4 text-m text-gold-light text-shadow-ink">Hand history</h4>
 			<!-- It scrolls, so the keyboard can reach it to scroll it (P6.6): a scrolling region

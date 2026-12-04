@@ -345,6 +345,31 @@ export class TablePersonaRoster {
 		this.seated.delete(seat);
 	}
 
+	/**
+	 * Restore an existing seated `RiverMind Lifelike` bot (e.g. after a server restart)
+	 * so its display name keeps the same archetype coherently across restarts.
+	 */
+	syncExistingSeat(seat: number, displayName: string): SeatPersona {
+		if (!Number.isInteger(seat) || seat < 0 || seat >= this.seatCount) {
+			throw new RangeError(`seat ${seat} out of range for ${this.seatCount}-seat table`);
+		}
+		const existing = this.seated.get(seat);
+		if (existing !== undefined && existing.displayName === displayName) return existing;
+		const profile = ARCHETYPES.find((a) => a.names.includes(displayName));
+		if (profile === undefined) return this.assignSeat(seat);
+		const persona: SeatPersona = Object.freeze({
+			seat,
+			archetype: profile.id,
+			archetypeIndex: profile.index,
+			archetypeLabel: profile.label,
+			displayName,
+			botKind: 'lifelike',
+			honestBotLabel: 'Bot'
+		});
+		this.seated.set(seat, persona);
+		return persona;
+	}
+
 	/** Replace a seat with a fresh persona (e.g. new session or bot swap). */
 	reassignSeat(seat: number): SeatPersona {
 		const previous = this.seated.get(seat);

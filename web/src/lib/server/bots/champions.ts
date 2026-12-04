@@ -32,6 +32,7 @@ import type { SeatView } from '../engine/view.ts';
 import builtIn from '../../champions.json' with { type: 'json' };
 import { BlueprintPolicy } from './blueprint.ts';
 import { BundleError, loadBundle, type Bundle } from './bundle.ts';
+import { LIFELIKE, LifelikePolicy, RECOMMENDED_TAU, type LifelikeBundles } from './lifelike.ts';
 import { medium, MEDIUM, MEDIUM_SHARE, type MixedPolicy } from './levels.ts';
 import { MultiwayBlueprintPolicy } from './multiway.ts';
 import { loadNineBundle, NineSeatPolicy, SEATS as NINE_SEATS, type NineBundle } from './nine.ts';
@@ -43,7 +44,7 @@ import { SearchPolicy, type SearchSettings } from './search.ts';
 
 /** The bot kind that plays a format's champion. */
 export const HARD = 'hard';
-export { MEDIUM };
+export { LIFELIKE, LifelikePolicy, MEDIUM, RECOMMENDED_TAU, type LifelikeBundles };
 export const REGISTRY_KIND = 'rivermind-site-champions';
 
 export interface ChampionResult {

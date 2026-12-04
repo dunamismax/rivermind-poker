@@ -82,6 +82,16 @@ public enum ContentWords {
         return "It was measured in duplicate matches. \(how) and luck largely cancels. Results are big blinds won per 100 hands at blinds of 50 and 100, with a 95% interval: if the interval’s lower end is above zero, the win is unlikely to be chance."
     }
 
+    /// Honest explanation of `RiverMind Lifelike` (P10.3, P10.4, D-7, D-35) shown on /bots and in the app.
+    public static let lifelikeAbout = [
+        "RiverMind Lifelike combines RiverMind’s self-play blueprints with a human behavioral prior trained solely from openly licensed CC-BY-4.0 human hand histories (the University of Toronto PHH dataset — never hands played on this site), using KL-regularized optimization (piKL at τ = 0.50).",
+        "At full tables and in practice, each Lifelike seat takes one of six cardroom personas (TAG Regular, LAG Action, Tricky/Trap, Gritty Hero-Caller, Tight-Passive or Loose-Splashy) with a short display name held for the session so you can build reads on individual seats. Every Lifelike seat always wears the Bot badge and never poses as a person.",
+        "Within a single table session, Lifelike keeps strictly in-memory public table reads (such as repeated open-shoves, VPIP, PFR and shown showdowns — never hidden cards, never saved to the database and never shared across tables) to adjust like a sharp regular while staying safely bounded against traps.",
+    ]
+
+    /// Path in the repository to `RiverMind Lifelike`'s published Pareto, persona and session-read evaluation (D-7).
+    public static let lifelikeReportPath = "docs/evaluations/pikl-lifelike-pareto.md"
+
     /// The repository the published reports are read from.
     public static let repository = "https://github.com/dunamismax/rivermind-poker/blob/main"
 

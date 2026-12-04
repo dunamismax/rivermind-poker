@@ -887,11 +887,15 @@ struct ReviewPanel: View {
             .lineLimit(1)
             .accessibilityIdentifier("review.line")
             ScrollView {
-                HandReplayView(detail: detail, client: lobby.client) { actionIndex in
+                HandReplayView(
+                    detail: detail,
+                    client: lobby.client,
+                    lifelikeAvailable: lobby.config?.bots.contains(where: { $0.kind == "lifelike" && $0.plays(seats: 2) }) == true
+                ) { actionIndex, bot in
                     model.review.close()
                     await model.startSetup(
                         PracticeSetupRequest(
-                            kind: .replay, handID: detail.hand.handID, actionIndex: actionIndex))
+                            kind: .replay, bot: bot, handID: detail.hand.handID, actionIndex: actionIndex))
                 }
             }
         }

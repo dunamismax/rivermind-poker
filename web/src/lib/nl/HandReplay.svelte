@@ -11,7 +11,7 @@
 	import type { HandCoachResponse, HandDetail } from '../protocol-v2.ts';
 	import { fetchHandCoach, startPracticeSetup } from './api.ts';
 	import CoachCard from './CoachCard.svelte';
-	import { COACH_REPLAY_BUTTON } from './coach.ts';
+	import { COACH_REPLAY_BUTTON, COACH_REPLAY_LIFELIKE_BUTTON } from './coach.ts';
 	import { TABLE_KEY } from './connection.svelte.ts';
 	import DealCheck from './DealCheck.svelte';
 	import { buildReplay, stageOf, stepForKey } from './replay.ts';
@@ -19,13 +19,16 @@
 	let {
 		detail,
 		roomy = false,
+		lifelikeAvailable = false,
 		onreplay
 	}: {
 		detail: HandDetail;
 		/** On a page of its own: whole cards and larger text where the screen has room. */
 		roomy?: boolean;
+		/** Whether the server currently serves `RiverMind Lifelike` for heads-up replay setup. */
+		lifelikeAvailable?: boolean;
 		/** Optional override for "Play it again from here" (used inside the table's review panel). */
-		onreplay?: (actionIndex: number) => Promise<void> | void;
+		onreplay?: (actionIndex: number, bot?: string) => Promise<void> | void;
 	} = $props();
 
 	const steps = $derived(buildReplay(detail));
@@ -77,17 +80,18 @@
 		}
 	}
 
-	async function replayFromHere(actionIndex: number) {
+	async function replayFromHere(actionIndex: number, bot?: string) {
 		if (replaying) return;
 		replaying = true;
 		coachError = null;
 		try {
 			if (onreplay) {
-				await onreplay(actionIndex);
+				await onreplay(actionIndex, bot);
 				return;
 			}
 			const started = await startPracticeSetup({
 				kind: 'replay',
+				...(bot ? { bot } : {}),
 				hand_id: detail.hand.hand_id,
 				action_index: actionIndex
 			});
@@ -320,6 +324,16 @@
 					>
 						{replaying ? 'Setting up…' : COACH_REPLAY_BUTTON}
 					</button>
+					{#if lifelikeAvailable}
+						<button
+							type="button"
+							class="ui-btn small"
+							disabled={replaying}
+							onclick={() => replayFromHere(viewerActionIndex, 'lifelike')}
+						>
+							{replaying ? 'Setting up…' : COACH_REPLAY_LIFELIKE_BUTTON}
+						</button>
+					{/if}
 				{/if}
 			</div>
 			{#if coachError}

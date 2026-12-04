@@ -12,6 +12,8 @@
 	import {
 		BOT_CAVEATS,
 		BOTS_LEAD,
+		LIFELIKE_ABOUT,
+		LIFELIKE_REPORT_PATH,
 		measuredText,
 		REPOSITORY as SOURCE,
 		SIMPLE_BOTS
@@ -420,6 +422,101 @@
 				<p>No trained bot has passed the promotion gate yet.</p>
 			</section>
 		{/each}
+
+		<section aria-labelledby="lifelike">
+			<h3 id="lifelike" class={heading}>RiverMind Lifelike</h3>
+			{#each LIFELIKE_ABOUT as paragraph, i (i)}
+				<p class={i > 0 ? 'mt-5' : ''}>{paragraph}</p>
+			{/each}
+			<h4 class="mt-8 mb-3 text-paper">Published evaluation (τ = 0.50, 100 bb)</h4>
+			<div class="overflow-x-auto">
+				<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
+					<caption class="sr-only">Results of RiverMind Lifelike at τ = 0.50, 100 bb</caption>
+					<thead class="text-gold-light">
+						<tr>
+							<th scope="col" class={cell}>Format &amp; opponent</th>
+							<th scope="col" class="{wide} {narrow}">Hands</th>
+							<th scope="col" class="{number} {middle}">Won per 100</th>
+							<th scope="col" class="{interval} {broad}">95% interval</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr class="text-paper">
+							<th scope="row" class="{cell} font-[400]">
+								Heads-up vs RiverMind Easy
+								<span class="block text-haze">100 bb</span>
+							</th>
+							<td class={wide}>3,000</td>
+							<td class={number}>+83.7</td>
+							<td class={interval}>+38.4 to +129.1</td>
+						</tr>
+						<tr>
+							<th scope="row" class="{cell} font-[400]">
+								Heads-up vs Calling bot
+								<span class="block text-haze">100 bb</span>
+							</th>
+							<td class={wide}>3,000</td>
+							<td class={number}>+215.5</td>
+							<td class={interval}>+133.1 to +297.9</td>
+						</tr>
+						<tr>
+							<th scope="row" class="{cell} font-[400]">
+								Heads-up vs Shove probe (with session reads)
+								<span class="block text-haze">100 bb</span>
+							</th>
+							<td class={wide}>3,000</td>
+							<td class={number}>+305.3</td>
+							<td class={interval}>+139.4 to +471.2</td>
+						</tr>
+						<tr class="text-paper">
+							<th scope="row" class="{cell} font-[400]">
+								6-max vs RiverMind Easy
+								<span class="block text-haze">100 bb</span>
+							</th>
+							<td class={wide}>3,600</td>
+							<td class={number}>+37.9</td>
+							<td class={interval}>+12.1 to +63.7</td>
+						</tr>
+						<tr>
+							<th scope="row" class="{cell} font-[400]">
+								6-max vs Calling bot
+								<span class="block text-haze">100 bb</span>
+							</th>
+							<td class={wide}>3,600</td>
+							<td class={number}>+411.8</td>
+							<td class={interval}>+175.0 to +648.6</td>
+						</tr>
+						<tr>
+							<th scope="row" class="{cell} font-[400]">
+								9-max vs Calling bot
+								<span class="block text-haze">100 bb</span>
+							</th>
+							<td class={wide}>3,600</td>
+							<td class={number}>+916.4</td>
+							<td class={interval}>+640.2 to +1192.6</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+			<p class="mt-3 text-s text-haze">
+				On strictly held-out PHH human decisions (19,619 decisions across 5 unseen players), τ =
+				0.50 cuts negative log-likelihood by 64.4% over the pure blueprint (1.95 → 0.70 nats, 81.1%
+				top-1 accuracy, 0.00% deep open-shoves across 2, 6 and 9 seats) with 0.00 bb/100 Phase-2
+				loss on the adversarial trap-switcher test.
+				<a class="text-gold-light" href="{SOURCE}/{LIFELIKE_REPORT_PATH}" rel="noreferrer external">
+					The full Lifelike report
+				</a>
+				and
+				<a
+					class="text-gold-light"
+					href="{REPOSITORY}/evaluations/phh-human-prior.md"
+					rel="noreferrer external"
+				>
+					the PHH human-prior report
+				</a>
+				record every seed and command.
+			</p>
+		</section>
 		<ContentLinks />
 		<div class="mt-5"><PolicyLinks inline /></div>
 	</article>

@@ -54,6 +54,7 @@ export const COACH_PRACTICE_ONLY =
 	'Coach mode is available at practice tables and in finished hand replays only, never during live wallet games.';
 export const COACH_BOT_HEADING = 'What RiverMind Hard plays here';
 export const COACH_REPLAY_BUTTON = 'Play it again from here';
+export const COACH_REPLAY_LIFELIKE_BUTTON = 'Play vs Lifelike';
 export const COACH_SETUP_NOTE =
 	'Set-up practice hand: your cards, the board so far and the pot match the original spot; the opponent’s cards and remaining deck are dealt afresh. Your wallet is not touched.';
 

@@ -46,6 +46,7 @@ public enum CoachWords {
         "Coach mode is available at practice tables and in finished hand replays only, never during live wallet games."
     public static let botHeading = "What RiverMind Hard plays here"
     public static let replayButton = "Play it again from here"
+    public static let replayLifelikeButton = "Play vs Lifelike"
     public static let setupNote =
         "Set-up practice hand: your cards, the board so far and the pot match the original spot; the opponent’s cards and remaining deck are dealt afresh. Your wallet is not touched."
 

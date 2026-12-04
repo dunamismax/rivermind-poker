@@ -111,12 +111,17 @@ test('a guest practises against RiverMind Hard and changes opponents between han
 
 test('a guest practises against RiverMind Medium, offered before Hard with its own result', async ({
 	page,
+	request,
 	cspViolations
 }) => {
 	test.setTimeout(120_000);
+	const config = (await (await request.get('/api/config')).json()) as {
+		bots: { kind: string; champion?: unknown; seats?: number[] }[];
+	};
+	const hasLifelike = config.bots.some((b) => b.kind === 'lifelike');
 	await page.goto('/');
 	const groups = page.locator('.trained');
-	await expect(groups).toHaveCount(2);
+	await expect(groups).toHaveCount(hasLifelike ? 3 : 2);
 	await expect(groups.first()).toHaveAttribute('aria-label', 'RiverMind Medium');
 	const medium = page.getByRole('group', { name: 'RiverMind Medium' });
 	await expect(medium).toContainText(
@@ -128,14 +133,14 @@ test('a guest practises against RiverMind Medium, offered before Hard with its o
 	await expect(bot(page)).toContainText('RiverMind Medium');
 	await expect(bot(page).locator('.avatar-medium')).toHaveCount(1);
 	await playToHand(page, 3);
-	// The table's own control offers all three, from the easiest up.
+	// The table's own control offers all trained bots, from the easiest up.
 	await page.getByRole('button', { name: 'Opponent', exact: true }).click();
 	const choices = page.getByRole('group', { name: 'Practice opponent' });
-	await expect(choices.getByRole('button')).toHaveText([
-		'RiverMind Easy',
-		'RiverMind Medium',
-		'RiverMind Hard'
-	]);
+	await expect(choices.getByRole('button')).toHaveText(
+		hasLifelike
+			? ['RiverMind Easy', 'RiverMind Medium', 'RiverMind Hard', 'RiverMind Lifelike']
+			: ['RiverMind Easy', 'RiverMind Medium', 'RiverMind Hard']
+	);
 	await choices.getByRole('button', { name: 'RiverMind Hard', exact: true }).click();
 	const changed = await handNumber(page);
 	await playToHand(page, changed + 1);
@@ -259,8 +264,58 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 	await expect(nine.getByText(/Its early table’s SHA-256/)).toBeVisible();
 	// Promoted by the owner although even with the model before it (D-30), and the page says so.
 	await expect(nine.getByText(/Served by the owner’s decision \(D-30\)/)).toBeVisible();
+	// RiverMind Lifelike (P10.3/P10.4): honest human-data + piKL explanation and evaluation links (D-7).
+	const lifelike = page.getByRole('region', { name: 'RiverMind Lifelike' });
+	await expect(lifelike).toBeVisible();
+	await expect(lifelike).toContainText(/CC-BY-4\.0/);
+	await expect(lifelike).toContainText(/Bot badge/);
+	await expect(lifelike.getByRole('link', { name: 'The full Lifelike report' })).toHaveAttribute(
+		'href',
+		/docs\/evaluations\/pikl-lifelike-pareto\.md$/
+	);
 	await noOverflow(page);
 	await page.getByRole('link', { name: 'Play', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
+	expect(cspViolations).toEqual([]);
+});
+
+test('a guest plays RiverMind Lifelike in practice and at a 6-seat cardroom table when native addon is active', async ({
+	page,
+	request,
+	cspViolations
+}) => {
+	test.setTimeout(180_000);
+	const config = (await (await request.get('/api/config')).json()) as {
+		bots: { kind: string }[];
+	};
+	test.skip(
+		!config.bots.some((b) => b.kind === 'lifelike'),
+		'RiverMind Lifelike requires RIVERMIND_NATIVE'
+	);
+
+	await page.goto('/');
+	const group = page.getByRole('group', { name: 'RiverMind Lifelike' });
+	await expect(group).toBeVisible();
+	await expect(group).toContainText(/cardroom personas/);
+	await group.getByRole('button', { name: 'Practice vs RiverMind Lifelike' }).click();
+	await expect(seated(page)).toBeVisible();
+	await expect(bot(page).locator('.avatar-lifelike')).toHaveCount(1);
+	await expect(bot(page).locator('.bot')).toContainText('Bot');
+	await noOverflow(page);
+	await playToHand(page, 2);
+	await page.getByRole('button', { name: /Leave table/ }).click();
+
+	const form = await openNewTableForm(page);
+	await form
+		.getByRole('radio', { name: /RiverMind Lifelike/ })
+		.evaluate((input: HTMLInputElement) => input.click());
+	await form.getByRole('button', { name: 'Sit down' }).click();
+	await expect(seated(page)).toBeVisible();
+	await expect(page.locator('.avatar-lifelike')).toHaveCount(5);
+	const names = await page.locator('.seat:not(.me) .name').allInnerTexts();
+	expect(names).toHaveLength(5);
+	expect(new Set(names.map((n) => n.trim())).size).toBe(5);
+	for (const n of names) expect(n.trim().length).toBeLessThanOrEqual(8);
+	await playToHand(page, 2);
 	expect(cspViolations).toEqual([]);
 });

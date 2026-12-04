@@ -17,15 +17,19 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::abstraction::abstraction_named;
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
 use crate::flop::flop_sizes_named;
+use crate::human_prior::{Archetype, HumanPriorModel};
+use crate::multiway::{EarlyTable, NINE_BUNDLE_KIND, load_table};
+use crate::pikl::{LifelikePolicy, PiklConfig, RECOMMENDED_TAU, TableSessionSnapshot};
 use crate::pyrandom::PythonRandom;
 use crate::search::{Carry, Safety, SearchPolicy, SearchSettings, describe_settings};
 use crate::simple::Bot;
@@ -341,21 +345,267 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
 /// shared by every table's bot: a bundle's files are mapped, not read.
 static BUNDLES: Mutex<Vec<(PathBuf, &'static ServingBundle)>> = Mutex::new(Vec::new());
 
-/// The heads-up bundle at `path`, opened and its every file checked against
-/// its manifest the first time it is asked for.
-pub fn shared_bundle(path: &Path) -> Result<&'static ServingBundle, String> {
+/// Any serving bundle (v1 or v2, heads-up or multiway) at `path`, opened and
+/// verified against its manifest once per process.
+pub fn shared_any_bundle(path: &Path) -> Result<&'static ServingBundle, String> {
     let path = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut bundles = BUNDLES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, bundle)) = bundles.iter().find(|(p, _)| *p == path) {
         return Ok(bundle);
     }
     let bundle = ServingBundle::open(&path, true).map_err(|e| e.to_string())?;
-    if bundle.manifest["abstraction"] != "hu-m1" {
-        return Err(format!("{} is not a heads-up bundle", path.display()));
-    }
     let bundle: &'static ServingBundle = Box::leak(Box::new(bundle));
     bundles.push((path, bundle));
     Ok(bundle)
+}
+
+/// The heads-up bundle at `path`, opened and its every file checked against
+/// its manifest the first time it is asked for.
+pub fn shared_bundle(path: &Path) -> Result<&'static ServingBundle, String> {
+    let bundle = shared_any_bundle(path)?;
+    if bundle.manifest["abstraction"] != "hu-m1" {
+        return Err(format!("{} is not a heads-up bundle", path.display()));
+    }
+    Ok(bundle)
+}
+
+/// Compact `P10.1` human behavioral prior (`pi-human-v1.json`, 131 KB, trained
+/// solely on CC-BY-4.0 PHH human hands with zero site hands; see
+/// `licenses/PHH-dataset.txt` and `docs/evaluations/phh-human-prior.md`).
+const EMBEDDED_HUMAN_PRIOR_JSON: &str = include_str!("../data/pi-human-v1.json");
+
+static EMBEDDED_HUMAN_PRIOR: OnceLock<Result<HumanPriorModel, String>> = OnceLock::new();
+
+/// The embedded `P10.1` human behavioral prior, parsed once per process.
+pub fn shared_human_prior() -> Result<&'static HumanPriorModel, String> {
+    EMBEDDED_HUMAN_PRIOR
+        .get_or_init(|| {
+            serde_json::from_str::<HumanPriorModel>(EMBEDDED_HUMAN_PRIOR_JSON)
+                .map_err(|e| format!("embedded human prior: {e}"))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+/// Early-seat tables (`9max-o1` `early.u8`) opened once per process.
+static EARLY_TABLES: Mutex<Vec<(PathBuf, EarlyTable)>> = Mutex::new(Vec::new());
+
+fn shared_early_table(path: &Path) -> Result<EarlyTable, String> {
+    let path = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut tables = EARLY_TABLES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, table)) = tables.iter().find(|(p, _)| *p == path) {
+        return Ok(table.clone());
+    }
+    let table = load_table(&path)?;
+    tables.push((path, table.clone()));
+    Ok(table)
+}
+
+fn is_early_nine_bundle(path: &Path) -> bool {
+    let manifest_path = path.join("manifest.json");
+    let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    doc["kind"].as_str() == Some(NINE_BUNDLE_KIND)
+}
+
+fn bundle_seats(bundle: &ServingBundle) -> Result<usize, String> {
+    let name = bundle.manifest["abstraction"].as_str().unwrap_or("hu-m1");
+    abstraction_named(name).map(|a| a.seats).ok_or_else(|| format!("unknown abstraction {name:?}"))
+}
+
+fn parse_archetype(value: &Value) -> Result<Option<Archetype>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => {
+            let idx = n.as_u64().ok_or_else(|| format!("invalid archetype {n}"))? as usize;
+            Archetype::ALL.get(idx).copied().map(Some).ok_or_else(|| format!("archetype {idx} out of range (0..=5)"))
+        }
+        Value::String(s) => Archetype::ALL
+            .iter()
+            .copied()
+            .find(|a| a.name() == s || a.label() == s)
+            .map(Some)
+            .ok_or_else(|| format!("unknown archetype {s:?}")),
+        other => Err(format!("invalid archetype {other}")),
+    }
+}
+
+/// One table's `RiverMind Lifelike` (`piKL`) bot across 2 to 9 seats (P10.4),
+/// sharing memory-mapped champion bundles (`v1` or `v2`) and the embedded
+/// `P10.1` human behavioral prior (`pi-human-v1.json`) across all tables.
+pub struct ServedLifelike {
+    heads: LifelikePolicy<'static>,
+    multi: Option<LifelikePolicy<'static>>,
+    nine: Option<LifelikePolicy<'static>>,
+    multi_seats: usize,
+    nine_seats: usize,
+    tau: f64,
+}
+
+impl ServedLifelike {
+    /// Open from JSON:
+    /// `{"heads": "<hu bundle>", "multi": "<6max bundle>", "nine": "<9max bundle>", "tau": 0.5}`.
+    /// `multi` and `nine` are optional; `nine` may be either a legacy `9max-o1`
+    /// early-table bundle (requiring `multi`) or a native `9max-s2` graph bundle.
+    pub fn open(config_json: &str) -> Result<ServedLifelike, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Config {
+            heads: String,
+            multi: Option<String>,
+            nine: Option<String>,
+            tau: Option<f64>,
+        }
+        let cfg: Config = serde_json::from_str(config_json).map_err(|e| format!("lifelike config: {e}"))?;
+        let tau = cfg.tau.unwrap_or(RECOMMENDED_TAU);
+        if !tau.is_finite() || tau < 0.0 {
+            return Err(format!("tau must be a finite non-negative number, not {tau}"));
+        }
+        let prior = shared_human_prior()?;
+        let pikl_cfg = PiklConfig::with_tau(tau);
+
+        let heads_bundle = shared_any_bundle(Path::new(&cfg.heads))?;
+        if bundle_seats(heads_bundle)? != 2 {
+            return Err(format!("{} is not a heads-up bundle", cfg.heads));
+        }
+        let heads =
+            LifelikePolicy::from_bundle(heads_bundle, None, prior, pikl_cfg.clone()).map_err(|e| e.to_string())?;
+
+        let mut multi_bundle_ref: Option<&'static ServingBundle> = None;
+        let mut multi_seats = 2usize;
+        let multi = match cfg.multi.as_deref() {
+            None => None,
+            Some(path) => {
+                let b = shared_any_bundle(Path::new(path))?;
+                let seats = bundle_seats(b)?;
+                if seats < 3 {
+                    return Err(format!("{path} is not a multiway bundle"));
+                }
+                multi_bundle_ref = Some(b);
+                multi_seats = seats;
+                Some(LifelikePolicy::from_bundle(b, None, prior, pikl_cfg.clone()).map_err(|e| e.to_string())?)
+            }
+        };
+
+        let mut nine_seats = multi_seats;
+        let nine = match cfg.nine.as_deref() {
+            None => None,
+            Some(path) => {
+                let nine_path = Path::new(path);
+                if is_early_nine_bundle(nine_path) {
+                    let six = multi_bundle_ref
+                        .ok_or_else(|| format!("{path} is an early-seat nine-max bundle and needs multi"))?;
+                    let early = shared_early_table(nine_path)?;
+                    nine_seats = MAX_SEATS;
+                    Some(
+                        LifelikePolicy::from_bundle(six, Some(early), prior, pikl_cfg.clone())
+                            .map_err(|e| e.to_string())?,
+                    )
+                } else {
+                    let b = shared_any_bundle(nine_path)?;
+                    let seats = bundle_seats(b)?;
+                    if seats < 3 {
+                        return Err(format!("{path} is not a nine-seat multiway bundle"));
+                    }
+                    nine_seats = seats;
+                    Some(LifelikePolicy::from_bundle(b, None, prior, pikl_cfg.clone()).map_err(|e| e.to_string())?)
+                }
+            }
+        };
+
+        Ok(ServedLifelike { heads, multi, nine, multi_seats, nine_seats, tau })
+    }
+
+    /// Supported table sizes and operating parameters.
+    pub fn describe(&self) -> Value {
+        let mut seats = vec![2usize];
+        if self.multi.is_some() || self.nine.is_some() {
+            let most = self.nine_seats.max(self.multi_seats);
+            for n in 3..=most {
+                seats.push(n);
+            }
+        }
+        json!({
+            "tau": self.tau,
+            "seats": seats,
+        })
+    }
+
+    pub fn new_hand(&mut self) {
+        self.heads.backend.new_hand();
+        if let Some(m) = &mut self.multi {
+            m.backend.new_hand();
+        }
+        if let Some(n) = &mut self.nine {
+            n.backend.new_hand();
+        }
+    }
+
+    /// Decide `{"view": …, "rng": [625 words] | "seed": u64, "archetype": 0..5 | null, "session": TableSessionSnapshot | null}`
+    /// and answer `{"action": {"kind", "amount"}, "rng", "probabilities", "entropy", "actionCount", "stats", "seconds"}`.
+    pub fn act_json(&mut self, request: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            view: ViewDocument,
+            rng: Option<Vec<u32>>,
+            seed: Option<u64>,
+            #[serde(default)]
+            archetype: Value,
+            #[serde(default)]
+            session: Option<TableSessionSnapshot>,
+        }
+        let request: Request = serde_json::from_str(request).map_err(|e| format!("a lifelike decision: {e}"))?;
+        let view = view_from(request.view)?;
+        let archetype = parse_archetype(&request.archetype)?;
+        let mut rng = match (request.rng, request.seed) {
+            (Some(words), _) => PythonRandom::from_state(&words)?,
+            (None, Some(seed)) => PythonRandom::new(seed),
+            (None, None) => return Err("lifelike decision needs rng or seed".into()),
+        };
+
+        let dealt = view.seat_order.len();
+        let policy = if dealt == 2 {
+            &mut self.heads
+        } else if dealt <= self.multi_seats
+            && let Some(m) = self.multi.as_mut()
+        {
+            m
+        } else if dealt <= self.nine_seats
+            && let Some(n) = self.nine.as_mut()
+        {
+            n
+        } else {
+            return Err(format!("lifelike has no model for {dealt} players"));
+        };
+
+        policy.config.archetype = archetype;
+        policy.set_session(request.session);
+
+        let started = Instant::now();
+        let decision = policy.decide(&view, &mut rng).map_err(|e| e.to_string())?;
+        let seconds = started.elapsed().as_secs_f64();
+        let legal = view.legal.expect("a checked view has legal actions");
+        if !legal.allows(&decision.action) {
+            return Err(format!("lifelike chose {:?}, which the seat may not play", decision.action));
+        }
+
+        let answer = json!({
+            "action": {"kind": decision.action.kind.name(), "amount": decision.action.amount},
+            "rng": rng.state(),
+            "probabilities": decision.action_probs,
+            "entropy": decision.entropy_nats,
+            "actionCount": decision.action_probs.len(),
+            "klToHuman": decision.kl_to_human,
+            "stats": policy.stats,
+            "seconds": seconds,
+        });
+        Ok(answer.to_string())
+    }
 }
 
 /// One table's searching bot, with the hand's memory its blueprint keeps.
@@ -521,5 +771,105 @@ mod tests {
         assert!(served.act_json("{").is_err());
         assert!(ServedSearch::open(&path, r#"{"carry": "nobody"}"#).is_err());
         assert!(ServedSearch::open(&path.join("missing"), "{}").is_err());
+    }
+
+    #[test]
+    fn served_lifelike_plays_hu_six_and_nine_with_personas_sessions_and_entropy() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-lifelike-{}", std::process::id()));
+        let hu_path = base.join("hu");
+        let six_path = base.join("six");
+        let nine_path = base.join("nine");
+        synthetic_bundle(&hu_path, 0, "hu-m1", &[50, 100]).unwrap();
+        synthetic_bundle(&six_path, 0, "6max-s1", &[50]).unwrap();
+        crate::reference::synthetic_nine(&nine_path, &six_path, 0).unwrap();
+
+        let prior = shared_human_prior().unwrap();
+        assert_eq!(prior.feature_dim, crate::human_prior::FEATURE_DIM);
+        assert_eq!(prior.num_actions, crate::human_prior::NUM_ACTIONS);
+
+        let cfg = json!({
+            "heads": hu_path.to_str().unwrap(),
+            "multi": six_path.to_str().unwrap(),
+            "nine": nine_path.to_str().unwrap(),
+            "tau": RECOMMENDED_TAU,
+        })
+        .to_string();
+        let mut served = ServedLifelike::open(&cfg).unwrap();
+        let desc = served.describe();
+        assert_eq!(desc["tau"], json!(RECOMMENDED_TAU));
+        assert_eq!(desc["seats"], json!([2, 3, 4, 5, 6, 7, 8, 9]));
+
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        let mut deals = PythonRandom::new(11);
+        for &seat_count in &[2usize, 6, 9] {
+            let deck = crate::fuzz::shuffled_deck(&mut deals);
+            let stacks = vec![Some(10_000); seat_count];
+            let mut state = start_hand(config, &stacks, 0, &deck).unwrap();
+            let rng = PythonRandom::new(seat_count as u64 + 7);
+            let mut words = rng.state();
+            served.new_hand();
+
+            let mut steps = 0;
+            while !state.is_over() && steps < 40 {
+                let seat = state.to_act.unwrap();
+                let view = seat_view(&state, seat);
+                let session = json!({
+                    "seat_count": seat_count,
+                    "seats": (0..seat_count).map(|s| json!({
+                        "seat": s,
+                        "hands_observed": 10,
+                        "vpip": 0.45,
+                        "vpip_confidence": 0.5,
+                        "pfr": 0.30,
+                        "pfr_confidence": 0.5,
+                        "three_bet": 0.10,
+                        "three_bet_confidence": 0.4,
+                        "fold_to_cbet": 0.45,
+                        "fold_to_cbet_confidence": 0.4,
+                        "open_shove_rate": 0.02,
+                        "open_shove_confidence": 0.3,
+                        "consecutive_open_shoves": 0,
+                        "rolling_open_shoves": 0,
+                        "rolling_open_shove_opps": 5,
+                        "recent_preflop_all_ins": 0,
+                        "recent_shown_bluffs": 0.0,
+                    })).collect::<Vec<_>>()
+                });
+                let request = json!({
+                    "view": view_document(&view),
+                    "rng": words,
+                    "archetype": seat % 6,
+                    "session": session,
+                })
+                .to_string();
+                let answer: Value = serde_json::from_str(&served.act_json(&request).unwrap()).unwrap();
+                let probs: Vec<f64> = serde_json::from_value(answer["probabilities"].clone()).unwrap();
+                let sum: f64 = probs.iter().sum();
+                assert!((sum - 1.0).abs() < 1e-6, "probs sum {sum}");
+                let entropy = answer["entropy"].as_f64().unwrap();
+                assert!(entropy.is_finite() && entropy >= 0.0, "bad entropy {entropy}");
+                assert_eq!(answer["actionCount"].as_u64().unwrap() as usize, probs.len());
+                words = serde_json::from_value(answer["rng"].clone()).unwrap();
+                let kind = action_kind(answer["action"]["kind"].as_str().unwrap()).unwrap();
+                let amount = answer["action"]["amount"].as_i64();
+                let action = crate::state::Action { kind, amount };
+                assert!(view.legal.unwrap().allows(&action));
+                state = apply(&state, action).unwrap();
+                steps += 1;
+            }
+            assert!(steps > 0);
+        }
+
+        // Also accepts `seed` instead of `rng`, string archetype id, and rejects malformed inputs.
+        let deck: Vec<Card> = (0..52).collect();
+        let state = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
+        let good = view_document(&seat_view(&state, state.to_act.unwrap()));
+        let seeded = json!({"view": good, "seed": 42, "archetype": "lag_action"}).to_string();
+        assert!(served.act_json(&seeded).is_ok());
+        assert!(served.act_json(&json!({"view": good, "seed": 42, "archetype": 9}).to_string()).is_err());
+        assert!(served.act_json(&json!({"view": good}).to_string()).is_err());
+        assert!(ServedLifelike::open(r#"{"heads": "/missing", "tau": -1}"#).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

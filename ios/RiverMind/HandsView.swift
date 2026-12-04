@@ -160,10 +160,15 @@ struct HandDetailView: View {
                         .kitFont(Metrics.textS)
                         .foregroundStyle(Palette.paperShade.text)
                         .accessibilityIdentifier("hand.meta")
-                    HandReplayView(detail: detail, roomy: true, client: lobby.client) { actionIndex in
+                    HandReplayView(
+                        detail: detail,
+                        roomy: true,
+                        client: lobby.client,
+                        lifelikeAvailable: lobby.config?.bots.contains(where: { $0.kind == "lifelike" && $0.plays(seats: 2) }) == true
+                    ) { actionIndex, bot in
                         await lobby.startPracticeSetup(
                             PracticeSetupRequest(
-                                kind: .replay, handID: detail.hand.handID, actionIndex: actionIndex),
+                                kind: .replay, bot: bot, handID: detail.hand.handID, actionIndex: actionIndex),
                             on: table)
                     }
                         .padding(12)
@@ -231,6 +236,16 @@ struct BotsView: View {
             ForEach(config.bots.filter { !BotsView.models($0).isEmpty }, id: \.kind) { bot in
                 ForEach(BotsView.models(bot), id: \.name) { champion in
                     TrainedBotSection(bot: bot, champion: champion, read: { reading = $0 })
+                }
+            }
+            Section("RiverMind Lifelike") {
+                ForEach(ContentWords.lifelikeAbout, id: \.self) { paragraph in
+                    Text(paragraph).foregroundStyle(Palette.mist.text)
+                }
+                if let url = ContentWords.reportURL(ContentWords.lifelikeReportPath) {
+                    Button("The full Lifelike report") { reading = url }
+                        .foregroundStyle(Palette.goldLight.color)
+                        .accessibilityIdentifier("bots.report.lifelike")
                 }
             }
             Section {

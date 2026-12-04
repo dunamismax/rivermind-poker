@@ -244,13 +244,14 @@
 		}
 	}
 
-	async function replayFromReview(actionIndex: number) {
+	async function replayFromReview(actionIndex: number, bot?: string) {
 		if (!review) return;
 		const handId = review.hand.hand_id;
 		review = null;
 		coachAdvice = null;
 		await connection.practiceSetup({
 			kind: 'replay',
+			...(bot ? { bot } : {}),
 			hand_id: handId,
 			action_index: actionIndex
 		});
@@ -440,10 +441,11 @@
 	}
 
 	// At a practice table the guest can change opponents between hands (P5.7a):
-	// RiverMind Easy, or a trained bot the server offers for two seats.
+	// RiverMind Easy, or a trained bot the server offers for two seats. Also tracks
+	// whether `lifelike` is offered for replay setup from in-table hand review.
 	let opponents = $state<BotOption[]>([]);
+	const lifelikeAvailable = $derived(opponents.some((b) => b.kind === 'lifelike'));
 	onMount(() => {
-		if (!view.practice) return;
 		fetchConfig()
 			.then((config) => {
 				opponents = config.bots.filter(
@@ -1414,7 +1416,7 @@
 					{/if}
 				</p>
 			</div>
-			<HandReplay detail={review} onreplay={replayFromReview} />
+			<HandReplay detail={review} {lifelikeAvailable} onreplay={replayFromReview} />
 		</section>
 	{:else}
 		<section

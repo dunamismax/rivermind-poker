@@ -27,7 +27,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use memmap2::{MmapMut, MmapOptions};
-use rivermind_core::serve::ServedSearch;
+use rivermind_core::serve::{ServedLifelike, ServedSearch};
 
 /// Map a whole file copy-on-write. An empty file has no mapping (`None`).
 pub fn map_file(path: &Path) -> io::Result<Option<MmapMut>> {
@@ -44,9 +44,9 @@ pub fn map_file(path: &Path) -> io::Result<Option<MmapMut>> {
     Ok(Some(map))
 }
 
-/// One decision of a table's bot: its answer, or why there is none. A bot
-/// decides one request at a time; a panic is an error, and the bot it left
-/// behind starts afresh at its next hand.
+/// One decision of a table's searching bot: its answer, or why there is none.
+/// A bot decides one request at a time; a panic is an error, and the bot it
+/// left behind starts afresh at its next hand.
 pub fn decide(bot: &Mutex<ServedSearch>, request: &str) -> Result<String, String> {
     let mut bot = bot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match catch_unwind(AssertUnwindSafe(|| bot.act_json(request))) {
@@ -62,10 +62,27 @@ pub fn decide(bot: &Mutex<ServedSearch>, request: &str) -> Result<String, String
     }
 }
 
+/// One decision of a table's `RiverMind Lifelike` (`piKL`) bot (P10.4): its
+/// answer, or why there is none, with panics isolated from Node.
+pub fn decide_lifelike(bot: &Mutex<ServedLifelike>, request: &str) -> Result<String, String> {
+    let mut bot = bot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match catch_unwind(AssertUnwindSafe(|| bot.act_json(request))) {
+        Ok(answer) => answer,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".into());
+            Err(format!("lifelike failed: {what}"))
+        }
+    }
+}
+
 // The Node-API binding. Left out of the test build, which has no Node to link against.
 #[cfg(not(test))]
 mod node {
-    use super::{ServedSearch, decide, map_file};
+    use super::{ServedLifelike, ServedSearch, decide, decide_lifelike, map_file};
     use memmap2::MmapMut;
     use std::ffi::{CString, c_char, c_void};
     use std::path::Path;
@@ -248,23 +265,48 @@ mod node {
     }
 
     /// A table's bot, shared by JavaScript's handle and the threads deciding for it.
-    type Bot = Arc<Mutex<ServedSearch>>;
+    type SearchBot = Arc<Mutex<ServedSearch>>;
+    type LifelikeBot = Arc<Mutex<ServedLifelike>>;
 
-    /// Drop JavaScript's share of a bot once its handle is collected.
-    unsafe extern "C" fn release_bot(_env: Env, data: *mut c_void, _hint: *mut c_void) {
-        // SAFETY: data is the Box made in `search_open`, released once, here.
-        drop(unsafe { Box::from_raw(data.cast::<Bot>()) });
+    /// Tagged wrapper for every external handle this addon creates, preventing
+    /// any type confusion between search and lifelike handles.
+    enum ExternalHandle {
+        Search(SearchBot),
+        Lifelike(LifelikeBot),
     }
 
-    /// The bot a handle holds.
-    unsafe fn bot_value(env: Env, value: Value) -> Result<Bot, &'static str> {
+    /// Drop JavaScript's share of a handle once it is collected.
+    unsafe extern "C" fn release_handle(_env: Env, data: *mut c_void, _hint: *mut c_void) {
+        // SAFETY: data is the Box made in `search_open` or `lifelike_open`, released once, here.
+        drop(unsafe { Box::from_raw(data.cast::<ExternalHandle>()) });
+    }
+
+    /// The searching bot a handle holds.
+    unsafe fn bot_value(env: Env, value: Value) -> Result<SearchBot, &'static str> {
         let mut data: *mut c_void = ptr::null_mut();
         // SAFETY: a value that is not an external fails the call.
         if unsafe { napi_get_value_external(env, value, &mut data) } != OK || data.is_null() {
             return Err("not a searching bot");
         }
-        // SAFETY: every external this addon makes holds a `Bot` (searchOpen's only).
-        Ok(Arc::clone(unsafe { &*data.cast::<Bot>() }))
+        // SAFETY: every external this addon makes holds an `ExternalHandle`.
+        match unsafe { &*data.cast::<ExternalHandle>() } {
+            ExternalHandle::Search(bot) => Ok(Arc::clone(bot)),
+            ExternalHandle::Lifelike(_) => Err("not a searching bot"),
+        }
+    }
+
+    /// The lifelike bot a handle holds.
+    unsafe fn lifelike_value(env: Env, value: Value) -> Result<LifelikeBot, &'static str> {
+        let mut data: *mut c_void = ptr::null_mut();
+        // SAFETY: a value that is not an external fails the call.
+        if unsafe { napi_get_value_external(env, value, &mut data) } != OK || data.is_null() {
+            return Err("not a lifelike bot");
+        }
+        // SAFETY: every external this addon makes holds an `ExternalHandle`.
+        match unsafe { &*data.cast::<ExternalHandle>() } {
+            ExternalHandle::Lifelike(bot) => Ok(Arc::clone(bot)),
+            ExternalHandle::Search(_) => Err("not a lifelike bot"),
+        }
     }
 
     /// `searchOpen(bundle: string, settings: string): object`, a handle on one table's bot.
@@ -280,10 +322,10 @@ mod node {
             Ok(bot) => bot,
             Err(message) => return unsafe { throw(env, &message) },
         };
-        let data = Box::into_raw(Box::new(Arc::new(Mutex::new(bot))));
+        let data = Box::into_raw(Box::new(ExternalHandle::Search(Arc::new(Mutex::new(bot)))));
         let mut result: Value = ptr::null_mut();
-        // SAFETY: Node holds the Box until it calls `release_bot`.
-        if unsafe { napi_create_external(env, data.cast(), Some(release_bot), ptr::null_mut(), &mut result) } != OK {
+        // SAFETY: Node holds the Box until it calls `release_handle`.
+        if unsafe { napi_create_external(env, data.cast(), Some(release_handle), ptr::null_mut(), &mut result) } != OK {
             // SAFETY: Node did not take the Box.
             drop(unsafe { Box::from_raw(data) });
             return unsafe { throw(env, "cannot make a handle") };
@@ -414,6 +456,108 @@ mod node {
         promise
     }
 
+    /// `lifelikeOpen(config: string): object`, a handle on one table's `RiverMind Lifelike` bot.
+    unsafe extern "C" fn lifelike_open(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let config = match unsafe { arguments::<1>(env, info) }.and_then(|[c]| unsafe { string_value(env, c) }) {
+            Ok(config) => config,
+            Err(message) => return unsafe { throw(env, &format!("lifelikeOpen(config): {message}")) },
+        };
+        let bot = match ServedLifelike::open(&config) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &message) },
+        };
+        let data = Box::into_raw(Box::new(ExternalHandle::Lifelike(Arc::new(Mutex::new(bot)))));
+        let mut result: Value = ptr::null_mut();
+        // SAFETY: Node holds the Box until it calls `release_handle`.
+        if unsafe { napi_create_external(env, data.cast(), Some(release_handle), ptr::null_mut(), &mut result) } != OK {
+            // SAFETY: Node did not take the Box.
+            drop(unsafe { Box::from_raw(data) });
+            return unsafe { throw(env, "cannot make a handle") };
+        }
+        result
+    }
+
+    /// `lifelikeDescribe(bot): string`, the bot's settings and seat sizes as JSON.
+    unsafe extern "C" fn lifelike_describe(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let bot = match unsafe { arguments::<1>(env, info) }.and_then(|[b]| unsafe { lifelike_value(env, b) }) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &format!("lifelikeDescribe(bot): {message}")) },
+        };
+        let text = bot.lock().unwrap_or_else(|p| p.into_inner()).describe().to_string();
+        // SAFETY: env is this call's.
+        unsafe { string(env, &text) }.unwrap_or_else(|message| unsafe { throw(env, message) })
+    }
+
+    /// `lifelikeNewHand(bot): undefined`.
+    unsafe extern "C" fn lifelike_new_hand(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let bot = match unsafe { arguments::<1>(env, info) }.and_then(|[b]| unsafe { lifelike_value(env, b) }) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &format!("lifelikeNewHand(bot): {message}")) },
+        };
+        bot.lock().unwrap_or_else(|p| p.into_inner()).new_hand();
+        let mut undefined: Value = ptr::null_mut();
+        // SAFETY: env is this call's.
+        unsafe { napi_get_undefined(env, &mut undefined) };
+        undefined
+    }
+
+    /// `lifelikeAct(bot, request: string): Promise<string>`, decided on a thread of its own.
+    unsafe extern "C" fn lifelike_act(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let args = unsafe { arguments::<2>(env, info) }
+            .and_then(|[b, r]| Ok((unsafe { lifelike_value(env, b) }?, unsafe { string_value(env, r) }?)));
+        let (bot, request) = match args {
+            Ok(args) => args,
+            Err(message) => return unsafe { throw(env, &format!("lifelikeAct(bot, request): {message}")) },
+        };
+        let mut deferred: Deferred = ptr::null_mut();
+        let mut promise: Value = ptr::null_mut();
+        let mut function: ThreadsafeFunction = ptr::null_mut();
+        // SAFETY: env is this call's; the name is a JavaScript string.
+        unsafe {
+            if napi_create_promise(env, &mut deferred, &mut promise) != OK {
+                return throw(env, "cannot make a promise");
+            }
+            let Ok(name) = string(env, "rivermind-lifelike") else {
+                return throw(env, "cannot name lifelike");
+            };
+            let status = napi_create_threadsafe_function(
+                env,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                name,
+                0,
+                1,
+                ptr::null_mut(),
+                None,
+                ptr::null_mut(),
+                Some(settle),
+                &mut function,
+            );
+            if status != OK {
+                return throw(env, "cannot reach the event loop from a thread");
+            }
+        }
+        let pending = Pending { function, deferred };
+        let spawned = std::thread::Builder::new().name("rivermind-lifelike".into()).spawn(move || {
+            let pending = pending;
+            let answer = decide_lifelike(&bot, &request);
+            let settled = Box::into_raw(Box::new(Settled { deferred: pending.deferred, answer }));
+            // SAFETY: the function is live until released, just after.
+            unsafe {
+                napi_call_threadsafe_function(pending.function, settled.cast(), TSFN_BLOCKING);
+                napi_release_threadsafe_function(pending.function, TSFN_RELEASE);
+            }
+        });
+        if spawned.is_err() {
+            return unsafe { throw(env, "cannot start a lifelike thread") };
+        }
+        promise
+    }
+
     /// Node-API's entry point: the module's exports get the functions.
     ///
     /// # Safety
@@ -422,12 +566,16 @@ mod node {
     /// exports object.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn napi_register_module_v1(env: Env, exports: Value) -> Value {
-        let functions: [(&std::ffi::CStr, Callback); 5] = [
+        let functions: [(&std::ffi::CStr, Callback); 9] = [
             (c"map", map),
             (c"searchOpen", search_open),
             (c"searchDescribe", search_describe),
             (c"searchNewHand", search_new_hand),
             (c"searchAct", search_act),
+            (c"lifelikeOpen", lifelike_open),
+            (c"lifelikeDescribe", lifelike_describe),
+            (c"lifelikeNewHand", lifelike_new_hand),
+            (c"lifelikeAct", lifelike_act),
         ];
         for (name, callback) in functions {
             let mut function: Value = ptr::null_mut();
@@ -498,6 +646,35 @@ mod tests {
         assert!(answer.contains("\"action\""), "{answer}");
         assert!(answer.contains("\"searched\":false"), "{answer}");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lifelike_decision_answers_with_probabilities_and_entropy() {
+        let dir = std::env::temp_dir().join(format!("rivermind-node-lifelike-{}", std::process::id()));
+        let bundle = dir.join("bundle");
+        rivermind_core::reference::synthetic_bundle(&bundle, 0, "hu-m1", &[50, 100]).unwrap();
+        let cfg = format!(r#"{{"heads":{}}}"#, serde_json_str(bundle.to_str().unwrap()));
+        let bot = Mutex::new(ServedLifelike::open(&cfg).unwrap());
+        assert!(decide_lifelike(&bot, "not json").unwrap_err().contains("lifelike decision"));
+        let view = r#"{"seat":1,"config":{"smallBlind":50,"bigBlind":100,"ante":0},"holeCards":[0,1],
+            "board":[],"street":0,"button":1,"smallBlindSeat":1,"bigBlindSeat":0,"seatOrder":[0,1],
+            "stacks":[9900,9950],"streetBets":[100,50],"contributions":[100,50],"folded":[false,false],
+            "pot":150,"currentBet":100,"toAct":1,"legal":{"seat":1,"canFold":true,"canCheck":false,
+            "call":50,"raiseKind":"raise","minTo":200,"maxTo":10000},
+            "posts":[{"seat":1,"kind":"small_blind","amount":50,"allIn":false},
+                     {"seat":0,"kind":"big_blind","amount":100,"allIn":false}],
+            "actions":[],"revealed":[],"isOver":false}"#;
+        let rng = rivermind_core::pyrandom::PythonRandom::new(4).state();
+        let request = format!(r#"{{"view":{view},"rng":{},"archetype":1}}"#, serde_json_words(&rng));
+        let answer = decide_lifelike(&bot, &request).unwrap();
+        assert!(answer.contains("\"action\""), "{answer}");
+        assert!(answer.contains("\"probabilities\""), "{answer}");
+        assert!(answer.contains("\"entropy\""), "{answer}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn serde_json_str(s: &str) -> String {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     }
 
     fn serde_json_words(words: &[u32]) -> String {

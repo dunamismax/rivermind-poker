@@ -6,6 +6,7 @@ const BOT_LABELS: Record<string, string> = {
 	heuristic: 'RiverMind Easy',
 	medium: 'RiverMind Medium',
 	hard: 'RiverMind Hard',
+	lifelike: 'Lifelike',
 	random: 'Random',
 	calling_station: 'Calling'
 };
@@ -14,6 +15,7 @@ const BOT_AVATARS: Record<string, string> = {
 	heuristic: 'avatar-heuristic',
 	medium: 'avatar-medium',
 	hard: 'avatar-hard',
+	lifelike: 'avatar-lifelike',
 	random: 'avatar-random',
 	calling_station: 'avatar-calling-station'
 };

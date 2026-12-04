@@ -18,6 +18,7 @@ public enum Faces {
         "heuristic": "RiverMind Easy",
         "medium": "RiverMind Medium",
         "hard": "RiverMind Hard",
+        "lifelike": "Lifelike",
         "random": "Random",
         "calling_station": "Calling",
     ]
@@ -26,6 +27,7 @@ public enum Faces {
         "heuristic": "avatar-heuristic",
         "medium": "avatar-medium",
         "hard": "avatar-hard",
+        "lifelike": "avatar-lifelike",
         "random": "avatar-random",
         "calling_station": "avatar-calling-station",
     ]

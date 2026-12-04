@@ -42,7 +42,9 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type * as p from '../../protocol-v2.ts';
 import { buildDrillSetup, type SetupHandSpec } from '../bots/drills.ts';
+import { LIFELIKE } from '../bots/lifelike.ts';
 import { PythonRandom } from '../bots/mt.ts';
+import { TablePersonaRoster } from '../bots/personas.ts';
 import { defaultBots, type BotRandom } from '../bots/policies.ts';
 import { TableSessionTracker, type ReadonlyTableSession } from '../bots/session-tracker.ts';
 import type { Random } from '../engine/random.ts';
@@ -66,7 +68,8 @@ export const BOT_LABELS: Readonly<Record<string, string>> = {
 	calling_station: 'Calling bot',
 	heuristic: 'RiverMind Easy',
 	medium: 'RiverMind Medium',
-	hard: 'RiverMind Hard'
+	hard: 'RiverMind Hard',
+	lifelike: 'RiverMind Lifelike'
 };
 /** The bot that stands in for one this server does not run. */
 export const FALLBACK_BOT = 'heuristic';
@@ -75,8 +78,8 @@ export const FALLBACK_BOT = 'heuristic';
 export interface BotPolicy {
 	readonly name: string;
 	act(view: SeatView, rng: BotRandom): Action | Promise<Action>;
-	/** A policy for one table, when the bot keeps a memory of its hands or reads session stats. */
-	forTable?(session?: ReadonlyTableSession): BotPolicy;
+	/** A policy for one table, when the bot keeps a memory of its hands, reads session stats, or uses personas. */
+	forTable?(session?: ReadonlyTableSession, personas?: TablePersonaRoster): BotPolicy;
 	/** Optional decision metadata (e.g. action distribution / entropy) for natural pacing (P10.3). */
 	lastDecision?(): BotThinkContext | null;
 }
@@ -253,6 +256,8 @@ export class TableRunner {
 	private readonly policies = new Map<string, BotPolicy>();
 	/** In-memory per-table public opponent stats observer (P9.15, P10.3; never persisted, Q-6). */
 	readonly session: TableSessionTracker;
+	/** In-memory per-table coherent cardroom persona & display-name roster for `lifelike` seats (P10.4, D-35). */
+	readonly personas: TablePersonaRoster;
 	/** At a practice table: the kind that takes the bot's seat when its hand ends (P5.7a). */
 	private nextBot: string | null = null;
 	/** Set-up / drill metadata shown in `TableView.setup` when active (P8.6, P10.6). */
@@ -289,6 +294,10 @@ export class TableRunner {
 		this.drill = settings.setup?.kind === 'drill' ? (settings.setup.drill ?? null) : null;
 		this.session = TableSessionTracker.forTable(table.config.seatCount);
 		this.session.syncSeats(table.seats);
+		this.personas = TablePersonaRoster.forTable(table.config.seatCount, tableId);
+		for (const [seat, player] of table.players()) {
+			if (player.bot === LIFELIKE) this.personas.syncExistingSeat(seat, player.name);
+		}
 	}
 
 	/** Queue a set-up hand to be dealt as the next hand on this practice table (P8.6, P10.6). */
@@ -310,6 +319,7 @@ export class TableRunner {
 		this.stopped.set();
 		await this.lock.run(() => {});
 		this.session.reset();
+		this.personas.clear();
 		this.task = null;
 	}
 
@@ -373,7 +383,10 @@ export class TableRunner {
 	private sitBot(seat: number, kind: string, buyIn: number | null = null): string {
 		this.botCount += 1;
 		const playerId = `bot:${kind}:${this.botCount}`;
-		this.table.sit(seat, playerId, botName(kind, seat), buyIn || this.table.config.maxBuyIn, kind);
+		const name =
+			kind === LIFELIKE ? this.personas.assignSeat(seat).displayName : botName(kind, seat);
+		if (kind !== LIFELIKE) this.personas.releaseSeat(seat);
+		this.table.sit(seat, playerId, name, buyIn || this.table.config.maxBuyIn, kind);
 		return playerId;
 	}
 
@@ -432,7 +445,7 @@ export class TableRunner {
 		let policy = this.policies.get(kind);
 		if (policy === undefined) {
 			const shared = this.bots[kind];
-			policy = shared.forTable?.(this.session) ?? shared;
+			policy = shared.forTable?.(this.session, this.personas) ?? shared;
 			this.policies.set(kind, policy);
 		}
 		return policy;
@@ -576,6 +589,9 @@ export class TableRunner {
 		if (!events.length || this.isClosed) return;
 		for (const finished of table.finished) this.session.observeHand(finished);
 		this.session.syncSeats(table.seats);
+		for (let s = 0; s < table.config.seatCount; s++) {
+			if (table.seats[s]?.bot !== LIFELIKE) this.personas.releaseSeat(s);
+		}
 		this.lastActive = this.options.clock.now();
 		for (const hook of this.beforePublish) await hook(this, events);
 		// Whatever the hooks did not take is not kept: tables play on for days.

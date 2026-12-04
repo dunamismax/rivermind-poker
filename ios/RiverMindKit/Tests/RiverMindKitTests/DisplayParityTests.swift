@@ -241,6 +241,7 @@ struct DisplayFixture: Decodable {
         let practiceOnly: String
         let botHeading: String
         let replayButton: String
+        let replayLifelikeButton: String
         let setupNote: String
         let drills: [CoachWords.DrillOption]
         let ratings: [RatingCase]
@@ -320,6 +321,8 @@ struct DisplayFixture: Decodable {
         let botsLead: String
         let simpleBots: [ContentWords.SimpleBot]
         let botCaveats: [String]
+        let lifelikeAbout: [String]
+        let lifelikeReportPath: String
         let measured: [Measured]
         let repository: String
     }
@@ -755,6 +758,9 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
         #expect(ContentWords.botsLead == content.botsLead)
         #expect(ContentWords.simpleBots == content.simpleBots)
         #expect(ContentWords.botCaveats == content.botCaveats)
+        #expect(ContentWords.lifelikeAbout == content.lifelikeAbout)
+        #expect(ContentWords.lifelikeReportPath == content.lifelikeReportPath)
+        #expect(ContentWords.reportURL(content.lifelikeReportPath) != nil)
         for case_ in content.measured {
             #expect(ContentWords.measuredText(seats: case_.seats) == case_.text)
         }
@@ -854,6 +860,7 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
         #expect(CoachWords.practiceOnly == coach.practiceOnly)
         #expect(CoachWords.botHeading == coach.botHeading)
         #expect(CoachWords.replayButton == coach.replayButton)
+        #expect(CoachWords.replayLifelikeButton == coach.replayLifelikeButton)
         #expect(CoachWords.setupNote == coach.setupNote)
         #expect(CoachWords.drills == coach.drills)
         for item in coach.ratings {

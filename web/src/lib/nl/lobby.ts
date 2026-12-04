@@ -13,6 +13,7 @@ export const BOT_NOTES: Record<string, string> = {
 	heuristic: 'Plays its cards with a plan.',
 	medium: 'Half Hard, half Easy.',
 	hard: 'Trained by self-play.',
+	lifelike: 'Human-like play with cardroom personas.',
 	calling_station: 'Calls almost anything.',
 	random: 'Does whatever it likes.'
 };
@@ -26,7 +27,9 @@ export function botNote(bot: BotOption): string {
 /** What a trained bot is, before its published result (D-7). */
 const TRAINED_NOTES: Record<string, string> = {
 	medium: 'plays half its hands as RiverMind Hard and half as RiverMind Easy.',
-	hard: 'is a trained bot.'
+	hard: 'is a trained bot.',
+	lifelike:
+		'plays human-like poker with distinct cardroom personas and names (always labelled Bot), combining RiverMind’s blueprints with open human hand histories.'
 };
 
 /** The words after a trained bot's name, before its published result (D-7). */

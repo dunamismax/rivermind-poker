@@ -756,7 +756,9 @@ export class Tables {
 		const name =
 			request.bots === null
 				? `${request.seats}-seat table`
-				: `${request.seats}-seat table with ${BOT_LABELS[request.bots] ?? request.bots}s`;
+				: request.bots === 'lifelike'
+					? `${request.seats}-seat table with ${BOT_LABELS[request.bots]} bots`
+					: `${request.seats}-seat table with ${BOT_LABELS[request.bots] ?? request.bots}s`;
 		const invite = request.private ? this.inviteCodes() : null;
 		const runner = this.manager.create(config, {
 			name,

@@ -13,8 +13,10 @@ struct HandReplayView: View {
     var roomy = false
     /// Optional client for on-demand "What would Hard do?" coaching (P8.6, P10.6).
     var client: APIClient?
-    /// Optional handler for "Play it again from here" (heads-up decisions).
-    var onReplay: ((Int) async -> Void)?
+    /// Whether the server currently serves `RiverMind Lifelike` for heads-up replay setup.
+    var lifelikeAvailable = false
+    /// Optional handler for "Play it again from here" (heads-up decisions), with optional bot kind.
+    var onReplay: ((Int, String?) async -> Void)?
 
     @State private var chosen: (hand: String, index: Int)?
     @State private var coachCache: (hand: String, data: HandCoachResponse)?
@@ -102,12 +104,24 @@ struct HandReplayView: View {
                         Task {
                             replaying = true
                             defer { replaying = false }
-                            await onReplay(actionIndex)
+                            await onReplay(actionIndex, nil)
                         }
                     }
                     .buttonStyle(.kit(.amber, small: true))
                     .disabled(replaying)
                     .accessibilityIdentifier("replay.playAgain")
+                    if lifelikeAvailable {
+                        Button(replaying ? "Setting up…" : CoachWords.replayLifelikeButton) {
+                            Task {
+                                replaying = true
+                                defer { replaying = false }
+                                await onReplay(actionIndex, "lifelike")
+                            }
+                        }
+                        .buttonStyle(.kit(small: true))
+                        .disabled(replaying)
+                        .accessibilityIdentifier("replay.playAgainLifelike")
+                    }
                 }
             }
             if let coachError {
