@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-04 (`P9.13` `hu-m2-s0-3500m` published)
+
+**2026-12-04 · Removed optional 3D table mode, assets, dependencies, licenses, tests and docs completely under D-36 (changes what is deployed: `web/`, `licenses/`).**
+- **Deleted all 3D assets, scripts, code & licenses:** removed all Blender/raw/render source files, compressed static runtime assets & decoders, 3D Svelte/TypeScript stage modules and tests, `web/scripts/art/*3d*.js`, `docs/design-3d.md`, and third-party 3D decoder notices in a clean forward removal on `main` (never rewriting history).
+- **Restored pure 2D web client & dependencies:** removed `three`, `@types/three`, and `@dimforge/rapier3d-compat` from `web/package.json`/`web/pnpm-lock.yaml`, regenerated `licenses/browser-packages.txt` via `pnpm notices`, reverted `web/eslint.config.js`, `art.spec.ts`, `NlTable.svelte`, `SettingsPanel.svelte`, `preferences*.ts`, `sounds.ts`, `voice.svelte.ts`, `playback.ts`, `README.md`, and `docs/design.md` to clean 2D, and cleaned `BUILD.md` and `docs/build-history.md` while keeping all `P9.13`/`P9.14`/`P9.15` and `P10` work untouched.
+- **Full scoped web & iOS package gates green (`ee6100c`):** passed `pnpm check` (0 errors/warnings), `pnpm lint`, `pnpm notices`, `pnpm build` (13 pages keep strict CSP), Vitest + PostgreSQL + `RIVERMIND_NATIVE` (`123/123` files, `1,470/1,470` passed), Playwright Chromium desktop + phone + PostgreSQL (`114 passed, 12 skipped, 0 failed`), `pnpm voice:check` (`81/81` across Chromium/Firefox/WebKit), `pnpm visual` (`33/33`), and `ios/test.sh package` (`160/160` in 34 suites).
+- **Live deploy & verification (`20261204T165050Z-ee6100c58f40` on https://rivermindpoker.com):** deployed `ee6100c` via `deploy/update.sh` (host build + 123/123 Vitest + `rivermind.node` in 181 s, candidate peak 432 MiB, live 347.2 MiB / peak 433.1 MiB, restart 5 s, 0 errors, voice untouched). Verified live: `/healthz` reports `ee6100c58f40068d2913649e603ae8bc2587d81e`, `/api/config` healthy, `/3d/manifest.json` returns HTTP 404, `/third-party-notices.txt` lists zero 3D packages, `/settings` has no 2D/3D toggle, and live 2D practice deals and plays cleanly with 0 console/page/network errors. **Next:** finish `P9.13` `hu-m2-s0` / `6max-s2` / `9max-s2` production runs & `P9.14` gate, and run `P10.5` playtest iteration.
+
 ### P8.1 · Voluntary mucking (Show / Muck in showdown order & uncontested pot wins) (closed & deployed 2026-12-04)
 
 - [x] **P8.1 · Voluntary mucking (Show / Muck in showdown order & uncontested pot wins)** · Depends on: none · Required ASAP (D-37)
