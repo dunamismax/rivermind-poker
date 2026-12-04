@@ -28,6 +28,7 @@
 //! that picks the action, from the generator the caller passes (D-8).
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::abstraction::{Abstraction, abstract_actions, street_level};
@@ -39,6 +40,7 @@ use crate::cards::{Card, DECK_SIZE};
 use crate::evaluator::evaluate;
 use crate::flop::{DEFAULT_RUNOUT_POOL, FlopSolve, SEARCH_FLOP, flop_sizes_named};
 use crate::iso::pair_cards;
+use crate::pbs::ValueNet;
 use crate::pikl::TableSessionSnapshot;
 use crate::policy::{BlueprintPolicy, PolicyError, Served, served, street_entry};
 use crate::pyrandom::PythonRandom;
@@ -1392,6 +1394,19 @@ impl RiverSolve {
         values
     }
 
+    /// Each hand's value for `p` in chips over the whole hand: its best
+    /// response's counterfactual value against the other's average strategy,
+    /// over the other's weight on the hands it does not block (zero where that
+    /// is zero). At an equilibrium of the subgame it is the value of every hand
+    /// `p`'s range holds: the targets of the PBS value network (P9.6, `pbs.rs`).
+    pub fn hand_values(&self, p: usize) -> Vec<F> {
+        let other = &self.ranges[1 - p];
+        let values = self.best_response(0, p, other);
+        let mut weight = vec![0.0; self.hands.len()];
+        self.board.fold(other, 1.0, &mut weight);
+        values.iter().zip(&weight).map(|(&v, &w)| if w > 0.0 { v / w } else { 0.0 }).collect()
+    }
+
     /// How much a best response gains against the average strategy, as the
     /// mean of the two players' gains in chips per hand dealt from the ranges.
     /// Zero at an equilibrium of the subgame.
@@ -1597,6 +1612,10 @@ pub struct SearchPolicy<'a> {
     pub session: Option<TableSessionSnapshot>,
     /// Hard safety bounds for safe session adaptation (`P9.15`).
     pub adapt: AdaptConfig,
+    /// A PBS value network (P9.6, `pbs.rs`) to value the turn search's leaves
+    /// with instead of the blueprint's continuations. Offline only: `None`
+    /// unless a caller sets it, and nothing served sets it.
+    pub value_net: Option<Arc<ValueNet>>,
 }
 
 impl<'a> SearchPolicy<'a> {
@@ -1615,6 +1634,7 @@ impl<'a> SearchPolicy<'a> {
             last_turn: None,
             session: None,
             adapt: AdaptConfig::default(),
+            value_net: None,
         })
     }
 
@@ -1880,19 +1900,34 @@ impl<'a> SearchPolicy<'a> {
     /// The depth-limited turn solve of `inputs`, holding the seat's own turn
     /// actions fixed for its real hand when `fixed`, stopped at `deadline`.
     fn turn_solve(&self, inputs: &Inputs, fixed: bool, deadline: Option<Instant>) -> Result<TurnSolve, PolicyError> {
-        let mut solve = TurnSolve::new(
-            &inputs.start,
-            &inputs.real,
-            turn_sizes_named(self.settings.turn_sizes)
-                .ok_or_else(|| PolicyError(format!("unknown turn sizes {:?}", self.settings.turn_sizes)))?,
-            inputs.ranges.clone(),
-            inputs.hands.clone(),
-            fixed.then_some((inputs.role, inputs.hole)),
-            self.blueprint.bundle,
-            inputs.d,
-            self.blueprint.abstraction,
-            self.settings.rivers_per_iteration,
-        )?;
+        let sizes = turn_sizes_named(self.settings.turn_sizes)
+            .ok_or_else(|| PolicyError(format!("unknown turn sizes {:?}", self.settings.turn_sizes)))?;
+        let mut solve = match &self.value_net {
+            None => TurnSolve::new(
+                &inputs.start,
+                &inputs.real,
+                sizes,
+                inputs.ranges.clone(),
+                inputs.hands.clone(),
+                fixed.then_some((inputs.role, inputs.hole)),
+                self.blueprint.bundle,
+                inputs.d,
+                self.blueprint.abstraction,
+                self.settings.rivers_per_iteration,
+            )?,
+            Some(net) => TurnSolve::new_with_value_net(
+                &inputs.start,
+                &inputs.real,
+                sizes,
+                inputs.ranges.clone(),
+                inputs.hands.clone(),
+                fixed.then_some((inputs.role, inputs.hole)),
+                self.blueprint.bundle,
+                inputs.d,
+                self.settings.rivers_per_iteration,
+                net.clone(),
+            )?,
+        };
         solve.threads = self.settings.turn_threads.max(1);
         if self.settings.safety != Safety::None {
             solve = solve.with_blueprint_safety(

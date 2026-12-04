@@ -1,0 +1,483 @@
+//! The PBS value network's targets, training and measurement (P9.6, `pbs.rs`).
+//!
+//!   pbs-value generate <bundle> --out <samples.pbs> [--deals 1000] [--seed 0]
+//!     [--threads 3] [--iterations 200] [--stacks 50,100,200] [--perturb 1]
+//!     [--sigma 1.0] [--floor 0.002] [--no-verify]
+//!   pbs-value train <samples.pbs>... --out <net.json> [--valid <samples.pbs>]
+//!     [--hidden 128,128] [--epochs 60] [--batch 64] [--lr 0.001] [--seed 0]
+//!   pbs-value eval <net.json> <samples.pbs> [--out report.json]
+//!
+//! `generate` plays the bundle's blueprint against itself, deal `i` from
+//! Python's deck (`deck_for(seed, i)`) at the `i`-th stack of `--stacks`
+//! (cycling), and at every river start with chips behind keeps a solved PBS:
+//! the blueprint's ranges there (`blueprint_ranges`, `--floor`), solved by
+//! `RiverSolve` with `SEARCH_RIVER`'s sizes for `--iterations` CFR+ iterations,
+//! and every hand's value (`RiverSolve::hand_values`). `--perturb K` adds K
+//! copies of each with both ranges reweighted by strength bin (log-normal
+//! factors of spread `--sigma`), so the network sees beliefs a turn search's
+//! strategy may reach and the blueprint's does not. Deals are shared among
+//! threads and written in deal order, so a file is a function of its settings.
+//!
+//! `train` fits a network to the samples (`ValueNet::train`) and reports the
+//! loss on `--valid` beside the training loss. `eval` measures a network on
+//! samples it never saw, against checking the river down and against the
+//! targets' own bins (the most the representation can carry), as the mean
+//! absolute error of each hand's value in pots, weighted by how often the pair
+//! is dealt from the ranges.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use rivermind_core::bundle::ServingBundle;
+use rivermind_core::duplicate::{deck_for, seed_int};
+use rivermind_core::pbs::{
+    BINS, Example, Sample, SplitMix, TrainSettings, ValueNet, check_down_values, read_samples, soft_bin,
+    strength_percentiles, write_samples,
+};
+use rivermind_core::policy::BlueprintPolicy;
+use rivermind_core::pyrandom::PythonRandom;
+use rivermind_core::search::{F, RiverSolve, SEARCH_RIVER, blueprint_ranges, hands_off};
+use rivermind_core::state::{HandConfig, Street, apply, start_hand};
+use rivermind_core::view::seat_view;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+fn commit() -> String {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let head = git(&["rev-parse", "HEAD"]);
+    if git(&["status", "--porcelain", "--", "."]).is_empty() { head } else { format!("{head}-dirty") }
+}
+
+fn sha256(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+struct Generate {
+    bundle: PathBuf,
+    out: PathBuf,
+    deals: u64,
+    seed: u64,
+    threads: usize,
+    iterations: usize,
+    stacks: Vec<i64>,
+    perturb: u64,
+    sigma: f64,
+    floor: f64,
+    verify: bool,
+}
+
+/// The solved PBSs of one deal: none when the hand ends before the river or
+/// with nobody behind.
+fn deal_samples(g: &Generate, bundle: &ServingBundle, deal: u64) -> Result<Vec<Sample>, String> {
+    let config = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
+    let stack = g.stacks[(deal % g.stacks.len() as u64) as usize] * config.big_blind;
+    let deck = deck_for(g.seed, deal);
+    let mut bots = [BlueprintPolicy::new(bundle).map_err(|e| e.0)?, BlueprintPolicy::new(bundle).map_err(|e| e.0)?];
+    let mut rngs = [0u64, 1].map(|s| PythonRandom::new(seed_int("pbs-seat", &[g.seed, deal, s])));
+    let mut state = start_hand(config, &[Some(stack), Some(stack)], 0, &deck).map_err(|e| e.0)?;
+    loop {
+        let Some(seat) = state.to_act else { return Ok(Vec::new()) };
+        if state.street == Street::River {
+            break;
+        }
+        let action = bots[seat].act(&seat_view(&state, seat), &mut rngs[seat]).map_err(|e| e.0)?;
+        state = apply(&state, action).map_err(|e| e.0)?;
+    }
+    // The river's start, the big blind to act: its blueprint's mapping of the hand.
+    let seat = state.to_act.expect("someone acts");
+    let view = seat_view(&state, seat);
+    let bot = &mut bots[seat];
+    bot.probe(&view, &mut rngs[seat].clone());
+    let d = bot.depth_index(&view);
+    let hands = hands_off(&state.board);
+    let base =
+        blueprint_ranges(bundle, d, &bot.last_path, &state.board, &hands, g.floor, Street::River).map_err(|e| e.0)?;
+    let behind = state.seat_order().iter().map(|&s| state.stacks[s]).min().unwrap_or(0);
+    let pct = strength_percentiles(&state.board, &hands);
+    let mut out = Vec::new();
+    for copy in 0..=g.perturb {
+        let mut ranges = base.clone();
+        if copy > 0 {
+            let mut rng = SplitMix::new(seed_int("pbs-perturb", &[g.seed, deal, copy]));
+            for range in ranges.iter_mut() {
+                let coarse: Vec<f64> = (0..8).map(|_| rng.normal() * g.sigma).collect();
+                for (r, &p) in range.iter_mut().zip(&pct) {
+                    let (lo, _, _) = soft_bin(p);
+                    *r *= (coarse[lo * 8 / BINS] + 0.25 * g.sigma * rng.normal()).exp();
+                }
+            }
+        }
+        let mut solve =
+            RiverSolve::new(&state, &[], &SEARCH_RIVER, ranges.clone(), hands.clone(), None).map_err(|e| e.0)?;
+        solve.run(g.iterations, None);
+        out.push(Sample {
+            board: [state.board[0], state.board[1], state.board[2], state.board[3], state.board[4]],
+            pot: state.pot() as F,
+            behind: behind as F,
+            ranges: ranges.map(|r| r.into_iter().map(|x| x as F).collect()),
+            values: [solve.hand_values(0), solve.hand_values(1)],
+        });
+    }
+    Ok(out)
+}
+
+fn generate(args: &[String]) -> Result<(), String> {
+    let mut g = Generate {
+        bundle: PathBuf::new(),
+        out: PathBuf::new(),
+        deals: 1000,
+        seed: 0,
+        threads: 3,
+        iterations: 200,
+        stacks: vec![50, 100, 200],
+        perturb: 1,
+        sigma: 1.0,
+        floor: 0.002,
+        verify: true,
+    };
+    let (mut bundle, mut out) = (None, None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
+        let num = |v: String| v.parse::<f64>().map_err(|e| format!("{arg}: {e}"));
+        match arg.as_str() {
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--deals" => g.deals = num(value()?)? as u64,
+            "--seed" => g.seed = num(value()?)? as u64,
+            "--threads" => g.threads = num(value()?)? as usize,
+            "--iterations" => g.iterations = num(value()?)? as usize,
+            "--perturb" => g.perturb = num(value()?)? as u64,
+            "--sigma" => g.sigma = num(value()?)?,
+            "--floor" => g.floor = num(value()?)?,
+            "--stacks" => {
+                g.stacks = value()?
+                    .split(',')
+                    .map(|s| s.parse().map_err(|e| format!("--stacks: {e}")))
+                    .collect::<Result<_, _>>()?
+            }
+            "--no-verify" => g.verify = false,
+            _ if !arg.starts_with('-') && bundle.is_none() => bundle = Some(PathBuf::from(arg)),
+            _ => return Err(format!("unknown argument {arg}")),
+        }
+    }
+    g.bundle = bundle.ok_or("usage: pbs-value generate <bundle> --out <samples.pbs>")?;
+    g.out = out.ok_or("generate needs --out")?;
+    let bundle = ServingBundle::open(&g.bundle, g.verify).map_err(|e| e.0)?;
+    let started = Instant::now();
+    let block = 30u64;
+    let mut written = 0usize;
+    let mut first = true;
+    let mut start = 0u64;
+    while start < g.deals {
+        let end = (start + block).min(g.deals);
+        let next = AtomicUsize::new(start as usize);
+        let found: Mutex<Vec<(u64, Vec<Sample>)>> = Mutex::new(Vec::new());
+        let failed: Mutex<Option<String>> = Mutex::new(None);
+        std::thread::scope(|scope| {
+            for _ in 0..g.threads.max(1) {
+                scope.spawn(|| {
+                    loop {
+                        let deal = next.fetch_add(1, Ordering::Relaxed) as u64;
+                        if deal >= end {
+                            return;
+                        }
+                        match deal_samples(&g, &bundle, deal) {
+                            Ok(s) => found.lock().expect("samples").push((deal, s)),
+                            Err(e) => *failed.lock().expect("error") = Some(format!("deal {deal}: {e}")),
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(e) = failed.into_inner().expect("error") {
+            return Err(e);
+        }
+        let mut found = found.into_inner().expect("samples");
+        found.sort_by_key(|(d, _)| *d);
+        let samples: Vec<Sample> = found.into_iter().flat_map(|(_, s)| s).collect();
+        write_samples(&g.out, &samples, first).map_err(|e| format!("{}: {e}", g.out.display()))?;
+        first = false;
+        written += samples.len();
+        start = end;
+        let secs = started.elapsed().as_secs_f64();
+        eprintln!(
+            "{end}/{} deals, {written} samples, {secs:.0} s ({:.2} s a sample)",
+            g.deals,
+            secs / written.max(1) as f64
+        );
+    }
+    let manifest = json!({
+        "format": "rivermind-pbs-samples-1",
+        "file": g.out.file_name().map(|f| f.to_string_lossy().to_string()),
+        "sha256": sha256(&g.out)?,
+        "samples": written,
+        "bundle": g.bundle.to_string_lossy(),
+        "deals": g.deals,
+        "seed": g.seed,
+        "iterations": g.iterations,
+        "river_sizes": SEARCH_RIVER.name,
+        "stacks_bb": g.stacks,
+        "perturb": g.perturb,
+        "sigma": g.sigma,
+        "floor": g.floor,
+        "seconds": started.elapsed().as_secs_f64(),
+        "threads": g.threads,
+        "commit": commit(),
+    });
+    let path = g.out.with_extension("json");
+    std::fs::write(&path, serde_json::to_string_pretty(&manifest).expect("json") + "\n")
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("{}", serde_json::to_string_pretty(&manifest).expect("json"));
+    Ok(())
+}
+
+fn examples(samples: &[Sample]) -> Vec<Example> {
+    samples.iter().map(|s| s.example(&strength_percentiles(&s.board, &hands_off(&s.board)))).collect()
+}
+
+fn train(args: &[String]) -> Result<(), String> {
+    let (mut data, mut out, mut valid) = (Vec::new(), None, None);
+    let mut hidden = vec![128usize, 128];
+    let mut settings = TrainSettings::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
+        let num = |v: String| v.parse::<f64>().map_err(|e| format!("{arg}: {e}"));
+        match arg.as_str() {
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--valid" => valid = Some(PathBuf::from(value()?)),
+            "--hidden" => {
+                hidden = value()?
+                    .split(',')
+                    .map(|s| s.parse().map_err(|e| format!("--hidden: {e}")))
+                    .collect::<Result<_, _>>()?
+            }
+            "--epochs" => settings.epochs = num(value()?)? as usize,
+            "--batch" => settings.batch = num(value()?)? as usize,
+            "--lr" => settings.learning_rate = num(value()?)?,
+            "--final-rate" => settings.final_rate = num(value()?)?,
+            "--seed" => settings.seed = num(value()?)? as u64,
+            _ if !arg.starts_with('-') => data.push(PathBuf::from(arg)),
+            _ => return Err(format!("unknown argument {arg}")),
+        }
+    }
+    let out = out.ok_or("train needs --out")?;
+    if data.is_empty() {
+        return Err("usage: pbs-value train <samples.pbs>... --out <net.json>".into());
+    }
+    let mut samples = Vec::new();
+    let mut sources = Vec::new();
+    for path in &data {
+        samples.extend(read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?);
+        sources.push(json!({"file": path.to_string_lossy(), "sha256": sha256(path)?}));
+    }
+    let train_set = examples(&samples);
+    let valid_set = match &valid {
+        Some(path) => examples(&read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?),
+        None => Vec::new(),
+    };
+    let mut net = ValueNet::new(&hidden, settings.seed);
+    eprintln!("{} training examples, {} parameters", train_set.len(), net.parameters());
+    let started = Instant::now();
+    let mut curve = Vec::new();
+    net.train(&train_set, settings, |epoch, loss| {
+        eprintln!("epoch {epoch}: train {loss:.5} ({:.0} s)", started.elapsed().as_secs_f64());
+        curve.push(loss);
+    });
+    let train_loss = net.loss(&train_set, settings.huber);
+    let valid_loss = (!valid_set.is_empty()).then(|| net.loss(&valid_set, settings.huber));
+    net.trained = json!({
+        "data": sources,
+        "valid": valid.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "examples": train_set.len(),
+        "hidden": hidden,
+        "parameters": net.parameters(),
+        "epochs": settings.epochs,
+        "batch": settings.batch,
+        "learning_rate": settings.learning_rate,
+        "final_rate": settings.final_rate,
+        "huber": settings.huber,
+        "seed": settings.seed,
+        "train_loss": train_loss,
+        "valid_loss": valid_loss,
+        "loss_by_epoch": curve,
+        "seconds": started.elapsed().as_secs_f64(),
+        "commit": commit(),
+    });
+    net.save(&out)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "net": out.to_string_lossy(),
+            "sha256": sha256(&out)?,
+            "train_loss": train_loss,
+            "valid_loss": valid_loss,
+            "parameters": net.parameters(),
+            "seconds": started.elapsed().as_secs_f64(),
+        }))
+        .expect("json")
+    );
+    Ok(())
+}
+
+/// Weighted mean absolute errors, in pots.
+#[derive(Default, Clone, Copy)]
+struct Errors {
+    weight: f64,
+    net: f64,
+    check_down: f64,
+    bins: f64,
+    /// The game value's error (the weighted mean of the hands' errors, signed).
+    game_net: f64,
+    game_check_down: f64,
+    samples: usize,
+}
+
+impl Errors {
+    fn add(&mut self, other: &Errors) {
+        self.weight += other.weight;
+        self.net += other.net;
+        self.check_down += other.check_down;
+        self.bins += other.bins;
+        self.game_net += other.game_net;
+        self.game_check_down += other.game_check_down;
+        self.samples += other.samples;
+    }
+
+    fn report(&self) -> serde_json::Value {
+        let w = self.weight.max(1e-300);
+        let n = self.samples.max(1) as f64;
+        json!({
+            "samples": self.samples,
+            "net_mae_pots": self.net / w,
+            "check_down_mae_pots": self.check_down / w,
+            "target_bins_mae_pots": self.bins / w,
+            "net_game_value_mae_pots": self.game_net / n,
+            "check_down_game_value_mae_pots": self.game_check_down / n,
+        })
+    }
+}
+
+fn measure(net: &ValueNet, s: &Sample) -> Errors {
+    let hands = hands_off(&s.board);
+    let pct = strength_percentiles(&s.board, &hands);
+    let ranges = [&s.ranges[0][..], &s.ranges[1][..]];
+    let (ev, weight) = net.river_values(&hands, &pct, ranges, s.pot, s.behind, &s.board);
+    let target = s.example(&pct);
+    let down =
+        [check_down_values(&hands, &pct, &s.ranges[1], s.pot), check_down_values(&hands, &pct, &s.ranges[0], s.pot)];
+    let pot = s.pot as f64;
+    let mut e = Errors { samples: 1, ..Errors::default() };
+    let pairs: f64 = (0..hands.len()).map(|h| s.ranges[0][h] as f64 * weight[0][h] as f64).sum();
+    for role in 0..2 {
+        let (mut g_true, mut g_net, mut g_down) = (0.0, 0.0, 0.0);
+        for h in 0..hands.len() {
+            let w = s.ranges[role][h] as f64 * weight[role][h] as f64;
+            if w <= 0.0 {
+                continue;
+            }
+            let truth = s.values[role][h] as f64 / pot;
+            let (lo, hi, t) = soft_bin(pct[h]);
+            let binned =
+                target.y[role * BINS + lo] as f64 * (1.0 - t as f64) + target.y[role * BINS + hi] as f64 * t as f64;
+            e.weight += w;
+            e.net += w * (ev[role][h] as f64 / pot - truth).abs();
+            e.check_down += w * (down[role][h] as f64 / pot - truth).abs();
+            e.bins += w * (binned - truth).abs();
+            g_true += w * truth;
+            g_net += w * ev[role][h] as f64 / pot;
+            g_down += w * down[role][h] as f64 / pot;
+        }
+        if pairs > 0.0 {
+            e.game_net += ((g_net - g_true) / pairs).abs() / 2.0;
+            e.game_check_down += ((g_down - g_true) / pairs).abs() / 2.0;
+        }
+    }
+    e
+}
+
+fn eval(args: &[String]) -> Result<(), String> {
+    let (mut paths, mut out) = (Vec::new(), None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--out" => out = Some(PathBuf::from(it.next().ok_or("--out needs a value")?)),
+            _ if !arg.starts_with('-') => paths.push(PathBuf::from(arg)),
+            _ => return Err(format!("unknown argument {arg}")),
+        }
+    }
+    let [net_path, data_path] = paths.as_slice() else {
+        return Err("usage: pbs-value eval <net.json> <samples.pbs>".into());
+    };
+    let net = ValueNet::load(net_path)?;
+    let samples = read_samples(data_path).map_err(|e| format!("{}: {e}", data_path.display()))?;
+    let mut all = Errors::default();
+    // By the stack-to-pot ratio at the river's start.
+    let groups = [("spr<1", 0.0, 1.0), ("spr 1-3", 1.0, 3.0), ("spr>=3", 3.0, f64::INFINITY)];
+    let mut by = vec![Errors::default(); groups.len()];
+    let started = Instant::now();
+    for s in &samples {
+        let e = measure(&net, s);
+        all.add(&e);
+        let spr = s.behind as f64 / s.pot as f64;
+        if let Some(g) = groups.iter().position(|&(_, lo, hi)| spr >= lo && spr < hi) {
+            by[g].add(&e);
+        }
+    }
+    // The network's own speed: one query of each sample's PBS.
+    let timed = Instant::now();
+    for s in &samples {
+        let hands = hands_off(&s.board);
+        let pct = strength_percentiles(&s.board, &hands);
+        let _ = net.river_values(&hands, &pct, [&s.ranges[0], &s.ranges[1]], s.pot, s.behind, &s.board);
+    }
+    let per_query = timed.elapsed().as_secs_f64() / samples.len().max(1) as f64;
+    let mut report = json!({
+        "net": net_path.to_string_lossy(),
+        "net_sha256": sha256(net_path)?,
+        "samples_file": data_path.to_string_lossy(),
+        "samples_sha256": sha256(data_path)?,
+        "all": all.report(),
+        "seconds_per_query_with_percentiles": per_query,
+        "seconds": started.elapsed().as_secs_f64(),
+        "commit": commit(),
+    });
+    for ((name, _, _), e) in groups.iter().zip(&by) {
+        report[name] = e.report();
+    }
+    let text = serde_json::to_string_pretty(&report).expect("json");
+    if let Some(out) = out {
+        std::fs::write(&out, text.clone() + "\n").map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    println!("{text}");
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("generate") => generate(&args[1..]),
+        Some("train") => train(&args[1..]),
+        Some("eval") => eval(&args[1..]),
+        _ => Err("usage: pbs-value generate|train|eval ...".into()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("pbs-value: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

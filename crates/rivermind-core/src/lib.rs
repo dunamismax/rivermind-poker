@@ -65,6 +65,7 @@ pub mod multiway_search;
 pub mod nine;
 pub mod nprandom;
 pub mod parity;
+pub mod pbs;
 pub mod phh;
 pub mod pikl;
 pub mod policy;

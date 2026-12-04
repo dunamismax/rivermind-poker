@@ -34,6 +34,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, RwLock};
 use std::time::Instant;
@@ -41,6 +42,7 @@ use std::time::Instant;
 use crate::abstraction::{Abstraction, abstract_actions, street_level};
 use crate::bundle::ServingBundle;
 use crate::cards::Card;
+use crate::pbs::{ValueNet, strength_percentiles};
 use crate::policy::{PolicyError, street_entry};
 use crate::pyrandom::PythonRandom;
 use crate::search::{Board, F, Gadget, Lanes, Safety, W, normalize, role_of};
@@ -164,6 +166,18 @@ struct Group {
 }
 
 impl Continuation {
+    /// No river at all: a leaf the value network values instead (P9.6).
+    fn empty() -> Continuation {
+        Continuation {
+            terminals: Vec::new(),
+            reach: Vec::new(),
+            packed: Vec::new(),
+            buckets: 0,
+            groups: Vec::new(),
+            lanes: Vec::new(),
+        }
+    }
+
     /// A role's reach of terminal `t`, `[bucket][k]`.
     pub(crate) fn cells(&self, role: usize, t: usize) -> &[[F; K]] {
         let at = (role * self.terminals.len() + t) * self.buckets;
@@ -414,8 +428,7 @@ pub(crate) struct LeafScratch {
 /// turn's hands), their showdown tables on the full board and their river
 /// buckets.
 pub(crate) struct RiverCard {
-    /// The card itself (the tests deal it out by hand).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The card itself.
     pub(crate) card: Card,
     pub(crate) index: Vec<u16>,
     pub(crate) board: Board,
@@ -479,6 +492,21 @@ pub struct TurnSolve {
     pub current: usize,
     pub iterations: usize,
     scratch: Vec<F>,
+    /// Each leaf's pot and chips behind (the smaller stack).
+    leaf_spots: Vec<(F, F)>,
+    /// With a PBS value network (P9.6), what it reads on each river card; the
+    /// leaves then have no continuations.
+    net: Option<NetLeaves>,
+}
+
+/// What the PBS value network (P9.6, `pbs.rs`) reads at the leaves: for each
+/// river card (as `rivers` lists them), the full board, the hands the card
+/// leaves (in `RiverCard::index`'s order) and their strength percentiles.
+struct NetLeaves {
+    net: Arc<ValueNet>,
+    boards: Vec<Vec<Card>>,
+    hands: Vec<Vec<[Card; 2]>>,
+    pct: Vec<Vec<F>>,
 }
 
 impl TurnSolve {
@@ -498,6 +526,68 @@ impl TurnSolve {
         d: usize,
         continuation_sizes: &'static Abstraction,
         per_iteration: usize,
+    ) -> Result<TurnSolve, PolicyError> {
+        TurnSolve::build_solve(
+            start,
+            real,
+            sizes,
+            ranges,
+            hands,
+            fixed,
+            bundle,
+            d,
+            continuation_sizes,
+            per_iteration,
+            None,
+        )
+    }
+
+    /// `new`, with every leaf valued by a PBS value network (P9.6, `pbs.rs`)
+    /// instead of the blueprint's continuations: the river as the network
+    /// predicts a river search would solve it, for both ranges as the turn
+    /// solve's current strategy leaves them. The solve is still deterministic
+    /// for its settings, and on one thread.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_value_net(
+        start: &HandState,
+        real: &[Action],
+        sizes: &Abstraction,
+        ranges: [Vec<f64>; 2],
+        hands: Vec<[Card; 2]>,
+        fixed: Option<(usize, [Card; 2])>,
+        bundle: &ServingBundle,
+        d: usize,
+        per_iteration: usize,
+        net: Arc<ValueNet>,
+    ) -> Result<TurnSolve, PolicyError> {
+        TurnSolve::build_solve(
+            start,
+            real,
+            sizes,
+            ranges,
+            hands,
+            fixed,
+            bundle,
+            d,
+            &SEARCH_TURN,
+            per_iteration,
+            Some(net),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_solve(
+        start: &HandState,
+        real: &[Action],
+        sizes: &Abstraction,
+        ranges: [Vec<f64>; 2],
+        hands: Vec<[Card; 2]>,
+        fixed: Option<(usize, [Card; 2])>,
+        bundle: &ServingBundle,
+        d: usize,
+        continuation_sizes: &'static Abstraction,
+        per_iteration: usize,
+        net: Option<Arc<ValueNet>>,
     ) -> Result<TurnSolve, PolicyError> {
         if start.board.len() != 4 {
             return Err(PolicyError("a turn subgame starts with four board cards".into()));
@@ -544,7 +634,21 @@ impl TurnSolve {
             current: usize::MAX,
             iterations: 0,
             scratch: Vec::new(),
+            leaf_spots: Vec::new(),
+            net: None,
         };
+        if let Some(net) = net {
+            let mut leaves = NetLeaves { net, boards: Vec::new(), hands: Vec::new(), pct: Vec::new() };
+            for river in &solve.rivers {
+                let mut full = start.board.clone();
+                full.push(river.card);
+                let local: Vec<[Card; 2]> = river.index.iter().map(|&i| solve.hands[i as usize]).collect();
+                leaves.pct.push(strength_percentiles(&full, &local));
+                leaves.hands.push(local);
+                leaves.boards.push(full);
+            }
+            solve.net = Some(leaves);
+        }
         let fixed = match fixed {
             Some((role, cards)) => {
                 let h = solve.hands.iter().position(|h| *h == cards || *h == [cards[1], cards[0]]);
@@ -593,7 +697,9 @@ impl TurnSolve {
                 return Err(PolicyError("a real action went past the turn".into()));
             }
             let leaf = self.leaves.len();
-            self.leaves.push(builder.build(state)?);
+            self.leaves.push(if self.net.is_some() { Continuation::empty() } else { builder.build(state)? });
+            let behind = seats.iter().map(|&s| state.stacks[s]).min().unwrap_or(0);
+            self.leaf_spots.push((state.pot() as F, behind as F));
             self.nodes.push(terminal(Kind::Leaf { leaf }));
             self.frozen.push(None);
             return Ok(id);
@@ -647,6 +753,24 @@ impl TurnSolve {
 
     pub fn decision_nodes(&self) -> usize {
         self.nodes.iter().filter(|n| matches!(n.kind, Kind::Decision { .. })).count()
+    }
+
+    /// Whether the leaves are valued by a PBS value network (P9.6).
+    pub fn uses_value_net(&self) -> bool {
+        self.net.is_some()
+    }
+
+    /// The network's counterfactual values for `p` at a leaf on river card
+    /// `r`, for the hands that card leaves, from `p`'s reach (`own`) and the
+    /// other's (`other`) into the leaf, over the turn's hands.
+    fn net_leaf(&self, leaf: usize, p: usize, own: &[F], other: &[F], r: usize, river: &RiverCard) -> Vec<F> {
+        let net = self.net.as_ref().expect("a value network");
+        let mine: Vec<F> = river.index.iter().map(|&i| own[i as usize]).collect();
+        let theirs: Vec<F> = river.index.iter().map(|&i| other[i as usize]).collect();
+        let ranges = if p == 0 { [&mine[..], &theirs[..]] } else { [&theirs[..], &mine[..]] };
+        let (pot, behind) = self.leaf_spots[leaf];
+        let (ev, weight) = net.net.river_values(&net.hands[r], &net.pct[r], ranges, pot, behind, &net.boards[r]);
+        ev[p].iter().zip(&weight[p]).map(|(e, w)| e * w).collect()
     }
 
     pub fn leaf_count(&self) -> usize {
@@ -931,7 +1055,7 @@ impl TurnSolve {
         let rivers = std::mem::take(&mut self.rivers);
         let h = self.hands.len();
 
-        if threads == 1 {
+        if threads == 1 || self.net.is_some() {
             pass.scratch.resize_with(1, LeafScratch::default);
             for _ in 0..iterations {
                 if deadline.is_some_and(|d| Instant::now() >= d) {
@@ -1195,6 +1319,18 @@ impl TurnSolve {
     ) {
         let h = self.hands.len();
         self.prepare_leaf_tasks(draw, pass);
+        if self.net.is_some() {
+            for &(v, leaf, r) in &pass.tasks {
+                let local = self.net_leaf(leaf, p, &pass.own[v], &pass.other[v], r, &rivers[r]);
+                let u = &mut pass.u[leaf];
+                for (&x, &i) in local.iter().zip(&rivers[r].index) {
+                    for k in 0..K {
+                        u[k * h + i as usize] += scale * x;
+                    }
+                }
+            }
+            return;
+        }
         let s = &mut pass.scratch[0];
         for &(v, leaf, r) in &pass.tasks {
             eval_river_leaf(&leaves[leaf], &rivers[r], h, p, &pass.other[v], &pass.mix[leaf], s);
@@ -1361,6 +1497,18 @@ impl TurnSolve {
             }
             Kind::AllIn => {
                 self.all_in(amount, other, &draw, scale, &mut values);
+                return values;
+            }
+            Kind::Leaf { leaf } if self.net.is_some() => {
+                // The network needs both ranges; a best response has none of
+                // its own, so its range at the turn's start stands in.
+                let own = self.ranges[p].clone();
+                for &r in &draw {
+                    let local = self.net_leaf(leaf, p, &own, other, r, &self.rivers[r]);
+                    for (&x, &i) in local.iter().zip(&self.rivers[r].index) {
+                        values[i as usize] += scale * x;
+                    }
+                }
                 return values;
             }
             Kind::Leaf { leaf } => {
@@ -2071,6 +2219,75 @@ mod tests {
         let ranges = [vec![1.0; n], (0..n).map(|i| 0.2 + ((i * 37) % 11) as f64 / 10.0).collect()];
         let d = bundle.depth_index(100).unwrap();
         TurnSolve::new(&state, real, &SEARCH_TURN, ranges, hands, fixed, bundle, d, &HU_M1, 1).unwrap()
+    }
+
+    /// A turn solve whose leaves a PBS value network values (P9.6): no
+    /// continuations are built, a network that gives the button `a` pots and
+    /// the big blind `-a` at every bin makes each leaf a pot of `a` the button
+    /// wins (against the other's unblocked reach, as `Board::fold` counts it),
+    /// and the solve repeats to the bit.
+    #[test]
+    fn value_net_leaves_value_the_river_as_the_network_says() {
+        let Some(bundle) = bundle() else { return };
+        let state = checked_to_turn("2c7d9hJs");
+        let hands = hands_off(&state.board);
+        let n = hands.len();
+        let ranges = [vec![1.0; n], (0..n).map(|i| 0.2 + ((i * 37) % 11) as f64 / 10.0).collect::<Vec<_>>()];
+        let d = bundle.depth_index(100).unwrap();
+        let a: F = 0.75;
+        let mut net = crate::pbs::ValueNet::new(&[8], 3);
+        let last = net.layers.last_mut().unwrap();
+        last.weights.iter_mut().for_each(|w| *w = 0.0);
+        for (o, b) in last.biases.iter_mut().enumerate() {
+            *b = if o < crate::pbs::BINS { a } else { -a };
+        }
+        let net = Arc::new(net);
+        let build = || {
+            TurnSolve::new_with_value_net(
+                &state,
+                &[],
+                &SEARCH_TURN,
+                ranges.clone(),
+                hands.clone(),
+                None,
+                &bundle,
+                d,
+                2,
+                net.clone(),
+            )
+            .unwrap()
+        };
+        let solve = build();
+        assert!(solve.uses_value_net());
+        assert!(solve.leaf_count() >= 5);
+        assert_eq!(solve.continuation_terminals(), 0);
+        let own: Vec<F> = (0..n).map(|i| 0.5 + (i % 3) as F).collect();
+        let other: Vec<F> = (0..n).map(|i| ((i * 7) % 5) as F).collect();
+        for leaf in [0, solve.leaf_count() - 1] {
+            let (pot, _) = solve.leaf_spots[leaf];
+            for r in [0, 17, 47] {
+                let river = &solve.rivers[r];
+                let theirs: Vec<F> = river.index.iter().map(|&i| other[i as usize]).collect();
+                let local: Vec<[Card; 2]> = river.index.iter().map(|&i| hands[i as usize]).collect();
+                let weight = crate::pbs::unblocked(&local, &theirs);
+                for p in 0..2 {
+                    let got = solve.net_leaf(leaf, p, &own, &other, r, river);
+                    let sign = if p == 0 { 1.0 } else { -1.0 };
+                    for (x, w) in got.iter().zip(&weight) {
+                        let want = sign * a * pot * w;
+                        assert!((x - want).abs() <= 1e-3 * (1.0 + want.abs()), "{x} {want}");
+                    }
+                }
+            }
+        }
+        let mut first = build();
+        first.run(6, None);
+        let mut again = build();
+        again.run(6, None);
+        for cards in [hands[0], hands[n / 2], hands[n - 1]] {
+            assert_eq!(first.strategy_for(cards), again.strategy_for(cards));
+        }
+        assert!(first.exploitability().is_finite());
     }
 
     #[test]

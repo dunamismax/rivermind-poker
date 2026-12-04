@@ -15,7 +15,7 @@
 //!     [--turn-threads 1] [--turn-sizes search-turn|search-turn-wide]
 //!     [--candidate search|blueprint] [--control blueprint|river|turn]
 //!     [--control-carry blueprint|own|both] [--time-limit MS]
-//!     [--out report.json] [--no-verify]
+//!     [--value-net net.json] [--out report.json] [--no-verify]
 //!
 //! `--time-limit` gives each searched decision that many milliseconds from
 //! its start; a search not done by then plays the blueprint, and the report
@@ -40,16 +40,23 @@
 //! drawing the same numbers, until its first river decision, every hand
 //! without one cancels exactly, which narrows the interval several times.
 //!
+//! `--value-net` values the candidate's turn leaves with a PBS value network
+//! (P9.6, `pbs.rs`) instead of the blueprint's continuations; with `--turn
+//! --control turn --control-carry both` the paired result is what the network
+//! adds over the continuations, both arms solving the same turns.
+//!
 //! `--candidate blueprint` plays the blueprint against itself, a check of the
 //! harness: its result must sit near zero and its paired result at zero.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use rivermind_core::bundle::ServingBundle;
 use rivermind_core::duplicate::{deck_for, seed_int};
+use rivermind_core::pbs::ValueNet;
 use rivermind_core::policy::{BlueprintPolicy, PolicyError};
 use rivermind_core::pyrandom::PythonRandom;
 use rivermind_core::search::{Carry, Safety, SearchPolicy, SearchSettings};
@@ -93,6 +100,8 @@ struct Options {
     control_carry: Carry,
     out: Option<PathBuf>,
     verify: bool,
+    /// The candidate's turn-leaf value network (P9.6), and its file.
+    value_net: Option<(PathBuf, Arc<ValueNet>)>,
 }
 
 fn options() -> Result<Options, String> {
@@ -110,6 +119,7 @@ fn options() -> Result<Options, String> {
         control_carry: Carry::Blueprint,
         out: None,
         verify: true,
+        value_net: None,
     };
     let mut bundle = None;
     while let Some(arg) = args.next() {
@@ -180,6 +190,11 @@ fn options() -> Result<Options, String> {
                     Carry::named(&name).ok_or(format!("--control-carry is blueprint, own or both, not {name}"))?
             }
             "--out" => o.out = Some(PathBuf::from(value()?)),
+            "--value-net" => {
+                let path = PathBuf::from(value()?);
+                let net = ValueNet::load(&path)?;
+                o.value_net = Some((path, Arc::new(net)));
+            }
             "--no-verify" => o.verify = false,
             _ if !arg.starts_with('-') && bundle.is_none() => bundle = Some(PathBuf::from(&arg)),
             _ => return Err(format!("unknown argument {arg}")),
@@ -224,7 +239,11 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
             Ok(Bot::Search(Box::new(SearchPolicy::new(bundle, settings).map_err(|e| e.0)?)))
         };
         match (mine, control) {
-            (true, false) if o.candidate == "search" => search(o.settings),
+            (true, false) if o.candidate == "search" => {
+                let mut bot = SearchPolicy::new(bundle, o.settings).map_err(|e| e.0)?;
+                bot.value_net = o.value_net.as_ref().map(|(_, net)| net.clone());
+                Ok(Bot::Search(Box::new(bot)))
+            }
             (true, true) if o.control == "river" => {
                 search(SearchSettings { flop: false, turn: false, safety: o.control_safety, ..o.settings })
             }
@@ -416,6 +435,13 @@ fn run() -> Result<(), String> {
             "bias": rivermind_core::turn::BIAS,
             "carry": o.settings.carry.name(),
         });
+        if let Some((path, net)) = &o.value_net {
+            settings["turn"]["leaves"] = json!({
+                "value_net": path.display().to_string(),
+                "parameters": net.parameters(),
+                "trained": net.trained,
+            });
+        }
     }
     if o.settings.flop {
         settings["flop"] = json!({
