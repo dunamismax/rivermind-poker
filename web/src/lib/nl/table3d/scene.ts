@@ -43,6 +43,8 @@ import type { SeatVoice } from '../voice.svelte.ts';
 import {
 	dampScalar,
 	dampVec3,
+	isSoftwareRendererName,
+	slowFrameCooldownMs,
 	stepCardTween,
 	stepChipArc,
 	stepSpring,
@@ -116,6 +118,10 @@ export interface Table3DDiagnostics {
 	chipsVisible: number;
 	quality: 'high' | 'medium';
 	fps: number;
+	frameMs: number;
+	renderMs: number;
+	geometries: number;
+	textures: number;
 	preset: CameraPresetId;
 	peeking: boolean;
 	fidgetCount: number;
@@ -139,9 +145,10 @@ const MAX_PLATES = 9;
 const IDENTITY_MAT = new Matrix4();
 const ZERO_MAT = new Matrix4().makeScale(0, 0, 0);
 
-function probeGpuSupport(): { webgpu: boolean; webgl2: boolean } {
+function probeGpuSupport(): { webgpu: boolean; webgl2: boolean; software: boolean } {
 	const webgpu = typeof navigator !== 'undefined' && 'gpu' in navigator && Boolean(navigator.gpu);
 	let webgl2 = false;
+	let software = false;
 	if (typeof document !== 'undefined') {
 		try {
 			const probe = document.createElement('canvas');
@@ -149,13 +156,21 @@ function probeGpuSupport(): { webgpu: boolean; webgl2: boolean } {
 			probe.height = 1;
 			const gl = probe.getContext('webgl2');
 			webgl2 = Boolean(gl);
+			if (gl) {
+				const rendererStr = String(gl.getParameter(gl.RENDERER) ?? '');
+				const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+				const unmasked = debugInfo
+					? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) ?? '')
+					: '';
+				software = isSoftwareRendererName(rendererStr) || isSoftwareRendererName(unmasked);
+			}
 			const ext = gl?.getExtension('WEBGL_lose_context');
 			ext?.loseContext();
 		} catch {
 			webgl2 = false;
 		}
 	}
-	return { webgpu, webgl2 };
+	return { webgpu, webgl2, software };
 }
 
 /**
@@ -287,10 +302,17 @@ export class TableScene3D {
 	#disposed = false;
 	#contextLost = false;
 	#rafId = 0;
+	#frameTimer: ReturnType<typeof setTimeout> | null = null;
 	#lastFrameMs = 0;
 	#clockSec = 0;
 	#frameEmaMs = 16.6;
+	#renderEmaMs = 4.0;
 	#quality: 'high' | 'medium' = 'high';
+	#softwareGpu = false;
+	#slowGpu = false;
+	#frameCount = 0;
+	#slowRenderStreak = 0;
+	#lastCooldownMs = 0;
 	#highTierFrames = 0;
 	#lowTierFrames = 0;
 	#width = 640;
@@ -309,6 +331,7 @@ export class TableScene3D {
 	#chipArcs: ChipArc[] = [];
 	#cardsVisible = 0;
 	#chipsVisible = 0;
+	#lastDrawCalls = 0;
 
 	// Interactive diegetic state
 	#peekHover = false;
@@ -356,7 +379,7 @@ export class TableScene3D {
 		try {
 			renderer = new WebGPURenderer({
 				canvas: this.#canvas,
-				antialias: true,
+				antialias: !support.software,
 				powerPreference: 'high-performance'
 			});
 			await renderer.init();
@@ -367,7 +390,7 @@ export class TableScene3D {
 				try {
 					renderer = new WebGPURenderer({
 						canvas: this.#canvas,
-						antialias: true,
+						antialias: !support.software,
 						forceWebGL: true
 					});
 					await renderer.init();
@@ -399,9 +422,15 @@ export class TableScene3D {
 					? 'webgpu'
 					: 'webgl2';
 
+		this.#softwareGpu = support.software;
+		if (this.#softwareGpu) {
+			this.#quality = 'medium';
+		}
+
+		renderer.info.autoReset = false;
 		renderer.toneMapping = ACESFilmicToneMapping;
 		renderer.toneMappingExposure = 1.08;
-		renderer.shadowMap.enabled = true;
+		renderer.shadowMap.enabled = this.#quality === 'high';
 		renderer.setClearColor(0x0a0c11, 1);
 
 		this.#scene.background = new Color(0x0a0c11);
@@ -553,14 +582,20 @@ export class TableScene3D {
 	}
 
 	diagnostics(): Table3DDiagnostics {
+		const mem = (this.#renderer?.info as { memory?: { geometries?: number; textures?: number } })
+			?.memory;
 		return {
 			ready: this.#ready,
 			backend: this.#backend,
-			drawCalls: this.#renderer?.info?.render?.drawCalls ?? 0,
+			drawCalls: this.#lastDrawCalls || this.#renderer?.info?.render?.drawCalls || 0,
 			cardsVisible: this.#cardsVisible,
 			chipsVisible: this.#chipsVisible,
 			quality: this.#quality,
 			fps: Math.round(1000 / Math.max(1, this.#frameEmaMs)),
+			frameMs: Number(this.#frameEmaMs.toFixed(1)),
+			renderMs: Number(this.#renderEmaMs.toFixed(1)),
+			geometries: mem?.geometries ?? 0,
+			textures: mem?.textures ?? 0,
 			preset: this.#activePreset,
 			peeking: this.#peekHover || this.#peekHold,
 			fidgetCount: this.#fidgetCount
@@ -570,6 +605,10 @@ export class TableScene3D {
 	dispose(): void {
 		if (this.#disposed) return;
 		this.#disposed = true;
+		if (this.#frameTimer !== null) {
+			clearTimeout(this.#frameTimer);
+			this.#frameTimer = null;
+		}
 		if (this.#rafId) cancelAnimationFrame(this.#rafId);
 		this.#rafId = 0;
 
@@ -613,7 +652,7 @@ export class TableScene3D {
 		const key = new SpotLight(0xffebd0, 6.2, 7.5, Math.PI * 0.48, 0.6, 1.2);
 		key.position.set(0.0, 1.75, 0.08);
 		key.target.position.set(0, 0, -0.02);
-		key.castShadow = true;
+		key.castShadow = this.#quality === 'high';
 		key.shadow.mapSize.set(1024, 1024);
 		key.shadow.bias = -0.0004;
 		key.shadow.camera.near = 0.6;
@@ -645,7 +684,13 @@ export class TableScene3D {
 
 	#applyRendererSize(): void {
 		if (!this.#renderer) return;
-		const dprCap = this.#quality === 'high' ? 2 : 1.25;
+		const dprCap = this.#softwareGpu
+			? 0.5
+			: this.#slowGpu
+				? 0.65
+				: this.#quality === 'high'
+					? 2
+					: 1.25;
 		const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
 		this.#renderer.setPixelRatio(dpr);
 		// Pass updateStyle = false so Three.js NEVER sets inline canvas.style.* (strict CSP).
@@ -1509,50 +1554,102 @@ export class TableScene3D {
 		this.#camera.updateMatrixWorld();
 	}
 
+	#scheduleNextFrame(renderMs: number, busyFrameMs: number): void {
+		if (this.#disposed) return;
+		const cooldown = slowFrameCooldownMs(renderMs, busyFrameMs, this.#softwareGpu || this.#slowGpu);
+		this.#lastCooldownMs = cooldown;
+		if (cooldown > 0) {
+			this.#frameTimer = setTimeout(() => {
+				this.#frameTimer = null;
+				if (!this.#disposed) {
+					this.#rafId = requestAnimationFrame(this.#loop);
+				}
+			}, cooldown);
+		} else {
+			this.#rafId = requestAnimationFrame(this.#loop);
+		}
+	}
+
 	#loop = (nowMs: number): void => {
 		if (this.#disposed) return;
-		this.#rafId = requestAnimationFrame(this.#loop);
+		this.#rafId = 0;
 		if (this.#contextLost || (typeof document !== 'undefined' && document.hidden)) {
 			this.#lastFrameMs = nowMs;
+			this.#lastCooldownMs = 0;
+			this.#rafId = requestAnimationFrame(this.#loop);
 			return;
 		}
 
-		const rawDt = Math.max(0, Math.min(0.1, (nowMs - this.#lastFrameMs) / 1000));
+		const elapsedMs = Math.max(0, nowMs - this.#lastFrameMs);
+		const busyFrameMs = elapsedMs < 5000 ? Math.max(0, elapsedMs - this.#lastCooldownMs) : 0;
+		const rawDt = Math.max(0, Math.min(0.1, elapsedMs / 1000));
 		this.#lastFrameMs = nowMs;
 		this.#clockSec += rawDt;
+		this.#frameCount++;
 
-		// Adaptive quality scaling (P12.4)
-		const dtMs = rawDt * 1000;
-		if (dtMs > 1 && dtMs < 120) {
-			this.#frameEmaMs = this.#frameEmaMs * 0.92 + dtMs * 0.08;
-			if (this.#quality === 'high' && this.#frameEmaMs > 24) {
+		const renderStart = performance.now();
+		this.#updateInstances(rawDt);
+
+		if (this.#renderer) {
+			try {
+				this.#renderer.info.reset();
+				this.#renderer.render(this.#scene, this.#camera);
+				const calls = this.#renderer.info.render.drawCalls;
+				if (calls > 0) this.#lastDrawCalls = calls;
+			} catch {
+				// Ignore transient single-frame errors during context loss.
+			}
+		}
+		const renderMs = performance.now() - renderStart;
+
+		// Adaptive quality scaling (P12.4): track real frame interval and CPU/GPU render cost.
+		// Skip the initial 2 frames (pipeline/shader warmup) and tab-hidden spikes (> 5 s).
+		if (this.#frameCount > 2 && elapsedMs > 1 && elapsedMs < 5000) {
+			const sampleMs = Math.min(500, Math.max(elapsedMs, renderMs));
+			this.#frameEmaMs = this.#frameEmaMs * 0.9 + sampleMs * 0.1;
+			this.#renderEmaMs = this.#renderEmaMs * 0.85 + Math.min(500, renderMs) * 0.15;
+
+			if (renderMs > 45 || busyFrameMs > 75) {
+				this.#slowRenderStreak++;
+			} else {
+				this.#slowRenderStreak = 0;
+			}
+
+			if (renderMs > 120 || busyFrameMs > 180 || this.#slowRenderStreak >= 3) {
+				const needsResize = !this.#slowGpu || this.#quality !== 'medium';
+				this.#slowGpu = true;
+				this.#quality = 'medium';
+				this.#lowTierFrames = 0;
+				if (this.#keyLight) this.#keyLight.castShadow = false;
+				if (this.#renderer) this.#renderer.shadowMap.enabled = false;
+				if (needsResize) this.#applyRendererSize();
+			} else if (this.#quality === 'high' && this.#frameEmaMs > 24) {
 				this.#lowTierFrames++;
-				if (this.#lowTierFrames > 45) {
+				if (this.#lowTierFrames > 30) {
 					this.#quality = 'medium';
 					this.#lowTierFrames = 0;
 					if (this.#keyLight) this.#keyLight.castShadow = false;
+					if (this.#renderer) this.#renderer.shadowMap.enabled = false;
 					this.#applyRendererSize();
 				}
-			} else if (this.#quality === 'medium' && this.#frameEmaMs < 13) {
+			} else if (
+				this.#quality === 'medium' &&
+				!this.#softwareGpu &&
+				!this.#slowGpu &&
+				this.#frameEmaMs < 13
+			) {
 				this.#highTierFrames++;
 				if (this.#highTierFrames > 120) {
 					this.#quality = 'high';
 					this.#highTierFrames = 0;
 					if (this.#keyLight) this.#keyLight.castShadow = true;
+					if (this.#renderer) this.#renderer.shadowMap.enabled = true;
 					this.#applyRendererSize();
 				}
 			}
 		}
 
-		this.#updateInstances(rawDt);
-
-		if (this.#renderer) {
-			try {
-				this.#renderer.render(this.#scene, this.#camera);
-			} catch {
-				// Ignore transient single-frame errors during context loss.
-			}
-		}
+		this.#scheduleNextFrame(renderMs, busyFrameMs);
 	};
 
 	#rayToFelt(event: PointerEvent | MouseEvent): Vector3 | null {

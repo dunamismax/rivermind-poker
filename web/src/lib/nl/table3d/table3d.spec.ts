@@ -7,6 +7,8 @@ import { FOLEY_CUES, foleyPitchRate, playSpatialFoley } from '../sounds.ts';
 import {
 	dampScalar,
 	dampVec3,
+	isSoftwareRendererName,
+	slowFrameCooldownMs,
 	stepCardTween,
 	stepChipArc,
 	stepSpring,
@@ -255,5 +257,19 @@ describe('3D spatial foley helpers (P12.5)', () => {
 		// Safe no-op in Node (no AudioContext) and when muted
 		expect(() => playSpatialFoley('card-deal', false, [0, 0, 0])).not.toThrow();
 		expect(() => playSpatialFoley('chip-stack', true, [0.5, 0, -0.2])).not.toThrow();
+	});
+
+	it('detects software WebGL rasterizers and computes non-starving cooldowns for slow frames', () => {
+		expect(isSoftwareRendererName('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))')).toBe(true);
+		expect(isSoftwareRendererName('llvmpipe (LLVM 15.0.7, 256 bits)')).toBe(true);
+		expect(isSoftwareRendererName('Apple M4 Max')).toBe(false);
+		expect(isSoftwareRendererName(null)).toBe(false);
+
+		expect(slowFrameCooldownMs(8, 16.6)).toBe(0);
+		expect(slowFrameCooldownMs(31.9, 33.3)).toBe(0);
+		expect(slowFrameCooldownMs(40, 40)).toBe(80);
+		expect(slowFrameCooldownMs(10, 120)).toBe(120);
+		expect(slowFrameCooldownMs(8, 16.6, true)).toBe(120);
+		expect(slowFrameCooldownMs(1200, 1200)).toBe(400);
 	});
 });

@@ -92,7 +92,9 @@ test('switches cleanly between 2D and 3D, renders within draw-call budget, plays
 		.poll(
 			async () => {
 				const d = await diag3d(page);
-				return d && d.ready && d.cardsVisible >= 2 && d.chipsVisible > 0 ? d : null;
+				return d && d.ready && d.drawCalls > 0 && d.cardsVisible >= 2 && d.chipsVisible > 0
+					? d
+					: null;
 			},
 			{ timeout: 15_000 }
 		)

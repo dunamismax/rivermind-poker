@@ -199,3 +199,31 @@ export function dampScalar(
 	const alpha = 1 - Math.exp((-lambda * Math.min(0.05, dt)) / motion);
 	return current + (target - current) * alpha;
 }
+
+const SOFTWARE_RENDERER_RE = /SwiftShader|llvmpipe|softpipe|Software|Microsoft Basic Render/i;
+
+/** Detect CPU software WebGL rasterizers (e.g. SwiftShader, Mesa llvmpipe). */
+export function isSoftwareRendererName(name: string | null | undefined): boolean {
+	return Boolean(name && SOFTWARE_RENDERER_RE.test(name));
+}
+
+/**
+ * Return a main-thread / GPU-queue cooldown (ms) after a slow 3D frame so clicks,
+ * keyboard shortcuts, and compositor hit-testing are never starved on software
+ * or constrained GPUs. Returns 0 for normal hardware-accelerated frames
+ * (30/60/120 Hz: renderMs < 32 and busyFrameMs < 55, and not a software GPU).
+ */
+export function slowFrameCooldownMs(
+	renderMs: number,
+	busyFrameMs = 0,
+	softwareGpu = false
+): number {
+	const r = Number.isFinite(renderMs) ? renderMs : 0;
+	const b = Number.isFinite(busyFrameMs) ? busyFrameMs : 0;
+	const cost = Math.max(r, b);
+	if (softwareGpu) {
+		return Math.min(400, Math.max(120, Math.round(cost)));
+	}
+	if (r < 32 && b < 55) return 0;
+	return Math.min(400, Math.max(80, Math.round(cost)));
+}
