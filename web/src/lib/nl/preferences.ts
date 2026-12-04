@@ -12,10 +12,6 @@ import { CARD_BACKS, DEFAULT_BACK, type CardBack } from '../card-assets.ts';
 export const SPEEDS = ['normal', 'fast', 'off'] as const;
 export type Speed = (typeof SPEEDS)[number];
 
-/** Whether the table renders as the classic 2D felt or the interactive 3D cardroom (D-36). */
-export const TABLE_MODES = ['2d', '3d'] as const;
-export type TableMode = (typeof TABLE_MODES)[number];
-
 export type Preferences = {
 	back: CardBack;
 	speed: Speed;
@@ -23,16 +19,13 @@ export type Preferences = {
 	sound: boolean;
 	/** The table's keys and voice's: off leaves every key to the browser. */
 	shortcuts: boolean;
-	/** Table renderer: classic 2D (default) or lazy-loaded interactive 3D cardroom. */
-	tableMode: TableMode;
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
 	back: DEFAULT_BACK,
 	speed: 'normal',
 	sound: true,
-	shortcuts: true,
-	tableMode: '2d'
+	shortcuts: true
 };
 
 export const PREFERENCES_KEY = 'rivermind.settings';
@@ -49,14 +42,6 @@ export const SPEED_TEXT: Record<Speed, string> = {
 	fast: 'Fast',
 	off: 'Off'
 };
-
-export const TABLE_MODE_TEXT: Record<TableMode, string> = {
-	'2d': '2D (Classic)',
-	'3d': '3D Cardroom'
-};
-
-export const TABLE_MODE_HINT =
-	'Switch between the classic 2D table and the interactive 3D cardroom. 3D assets load only when 3D mode is active and fall back to 2D if WebGPU/WebGL is unavailable.';
 
 export const SPEED_HINT =
 	'How quickly cards are dealt and chips move. Off leaves them still, as a system that asks for reduced motion does.';
@@ -84,9 +69,6 @@ export function parsePreferences(text: string | null): Preferences {
 	if (SPEEDS.includes(stored.speed as Speed)) prefs.speed = stored.speed as Speed;
 	if (typeof stored.sound === 'boolean') prefs.sound = stored.sound;
 	if (typeof stored.shortcuts === 'boolean') prefs.shortcuts = stored.shortcuts;
-	if (TABLE_MODES.includes(stored.tableMode as TableMode)) {
-		prefs.tableMode = stored.tableMode as TableMode;
-	}
 	return prefs;
 }
 
@@ -95,8 +77,7 @@ export function serializePreferences(prefs: Preferences): string {
 		back: prefs.back,
 		speed: prefs.speed,
 		sound: prefs.sound,
-		shortcuts: prefs.shortcuts,
-		tableMode: prefs.tableMode
+		shortcuts: prefs.shortcuts
 	});
 }
 

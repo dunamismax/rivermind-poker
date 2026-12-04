@@ -121,44 +121,6 @@
 			voice.diagnostics();
 	}
 
-	// Interactive 3D table mode (Phase 12 · D-36): dynamically imported ONLY when
-	// `preferences.tableMode === '3d'` so 2D users download zero 3D scripts or assets.
-	type Table3DComponent = (typeof import('./NlTable3D.svelte'))['default'];
-	let Table3D = $state<Table3DComponent | null>(null);
-	let table3dFallback = $state<string | null>(null);
-	const use3D = $derived(preferences.tableMode === '3d' && table3dFallback === null);
-	$effect(() => voice.setSpatial3D(use3D));
-	$effect(() => {
-		if (preferences.tableMode !== '3d') {
-			table3dFallback = null;
-			return;
-		}
-		if (Table3D || table3dFallback !== null) return;
-		void import('./NlTable3D.svelte')
-			.then((mod) => {
-				Table3D = mod.default;
-			})
-			.catch(() => {
-				handle3dFallback('3D mode could not load on this browser.');
-			});
-	});
-	function handle3dFallback(reason: string) {
-		table3dFallback = reason;
-		preferences.set('tableMode', '2d');
-		connection.notify('3D mode unavailable on this browser — switched to 2D.');
-	}
-	function toggleTableMode() {
-		table3dFallback = null;
-		preferences.set('tableMode', preferences.tableMode === '3d' ? '2d' : '3d');
-	}
-	function checkFrom3D() {
-		if (!view.you.legal?.can_check || !connection.connected || connection.pending) return;
-		if (view.practice && liveCoach && hand) {
-			pendingFeedback = { handNo: hand.hand_no, actionIndex: hand.actions.length };
-		}
-		connection.act('check');
-	}
-
 	// Fetch the faces and the back, so no card pops in mid-deal.
 	$effect(() => {
 		for (const src of tableCardUrls(preferences.back)) new Image().src = src;
@@ -761,18 +723,6 @@
 		>
 			Settings
 		</button>
-		<button
-			type="button"
-			class={[
-				'ui-btn small mode-toggle pocket:hidden side:hidden',
-				preferences.tableMode === '3d' && 'amber'
-			]}
-			aria-pressed={preferences.tableMode === '3d'}
-			title="Switch between 2D and 3D cardroom table"
-			onclick={toggleTableMode}
-		>
-			{preferences.tableMode === '3d' ? '3D' : '2D'}
-		</button>
 		{#if voice.phase !== 'idle'}
 			<NlVoice {voice} />
 		{/if}
@@ -1029,147 +979,115 @@
 	     tablet it is what the first screen has left, and never shorter than nine pods and the board
 	     need; its foot holds the viewer's seat, which hangs below the felt. -->
 	<div
-		class="arena col-1 row-[2/5] seats-{count} {use3D
-			? 'p-2 lap:p-2 phone:p-0 side:p-1'
-			: 'px-37 pt-32 pb-54 lap:px-33 lap:pt-30 lap:pb-48 phone:px-0 phone:pt-0 phone:pb-34 tab:pb-46 side:px-24 side:pt-[max(44px,env(safe-area-inset-top))] side:pb-[calc(56px_+_env(safe-area-inset-bottom))]'} {review
+		class="arena col-1 row-[2/5] px-37 pt-32 pb-54 seats-{count} lap:px-33 lap:pt-30 lap:pb-48 {review
 			? 'tall:row-4 phone:row-3'
-			: 'tall:row-3 phone:row-2'} phone:h-[calc(100svh_-_var(--above)_-_var(--zone))] phone:max-h-[calc((100vw_-_8px)_*_1.45_+_68px)] phone:min-h-[424px] side:row-[1/4] side:h-svh side:max-h-none side:min-h-[300px]"
+			: 'tall:row-3 phone:row-2'} phone:h-[calc(100svh_-_var(--above)_-_var(--zone))] phone:max-h-[calc((100vw_-_8px)_*_1.45_+_68px)] phone:min-h-[424px] phone:px-0 phone:pt-0 phone:pb-34 tab:pb-46 side:row-[1/4] side:h-svh side:max-h-none side:min-h-[300px] side:px-24 side:pt-[max(44px,env(safe-area-inset-top))] side:pb-[calc(56px_+_env(safe-area-inset-bottom))]"
 	>
-		{#if use3D}
+		<div
+			class="stage relative mx-auto aspect-[21/10] w-[min(100%,calc((100dvh-340px)*2.1))] min-h-[min(420px,calc(100dvh-350px))] min-w-[min(100%,560px)] [--seat-clear:calc(var(--seat-w)/2_+_50px)] [--board-above:82px] [--board-below:86px] [--seat-drop:88px] [--tag-level:64px] [--tag-side:92px] [--seat-w:clamp(176px,13.2vw,190px)] lap:aspect-[18/10] lap:[--board-above:63px] lap:[--board-below:67px] lap:[--seat-w:150px] lap:min-h-[min(400px,calc(100dvh-330px))] lap:w-[min(100%,calc((100dvh-330px)*1.8))] lap:min-w-[min(100%,480px)] tall:aspect-[16/10] tall:min-h-0 tall:w-[min(100%,calc((100dvh-520px)*1.6))] tall:min-w-[min(100%,520px)] phone:aspect-auto phone:h-full phone:w-full phone:min-w-0 phone:[--pod-drop:60px] phone:[--pod-lift:-34px] tab:[--pod-drop:78px] tab:[--pod-lift:-44px] side:[--board-above:50px] side:[--board-below:52px] side:[--seat-clear:calc(var(--seat-w)/2_+_34px)] side:[--seat-drop:58px] side:[--seat-w:84px] side:[--tag-level:50px] side:[--tag-side:66px]"
+		>
+			<div class="felt ui-table absolute inset-0 lap:[--table-unit:2px]" aria-hidden="true"></div>
 			<div
-				class="stage stage-3d-shell relative mx-auto aspect-[16/10] w-full min-h-[min(520px,calc(100dvh-210px))] lap:min-h-[min(460px,calc(100dvh-200px))] tall:min-h-[380px] phone:aspect-auto phone:h-full phone:min-h-0 side:aspect-auto side:h-full side:min-h-0"
+				class="centre absolute top-[48%] left-1/2 z-1 grid -translate-1/2 justify-items-center gap-4 text-center [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.7]"
 			>
-				{#if Table3D}
-					<Table3D
-						{view}
+				<div class="pot-line flex min-h-16 items-center gap-5">
+					{#if hand && !result}
+						<span class="sprite pot-pile" aria-hidden="true"></span>
+						{#key hand.pot}
+							<span class="pot animate-bump text-gold-light text-shadow-ink">Pot {hand.pot}</span>
+						{/key}
+					{/if}
+				</div>
+				<!-- On a phone the board's places overlap by --lap; that much is cut off each
+				     empty slot's drawn edge, so the row reads as single edges, as the replay's does.
+				     --lap is 6px, or more where five cards would not fit inside the felt's rail: a
+				     card's unit snaps to whole device pixels, so at 1.5 device pixels per CSS pixel
+				     a card is a third wider than at 1 or 2 (P6A.19). On a phone upright the felt
+				     fills the window but for the page's 4px sides and the 16px rail, hence
+				     100vw − 40px; wider windows never need more than 6px. 355 is five cards' width
+				     in card units. -->
+				<div
+					class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card]:[--lap:max(6px,(355_*_var(--card-a)_-_100vw_+_40px)_/_4)] phone:[&>.card+.card]:ml-[calc(-1*var(--lap))] phone:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]"
+					role="group"
+					aria-label="Board"
+				>
+					{#each board as card, i (i)}
+						<PlayingCard {card} />
+					{/each}
+				</div>
+				<div
+					class="result min-h-14 text-gold text-shadow-ink phone:max-w-[300px] phone:text-s pocket:max-w-[calc(100vw-208px)]"
+					role="status"
+				>
+					{#each winners as line (line.key)}<div>{line.text}</div>{/each}
+				</div>
+			</div>
+			{#each view.seats as info, seat (seat)}
+				{#if info}
+					<NlSeat
+						{info}
+						place={placeClass(seat, mine, count)}
+						side={sideClass(seat, mine, count)}
+						me={seat === mine}
+						button={hand?.button === seat}
+						turn={inHand ? view.turn : null}
 						{now}
-						runoutActive={runout !== null}
-						reactions={connection.reactions}
-						relationFor={(ref) => relationText(connection.relationOf(ref))}
-						voiceFor={(seat, ref, isMe) => voice.seat(seat, ref, isMe)}
-						{seating}
-						{short}
-						oncheck={checkFrom3D}
-						onselectSeat={(seat) => pick(seat)}
-						onholdSeat={(seat) => seatTask(() => connection.holdSeat(seat))}
-						onfallback={handle3dFallback}
+						won={result ? (result.winnings[seat] ?? 0) : 0}
+						reaction={connection.reactions[seat]?.text ?? null}
+						relation={relationText(connection.relationOf(info.ref))}
+						voice={voice.seat(seat, info.ref, seat === mine)}
+						onselect={info.kind === 'human' && seat !== mine ? () => pick(seat) : undefined}
 					/>
+					{#if info.bet > 0 && !result}
+						{#key info.bet}
+							<div class="{bet} {betClass(seat, mine, count)}">
+								<span
+									class="sprite chip size-11 phone:size-7 {chipFor(
+										info.bet,
+										view.settings.big_blind
+									)}"
+									aria-hidden="true"
+								></span>
+								<span>Bet {info.bet}</span>
+							</div>
+						{/key}
+					{/if}
+				{:else if emptyAt(view, seat) === 'mine' || emptyAt(view, seat) === 'held'}
+					<div class="held border-amber-dark text-amber {empty} {placeClass(seat, mine, count)}">
+						{EMPTY_SEAT_TEXT[emptyAt(view, seat)]}
+					</div>
+				{:else if emptyAt(view, seat) === 'open'}
+					<button
+						type="button"
+						class="{openSeat} {placeClass(seat, mine, count)}"
+						disabled={seating || short}
+						onclick={() => seatTask(() => connection.holdSeat(seat))}
+					>
+						{EMPTY_SEAT_TEXT.open}<span class="sr-only">, seat {seat + 1}</span>
+					</button>
 				{:else}
 					<div
-						class="grid h-full w-full place-items-center rounded-[14px] bg-ink text-m text-gold-light [box-shadow:0_0_0_1px_var(--edge)]"
-						role="status"
+						class="border-felt-light text-haze {empty} {placeClass(seat, mine, count)}"
+						aria-hidden="true"
 					>
-						Loading 3D cardroom…
+						{EMPTY_SEAT_TEXT.empty}
 					</div>
 				{/if}
-			</div>
-		{:else}
-			<div
-				class="stage relative mx-auto aspect-[21/10] w-[min(100%,calc((100dvh-340px)*2.1))] min-h-[min(420px,calc(100dvh-350px))] min-w-[min(100%,560px)] [--seat-clear:calc(var(--seat-w)/2_+_50px)] [--board-above:82px] [--board-below:86px] [--seat-drop:88px] [--tag-level:64px] [--tag-side:92px] [--seat-w:clamp(176px,13.2vw,190px)] lap:aspect-[18/10] lap:[--board-above:63px] lap:[--board-below:67px] lap:[--seat-w:150px] lap:min-h-[min(400px,calc(100dvh-330px))] lap:w-[min(100%,calc((100dvh-330px)*1.8))] lap:min-w-[min(100%,480px)] tall:aspect-[16/10] tall:min-h-0 tall:w-[min(100%,calc((100dvh-520px)*1.6))] tall:min-w-[min(100%,520px)] phone:aspect-auto phone:h-full phone:w-full phone:min-w-0 phone:[--pod-drop:60px] phone:[--pod-lift:-34px] tab:[--pod-drop:78px] tab:[--pod-lift:-44px] side:[--board-above:50px] side:[--board-below:52px] side:[--seat-clear:calc(var(--seat-w)/2_+_34px)] side:[--seat-drop:58px] side:[--seat-w:84px] side:[--tag-level:50px] side:[--tag-side:66px]"
-			>
-				<div class="felt ui-table absolute inset-0 lap:[--table-unit:2px]" aria-hidden="true"></div>
-				<div
-					class="centre absolute top-[48%] left-1/2 z-1 grid -translate-1/2 justify-items-center gap-4 text-center [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.7]"
+			{/each}
+			{#each ghosts as ghost (ghost.id)}
+				<span
+					class={[
+						'ghost pointer-events-none absolute z-2 size-11 -translate-1/2 phone:size-7',
+						ghost.kind === 'collect' ? 'animate-collect' : 'animate-award',
+						ghost.at
+					]}
+					aria-hidden="true"
+					onanimationend={(e) => e.target === e.currentTarget && landed(ghost.id)}
 				>
-					<div class="pot-line flex min-h-16 items-center gap-5">
-						{#if hand && !result}
-							<span class="sprite pot-pile" aria-hidden="true"></span>
-							{#key hand.pot}
-								<span class="pot animate-bump text-gold-light text-shadow-ink">Pot {hand.pot}</span>
-							{/key}
-						{/if}
-					</div>
-					<!-- On a phone the board's places overlap by --lap; that much is cut off each
-					     empty slot's drawn edge, so the row reads as single edges, as the replay's does.
-					     --lap is 6px, or more where five cards would not fit inside the felt's rail: a
-					     card's unit snaps to whole device pixels, so at 1.5 device pixels per CSS pixel
-					     a card is a third wider than at 1 or 2 (P6A.19). On a phone upright the felt
-					     fills the window but for the page's 4px sides and the 16px rail, hence
-					     100vw − 40px; wider windows never need more than 6px. 355 is five cards' width
-					     in card units. -->
-					<div
-						class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card]:[--lap:max(6px,(355_*_var(--card-a)_-_100vw_+_40px)_/_4)] phone:[&>.card+.card]:ml-[calc(-1*var(--lap))] phone:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]"
-						role="group"
-						aria-label="Board"
-					>
-						{#each board as card, i (i)}
-							<PlayingCard {card} />
-						{/each}
-					</div>
-					<div
-						class="result min-h-14 text-gold text-shadow-ink phone:max-w-[300px] phone:text-s pocket:max-w-[calc(100vw-208px)]"
-						role="status"
-					>
-						{#each winners as line (line.key)}<div>{line.text}</div>{/each}
-					</div>
-				</div>
-				{#each view.seats as info, seat (seat)}
-					{#if info}
-						<NlSeat
-							{info}
-							place={placeClass(seat, mine, count)}
-							side={sideClass(seat, mine, count)}
-							me={seat === mine}
-							button={hand?.button === seat}
-							turn={inHand ? view.turn : null}
-							{now}
-							won={result ? (result.winnings[seat] ?? 0) : 0}
-							reaction={connection.reactions[seat]?.text ?? null}
-							relation={relationText(connection.relationOf(info.ref))}
-							voice={voice.seat(seat, info.ref, seat === mine)}
-							onselect={info.kind === 'human' && seat !== mine ? () => pick(seat) : undefined}
-						/>
-						{#if info.bet > 0 && !result}
-							{#key info.bet}
-								<div class="{bet} {betClass(seat, mine, count)}">
-									<span
-										class="sprite chip size-11 phone:size-7 {chipFor(
-											info.bet,
-											view.settings.big_blind
-										)}"
-										aria-hidden="true"
-									></span>
-									<span>Bet {info.bet}</span>
-								</div>
-							{/key}
-						{/if}
-					{:else if emptyAt(view, seat) === 'mine' || emptyAt(view, seat) === 'held'}
-						<div class="held border-amber-dark text-amber {empty} {placeClass(seat, mine, count)}">
-							{EMPTY_SEAT_TEXT[emptyAt(view, seat)]}
-						</div>
-					{:else if emptyAt(view, seat) === 'open'}
-						<button
-							type="button"
-							class="{openSeat} {placeClass(seat, mine, count)}"
-							disabled={seating || short}
-							onclick={() => seatTask(() => connection.holdSeat(seat))}
-						>
-							{EMPTY_SEAT_TEXT.open}<span class="sr-only">, seat {seat + 1}</span>
-						</button>
-					{:else}
-						<div
-							class="border-felt-light text-haze {empty} {placeClass(seat, mine, count)}"
-							aria-hidden="true"
-						>
-							{EMPTY_SEAT_TEXT.empty}
-						</div>
-					{/if}
-				{/each}
-				{#each ghosts as ghost (ghost.id)}
-					<span
-						class={[
-							'ghost pointer-events-none absolute z-2 size-11 -translate-1/2 phone:size-7',
-							ghost.kind === 'collect' ? 'animate-collect' : 'animate-award',
-							ghost.at
-						]}
-						aria-hidden="true"
-						onanimationend={(e) => e.target === e.currentTarget && landed(ghost.id)}
-					>
-						<span class="sprite chip block size-full {ghost.chip}"></span>
-					</span>
-				{/each}
-			</div>
-		{/if}
+					<span class="sprite chip block size-full {ghost.chip}"></span>
+				</span>
+			{/each}
+		</div>
 	</div>
 
 	<!-- The dock keeps its height whether or not it is the viewer's turn, so nothing below it moves
@@ -1515,18 +1433,6 @@
 					onclick={toggleSettings}
 				>
 					Settings
-				</button>
-				<button
-					type="button"
-					class={[
-						'ui-btn small mode-toggle hidden pocket:inline-flex side:inline-flex',
-						preferences.tableMode === '3d' && 'amber'
-					]}
-					aria-pressed={preferences.tableMode === '3d'}
-					title="Switch between 2D and 3D cardroom table"
-					onclick={toggleTableMode}
-				>
-					{preferences.tableMode === '3d' ? '3D' : '2D'}
 				</button>
 				{#if me}
 					<button

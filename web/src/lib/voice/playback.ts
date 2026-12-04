@@ -74,14 +74,12 @@ type Stream = {
 	onunmute: () => void;
 	volume: number;
 	pan: number;
-	pos3d: readonly [number, number, number] | null;
 	gate: SpeakingGate;
 	speaking: boolean;
 	nodes: {
 		source: AudioNode;
 		gain: GainNode;
 		panner: StereoPannerNode;
-		panner3d: PannerNode | null;
 		analyser: AnalyserNode;
 	} | null;
 	// For the statistics in `elements`: the total energy and duration last read.
@@ -122,7 +120,6 @@ export class Playback {
 	#stats: ReturnType<typeof setInterval> | null = null;
 	#deafened = false;
 	#spatial = true;
-	#spatial3d = false;
 	#clock = { time: 0, at: 0 };
 	// When a click last asked the context to run: one that still does not, well
 	// after, never will (Firefox with no sound device, as on a CI runner).
@@ -236,7 +233,6 @@ export class Playback {
 			onunmute,
 			volume,
 			pan,
-			pos3d: null,
 			gate: new SpeakingGate(),
 			speaking: false,
 			nodes: null,
@@ -287,64 +283,16 @@ export class Playback {
 		this.#level(stream);
 	}
 
-	setPan(key: string, pan: number, pos3d?: readonly [number, number, number] | null): void {
+	setPan(key: string, pan: number): void {
 		const stream = this.#streams.get(key);
 		if (!stream) return;
 		stream.pan = pan;
-		if (pos3d !== undefined) stream.pos3d = pos3d;
-		this.#applySpatial(stream);
+		if (stream.nodes) stream.nodes.panner.pan.value = this.#spatial ? pan : 0;
 	}
 
 	setSpatial(spatial: boolean): void {
 		this.#spatial = spatial;
-		for (const stream of this.#streams.values()) this.#applySpatial(stream);
-	}
-
-	/** Enable gentle HRTF 3D seat panning when the table is in 3D cardroom mode (P12.5). */
-	setSpatial3D(enabled: boolean): void {
-		if (this.#spatial3d === enabled) return;
-		this.#spatial3d = enabled;
-		this.#configureListener();
-		for (const stream of this.#streams.values()) this.#applySpatial(stream);
-	}
-
-	#configureListener(): void {
-		const listener = this.#context?.listener;
-		if (!listener) return;
-		try {
-			if ('positionX' in listener) {
-				listener.positionX.value = 0;
-				listener.positionY.value = 0.55;
-				listener.positionZ.value = 0.95;
-				listener.forwardX.value = 0;
-				listener.forwardY.value = -0.35;
-				listener.forwardZ.value = -0.94;
-				listener.upX.value = 0;
-				listener.upY.value = 1;
-				listener.upZ.value = 0;
-			}
-		} catch {
-			// Headless contexts may omit listener AudioParams.
-		}
-	}
-
-	#applySpatial(stream: Stream): void {
-		if (!stream.nodes) return;
-		const use3d = this.#spatial && this.#spatial3d && stream.nodes.panner3d && stream.pos3d;
-		if (use3d && stream.nodes.panner3d && stream.pos3d) {
-			// Gentle 3D HRTF seat coordinates (0.72 lateral spread so voices never hard-pan to one ear).
-			stream.nodes.panner.pan.value = 0;
-			stream.nodes.panner3d.positionX.value = stream.pos3d[0] * 0.72;
-			stream.nodes.panner3d.positionY.value = stream.pos3d[1];
-			stream.nodes.panner3d.positionZ.value = stream.pos3d[2];
-		} else {
-			stream.nodes.panner.pan.value = this.#spatial ? stream.pan : 0;
-			if (stream.nodes.panner3d) {
-				stream.nodes.panner3d.positionX.value = 0;
-				stream.nodes.panner3d.positionY.value = 0.55;
-				stream.nodes.panner3d.positionZ.value = 0.95;
-			}
-		}
+		for (const stream of this.#streams.values()) this.setPan(stream.key, stream.pan);
 	}
 
 	// Hear nobody. The service has stopped sending too (VoiceRoom.deafen); this
@@ -432,33 +380,10 @@ export class Playback {
 		const source = context.createMediaStreamSource(stream.element.srcObject as MediaStream);
 		const gain = new GainNode(context);
 		const panner = new StereoPannerNode(context, { pan: this.#spatial ? stream.pan : 0 });
-		let panner3d: PannerNode | null = null;
-		if (typeof PannerNode !== 'undefined') {
-			try {
-				panner3d = new PannerNode(context, {
-					panningModel: 'HRTF',
-					distanceModel: 'inverse',
-					refDistance: 1.4,
-					maxDistance: 6,
-					rolloffFactor: 0.42,
-					positionX: 0,
-					positionY: 0.55,
-					positionZ: 0.95
-				});
-			} catch {
-				panner3d = null;
-			}
-		}
 		const analyser = new AnalyserNode(context, { fftSize: 1024, smoothingTimeConstant: 0 });
-		if (panner3d) {
-			source.connect(gain).connect(panner).connect(panner3d).connect(this.#master);
-		} else {
-			source.connect(gain).connect(panner).connect(this.#master);
-		}
+		source.connect(gain).connect(panner).connect(this.#master);
 		source.connect(analyser);
-		stream.nodes = { source, gain, panner, panner3d, analyser };
-		this.#configureListener();
-		this.#applySpatial(stream);
+		stream.nodes = { source, gain, panner, analyser };
 		this.#level(stream);
 	}
 
@@ -466,7 +391,7 @@ export class Playback {
 		const nodes = stream.nodes;
 		stream.nodes = null;
 		if (!nodes) return;
-		for (const node of Object.values(nodes)) node?.disconnect();
+		for (const node of Object.values(nodes)) node.disconnect();
 	}
 
 	#level(stream: Stream): void {

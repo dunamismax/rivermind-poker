@@ -55,11 +55,9 @@ labelled bots, or both.
   mute, block or report anyone at your table.
 - **Made to be comfortable.** Keyboard shortcuts (`F` folds, `C` checks or
   calls, `R` raises, `1` to `5` pick a bet size), acting ahead of your turn,
-  settings for motion and sound, an optional interactive **3D cardroom** mode
-  (lazy-loaded Three.js WebGPU/WebGL2 with instanced cards and clay chips,
-  spatial foley, and 3D-panned Table Voice; zero extra download in 2D mode),
-  automated WCAG 2.2 AA accessibility checks, and tables that survive a reload,
-  a dropped connection and a server restart, mid-hand included.
+  settings for motion and sound, automated WCAG 2.2 AA accessibility checks,
+  and tables that survive a reload, a dropped connection and a server restart,
+  mid-hand included.
 
 <table>
   <tr>

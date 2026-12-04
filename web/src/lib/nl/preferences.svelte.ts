@@ -40,9 +40,6 @@ class Settings {
 	get shortcuts() {
 		return this.current.shortcuts;
 	}
-	get tableMode() {
-		return this.current.tableMode;
-	}
 	/** How long the table's moves take, against their drawn length: 0 when nothing moves. */
 	get motion(): number {
 		return this.reduced ? 0 : motionFactor(this.current.speed);

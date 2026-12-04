@@ -11,35 +11,21 @@ import {
 } from './preferences.ts';
 
 describe('table settings (P6.5)', () => {
-	test('start at the site defaults: the burgundy lattice, normal speed, sounds, keys on, and 2D table', () => {
+	test('start at the site defaults: the burgundy lattice, normal speed, sounds and keys on', () => {
 		expect(parsePreferences(null)).toEqual({
 			back: 'lattice-burgundy',
 			speed: 'normal',
 			sound: true,
-			shortcuts: true,
-			tableMode: '2d'
+			shortcuts: true
 		});
 		expect(DEFAULT_PREFERENCES.back).toBe(CARD_BACKS[0]);
-		expect(DEFAULT_PREFERENCES.tableMode).toBe('2d');
 	});
 
 	test('read each stored choice and fall back on anything malformed', () => {
-		const stored = {
-			back: 'lattice-navy' as const,
-			speed: 'fast' as const,
-			sound: false,
-			shortcuts: false,
-			tableMode: '3d' as const
-		};
+		const stored = { back: 'lattice-navy', speed: 'fast', sound: false, shortcuts: false };
 		expect(parsePreferences(JSON.stringify(stored))).toEqual(stored);
-		expect(parsePreferences(serializePreferences(stored))).toEqual(stored);
-		for (const text of [
-			'{',
-			'[]',
-			'"x"',
-			'null',
-			'{"back":"pixel","speed":"slow","sound":1,"tableMode":"vr"}'
-		])
+		expect(parsePreferences(serializePreferences(stored as never))).toEqual(stored);
+		for (const text of ['{', '[]', '"x"', 'null', '{"back":"pixel","speed":"slow","sound":1}'])
 			expect(parsePreferences(text)).toEqual(DEFAULT_PREFERENCES);
 		expect(parsePreferences('{"back":"lattice-green","extra":true}')).toEqual({
 			...DEFAULT_PREFERENCES,
