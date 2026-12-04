@@ -38,6 +38,7 @@
 		"protocol:swift": "node scripts/protocol-swift.ts",
 		"ios:fixtures": "IOS_FIXTURES=write vitest --run src/lib/art/ios-art.spec.ts src/lib/server/api/ios-fixtures.spec.ts src/lib/server/api/ios-display.spec.ts src/lib/server/api/ios-session.spec.ts",
 		"art": "node scripts/generate-art.js",
+		"art:3d": "node scripts/art/atlas-3d.js",
 		"engine:parity": "node scripts/engine-parity.ts",
 		"engine:bench": "node scripts/engine-bench.ts",
 		"bots:parity": "node scripts/bots-parity.ts",

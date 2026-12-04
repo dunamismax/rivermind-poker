@@ -1,0 +1,22 @@
+{
+  "table": 11068,
+  "props": 2506,
+  "lounge": 108,
+  "parts": {
+    "Lounge_Shell": 108,
+    "Prop_CardShoe": 72,
+    "Prop_DealerButton": 354,
+    "Prop_PendantLamp": 2080,
+    "Table_Apron": 576,
+    "Table_BettingLine": 576,
+    "Table_BrassTrim": 576,
+    "Table_Cupholders": 2376,
+    "Table_Felt": 864,
+    "Table_LeatherRail": 2496,
+    "Table_Pedestal_Left": 542,
+    "Table_Pedestal_Right": 542,
+    "Table_Racetrack": 2156,
+    "Table_StretcherBar": 76,
+    "Table_Underside": 288
+  }
+}
