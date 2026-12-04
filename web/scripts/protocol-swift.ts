@@ -21,10 +21,6 @@
 // - A number is an `Int` unless it is listed in FRACTIONAL: times and rates.
 // - mediasoup's types are left as `JSONValue`, which the app hands to
 //   libmediasoupclient as they came.
-//
-// It also writes the table voice code's word list and constants from
-// `src/lib/voice/voice-code.ts` and `voice-words.json`, for the app's native
-// voice (P8.2), whose code must be the pages' word for word.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -822,53 +818,11 @@ function voiceSignalling(): string {
 	return lines.join('\n').trimEnd() + '\n';
 }
 
-/** The voice code's constants and words (voice-code.ts), for native voice (P8.2). */
-function voiceCodeWords(): string {
-	const code = readFileSync(resolve(web, 'src/lib/voice/voice-code.ts'), 'utf8');
-	const constant = (name: string): string => {
-		const found = new RegExp(`export const ${name} = ([\\d_]+);`).exec(code);
-		if (!found) throw new Error(`voice-code.ts has no ${name}`);
-		return found[1];
-	};
-	const salt = /const SALT = new TextEncoder\(\)\.encode\('([^']+)'\);/.exec(code)?.[1];
-	if (!salt) throw new Error('voice-code.ts has no SALT');
-	const words = JSON.parse(
-		readFileSync(resolve(web, 'src/lib/voice/voice-words.json'), 'utf8')
-	) as string[];
-	if (words.length !== 2048) throw new Error('the voice code needs 2,048 words');
-	const lines = [
-		"// The table voice code's constants and words (P8.2).",
-		'// Written by `pnpm protocol:swift` (web/scripts/protocol-swift.ts) from',
-		'// web/src/lib/voice/voice-code.ts and voice-words.json. Do not edit: change the',
-		'// TypeScript and run it again.',
-		'',
-		'extension VoiceCode {',
-		`    public static let words = ${constant('CODE_WORDS')}`,
-		`    public static let rounds = ${constant('CODE_ROUNDS')}`,
-		`    public static let iterationsARound = ${constant('ITERATIONS_A_ROUND')}`,
-		`    public static let salt = ${quote(salt)}`,
-		'',
-		'    /// The 2,048 words, eleven bits each.',
-		'    public static let list: [String] = ['
-	];
-	for (let at = 0; at < words.length; at += 8) {
-		lines.push(
-			`        ${words
-				.slice(at, at + 8)
-				.map(quote)
-				.join(', ')},`
-		);
-	}
-	lines.push('    ]', '}');
-	return lines.join('\n') + '\n';
-}
-
 /** Every file the generator writes, by path from the repository's root. */
 export function generate(): Record<string, string> {
 	return {
 		[`${out}/ProtocolV2.swift`]: protocolV2(),
-		[`${out}/VoiceSignalling.swift`]: voiceSignalling(),
-		['ios/RiverMindKit/Sources/RiverMindKit/Voice/VoiceCodeWords.swift']: voiceCodeWords()
+		[`${out}/VoiceSignalling.swift`]: voiceSignalling()
 	};
 }
 
