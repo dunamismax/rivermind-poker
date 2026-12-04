@@ -1,0 +1,5 @@
+module RiverMindMediaCore {
+	header "RiverMindMedia.h"
+	link "c++"
+	export *
+}

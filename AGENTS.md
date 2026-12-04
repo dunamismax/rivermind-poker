@@ -220,6 +220,9 @@ ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMi
                                  mls/ is the app's voice MLS member (P5D.9): a Rust crate on mls-rs with a
                                  C interface (src/ffi.rs, include/), the driver the interop check runs
                                  (src/bin/peer.rs), build-apple.sh, and swift/, the Swift package over it
+                                 voice/ is native voice media (P8.2): build-apple.sh (pinned WebRTC M140 and
+                                 libmediasoupclient), bridge/ (Objective-C++, SFrame frame hooks), swift/
+                                 (RiverMindMedia) and test.sh
 deploy/                          systemd units (web, voice), Caddy site, setup-database.sh, update.sh
                                  (fix-forward deploy with release candidates), smoke.sh (the site's smoke check),
                                  ci-status.mjs (has CI passed a commit?; its tests are ci-status.test.mjs)
@@ -360,6 +363,8 @@ ios/voice-crossplay.sh # the app and Chromium, Firefox and WebKit in one table's
                        # the audio cut at a relay and back from new addresses; with `full`, 4503
 ios/mls/build-apple.sh # the app's MLS member for an iPhone, the Simulator and the Mac (adds Rust's iOS targets)
 (cd ios/mls/swift && swift test -Xswiftc -warnings-as-errors)   # its Swift wrapper, through the C interface
+ios/voice/build-apple.sh # native voice media (P8.2): pinned prebuilt WebRTC M140 + libmediasoupclient + the SFrame bridge, no WebRTC compile
+ios/voice/test.sh      # its Swift package's tests in a simulator, against a mediasoup Router with the site's SFrame listening (quiet machine)
 ios/screenshots.sh     # the App Store's screenshots, against a fresh seeded site, into ios/AppStore/screenshots (P5D.15)
 ios/release.sh         # a release archive signed with the owner's team, exported for App Store Connect and checked;
                        # `upload` uploads it (P5D.16); RIVERMIND_ASC_* names an App Store Connect API key instead of
@@ -467,6 +472,7 @@ Every version is exact: `web/package.json` pins each dependency (at the host's b
 | Drizzle ORM, drizzle-kit, pg | 0.45.4, 0.31.11, 8.23.1 | |
 | mediasoup, mediasoup-client, ts-mls | 3.32.2, 3.26.0, 1.6.4 | table voice (Phase 4C); mediasoup's worker binary comes with its install script; ts-mls patched (`web/patches/`) |
 | Rust, mls-rs, mls-rs-crypto-rustcrypto | 1.99.1, 0.58.0, 0.24.0 | the app's MLS member (P5D.9); `ios/mls/rust-toolchain.toml` and `Cargo.lock`, built with `--locked` |
+| WebRTC (prebuilt), libmediasoupclient, libsdptransform | M140 (`branch-heads/7339`, mediasoup-client-swift 0.13.2's framework), 3.5.0 (`vl-3.5.0.1`), `f0588dd` | the app's native voice media (P8.2); commits and the framework's SHA-256 pinned in `ios/voice/build-apple.sh` |
 | Rust, serde, serde_json, sha2, memmap2, toml | 1.99.1, 1.0.229, 1.0.149, 0.10.9, 0.9.12, 1.2.3 | the Phase 9 core (P9.3); `crates/rust-toolchain.toml` and `crates/Cargo.lock`; offline tooling, not distributed |
 | ureq (rustls) | 3.5.2 | `crates/rivermind-benchmark`, the outside benchmarks' HTTP client (P9.2), apart from the core; offline tooling, not distributed |
 | PostgreSQL | 18 | the host cluster on ubuntu-vm, and the `postgres:18` service in CI |

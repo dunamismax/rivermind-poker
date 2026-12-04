@@ -212,7 +212,7 @@ The site's `/hands`, `HandReplay.svelte`, `/bots` and `/fairness`, drawn nativel
 
 ## Table voice (P5D.10)
 
-The site's own voice code in a web view the person never sees, chosen at P5D.9 (D-24): the app hands it the table and each tap over a bridge and draws what it says natively. [docs/voice.md](voice.md#voice-in-the-app-as-built-p5d10) describes it as built: the page (`web/voice/app/`, built into `Voice.bundle` by `pnpm voice:bundle`), its scheme and origin, the screens, the audio session, and leaving voice in the background and on a call, with one tap to join again on return (Q-16). RiverMindKit holds the bridge's model (`AppVoice`, `VoiceState`, `VoiceCommand`) and its tests; the app target holds the web view (`VoicePage.swift`) and the screens (`VoiceViews.swift`).
+The site's own voice code in a web view the person never sees, chosen at P5D.9 (D-24): the app hands it the table and each tap over a bridge and draws what it says natively. [docs/voice.md](voice.md#voice-in-the-app-as-built-p5d10) describes it as built: the page (`web/voice/app/`, built into `Voice.bundle` by `pnpm voice:bundle`), its scheme and origin, the screens, the audio session, and leaving voice in the background and on a call, with one tap to join again on return (Q-16). RiverMindKit holds the bridge's model (`AppVoice`, `VoiceState`, `VoiceCommand`) and its tests; the app target holds the web view (`VoicePage.swift`) and the screens (`VoiceViews.swift`). Native voice, which keeps going in the background (P8.2), is being built beside it in `ios/voice/`: its media (WebRTC M140, libmediasoupclient and SFrame hooks) is checked; the voice session and the app follow ([docs/voice.md](voice.md#native-voice-in-the-app-p82)).
 
 ## Accessibility and settings (P5D.13)
 

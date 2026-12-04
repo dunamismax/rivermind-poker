@@ -614,6 +614,13 @@ cd ios/mls/swift && swift test -Xswiftc -warnings-as-errors
 xcodebuild test -scheme RiverMindMLS -destination 'platform=iOS Simulator,name=RiverMind Test'
 ```
 
+**Native voice media (P8.2).** [`ios/voice`](ios/voice/) is the app's native voice media: the prebuilt WebRTC M140 of mediasoup-client-swift 0.13.2, with libmediasoupclient and an Objective-C++ bridge (`ios/voice/bridge/`) compiled against that WebRTC's own headers, and the Swift package [`ios/voice/swift`](ios/voice/swift/) (`RiverMindMedia`) over it. `ios/voice/build-apple.sh` fetches every pinned source and the checksummed framework into `ios/voice/.deps/` (ignored; about 200 MB, once) and builds the two XCFrameworks into `ios/voice/swift/Frameworks/` in under a minute; no WebRTC is compiled. `ios/voice/test.sh` builds them if missing, starts a mediasoup Router with the site's SFrame listening at it (`web/voice/check/native-media-server.ts`, so `pnpm install` in `web/` first) and runs the package's tests in a simulator of its own (“RiverMind Media Test”), since WebRTC.xcframework has no Mac slice. Each device records a test tone instead of the microphone and measures what it plays (`RMMediaDevice(testToneHertz:)`), so the checks need neither a working microphone nor the Simulator's CoreAudio, which gave up starting the voice audio unit under a very heavy load. [docs/voice.md](docs/voice.md#native-voice-in-the-app-p82) has the design.
+
+```sh
+NICE=19 ios/voice/build-apple.sh
+ios/voice/test.sh
+```
+
 The site's ts-mls 1.6.4 carries a patch (`web/patches/ts-mls@1.6.4.patch`) for the three places it departed from RFC 9420, which the check found ([docs/voice.md](docs/voice.md#mls-rs-and-ts-mls-in-one-group)); `pnpm install` applies it.
 
 The app names itself to the server in a `RiverMind-Client: ios/<build>` header on every request and on the `/ws` handshake, and the server counts sessions, new guests, sockets and deletions by kind of client (`web/src/lib/server/api/clients.ts`) for P7.1. The header identifies nobody: every copy of a build sends the same value.
