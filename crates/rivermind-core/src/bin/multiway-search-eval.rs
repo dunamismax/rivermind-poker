@@ -452,6 +452,7 @@ fn main() -> Result<(), String> {
     let mut flop = false;
     let mut time_limit_ms: u64 = 1500;
     let mut out_json: Option<PathBuf> = None;
+    let mut six_only = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -477,6 +478,7 @@ fn main() -> Result<(), String> {
                 time_limit_ms = val(&mut args, "--time-limit-ms")?.parse().map_err(|e| format!("{e}"))?
             }
             "--out" => out_json = Some(PathBuf::from(val(&mut args, "--out")?)),
+            "--six-only" => six_only = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -496,10 +498,12 @@ fn main() -> Result<(), String> {
     );
 
     let six_bundle = ServingBundle::open(&six_path, false).map_err(|e| e.to_string())?;
-    let nine_early = load_table(&nine_path)?;
+    // `--six-only` skips the nine-seat sections (for a six-seat bundle with no
+    // nine-seat model built on it, such as v2 `6max-s2` before native `9max-s2`).
+    let nine_early: Option<EarlyTable> = if six_only { None } else { Some(load_table(&nine_path)?) };
 
     // 1. 6-max duplicate match vs blueprint alone (100 bb).
-    eprintln!("\n[1/7] 6-max duplicate match: multiway-search vs 6max-s1-s0-3600m ({deals} deals, 100 bb)...");
+    eprintln!("\n[1/7] 6-max duplicate match: multiway-search vs {} ({deals} deals, 100 bb)...", six_path.display());
     let (six_vs_bp, six_stats) = run_vs_blueprint(&six_bundle, None, 6, 100, deals, seed, threads, settings)?;
     eprintln!(
         "  6-max vs blueprint: {:+.2} bb/100 ({:+.2} to {:+.2}) in {:.1}s (searched={})",
@@ -507,13 +511,22 @@ fn main() -> Result<(), String> {
     );
 
     // 2. 9-max duplicate match vs blueprint alone (100 bb).
-    eprintln!("\n[2/7] 9-max duplicate match: multiway-search vs 9max-o1-e50-s0 ({deals} deals, 100 bb)...");
-    let (nine_vs_bp, nine_stats) =
-        run_vs_blueprint(&six_bundle, Some(&nine_early), 9, 100, deals, seed + 1, threads, settings)?;
-    eprintln!(
-        "  9-max vs blueprint: {:+.2} bb/100 ({:+.2} to {:+.2}) in {:.1}s (searched={})",
-        nine_vs_bp.bb_per_100, nine_vs_bp.ci95[0], nine_vs_bp.ci95[1], nine_vs_bp.seconds, nine_vs_bp.searched
-    );
+    let nine_vs = match &nine_early {
+        None => None,
+        Some(early) => {
+            eprintln!(
+                "\n[2/7] 9-max duplicate match: multiway-search vs {} ({deals} deals, 100 bb)...",
+                nine_path.display()
+            );
+            let (nine_vs_bp, nine_stats) =
+                run_vs_blueprint(&six_bundle, Some(early), 9, 100, deals, seed + 1, threads, settings)?;
+            eprintln!(
+                "  9-max vs blueprint: {:+.2} bb/100 ({:+.2} to {:+.2}) in {:.1}s (searched={})",
+                nine_vs_bp.bb_per_100, nine_vs_bp.ci95[0], nine_vs_bp.ci95[1], nine_vs_bp.seconds, nine_vs_bp.searched
+            );
+            Some(json!({ "summary": summary_json(&nine_vs_bp), "stats": nine_stats }))
+        }
+    };
 
     // 3. Unequal-stack 150 bb vs 35 bb shover (6-max: blueprint vs multiway-search).
     eprintln!("\n[3/7] 6-max unequal stacks 150 bb vs 35 bb shover ({shover_deals} deals)...");
@@ -535,43 +548,53 @@ fn main() -> Result<(), String> {
     );
 
     // 4. Unequal-stack 150 bb vs 35 bb shover (9-max: blueprint vs multiway-search).
-    eprintln!("\n[4/7] 9-max unequal stacks 150 bb vs 35 bb shover ({shover_deals} deals)...");
-    let nine_shov_bp = run_unequal_shover_match(
-        &six_bundle,
-        Some(&nine_early),
-        9,
-        150,
-        35,
-        shover_deals,
-        seed + 11,
-        threads,
-        false,
-        settings,
-    )?;
-    let nine_shov_mw = run_unequal_shover_match(
-        &six_bundle,
-        Some(&nine_early),
-        9,
-        150,
-        35,
-        shover_deals,
-        seed + 11,
-        threads,
-        true,
-        settings,
-    )?;
-    eprintln!(
-        "  9-max 150v35 blueprint: {:+.2} ({:+.2} to {:+.2}) call={:.2}% | search: {:+.2} ({:+.2} to {:+.2}) call={:.2}% (delta {:+.2})",
-        nine_shov_bp.bb_per_100,
-        nine_shov_bp.ci95[0],
-        nine_shov_bp.ci95[1],
-        nine_shov_bp.call_rate_vs_shove.unwrap_or(0.0),
-        nine_shov_mw.bb_per_100,
-        nine_shov_mw.ci95[0],
-        nine_shov_mw.ci95[1],
-        nine_shov_mw.call_rate_vs_shove.unwrap_or(0.0),
-        nine_shov_mw.bb_per_100 - nine_shov_bp.bb_per_100
-    );
+    let nine_shov = match &nine_early {
+        None => None,
+        Some(early) => {
+            eprintln!("\n[4/7] 9-max unequal stacks 150 bb vs 35 bb shover ({shover_deals} deals)...");
+            let nine_shov_bp = run_unequal_shover_match(
+                &six_bundle,
+                Some(early),
+                9,
+                150,
+                35,
+                shover_deals,
+                seed + 11,
+                threads,
+                false,
+                settings,
+            )?;
+            let nine_shov_mw = run_unequal_shover_match(
+                &six_bundle,
+                Some(early),
+                9,
+                150,
+                35,
+                shover_deals,
+                seed + 11,
+                threads,
+                true,
+                settings,
+            )?;
+            eprintln!(
+                "  9-max 150v35 blueprint: {:+.2} ({:+.2} to {:+.2}) call={:.2}% | search: {:+.2} ({:+.2} to {:+.2}) call={:.2}% (delta {:+.2})",
+                nine_shov_bp.bb_per_100,
+                nine_shov_bp.ci95[0],
+                nine_shov_bp.ci95[1],
+                nine_shov_bp.call_rate_vs_shove.unwrap_or(0.0),
+                nine_shov_mw.bb_per_100,
+                nine_shov_mw.ci95[0],
+                nine_shov_mw.ci95[1],
+                nine_shov_mw.call_rate_vs_shove.unwrap_or(0.0),
+                nine_shov_mw.bb_per_100 - nine_shov_bp.bb_per_100
+            );
+            Some(json!({
+                "nine_max_blueprint": summary_json(&nine_shov_bp),
+            "nine_max_multiway_search": summary_json(&nine_shov_mw),
+            "nine_max_delta_bb_per_100": py_round(nine_shov_mw.bb_per_100 - nine_shov_bp.bb_per_100, 2),
+            }))
+        }
+    };
 
     // 5. LBR-from-HU on 6-max: blueprint vs multiway-search (identical deals & seed).
     eprintln!("\n[5/7] 6-max LBR-from-HU ({lbr_deals} deals, 100 bb): blueprint vs multiway-search...");
@@ -602,46 +625,58 @@ fn main() -> Result<(), String> {
     );
 
     // 6. LBR-from-HU on 9-max: blueprint vs multiway-search (identical deals & seed).
-    eprintln!("\n[6/7] 9-max LBR-from-HU ({lbr_deals} deals, 100 bb): blueprint vs multiway-search...");
-    let spec_nine_bp = Spec::Nine(nine_path.clone());
-    let spec_nine_mw = Spec::MultiwaySearch { model: nine_path.clone(), turn, flop };
-    models.load(&spec_nine_bp)?;
-    models.load(&spec_nine_mw)?;
-    let lbr9_cfg = LbrSettings { deals: lbr_deals, seed: seed + 21, stack_bb: 100, seats: 9, ..LbrSettings::default() };
-    let t2 = Instant::now();
-    let lbr9_bp = lbr::run_lbr(&spec_nine_bp, &models, &lbr9_cfg, threads, |_| {})?;
-    let lbr9_bp_sec = t2.elapsed().as_secs_f64();
-    let t3 = Instant::now();
-    let lbr9_mw = lbr::run_lbr(&spec_nine_mw, &models, &lbr9_cfg, threads, |_| {})?;
-    let lbr9_mw_sec = t3.elapsed().as_secs_f64();
-    let s9_bp = lbr9_bp.summary(&lbr9_cfg);
-    let s9_mw = lbr9_mw.summary(&lbr9_cfg);
-    eprintln!(
-        "  9-max LBR blueprint: {:+.2} ({:+.2} to {:+.2}) [{:.1}s] | search: {:+.2} ({:+.2} to {:+.2}) [{:.1}s]",
-        s9_bp["lbr_bb_per_100"].as_f64().unwrap_or(0.0),
-        s9_bp["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0),
-        s9_bp["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0),
-        lbr9_bp_sec,
-        s9_mw["lbr_bb_per_100"].as_f64().unwrap_or(0.0),
-        s9_mw["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0),
-        s9_mw["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0),
-        lbr9_mw_sec,
-    );
+    let lbr9 = if six_only {
+        None
+    } else {
+        eprintln!("\n[6/7] 9-max LBR-from-HU ({lbr_deals} deals, 100 bb): blueprint vs multiway-search...");
+        let spec_nine_bp = Spec::Nine(nine_path.clone());
+        let spec_nine_mw = Spec::MultiwaySearch { model: nine_path.clone(), turn, flop };
+        models.load(&spec_nine_bp)?;
+        models.load(&spec_nine_mw)?;
+        let lbr9_cfg =
+            LbrSettings { deals: lbr_deals, seed: seed + 21, stack_bb: 100, seats: 9, ..LbrSettings::default() };
+        let t2 = Instant::now();
+        let lbr9_bp = lbr::run_lbr(&spec_nine_bp, &models, &lbr9_cfg, threads, |_| {})?;
+        let lbr9_bp_sec = t2.elapsed().as_secs_f64();
+        let t3 = Instant::now();
+        let lbr9_mw = lbr::run_lbr(&spec_nine_mw, &models, &lbr9_cfg, threads, |_| {})?;
+        let lbr9_mw_sec = t3.elapsed().as_secs_f64();
+        let s9_bp = lbr9_bp.summary(&lbr9_cfg);
+        let s9_mw = lbr9_mw.summary(&lbr9_cfg);
+        eprintln!(
+            "  9-max LBR blueprint: {:+.2} ({:+.2} to {:+.2}) [{:.1}s] | search: {:+.2} ({:+.2} to {:+.2}) [{:.1}s]",
+            s9_bp["lbr_bb_per_100"].as_f64().unwrap_or(0.0),
+            s9_bp["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0),
+            s9_bp["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0),
+            lbr9_bp_sec,
+            s9_mw["lbr_bb_per_100"].as_f64().unwrap_or(0.0),
+            s9_mw["ci95_bb_per_100"][0].as_f64().unwrap_or(0.0),
+            s9_mw["ci95_bb_per_100"][1].as_f64().unwrap_or(0.0),
+            lbr9_mw_sec,
+        );
+        Some((s9_bp, s9_mw))
+    };
 
     // 7. Serving latency & timeout benchmark via `ServedMultiwaySearch::act_json`.
     eprintln!(
         "\n[7/7] Serving latency benchmark via ServedMultiwaySearch ({bench_hands} hands each, limit={time_limit_ms} ms)..."
     );
     let bench6 = run_serving_benchmark(&six_path, None, 6, bench_hands, time_limit_ms, turn, flop)?;
-    let bench9 = run_serving_benchmark(&six_path, Some(&nine_path), 9, bench_hands, time_limit_ms, turn, flop)?;
+    let bench9 = if six_only {
+        None
+    } else {
+        Some(run_serving_benchmark(&six_path, Some(&nine_path), 9, bench_hands, time_limit_ms, turn, flop)?)
+    };
     eprintln!(
         "  6-max serving: searched p50={}ms p95={}ms max={}ms timeouts={}%",
         bench6["searched_p50_ms"], bench6["searched_p95_ms"], bench6["searched_max_ms"], bench6["timeout_rate_pct"]
     );
-    eprintln!(
-        "  9-max serving: searched p50={}ms p95={}ms max={}ms timeouts={}%",
-        bench9["searched_p50_ms"], bench9["searched_p95_ms"], bench9["searched_max_ms"], bench9["timeout_rate_pct"]
-    );
+    if let Some(bench9) = &bench9 {
+        eprintln!(
+            "  9-max serving: searched p50={}ms p95={}ms max={}ms timeouts={}%",
+            bench9["searched_p50_ms"], bench9["searched_p95_ms"], bench9["searched_max_ms"], bench9["timeout_rate_pct"]
+        );
+    }
 
     let (commit, dirty) = duplicate::commit();
     let report = json!({
@@ -653,25 +688,25 @@ fn main() -> Result<(), String> {
         "settings": describe_settings(&settings),
         "models": {
             "six_max": six_path.display().to_string(),
-            "nine_max": nine_path.display().to_string(),
+            "nine_max": if six_only { Value::Null } else { json!(nine_path.display().to_string()) },
         },
         "duplicate_vs_blueprint": {
             "six_max_100bb": { "summary": summary_json(&six_vs_bp), "stats": six_stats },
-            "nine_max_100bb": { "summary": summary_json(&nine_vs_bp), "stats": nine_stats },
+            "nine_max_100bb": nine_vs,
         },
         "unequal_stack_150bb_vs_35bb_shover": {
             "six_max_blueprint": summary_json(&six_shov_bp),
             "six_max_multiway_search": summary_json(&six_shov_mw),
             "six_max_delta_bb_per_100": py_round(six_shov_mw.bb_per_100 - six_shov_bp.bb_per_100, 2),
-            "nine_max_blueprint": summary_json(&nine_shov_bp),
-            "nine_max_multiway_search": summary_json(&nine_shov_mw),
-            "nine_max_delta_bb_per_100": py_round(nine_shov_mw.bb_per_100 - nine_shov_bp.bb_per_100, 2),
+            "nine_max_blueprint": nine_shov.as_ref().map(|v| v["nine_max_blueprint"].clone()),
+            "nine_max_multiway_search": nine_shov.as_ref().map(|v| v["nine_max_multiway_search"].clone()),
+            "nine_max_delta_bb_per_100": nine_shov.as_ref().map(|v| v["nine_max_delta_bb_per_100"].clone()),
         },
         "lbr_from_hu": {
             "six_max_blueprint": s6_bp,
             "six_max_multiway_search": s6_mw,
-            "nine_max_blueprint": s9_bp,
-            "nine_max_multiway_search": s9_mw,
+            "nine_max_blueprint": lbr9.as_ref().map(|l| l.0.clone()),
+            "nine_max_multiway_search": lbr9.as_ref().map(|l| l.1.clone()),
         },
         "serving_benchmark": {
             "six_max": bench6,

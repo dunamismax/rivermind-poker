@@ -333,12 +333,35 @@ impl OppKind {
     }
 }
 
+/// The nine-seat model `--nine` names: a legacy early table over the six-seat
+/// bundle it was trained on (`9max-o1`, whose manifest has `builds_on`), or a
+/// native nine-seat bundle (`9max-s2`, no early table). A legacy model plays
+/// over `--six` when that is its bundle, or else over the bundle its manifest
+/// names, so v2 heads-up and six-seat bundles can be measured beside it.
+struct NineModel {
+    bundle: ServingBundle,
+    early: Option<EarlyTable>,
+}
+
+impl NineModel {
+    fn open(path: &Path, six: &Path) -> Result<Self, String> {
+        let text = fs::read_to_string(path.join("manifest.json")).map_err(|e| format!("{}: {e}", path.display()))?;
+        let manifest: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if manifest.get("builds_on").is_some() {
+            let (bundle, early) = load_nine(path, Some(six)).or_else(|_| load_nine(path, None))?;
+            Ok(Self { bundle, early: Some(early) })
+        } else {
+            Ok(Self { bundle: ServingBundle::open(path, false).map_err(|e| e.to_string())?, early: None })
+        }
+    }
+}
+
 fn make_opponent<'a>(
     kind: OppKind,
     seats: usize,
     hu: &'a ServingBundle,
     six: &'a ServingBundle,
-    nine_early: Option<&'a EarlyTable>,
+    nine: Option<&'a NineModel>,
 ) -> Box<dyn Bot + 'a> {
     let make_hard = || -> Box<dyn Bot + 'a> {
         if seats == 2 {
@@ -346,7 +369,10 @@ fn make_opponent<'a>(
         } else if seats <= 6 {
             Box::new(MultiwayPolicy::new(six, None).unwrap())
         } else {
-            Box::new(MultiwayPolicy::new(six, nine_early.cloned()).unwrap())
+            match nine {
+                Some(n) => Box::new(MultiwayPolicy::new(&n.bundle, n.early.clone()).unwrap()),
+                None => Box::new(MultiwayPolicy::new(six, None).unwrap()),
+            }
         }
     };
     match kind {
@@ -362,7 +388,7 @@ fn make_lifelike<'a>(
     seats: usize,
     hu: &'a ServingBundle,
     six: &'a ServingBundle,
-    nine_early: Option<&'a EarlyTable>,
+    nine: Option<&'a NineModel>,
     prior: &'a HumanPriorModel,
     cfg: PiklConfig,
 ) -> LifelikePolicy<'a> {
@@ -374,7 +400,10 @@ fn make_lifelike<'a>(
     } else if seats <= 6 {
         LifelikePolicy::from_bundle(six, None, prior, cfg).unwrap()
     } else {
-        LifelikePolicy::from_bundle(six, nine_early.cloned(), prior, cfg).unwrap()
+        match nine {
+            Some(n) => LifelikePolicy::from_bundle(&n.bundle, n.early.clone(), prior, cfg).unwrap(),
+            None => LifelikePolicy::from_bundle(six, None, prior, cfg).unwrap(),
+        }
     }
 }
 
@@ -389,7 +418,7 @@ fn run_duplicate_match(
     threads: usize,
     hu: &ServingBundle,
     six: &ServingBundle,
-    nine_early: Option<&EarlyTable>,
+    nine: Option<&NineModel>,
     prior: &HumanPriorModel,
     cand_cfg: PiklConfig,
     opp_kind: OppKind,
@@ -403,9 +432,9 @@ fn run_duplicate_match(
     thread::scope(|scope| {
         for _ in 0..n_threads {
             scope.spawn(|| {
-                let mut cand = make_lifelike(seats, hu, six, nine_early, prior, cand_cfg.clone());
+                let mut cand = make_lifelike(seats, hu, six, nine, prior, cand_cfg.clone());
                 let mut opps: Vec<Box<dyn Bot + '_>> =
-                    (0..seats).map(|_| make_opponent(opp_kind, seats, hu, six, nine_early)).collect();
+                    (0..seats).map(|_| make_opponent(opp_kind, seats, hu, six, nine)).collect();
                 let stacks = vec![Some(stack); seats];
 
                 loop {
@@ -711,7 +740,7 @@ fn eval_phh_human_likeness(
     decisions: &[PhhDecision],
     hu: &ServingBundle,
     six: &ServingBundle,
-    nine_early: Option<&EarlyTable>,
+    nine: Option<&NineModel>,
     prior: &HumanPriorModel,
     tau: f64,
     threads: usize,
@@ -724,7 +753,7 @@ fn eval_phh_human_likeness(
             handles.push(scope.spawn(move || {
                 let mut pol_hu = make_lifelike(2, hu, six, None, prior, PiklConfig::with_tau(tau));
                 let mut pol_6 = make_lifelike(6, hu, six, None, prior, PiklConfig::with_tau(tau));
-                let mut pol_9 = make_lifelike(9, hu, six, nine_early, prior, PiklConfig::with_tau(tau));
+                let mut pol_9 = make_lifelike(9, hu, six, nine, prior, PiklConfig::with_tau(tau));
                 let mut rng = PythonRandom::new(77_000 + ti as u64);
                 let mut local = Vec::with_capacity(chunk.len());
                 for d in chunk {
@@ -778,7 +807,7 @@ fn simulate_table_audit(
     seed: u64,
     hu: &ServingBundle,
     six: &ServingBundle,
-    nine_early: Option<&EarlyTable>,
+    nine: Option<&NineModel>,
     prior: &HumanPriorModel,
     tau: f64,
     assign_distinct_personas: bool,
@@ -794,7 +823,7 @@ fn simulate_table_audit(
             } else {
                 PiklConfig::with_tau(tau)
             };
-            make_lifelike(seats, hu, six, nine_early, prior, pcfg)
+            make_lifelike(seats, hu, six, nine, prior, pcfg)
         })
         .collect();
 
@@ -1426,7 +1455,7 @@ fn run() -> Result<(), String> {
     let prior = HumanPriorModel::load_json(&prior_path)?;
     let hu = ServingBundle::open(&hu_path, false).map_err(|e| e.to_string())?;
     let six = ServingBundle::open(&six_path, false).map_err(|e| e.to_string())?;
-    let (_, nine_early) = load_nine(&nine_path, Some(&six_path))?;
+    let nine = NineModel::open(&nine_path, &six_path)?;
 
     eprintln!("Loading held-out PHH decisions from {}...", phh_path.display());
     let (phh_decisions, phh_players) = load_held_out_phh(&phh_path)?;
@@ -1443,7 +1472,7 @@ fn run() -> Result<(), String> {
     for &tau in &TAUS {
         let t0 = Instant::now();
         let tau_label = if tau.is_finite() { format!("{tau:.2}") } else { "inf".into() };
-        let phh_m = eval_phh_human_likeness(&phh_decisions, &hu, &six, Some(&nine_early), &prior, tau, threads);
+        let phh_m = eval_phh_human_likeness(&phh_decisions, &hu, &six, Some(&nine), &prior, tau, threads);
         let cfg = PiklConfig::with_tau(tau);
         let hu_lbr = run_pikl_lbr(2, 100, lbr_deals_hu, seed + 1, threads, &hu, &six, &prior, cfg.clone());
         let six_lbr = run_pikl_lbr(6, 100, lbr_deals_six, seed + 2, threads, &hu, &six, &prior, cfg.clone());
@@ -1611,7 +1640,7 @@ fn run() -> Result<(), String> {
                     threads,
                     &hu,
                     &six,
-                    Some(&nine_early),
+                    Some(&nine),
                     &prior,
                     op_cfg.clone(),
                     opp,
@@ -1725,8 +1754,8 @@ fn run() -> Result<(), String> {
     let a_hu100 = simulate_table_audit(2, 100, 1500, seed + 3001, &hu, &six, None, &prior, op_tau, true);
     let a_hu200 = simulate_table_audit(2, 200, 1500, seed + 3002, &hu, &six, None, &prior, op_tau, true);
     let a_6m200 = simulate_table_audit(6, 200, 1500, seed + 3003, &hu, &six, None, &prior, op_tau, true);
-    let a_9m100 = simulate_table_audit(9, 100, 1000, seed + 3004, &hu, &six, Some(&nine_early), &prior, op_tau, true);
-    let a_9m200 = simulate_table_audit(9, 200, 1000, seed + 3005, &hu, &six, Some(&nine_early), &prior, op_tau, true);
+    let a_9m100 = simulate_table_audit(9, 100, 1000, seed + 3004, &hu, &six, Some(&nine), &prior, op_tau, true);
+    let a_9m200 = simulate_table_audit(9, 200, 1000, seed + 3005, &hu, &six, Some(&nine), &prior, op_tau, true);
     let (shove_call_probs_100bb, aces_full_river_fold_prob) = measure_static_shove_calls(&hu, &prior, op_tau);
 
     let pct = |n: u64, d: u64| if d > 0 { round2(100.0 * n as f64 / d as f64) } else { 0.0 };
