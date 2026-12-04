@@ -15,6 +15,32 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Phase 12 closed & deployed (`P12.6`, 2026-12-04, `e1cd603`)
+
+## Phase 12 · Interactive 3D Table Mode, Gameplay & Spatial Audio (D-36)
+
+**Added under D-36 (owner, 2026-12-04).** Implements the full interactive 3D Texas hold’em mode inside `web/` using all Phase 11 assets, wired directly into RiverMind's live `NlConnection`, `TableView`, MCCFR bots, Practice Coach, Hand Replay, and E2E-encrypted Table Voice.
+
+**Exit criteria**
+- [x] Players can switch cleanly between 2D and 3D table mode on desktop and supported mobile browsers with zero extra bundle download for 2D users and automatic fallback when WebGPU/WebGL is unavailable.
+- [x] Full 2–9 seat Texas hold’em gameplay runs smoothly in 3D with instanced cards/chips, hybrid deterministic card arcs and chip toss physics, diegetic interactions (card peek, felt-tap check, chip fidget, seat menus), all-in runout camera drama, spatial foley, and 3D-panned Table Voice.
+- [x] All RiverMind web gates pass (`pnpm check`, `pnpm lint`, `pnpm test` with PostgreSQL, `pnpm notices`, `pnpm build` with strict CSP `check-inline-code.js`, Playwright e2e + WCAG 2.2 AA accessibility checks) and 3D mode is verified live on https://rivermindpoker.com.
+
+- [x] **P12.6 · Cross-browser verification, accessibility, performance gate & live deploy** · Depends on: P12.4, P12.5
+  - [x] Verify end-to-end 3D gameplay parity across Practice (with Coach & drills), all four bot tiers (`Easy`, `Medium`, `Hard`, `Lifelike`), multi-human tables, Hand Replay, and live E2E Table Voice—confirming `ActionPanel`, keyboard shortcuts (`F`, `C`, `R`, `1`–`5`), pre-actions, screen-reader live regions, and WCAG 2.2 AA (`@axe-core/playwright`) checks all pass.
+  - [x] Pass the full web local gate (`pnpm check`, `pnpm lint`, `pnpm test` with `RIVERMIND_TEST_DATABASE_URL`, `pnpm notices`, `pnpm build` incl. `check-inline-code.js`, and Playwright Chromium/Firefox/WebKit e2e tests covering 2D↔3D switching and WebGL-unavailable fallback).
+  - [x] Deploy live to https://rivermindpoker.com, verify live smokes and frame-time/memory metrics across desktop and mobile browsers, and update `README.md` and `docs/design.md`.
+  - Evidence (2026-12-04, `0727a66`, `e1cd603`): `pnpm check` (0 errors/warnings), `pnpm lint`, `pnpm notices` (`third-party.spec.ts` green), `pnpm build` (13 pages keep strict CSP), Vitest + PostgreSQL + `RIVERMIND_NATIVE` (`124/124` files, `1,478` passed), Playwright `e2e/table3d.e2e.ts` (`16/16` across Chromium desktop/phone, Firefox, WebKit), full Chromium desktop+phone E2E (`122 passed, 0 failed`), `pnpm voice:check` (`81/81`), and `ios/test.sh package` (`160/160` green, zero `ios/` changes since TestFlight `1.0.0` build 13); fixed software-WebGL CI throttling & `WebGPURenderer` `info.autoReset` in `e1cd603` (`README.md` and `docs/design.md` updated).
+  - Deployed (2026-12-04, release `20261204T160914Z-e1cd6032b3b8` on https://rivermindpoker.com): host build + 124/124 Vitest + `rivermind.node` in 206 s; candidate peak 432 MiB, live 346.6 MiB / peak 433.3 MiB, restart 5 s, 0 errors. Live desktop (`1280×800`) and mobile (`390×844`) 3D checks passed with 0 console/page/CSP errors: 0 extra 3D bytes in 2D, 100% HTTP 200 on `/3d/` assets (`2.37–2.39 MB`), WebKit WebGPU `29` draw calls / `6.1 ms` (`164 FPS`) desktop & `6.0 ms` (`166 FPS`) mobile (`renderMs 1.0–1.4 ms`, cold load `586–651 ms`), Chromium WebGL2 `26` draw calls / `9.5 MB` JS heap (`0 MB` delta), clean GPU disposal on 3D→2D switch, and automatic 2D fallback when GPU unavailable.
+
+### Handoff rotated from BUILD.md (2026-12-04 · Phase 11 closed)
+
+**2026-12-04 · Closed Phase 11 (`P11.4` & `P11.5`): self-hosted cardroom HDRI, tileable micro-detail PBR maps, 10 spatial foley `.ogg` cues, `gltf-transform`/KTX2 compression pipeline, and `2.08 MB` budget audit.**
+- **Environment HDRI & seamless PBR maps (`P11.4`, `web/static/3d/env/cardroom.hdr`, `assets-3d/raw/textures/`):** rendered a `512×256` Cycles 360° equirectangular cardroom HDRI (`cardroom.exr` → `cardroom.hdr`, `345.7 KB`) tuned for warm `3000K` overhead pendant highlights and cool `6500K` lounge fill, and authored 5 strictly periodic seamless tileable micro-detail maps (`felt-weave-{normal,orm}.png` `512²`, `wood-walnut-{base,normal}.png` `1024²`, `leather-grain-normal.png` `512²`), verified seamless via 2×2 tiling (`p11-4-{env,pbr}-preview.png`).
+- **Spatial foley audio (`P11.4`, `web/scripts/art/audio-3d.js`, `pnpm art:3d:audio`):** synthesized, silence-trimmed, peak-normalized (`-1.00 dBFS`, mono `48 kHz` via `sox`), and Ogg Opus-encoded (`ffmpeg`) all 10 spatial cues (`card-deal`, `card-slide`, `card-flip`, `chip-single`, `chip-stack`, `chip-shuffle`, `check-knock`, `pot-sweep`, `allin-stinger`, `showdown-stinger`) with WAV masters in `assets-3d/raw/audio/` and runtime `.ogg` cues totaling **`35.1 KB`** (`10.0%` of `350 KB` budget).
+- **Compression pipeline & visual audit (`P11.5`, `assets-3d/tools/`, `web/scripts/art/compress-3d.js`, `pnpm art:3d:compress`):** added pinned offline MIT compression tools (`@gltf-transform/*@4.5.1`, `meshoptimizer@1.3.0`, `ktx2-encoder@0.6.0`, `pngjs@7.0.0`, isolated from `web/` bundles) compressing all 5 GLBs (`weld`, `prune`, `KHR_mesh_quantization`, `EXT_meshopt_compression`, fallback PBR factors: `173.9 KB` total) and all 9 textures to mipmapped KTX2 (`UASTC+Zstd` / `ETC1S`: `1.54 MB`). Updated `web/static/3d/manifest.json` (`"status": "ready"`, **`2.08 MB`** / `6.50 MB` budget, `32.1%`) and verified compressed GLBs + HDRI side-by-side against `p11-2-hero.png` (`p11-5-compressed-verify.png`, zero banding/flipped normals/seams).
+- **Scoped checks passed (no change to live deployed code):** `prettier --check` and `eslint` clean on all touched `web/` files; unrelated parallel `P9.15` checkout edits preserved untouched. **Next:** start **Phase 12 (`P12.1`)** lazy-loaded 3D table mode.
+
 ### P12.1–P12.5 · Interactive 3D table mode, instanced rendering, hybrid animation/physics, camera choreography & spatial audio (verified locally 2026-12-04)
 
 - [x] **P12.1 · 2D/3D mode toggle, lazy-loaded stage seam & Three.js renderer** · Depends on: P11.5
