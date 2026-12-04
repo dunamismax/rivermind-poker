@@ -612,12 +612,12 @@ enum AnyBot<'a> {
     Calling(CallingStation),
     Shover(Shover),
     HuHard(BlueprintPolicy<'a>),
-    HuMedium(rivermind_core::levels::Mixed<'a>),
+    HuMedium(rivermind_core::levels::CoherentMedium<'a>),
     HuSearch(Box<SearchPolicy<'a>>),
     SixHard(MultiwayPolicy<'a>),
-    SixMedium(rivermind_core::levels::Mixed<'a>),
+    SixMedium(rivermind_core::levels::CoherentMedium<'a>),
     NineHard(MultiwayPolicy<'a>),
-    NineMedium(rivermind_core::levels::Mixed<'a>),
+    NineMedium(rivermind_core::levels::CoherentMedium<'a>),
 }
 
 impl<'a> AnyBot<'a> {

@@ -33,6 +33,14 @@ export {
 	type LoadOptions,
 	type Tree
 } from './bundle.ts';
+export {
+	CoherentMediumPolicy,
+	MEDIUM_BP_WEIGHT,
+	MEDIUM_SHARE,
+	MixedPolicy,
+	medium,
+	mediumV1
+} from './levels.ts';
 export { MultiwayBlueprintPolicy } from './multiway.ts';
 export { PythonRandom } from './mt.ts';
 export {
@@ -52,6 +60,7 @@ export {
 	CallingStationPolicy,
 	defaultBots,
 	HeuristicPolicy,
+	HeuristicV1Policy,
 	MinBetPolicy,
 	RandomPolicy,
 	ShovePolicy,

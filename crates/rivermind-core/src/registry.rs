@@ -76,6 +76,7 @@ type Result<T> = std::result::Result<T, String>;
 fn opponent_name(opponent: &str) -> &str {
     match opponent {
         "heuristic" => "RiverMind Easy",
+        "heuristic_v1" => "RiverMind Easy (legacy v1)",
         "calling_station" => "the calling station",
         other => other,
     }

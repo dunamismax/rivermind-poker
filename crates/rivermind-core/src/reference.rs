@@ -477,9 +477,28 @@ mod tests {
     #[test]
     fn the_policy_hands_are_the_ones_python_wrote() {
         // `differential policies --hands 20 --seed 0`'s SHA-256, as Python's
-        // deleted writer wrote it (P9.3c): the deals and the simple bots' play.
+        // deleted writer wrote it (P9.3c), using the frozen `heuristic_v1` probe
+        // (P10.2) to keep historical reproducibility verified byte for byte.
+        use crate::simple::HeuristicV1;
+        let mut kept: BTreeMap<&'static str, Box<dyn Bot>> = BTreeMap::new();
+        kept.insert("heuristic", Box::new(HeuristicV1::new()));
+        let mut players = Players { kept, main: None };
         let mut out = Vec::new();
-        write_policies(&mut out, 20, &(2..=9).collect::<Vec<_>>(), 0).unwrap();
+        for &num_seats in &(2..=9).collect::<Vec<_>>() {
+            let mut deals = PythonRandom::new(num_seats as u64);
+            for _ in 0..20 {
+                let config = random_config(&mut deals);
+                let stacks = random_stacks(num_seats, &config, &mut deals);
+                let dealt: Vec<usize> = (0..num_seats).filter(|&s| stacks[s].is_some_and(|x| x > 0)).collect();
+                let button = *deals.choice(&dealt);
+                let deck = shuffled_deck(&mut deals);
+                let seats = (0..num_seats).map(|_| deals.choice(&SIMPLE).to_string()).collect();
+                let seed = deals.getrandbits(64);
+                let deal = Deal { config, stacks, seats, button, deck, seed };
+                let (state, _) = play(&deal, &mut players).unwrap();
+                writeln!(out, "{}\t{}", meta_line(&deal, None, false), dumps(&hand_record(&state))).unwrap();
+            }
+        }
         assert_eq!(
             format!("{:x}", Sha256::digest(&out)),
             "c0b3b5bd1079879eecba8caf3ee19138dc9c69b9b610f3bed197847bf35ccb2f"
@@ -491,10 +510,12 @@ mod tests {
         // `differential blueprint` on the synthetic heads-up bundle and
         // `multiway` on the synthetic six-seat one (`--decisions 600 --seed 0`),
         // as Python's deleted writers and policies wrote them on 2026-12-01
-        // (P9.3c): the policies' probabilities, choices and statistics.
+        // (P9.3c), using frozen `heuristic_v1` as the `"heuristic"` opponent
+        // (P10.2) so blueprint parity with Python remains verified byte for byte.
         use crate::bundle::ServingBundle;
         use crate::multiway::MultiwayPolicy;
         use crate::policy::BlueprintPolicy;
+        use crate::simple::HeuristicV1;
         let root = std::env::temp_dir().join(format!("rivermind-reference-blueprints-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
@@ -517,6 +538,7 @@ mod tests {
         for (blueprint, table, expected) in cases {
             let mut kept: BTreeMap<&'static str, Box<dyn Bot>> = BTreeMap::new();
             kept.insert("blueprint", blueprint);
+            kept.insert("heuristic", Box::new(HeuristicV1::new()));
             let mut out = Vec::new();
             write_main(&mut out, &mut Players { kept, main: Some("blueprint") }, table, 600, 0).unwrap();
             assert_eq!(format!("{:x}", Sha256::digest(&out)), expected);

@@ -18,7 +18,14 @@ import {
 	TablePolicy,
 	type Champion
 } from '../bots/champions.ts';
-import { medium, MEDIUM_SHARE, MixedPolicy } from '../bots/levels.ts';
+import {
+	CoherentMediumPolicy,
+	medium,
+	MEDIUM_BP_WEIGHT,
+	MEDIUM_SHARE,
+	mediumV1,
+	MixedPolicy
+} from '../bots/levels.ts';
 import { PythonRandom } from '../bots/mt.ts';
 import {
 	CallingStationPolicy,
@@ -112,12 +119,16 @@ describe('the mix', () => {
 		expect(rng.random()).toBe(next.random());
 	});
 
-	it('is half the champion and half RiverMind Easy, and refuses another share', () => {
+	it('coherent Medium builds on the champion blueprint, while legacy MixedPolicy stays available', () => {
 		const m = medium(new CallingStationPolicy());
+		expect(m).toBeInstanceOf(CoherentMediumPolicy);
 		expect(m.name).toBe(MEDIUM);
-		expect(m.share).toBe(MEDIUM_SHARE);
+		expect(m.bpWeight).toBe(MEDIUM_BP_WEIGHT);
+		const legacy = mediumV1(new CallingStationPolicy());
+		expect(legacy.name).toBe(MEDIUM);
+		expect(legacy.share).toBe(MEDIUM_SHARE);
 		expect(MEDIUM_SHARE).toBe(0.5);
-		expect(m.weak).toBeInstanceOf(HeuristicPolicy);
+		expect(legacy.weak).toBeInstanceOf(HeuristicPolicy);
 		expect(() => new MixedPolicy(new CallingStationPolicy(), undefined, 2)).toThrow(RangeError);
 	});
 });
@@ -128,6 +139,7 @@ describe('serving Medium', () => {
 		const policy = new MediumPolicy(champion, bundle);
 		const [one, two] = [policy.forTable(), policy.forTable()];
 		expect(one).not.toBe(two);
+		expect(one).toBeInstanceOf(CoherentMediumPolicy);
 		expect(one.strong).toBeInstanceOf(TablePolicy);
 		expect((one.strong as TablePolicy).heads).toBeInstanceOf(BlueprintPolicy);
 		expect(one.strong).not.toBe(two.strong);
@@ -136,8 +148,12 @@ describe('serving Medium', () => {
 			let state = deal(n);
 			while (!isOver(state)) state = apply(state, one.act(seatView(state, state.toAct!), rng));
 		}
-		expect((one.hands.strong ?? 0) + (one.hands.weak ?? 0)).toBeGreaterThan(0);
-		expect(two.hands).toEqual({});
+		expect(
+			(one.stats.decisions_blueprint ?? 0) +
+				(one.stats.decisions_regular ?? 0) +
+				(one.stats.decisions_shove_defense ?? 0)
+		).toBeGreaterThan(0);
+		expect(two.stats).toEqual({});
 		expect(MediumPolicy.recorded(champion)).toBe(true);
 		expect(MediumPolicy.recorded(plain)).toBe(false);
 		expect(
@@ -206,7 +222,7 @@ describe('the runtime', () => {
 	it('offers RiverMind Medium before Hard when the registry records its evaluation', async () => {
 		const { runtime, said } = start(env(models));
 		expect(said).toMatch(
-			/RiverMind Medium plays half its hands as test-champion and half as RiverMind Easy/
+			/RiverMind Medium plays a coherent intermediate strategy on test-champion/
 		);
 		const { bots } = await config(runtime);
 		expect(bots.map((b) => b.kind)).toEqual([
@@ -296,10 +312,14 @@ describe('RiverMind Medium at the tables', () => {
 		expect(view.name).toBe('Practice vs RiverMind Medium');
 		await a.playUntil(started.table_id, (m) => handNo(m) > 3);
 		const runner = server.runner(started.table_id);
-		const decided = (runner as unknown as { policies: Map<string, MixedPolicy> }).policies.get(
-			MEDIUM
-		)!;
-		expect((decided.hands.strong ?? 0) + (decided.hands.weak ?? 0)).toBeGreaterThan(0);
+		const decided = (
+			runner as unknown as { policies: Map<string, CoherentMediumPolicy> }
+		).policies.get(MEDIUM)!;
+		expect(
+			(decided.stats.decisions_blueprint ?? 0) +
+				(decided.stats.decisions_regular ?? 0) +
+				(decided.stats.decisions_shove_defense ?? 0)
+		).toBeGreaterThan(0);
 		const asked = await alice.request('POST', '/api/practice', { bot: 'hard' });
 		expect(asked.status).toBe(200);
 		const now = handNo(a.latest.get(started.table_id)!);

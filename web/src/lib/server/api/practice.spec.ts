@@ -57,7 +57,7 @@ describe('practice', () => {
 		expect(runner.practice).toBe(alice.playerId);
 		expect(runner.private).toBe(true);
 		expect(runner.invite).toBeNull();
-		// The bot folds its first hand unseen, so the guest joins in the second, on the small blind.
+		// The first hand is dealt at once: the bot acts on the button and waits for the guest.
 		await server.settle();
 		const a = await alice.socket();
 		const view = (await a.join(tableId)).view;
@@ -65,8 +65,8 @@ describe('practice', () => {
 		expect(view.settings.seat_count).toBe(2);
 		expect(view.name).toBe('Practice vs RiverMind Easy');
 		const [you, bot] = view.seats;
-		expect(you).toMatchObject({ kind: 'human', stack: PRACTICE_STACK, bet: 50 });
-		expect(view.hand!.hand_no).toBe(2);
+		expect(you).toMatchObject({ kind: 'human', stack: PRACTICE_STACK - 100, bet: 100 });
+		expect(view.hand!.hand_no).toBe(1);
 		expect(bot).toMatchObject({ kind: 'bot', bot: 'heuristic' });
 		expect(bot!.name).toMatch(/^RiverMind Easy/);
 		// The first hand is dealt at once: no buy-in, no other step.

@@ -30,7 +30,7 @@ use crate::policy::{
     token,
 };
 use crate::pyrandom::PythonRandom;
-use crate::simple::{Bot, Heuristic};
+use crate::simple::{Bot, HeuristicV1};
 use crate::state::{Action, ActionKind, ActionRecord, Street};
 use crate::view::SeatView;
 
@@ -178,7 +178,7 @@ impl EarlyTable {
 /// What the nine-seat model adds to the six-seat policy.
 pub struct Nine {
     pub early: EarlyTable,
-    easy: Heuristic,
+    easy: HeuristicV1,
     /// The players placed on the graph for the decision being mapped, by real seat.
     placed: Option<HashMap<usize, usize>>,
     /// Graph seats nobody is placed on, as a bit mask.
@@ -187,7 +187,7 @@ pub struct Nine {
 
 impl Nine {
     pub fn new(early: EarlyTable) -> Nine {
-        Nine { early, easy: Heuristic::new(), placed: None, unmapped: 0 }
+        Nine { early, easy: HeuristicV1::new(), placed: None, unmapped: 0 }
     }
 }
 

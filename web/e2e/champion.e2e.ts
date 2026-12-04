@@ -125,7 +125,7 @@ test('a guest practises against RiverMind Medium, offered before Hard with its o
 	await expect(groups.first()).toHaveAttribute('aria-label', 'RiverMind Medium');
 	const medium = page.getByRole('group', { name: 'RiverMind Medium' });
 	await expect(medium).toContainText(
-		'plays half its hands as RiverMind Hard and half as RiverMind Easy. Over 40,000 hands it won +29.4 big blinds per 100 hands against RiverMind Easy (95% interval +20.1 to +38.7).'
+		'plays a coherent intermediate strategy built on RiverMind’s blueprints. Over 40,000 hands it won +29.4 big blinds per 100 hands against RiverMind Easy (95% interval +20.1 to +38.7).'
 	);
 	await noOverflow(page);
 	await medium.getByRole('button', { name: 'Practice vs RiverMind Medium' }).click();
@@ -242,13 +242,12 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 		'href',
 		/docs\/models\.md$/
 	);
-	// Its Medium, with its own evaluation, against Hard itself among the rest (P5.7).
+	// Its Medium, with its own evaluation, against Hard itself among the rest (P5.7, P10.2).
 	const medium = page.getByRole('region', { name: 'RiverMind Medium, heads-up' });
 	await expect(medium.getByRole('row', { name: /RiverMind Hard/ })).toContainText(/−\d+\.\d/);
-	await expect(medium.getByRole('link', { name: 'The full report' })).toHaveAttribute(
-		'href',
-		/docs\/evaluations\/.+-medium(-\d+)?\.md$/
-	);
+	await expect(
+		medium.getByRole('link', { name: /The full (Easy & Medium )?report/ })
+	).toHaveAttribute('href', /docs\/evaluations\/(easy-medium-v2|.+-medium(-\d+)?)\.md$/);
 	// The six-seat champion is served too (P5.7), with the hands of two left to the heads-up one.
 	const six = page.getByRole('region', { name: 'RiverMind Hard, 6-max' });
 	await expect(six.getByText(/Not offered at the tables yet/)).toHaveCount(0);

@@ -16,6 +16,7 @@
 // Raising `OLDEST_APP_BUILD` retires the recordings of the builds below it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { defaultBots, HeuristicV1Policy } from '../bots/policies.ts';
 import { OLDEST_APP_BUILD } from './site.ts';
 import { TestServer, type Message, type Socket, type TableMessage } from './tables.testing.ts';
 
@@ -172,7 +173,13 @@ afterEach(async () => {
 
 /** Replays a recording; returns every place an answer no longer holds what the build read. */
 async function replay(recording: Recording): Promise<string[]> {
-	const server = await new TestServer({ seed: 7 }).start();
+	const server = await new TestServer({
+		seed: 7,
+		// Recordings through build 12 played against legacy RiverMind Easy before P10.2.
+		...(recording.build <= 12
+			? { tables: { bots: { ...defaultBots(), heuristic: new HeuristicV1Policy() } } }
+			: {})
+	}).start();
 	servers.push(server);
 	const names = new Names();
 	const client = `ios/${recording.build}`;

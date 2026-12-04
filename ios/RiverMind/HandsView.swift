@@ -232,6 +232,11 @@ struct BotsView: View {
                     Text("\(Text(bot.label).bold().foregroundStyle(Palette.paper.color)) \(bot.text)")
                         .foregroundStyle(Palette.mist.text)
                 }
+                if let url = ContentWords.reportURL(ContentWords.easyMediumReportPath) {
+                    Button("The Easy & Medium evaluation") { reading = url }
+                        .foregroundStyle(Palette.goldLight.color)
+                        .accessibilityIdentifier("bots.report.easy_medium")
+                }
             }
             ForEach(config.bots.filter { !BotsView.models($0).isEmpty }, id: \.kind) { bot in
                 ForEach(BotsView.models(bot), id: \.name) { champion in

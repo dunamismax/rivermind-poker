@@ -77,6 +77,7 @@ import {
 	BOT_RULES,
 	BOTS_LEAD,
 	CONDUCT,
+	EASY_MEDIUM_REPORT_PATH,
 	LIFELIKE_ABOUT,
 	LIFELIKE_REPORT_PATH,
 	measuredText,
@@ -1123,6 +1124,7 @@ describe('the iPhone app display fixture', () => {
 				botCaveats: BOT_CAVEATS,
 				lifelikeAbout: LIFELIKE_ABOUT,
 				lifelikeReportPath: LIFELIKE_REPORT_PATH,
+				easyMediumReportPath: EASY_MEDIUM_REPORT_PATH,
 				measured: [2, 3, 6, 9].map((seats) => ({ seats, text: measuredText(seats) })),
 				repository: REPOSITORY
 			},

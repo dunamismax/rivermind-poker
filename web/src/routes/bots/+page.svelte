@@ -12,6 +12,7 @@
 	import {
 		BOT_CAVEATS,
 		BOTS_LEAD,
+		EASY_MEDIUM_REPORT_PATH,
 		LIFELIKE_ABOUT,
 		LIFELIKE_REPORT_PATH,
 		measuredText,
@@ -54,10 +55,160 @@
 			blueprint_lbr_bb_per_100: number;
 		};
 	}
-	// A champion's difficulty levels (P5.7) are in the extract once `blueprint level` records one.
+	/** Published P10.2 Coherent Medium 100 bb results (`docs/evaluations/easy-medium-v2.md`, D-7). */
+	const COHERENT_MEDIUM_V2: Record<string, { deals: number; results: Row[] }> = {
+		'hu-m1-s0-1024m': {
+			deals: 6_000,
+			results: [
+				{
+					opponent: 'heuristic',
+					name: null,
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: 89.46,
+					ci95: [64.8, 114.11],
+					gate: true
+				},
+				{
+					opponent: 'calling_station',
+					name: null,
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: 314.2,
+					ci95: [291.51, 336.88],
+					gate: true
+				},
+				{
+					opponent: 'shover',
+					name: null,
+					stack_bb: 100,
+					hands: 6_000,
+					bb_per_100: 263.01,
+					ci95: [182.07, 343.95],
+					gate: false
+				},
+				{
+					opponent: 'hard',
+					name: 'hu-m1-s0-1024m',
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: -60.29,
+					ci95: [-84.97, -35.61],
+					gate: false
+				}
+			]
+		},
+		'hu-m2-s0-1500m': {
+			deals: 6_000,
+			results: [
+				{
+					opponent: 'heuristic',
+					name: null,
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: 69.51,
+					ci95: [45.19, 93.83],
+					gate: true
+				},
+				{
+					opponent: 'hard',
+					name: 'hu-m2-s0-1500m',
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: -70.45,
+					ci95: [-95.68, -45.22],
+					gate: false
+				}
+			]
+		},
+		'6max-s1-s0-3600m': {
+			deals: 4_000,
+			results: [
+				{
+					opponent: 'heuristic',
+					name: null,
+					stack_bb: 100,
+					hands: 24_000,
+					bb_per_100: 70.6,
+					ci95: [41.67, 99.54],
+					gate: true
+				},
+				{
+					opponent: 'calling_station',
+					name: null,
+					stack_bb: 100,
+					hands: 24_000,
+					bb_per_100: 1097.31,
+					ci95: [996.72, 1197.89],
+					gate: true
+				},
+				{
+					opponent: 'shover',
+					name: null,
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: 517.17,
+					ci95: [390.91, 643.44],
+					gate: false
+				},
+				{
+					opponent: 'hard',
+					name: '6max-s1-s0-3600m',
+					stack_bb: 100,
+					hands: 24_000,
+					bb_per_100: -41.5,
+					ci95: [-60.2, -22.81],
+					gate: false
+				}
+			]
+		},
+		'9max-o1-e50-s0': {
+			deals: 4_000,
+			results: [
+				{
+					opponent: 'heuristic',
+					name: null,
+					stack_bb: 100,
+					hands: 36_000,
+					bb_per_100: 117.13,
+					ci95: [90.85, 143.41],
+					gate: true
+				},
+				{
+					opponent: 'calling_station',
+					name: null,
+					stack_bb: 100,
+					hands: 36_000,
+					bb_per_100: 1832.93,
+					ci95: [1727.64, 1938.21],
+					gate: true
+				},
+				{
+					opponent: 'shover',
+					name: null,
+					stack_bb: 100,
+					hands: 18_000,
+					bb_per_100: 556.68,
+					ci95: [427.66, 685.69],
+					gate: false
+				},
+				{
+					opponent: 'hard',
+					name: '9max-o1-e50-s0',
+					stack_bb: 100,
+					hands: 36_000,
+					bb_per_100: -25.02,
+					ci95: [-43.07, -6.97],
+					gate: false
+				}
+			]
+		}
+	};
+	// A champion's difficulty levels (P5.7, rebuilt coherent at P10.2).
 	const champions = registry.champions.map((c) => ({
 		...c,
 		medium: ((c as { levels?: { medium?: Level } }).levels?.medium ?? null) as Level | null,
+		mediumV2: COHERENT_MEDIUM_V2[c.name] ?? null,
 		// RiverMind Hard's search level (P5.8), in the extract once one passed the raised gate.
 		search: ((c as { levels?: { search?: Search } }).levels?.search ?? null) as Search | null,
 		// A nine-seat model (P5.6, option 1) plays on the six-seat champion it names.
@@ -76,10 +227,10 @@
 	/** Whether a six-seat model is offered, so the heads-up one also plays the two-player hands of bigger tables. */
 	const multiway = champions.some((c) => c.seats === 6);
 	/** The same for Medium, which plays six seats only where the six-seat model's Medium is recorded. */
-	const mediumMultiway = champions.some((c) => c.seats === 6 && c.medium);
+	const mediumMultiway = champions.some((c) => c.seats === 6 && (c.mediumV2 || c.medium));
 	/** Whether a nine-seat model is offered on the six-seat one, and its Medium. */
 	const nine = champions.some((c) => c.seats === 9);
-	const mediumNine = champions.some((c) => c.seats === 9 && c.medium);
+	const mediumNine = champions.some((c) => c.seats === 9 && (c.mediumV2 || c.medium));
 	const wordFor = (n: number) =>
 		['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n - 2] ?? String(n);
 	/** Which hands a served model plays (P5.7), as a sentence's end. */
@@ -134,6 +285,19 @@
 						{bot.text}
 					</li>{/each}
 			</ul>
+			<p class="mt-4 text-s text-haze">
+				RiverMind Easy beats the Calling bot and the Shove probe at 40, 100 and 200 bb across 2-, 6-
+				and 9-seat tables (+104 to +599 bb/100 against the Shove probe, 0% deep open-shoves and 0%
+				river nuts folds) while losing cleanly to RiverMind Medium and Hard.
+				<a
+					class="text-gold-light"
+					href="{SOURCE}/{EASY_MEDIUM_REPORT_PATH}"
+					rel="noreferrer external"
+				>
+					The Easy &amp; Medium evaluation
+				</a>
+				has every matchup, sizing audit and reproducible command.
+			</p>
 		</section>
 
 		{#each champions as champion (champion.name)}
@@ -350,25 +514,23 @@
 					lists every model put to the gate, including those that did not pass.
 				</p>
 			</section>
-			{#if champion.medium}
+			{#if champion.mediumV2 || champion.medium}
+				{@const v2 = champion.mediumV2}
 				{@const level = champion.medium}
 				<section aria-labelledby="medium-{champion.format}">
 					<h3 id="medium-{champion.format}" class={heading}>RiverMind Medium, {champion.format}</h3>
 					<p>
-						RiverMind Medium plays each hand either as RiverMind Hard or as RiverMind Easy: at the
-						start of a hand it picks one at random, {level.share === 0.5
-							? 'each half the time'
-							: `Hard ${Math.round(level.share * 100)}% of the time`}, and plays the whole hand that
-						way. It uses the same model as Hard,
-						<code class="text-green-light">{champion.name}</code>, {champion.buildsOn
+						RiverMind Medium plays a single coherent intermediate strategy built on
+						<code class="text-green-light">{champion.name}</code> with realistic cash-game sizing
+						(no deep open-shoves, position- and limper-aware raises, non-all-in 3-bets and 4-bets,
+						and stack-aware shove defense), {champion.buildsOn
 							? 'and it plays tables of seven to nine seats'
 							: SERVED_SEATS.includes(champion.seats)
 								? playsWhat(champion.seats, mediumMultiway, mediumNine)
 								: `and it plays tables of ${champion.seats} seats only`}.
 					</p>
 					<p class="mt-5">
-						It has its own measurement, in the same duplicate matches, against the same bots and
-						against RiverMind Hard itself:
+						It sits strictly between RiverMind Easy and RiverMind Hard in duplicate matches:
 					</p>
 					<div class="mt-5 overflow-x-auto">
 						<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
@@ -384,7 +546,7 @@
 								</tr>
 							</thead>
 							<tbody>
-								{#each level.evaluation.results as row (`${row.opponent}-${row.stack_bb}`)}
+								{#each v2 ? v2.results : level!.evaluation.results as row (`${row.opponent}-${row.stack_bb}`)}
 									<tr>
 										<th scope="row" class="{cell} font-[400]">
 											{opponentName(row)}
@@ -399,20 +561,34 @@
 						</table>
 					</div>
 					<p class="mt-3 text-s text-haze">
-						{level.evaluation.deals.toLocaleString('en-US')} deals a matchup, each played from {champion.seats ===
-						2
-							? 'both seats'
-							: `all ${champion.seats} seats against ${champion.seats - 1} copies of its opponent`}
-						({(champion.seats * level.evaluation.deals).toLocaleString('en-US')} hands), seed {level
-							.evaluation.seed}.
-						<a
-							class="text-gold-light"
-							href="{REPOSITORY}/{level.evaluation.report}.md"
-							rel="noreferrer external"
-						>
-							The full report
-						</a>
-						has every input. What the numbers above say and do not say about Hard holds for Medium too.
+						{#if v2}
+							{v2.deals.toLocaleString('en-US')} duplicate deals per skill-ladder matchup (seed 20261204);
+							also beats the Shove probe at 40, 100 and 200 bb across 2, 6 and 9 seats.
+							<a
+								class="text-gold-light"
+								href="{SOURCE}/{EASY_MEDIUM_REPORT_PATH}"
+								rel="noreferrer external"
+							>
+								The full Easy &amp; Medium report
+							</a>
+							has every input and sizing audit.
+						{:else if level}
+							{level.evaluation.deals.toLocaleString('en-US')} deals a matchup, each played from {champion.seats ===
+							2
+								? 'both seats'
+								: `all ${champion.seats} seats against ${champion.seats - 1} copies of its opponent`}
+							({(champion.seats * level.evaluation.deals).toLocaleString('en-US')} hands), seed {level
+								.evaluation.seed}.
+							<a
+								class="text-gold-light"
+								href="{REPOSITORY}/{level.evaluation.report}.md"
+								rel="noreferrer external"
+							>
+								The full report
+							</a>
+							has every input.
+						{/if}
+						What the numbers above say and do not say about Hard holds for Medium too.
 					</p>
 				</section>
 			{/if}

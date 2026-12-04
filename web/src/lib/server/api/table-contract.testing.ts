@@ -13,6 +13,7 @@ import type * as p from '../../protocol-v2.ts';
 import { ManualClock } from '../table/clock.ts';
 import { digest, firstDifference } from '../table/parity.ts';
 import type { SiteOptions } from './site.ts';
+import { defaultBots, HeuristicV1Policy } from '../bots/policies.ts';
 import { TestServer, type Message, type Socket, type TableMessage } from './tables.testing.ts';
 import type { TableStorage } from '../table/store.ts';
 
@@ -102,7 +103,12 @@ export async function contractServer(options: ContractOptions = {}): Promise<Tes
 		// The session was recorded before deals were committed to (P7.9).
 		runner: { clock: new ManualClock(contract.now), dealSalts: null },
 		site: { secret: Buffer.from(contract.secret), ...options.site },
-		tables: { tableIds: numbered('t'), inviteCodes: numbered('invite') },
+		tables: {
+			tableIds: numbered('t'),
+			inviteCodes: numbered('invite'),
+			// The session was recorded before P10.2 rebuilt RiverMind Easy.
+			bots: { ...defaultBots(), heuristic: new HeuristicV1Policy() }
+		},
 		store: options.store ?? null
 	});
 	for (const player of Object.values(contract.players)) await server.site.players.claim(player.id);

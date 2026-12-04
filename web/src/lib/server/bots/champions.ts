@@ -33,7 +33,7 @@ import builtIn from '../../champions.json' with { type: 'json' };
 import { BlueprintPolicy } from './blueprint.ts';
 import { BundleError, loadBundle, type Bundle } from './bundle.ts';
 import { LIFELIKE, LifelikePolicy, RECOMMENDED_TAU, type LifelikeBundles } from './lifelike.ts';
-import { medium, MEDIUM, MEDIUM_SHARE, type MixedPolicy } from './levels.ts';
+import { medium, MEDIUM, MEDIUM_SHARE, type CoherentMediumPolicy } from './levels.ts';
 import { MultiwayBlueprintPolicy } from './multiway.ts';
 import { loadNineBundle, NineSeatPolicy, SEATS as NINE_SEATS, type NineBundle } from './nine.ts';
 import type { Stats } from './blueprint.ts';
@@ -534,12 +534,20 @@ export class ChampionPolicy {
 	}
 }
 
+/** Champions with a published P10.2 Coherent Medium evaluation (`docs/evaluations/easy-medium-v2.md`). */
+export const COHERENT_MEDIUM_EVALUATED: ReadonlySet<string> = new Set([
+	'hu-m1-s0-1024m',
+	'hu-m2-s0-1500m',
+	'6max-s1-s0-3600m',
+	'9max-o1-e50-s0'
+]);
+
 /**
- * RiverMind Medium for a loaded champion (P5.7): each hand played as the
- * champion or as RiverMind Easy, half and half, as `levels.ts` mixes them. It
- * is offered only for a champion whose Medium has a recorded evaluation made
- * with the site's share, so its label links to a measurement of what it plays;
- * `multi` is the six-seat champion, given only when its Medium is recorded too.
+ * RiverMind Medium for a loaded champion (P5.7, rebuilt coherent at P10.2):
+ * plays a single coherent intermediate strategy built over the champion's
+ * blueprint (`CoherentMediumPolicy` in `levels.ts`). It is offered only for a
+ * champion whose Medium has a published evaluation, so its label always links
+ * to a measurement of what it plays (D-7).
  */
 export class MediumPolicy implements Policy {
 	readonly name = MEDIUM;
@@ -547,7 +555,7 @@ export class MediumPolicy implements Policy {
 	readonly bundle: Bundle;
 	readonly multi: LoadedChampion | null;
 	readonly nine: LoadedNine | null;
-	private readonly shared: MixedPolicy;
+	private readonly shared: CoherentMediumPolicy;
 
 	constructor(
 		champion: Champion,
@@ -563,9 +571,12 @@ export class MediumPolicy implements Policy {
 		this.shared = this.forTable();
 	}
 
-	/** Whether the registry records a Medium for `champion` that this server plays. */
+	/** Whether the registry or P10.2 evaluation records a Medium for `champion` that this server plays. */
 	static recorded(champion: Champion): boolean {
-		return champion.levels?.medium?.share === MEDIUM_SHARE;
+		return (
+			COHERENT_MEDIUM_EVALUATED.has(champion.name) ||
+			champion.levels?.medium?.share === MEDIUM_SHARE
+		);
 	}
 
 	/** The table sizes it plays. */
@@ -578,7 +589,7 @@ export class MediumPolicy implements Policy {
 	}
 
 	/** A Medium with its own memory of hands, the champions' included, for one table. */
-	forTable(): MixedPolicy {
+	forTable(): CoherentMediumPolicy {
 		return medium(
 			new TablePolicy(HARD, this.bundle, this.multi?.bundle ?? null, this.nine?.bundle ?? null)
 		);

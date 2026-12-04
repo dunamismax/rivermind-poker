@@ -24,7 +24,7 @@ import {
 	TablePolicy,
 	type Champion
 } from '../bots/champions.ts';
-import type { MixedPolicy } from '../bots/levels.ts';
+import type { CoherentMediumPolicy } from '../bots/levels.ts';
 import { PythonRandom } from '../bots/mt.ts';
 import { defaultBots } from '../bots/policies.ts';
 import { randomStrategy, strategySize, writeChampion } from '../bots/testing.ts';
@@ -146,7 +146,7 @@ describe('the runtime', () => {
 			/RiverMind Hard plays tables of 2 to 6 seats: test-champion with two dealt in, test-six with three or more/
 		);
 		expect(said).toMatch(
-			/RiverMind Medium plays half its hands as test-champion \(or test-six with three or more dealt in\)/
+			/RiverMind Medium plays a coherent intermediate strategy on test-champion \(and test-six with three or more dealt in\)/
 		);
 		const bots = (await config(runtime)).bots;
 		const [medium, hard] = bots.slice(3);
@@ -260,12 +260,16 @@ describe('Hard and Medium at a six-seat table', () => {
 		await b.join(four);
 		await b.playUntil(four, (m) => handNo(m) > 4);
 		const mixed = (
-			server.runner(four) as unknown as { policies: Map<string, MixedPolicy> }
+			server.runner(four) as unknown as { policies: Map<string, CoherentMediumPolicy> }
 		).policies.get(MEDIUM)!;
 		const strong = mixed.strong as TablePolicy;
-		// Medium chose per hand; the hands it played as Hard, with four dealt in, were the six-seat champion's.
-		expect((mixed.hands.strong ?? 0) + (mixed.hands.weak ?? 0)).toBeGreaterThan(4);
+		// Coherent Medium queries the six-seat champion with four dealt in, never the heads-up one.
+		expect(
+			(mixed.stats.decisions_blueprint ?? 0) +
+				(mixed.stats.decisions_regular ?? 0) +
+				(mixed.stats.decisions_shove_defense ?? 0)
+		).toBeGreaterThan(4);
 		expect(strong.heads.stats.decisions ?? 0).toBe(0);
-		if (mixed.hands.strong) expect(strong.multi!.stats.decisions).toBeGreaterThan(0);
+		if (mixed.stats.decisions_blueprint) expect(strong.multi!.stats.decisions).toBeGreaterThan(0);
 	});
 });

@@ -22,7 +22,7 @@ import type { SeatView } from '../engine/view.ts';
 import { abstractActions, streetLevel, type Abstraction } from './abstraction.ts';
 import { BundleError, type Bundle } from './bundle.ts';
 import { MultiwayBlueprintPolicy, type Hand, type RealTable } from './multiway.ts';
-import { HeuristicPolicy, type BotRandom } from './policies.ts';
+import { HeuristicV1Policy, type BotRandom } from './policies.ts';
 
 export const NAME = '9max-o1';
 export const SEATS = 9;
@@ -195,7 +195,7 @@ export function loadNineBundle(path: string, six: Bundle): NineBundle {
 export class NineSeatPolicy extends MultiwayBlueprintPolicy {
 	readonly early: EarlyTable;
 	readonly nine: NineBundle | null;
-	readonly easy = new HeuristicPolicy();
+	readonly easy = new HeuristicV1Policy();
 	#placed: Map<number, number> | null = null;
 	#unmapped = new Set<number>();
 

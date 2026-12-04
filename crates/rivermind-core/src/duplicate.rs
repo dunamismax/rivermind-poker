@@ -39,7 +39,7 @@ use crate::parity::hex;
 use crate::policy::BlueprintPolicy;
 use crate::pyrandom::PythonRandom;
 use crate::search::{Safety, SearchPolicy, SearchSettings, describe_settings, evaluation_settings};
-use crate::simple::{Bot, SIMPLE, simple_bot};
+use crate::simple::{Bot, SIMPLE_ALL, simple_bot};
 use crate::state::{HandConfig, apply, start_hand};
 use crate::train::{KIND as CHECKPOINT_KIND, read_manifest};
 use crate::view::seat_view;
@@ -127,7 +127,7 @@ pub(crate) fn search_settings_for(flop: bool, turn: bool, safety: Safety) -> Sea
 
 impl Spec {
     pub fn parse(text: &str) -> Result<Spec, String> {
-        if SIMPLE.contains(&text) {
+        if SIMPLE_ALL.contains(&text) {
             return Ok(Spec::Simple(text.to_string()));
         }
         let (kind, rest) = text.split_once(':').unwrap_or((text, ""));
@@ -165,7 +165,7 @@ impl Spec {
             "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
             _ => Err(format!(
                 "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle>, turn-search-resolve:<bundle>, turn-search-maxmargin:<bundle>, flop-search:<bundle>, flop-search-resolve:<bundle>, flop-search-maxmargin:<bundle> or medium:<any of them>",
-                SIMPLE.join(", ")
+                SIMPLE_ALL.join(", ")
             )),
         }
     }

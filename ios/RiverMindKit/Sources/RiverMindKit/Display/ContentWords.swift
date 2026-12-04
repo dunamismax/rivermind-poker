@@ -59,7 +59,7 @@ public enum ContentWords {
     public static let simpleBots: [SimpleBot] = [
         SimpleBot(
             label: "RiverMind Easy",
-            text: "plays its cards with a plan: it raises strong hands and calls an all-in with them, folds weak ones and rarely bluffs. It follows hand-written rules and was not trained."
+            text: "plays a coherent recreational game: it uses position- and limper-aware raises, defends strong hands against shoves, mixes in draw and scare-board bluffs, and keeps readable recreational leaks so beginners can learn and win. It follows hand-written stochastic rules calibrated from open human play."
         ),
         SimpleBot(label: "Calling bot", text: "checks or calls almost anything."),
         SimpleBot(label: "Random bot", text: "picks any legal action."),
@@ -70,7 +70,7 @@ public enum ContentWords {
         "They measure play against these bots, not against people. No claim is made about how it does against you: play it and see.",
         "It plays a simplified game: a few bet sizes on each street, and hands grouped into buckets of similar strength. Bets it has not seen are mapped to the nearest sizes it has.",
         "Like every bot here, it sees only its own cards and the table, never yours or the deck.",
-        "The heads-up and six-seat models’ results against RiverMind Easy were measured before 30 November 2026, when Easy began calling an all-in with the hands it raises. Measured again since, they do as well against it as before. The nine-seat model was trained and measured against Easy as it plays now.",
+        "Historical champion evaluations recorded before 3 December 2026 played the frozen legacy RiverMind Easy probe (heuristic_v1). Current Easy and Medium evaluations are published in docs/evaluations/easy-medium-v2.md.",
     ]
 
     /// How a trained bot was measured, for a model of `seats` seats.
@@ -91,6 +91,9 @@ public enum ContentWords {
 
     /// Path in the repository to `RiverMind Lifelike`'s published Pareto, persona and session-read evaluation (D-7).
     public static let lifelikeReportPath = "docs/evaluations/pikl-lifelike-pareto.md"
+
+    /// Path in the repository to coherent `RiverMind Easy` and `RiverMind Medium`'s published evaluation (P10.2, D-7).
+    public static let easyMediumReportPath = "docs/evaluations/easy-medium-v2.md"
 
     /// The repository the published reports are read from.
     public static let repository = "https://github.com/dunamismax/rivermind-poker/blob/main"

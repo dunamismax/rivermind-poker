@@ -7,11 +7,12 @@ import { apply, isOver, startHand, type Action, type HandState } from '../engine
 import { seatView } from '../engine/view.ts';
 import type { Stats } from './blueprint.ts';
 import { STREETS, type CardTables } from './bundle.ts';
-import type { MixedPolicy } from './levels.ts';
+import type { CoherentMediumPolicy } from './levels.ts';
 import { PythonRandom } from './mt.ts';
 import {
 	CallingStationPolicy,
 	HeuristicPolicy,
+	HeuristicV1Policy,
 	MinBetPolicy,
 	RandomPolicy,
 	ShovePolicy,
@@ -27,6 +28,7 @@ export function simpleBots(): Record<string, Policy> {
 		random: new RandomPolicy(),
 		calling_station: new CallingStationPolicy(),
 		heuristic: new HeuristicPolicy(),
+		heuristic_v1: new HeuristicV1Policy(),
 		min_bettor: new MinBetPolicy(),
 		shover: new ShovePolicy()
 	};
@@ -116,7 +118,7 @@ export function replayMediumLine(
 	meta: LineMeta,
 	record: Json,
 	bots: Record<string, Policy>,
-	mixed: MixedPolicy,
+	mixed: CoherentMediumPolicy,
 	champion: TrainedPolicy,
 	blueprint: TrainedPolicy
 ): MediumLineResult {

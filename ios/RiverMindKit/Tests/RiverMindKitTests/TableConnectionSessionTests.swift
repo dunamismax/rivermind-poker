@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RiverMindKit
 
-/// The seeded site `ios/test.sh` starts (web/e2e/seeded-server.ts, seed 27), when it does.
+/// The seeded site `ios/test.sh` starts (web/e2e/seeded-server.ts, seed 4), when it does.
 let seededServer: Server? = ProcessInfo.processInfo.environment["RIVERMIND_SEEDED_SERVER"].flatMap(Server.init(origin:))
 
 /// The app's table connection plays the session fixture's script on the seeded site, over

@@ -29,7 +29,7 @@ use crate::bundle::ServingBundle;
 use crate::cards::Card;
 use crate::multiway::{ACTIONS, CLASSES, DEPTHS, EarlyTable, MultiwayPolicy, SEATS, SIX, early_options, rows, sum4};
 use crate::pyrandom::PythonRandom;
-use crate::simple::{Bot, Heuristic};
+use crate::simple::{Bot, HeuristicV1};
 use crate::state::{HandConfig, HandState, apply, start_hand};
 use crate::train::{file_hashes, software, write_npy_shaped};
 use crate::view::seat_view;
@@ -92,7 +92,7 @@ struct Part {
 /// RiverMind Easy for the field, and the hands of each pre-flop class.
 struct Walker<'a> {
     policy: MultiwayPolicy<'a>,
-    field: Heuristic,
+    field: HeuristicV1,
     hands: &'a [Vec<[Card; 2]>],
     classes: &'a [usize],
     config: HandConfig,
@@ -245,7 +245,7 @@ pub fn train(
             Ok(Walker {
                 policy: MultiwayPolicy::new(bundle, Some(EarlyTable::new(regret_matching(&regrets))?))
                     .map_err(|e| e.to_string())?,
-                field: Heuristic::new(),
+                field: HeuristicV1::new(),
                 hands: &hands,
                 classes: &classes,
                 config,

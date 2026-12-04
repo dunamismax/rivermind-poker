@@ -185,8 +185,111 @@ export function describeChampion(champion: Champion, seats?: readonly number[]):
 /** The opponents a Medium's description names: the gate's two bots and its own champion. */
 const LEVEL_OPPONENTS = ['heuristic', 'calling_station', HARD];
 
-/** RiverMind Medium as `GET /api/config` describes it: its own evaluation at 100 big blinds (P5.7). */
+/** Published P10.2 evaluation report for coherent RiverMind Easy and Medium (D-7). */
+export const EASY_MEDIUM_V2_REPORT = 'docs/evaluations/easy-medium-v2.md';
+
+const COHERENT_MEDIUM_EVAL_RESULTS: Readonly<Record<string, readonly p.BotResult[]>> = {
+	'hu-m1-s0-1024m': [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 12_000,
+			bb_per_100: 89.46,
+			ci95: [64.8, 114.11]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 12_000,
+			bb_per_100: 314.2,
+			ci95: [291.51, 336.88]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 12_000,
+			bb_per_100: -60.29,
+			ci95: [-84.97, -35.61]
+		}
+	],
+	'hu-m2-s0-1500m': [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 12_000,
+			bb_per_100: 69.51,
+			ci95: [45.19, 93.83]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 12_000,
+			bb_per_100: -70.45,
+			ci95: [-95.68, -45.22]
+		}
+	],
+	'6max-s1-s0-3600m': [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 24_000,
+			bb_per_100: 70.6,
+			ci95: [41.67, 99.54]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 24_000,
+			bb_per_100: 1097.31,
+			ci95: [996.72, 1197.89]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 24_000,
+			bb_per_100: -41.5,
+			ci95: [-60.2, -22.81]
+		}
+	],
+	'9max-o1-e50-s0': [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 36_000,
+			bb_per_100: 117.13,
+			ci95: [90.85, 143.41]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 36_000,
+			bb_per_100: 1832.93,
+			ci95: [1727.64, 1938.21]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 36_000,
+			bb_per_100: -25.02,
+			ci95: [-43.07, -6.97]
+		}
+	]
+};
+
+/** RiverMind Medium as `GET /api/config` describes it: its own evaluation at 100 big blinds (P5.7, P10.2). */
 export function describeMedium(champion: Champion, seats?: readonly number[]): p.BotChampion {
+	const coherent = COHERENT_MEDIUM_EVAL_RESULTS[champion.name];
+	if (coherent !== undefined) {
+		return {
+			...(seats ? { seats: [...seats] } : {}),
+			report: EASY_MEDIUM_V2_REPORT,
+			name: champion.name,
+			promoted: '2026-12-03',
+			iterations: champion.iterations,
+			stack_bb: 100,
+			results: coherent.map((r) => ({ ...r, ci95: [...r.ci95] }))
+		};
+	}
 	const evaluation: ChampionEvaluation | undefined = champion.levels?.medium?.evaluation;
 	const rows = (evaluation?.results ?? []).filter((r) => r.stack_bb === 100);
 	return described(
@@ -480,9 +583,8 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 				: ''
 		].filter(Boolean);
 		log.info(
-			`${BOT_LABELS[MEDIUM]} plays half its hands as ${one.name}` +
-				(extra.length ? ` (or ${extra.join(', ')})` : '') +
-				` and half as ${BOT_LABELS.heuristic}`
+			`${BOT_LABELS[MEDIUM]} plays a coherent intermediate strategy on ${one.name}` +
+				(extra.length ? ` (and ${extra.join(', ')})` : '')
 		);
 		if (multi !== null && mediumMulti === null) {
 			log.info(
