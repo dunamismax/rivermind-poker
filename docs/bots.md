@@ -406,7 +406,7 @@ Because stacks start equal, a seat that is all-in has everything in, and so does
 
 A cannot raise after the flop except by moving all-in, which is crude at 100 big blinds and looks it to anyone playing against it. B2 doubles the info sets for a second bet size. `6max-s1` is the middle: the bot can open, three-bet and four-bet before the flop, and bet, raise and re-raise all-in after it.
 
-**The graphs as compiled** ([`tree.py`](../rivermind/bots/blueprint/tree.py), and in Rust, `tree.rs`: `crates/target/release/blueprint tree --abstraction 6max-s1`):
+**The graphs as compiled** (Python's deleted `tree.py`, and in Rust [`tree.rs`](../crates/rivermind-core/src/tree.rs): `crates/target/release/blueprint tree --abstraction 6max-s1`):
 
 | Depth | Decision nodes | By street | Width by street | Terminals | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
@@ -430,7 +430,7 @@ Built on 2026-11-22 from `3888572` (whose card code the build used unchanged) wi
 
 ### Training six seats
 
-[`_run_chunk_multiway`](../rivermind/bots/blueprint/mccfr.py) is the heads-up walk with three changes. The traverser is seat *iteration* mod 6. Every other seat’s action is sampled and its current strategy added to its average-strategy sums, as the one opponent’s is heads-up. And the walk stops where the traverser folds: the hand goes on without it, but it can lose nothing more, so the fold is worth minus what it has put in. At a showdown the traverser wins the pot divided among the best hands still in, less its own chips; chips are not rounded as the engine rounds an odd chip. The dealer deals six hands and a board and ranks each hand once.
+`run_chunk_multiway` in [`mccfr.rs`](../crates/rivermind-core/src/mccfr.rs) (ported from Python's deleted `_run_chunk_multiway`) is the heads-up walk with three changes. The traverser is seat *iteration* mod 6. Every other seat’s action is sampled and its current strategy added to its average-strategy sums, as the one opponent’s is heads-up. And the walk stops where the traverser folds: the hand goes on without it, but it can lose nothing more, so the fold is worth minus what it has put in. At a showdown the traverser wins the pot divided among the best hands still in, less its own chips; chips are not rounded as the engine rounds an odd chip. The dealer deals six hands and a board and ranks each hand once.
 
 **Correctness.** On two seats and an unmerged tree the multiway walk makes the same draws and returns the same regret and strategy changes as the heads-up walk, slot for slot: with the `hu-m1` trees and tables, six chunks of 1,000 iterations with pruning on were identical, and the test repeats it on stand-in cards. A three-seat graph played to its terminals on the engine with real cards pays every seat what the graph says, to within the engine’s odd chip. A three-seat run is byte-identical on one worker and three, and stopped and resumed. Trained for 60,000 iterations on a game where each seat holds one of six strengths, the small blind folds its worst hand to an all-in more than 90% of the time and its best less than 5%.
 

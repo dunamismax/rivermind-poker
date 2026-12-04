@@ -95,6 +95,13 @@ public enum ContentWords {
     /// Path in the repository to coherent `RiverMind Easy` and `RiverMind Medium`'s published evaluation (P10.2, D-7).
     public static let easyMediumReportPath = "docs/evaluations/easy-medium-v2.md"
 
+    /// Honest explanation of RiverMind Hard's exploitability-bounded in-memory session adaptation (P9.15, D-7).
+    public static let hardAdaptationAbout =
+        "In heads-up play, RiverMind Hard also runs exploitability-bounded online session adaptation strictly in memory for the current table (observing only public actions and shown showdowns — never hidden cards, never saved to the database and reset when a seat changes or the table closes). It stays strictly dormant against balanced play, widens cleanly against repeated open-shoves or extreme leaks, and is bounded against trap-switchers."
+
+    /// Path in the repository to RiverMind Hard's published safe session-adaptation evaluation (P9.15, D-7).
+    public static let hardAdaptationReportPath = "docs/evaluations/p9-15-safe-adaptation.md"
+
     /// The repository the published reports are read from.
     public static let repository = "https://github.com/dunamismax/rivermind-poker/blob/main"
 

@@ -40,6 +40,7 @@ struct AppSessionRecordingTests {
         let connection = TableConnection(client: client, makeSocket: recorder.sockets)
         var ended = 0
         var acted = -1
+        var refilled = -1
         var finished = false
         var answered = 0
         connection.onTable = { message in
@@ -48,15 +49,29 @@ struct AppSessionRecordingTests {
                 answered += 1
                 return
             }
+            let view = message.view
+            let stack = view.you.seat.flatMap { seat in
+                seat < view.seats.count ? view.seats[seat]?.stack : nil
+            }
             if ended >= 2 {
                 finished = true
                 connection.react(.niceHand)
                 connection.sitOut()
                 connection.sitIn()
+                // On a random-deal test server, checking/calling two hands against coherent
+                // RiverMind Easy can occasionally bust the practice stack; top back up first so
+                // the second refill is always refused (`bad_buy_in`) and triggers `refresh`.
+                if stack == 0 {
+                    connection.refill()
+                }
                 connection.refill()
                 return
             }
-            let view = message.view
+            if view.hand == nil, stack == 0, view.seq != refilled {
+                refilled = view.seq
+                connection.refill()
+                return
+            }
             guard let legal = view.you.legal, view.hand != nil, view.seq != acted else { return }
             acted = view.seq
             connection.act(legal.canCheck ? .check : .call)

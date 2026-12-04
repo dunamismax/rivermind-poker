@@ -13,6 +13,8 @@
 		BOT_CAVEATS,
 		BOTS_LEAD,
 		EASY_MEDIUM_REPORT_PATH,
+		HARD_ADAPTATION_ABOUT,
+		HARD_ADAPTATION_REPORT_PATH,
 		LIFELIKE_ABOUT,
 		LIFELIKE_REPORT_PATH,
 		measuredText,
@@ -487,6 +489,21 @@
 							the exploitability report
 						</a>
 						have every input.
+					</p>
+					<h4 class="mt-8 mb-3 text-paper">With safe session adaptation</h4>
+					<p>{HARD_ADAPTATION_ABOUT}</p>
+					<p class="mt-3 text-s text-haze">
+						Measured against extreme leak probes (+94.3 to +488.6 bb/100 vs the Shove probe at
+						40/100/200 bb, +871.2 vs the Calling bot), adversarial trap-switchers (zero Phase-2
+						counter-exploitation loss), and balanced blueprints (+0.00 bb/100 drift).
+						<a
+							class="text-gold-light"
+							href="{SOURCE}/{HARD_ADAPTATION_REPORT_PATH}"
+							rel="noreferrer external"
+						>
+							The safe session-adaptation report
+						</a>
+						has every paired matchup, safety bound and latency measurement.
 					</p>
 				{/if}
 

@@ -331,6 +331,15 @@ struct TrainedBotSection: View {
                     .foregroundStyle(Palette.goldLight.color)
                     .accessibilityIdentifier("bots.report.\(bot.kind).\(champion.name)")
             }
+            if bot.kind == "hard", seats == 2 {
+                Text(ContentWords.hardAdaptationAbout)
+                    .foregroundStyle(Palette.mist.text)
+                if let url = ContentWords.reportURL(ContentWords.hardAdaptationReportPath) {
+                    Button("The safe session-adaptation report") { read(url) }
+                        .foregroundStyle(Palette.goldLight.color)
+                        .accessibilityIdentifier("bots.report.hard_adaptation")
+                }
+            }
             DisclosureGroup("What these numbers do not say") {
                 ForEach(ContentWords.botCaveats, id: \.self) { Text($0).foregroundStyle(Palette.mist.text) }
             }

@@ -43,9 +43,13 @@ labelled bots, or both.
 - **Talk at the table.** People seated together can join live table voice. It
   is end-to-end encrypted, so the site relays sound it cannot hear, and
   nothing is recorded or stored.
-- **Review any hand you played.** Step through it action by action, from
-  “Your hands” or from the table without leaving your seat, next to your
-  stats: hands, net chips, VPIP, PFR and big blinds won per 100.
+- **Review and train on any hand you played.** Step through finished hands
+  action by action, from “Your hands” or from the table without leaving your
+  seat, next to your stats (hands, net chips, VPIP, PFR and big blinds won per
+  100). In practice and replay, the built-in **Strategy Trainer** offers
+  blueprint coaching (“What would Hard do?”), focused spot drills, and
+  “Play it again from here” against Hard or `RiverMind Lifelike` (never active
+  at competitive tables).
 - **Bots that say what they are.** Every bot is labelled, and every claim
   about how well one plays links to a published, reproducible evaluation.
 - **Fair dealing.** The server owns the deck and shuffles it with the
@@ -95,8 +99,9 @@ labelled bots, or both.
 RiverMind Poker is also a native iPhone app, written in Swift and SwiftUI. It
 is one more client of the same server, so people in the app and people in any
 browser share every table, invite and voice room. It has no purchases, no ads
-and no third-party SDKs. Version 1.0.0 (build 12) is distributed through
-TestFlight (not the public App Store); [docs/ios.md](docs/ios.md) is its design.
+and no third-party SDKs. Version 1.0.0 (build 14) is distributed through
+TestFlight only (no public App Store submission, D-34); [docs/ios.md](docs/ios.md)
+is its design.
 
 <table>
   <tr>
@@ -121,19 +126,22 @@ playing against themselves with Monte Carlo counterfactual regret minimization
 
 | Bot | How it plays |
 | --- | --- |
-| **RiverMind Hard** | The trained champion for the table’s size: heads-up at two seats, six-max at three to six, and a nine-seat model built on the six-seat champion at seven to nine |
-| **RiverMind Medium** | Plays each hand as Hard half the time and as Easy otherwise |
-| **RiverMind Easy** | Hand-written rules: raises strong hands, folds weak ones and rarely bluffs |
+| **RiverMind Hard** | The trained champion for the table’s size: heads-up (`hu-m1-s0-1024m`) with real-time river search and exploitability-bounded in-memory session adaptation ([search](docs/evaluations/hu-m1-s0-1024m-search-50k.md), [adaptation](docs/evaluations/p9-15-safe-adaptation.md)), six-max (`6max-s1-s0-3600m`) at three to six seats, and nine-max (`9max-o1-e50-s0`) at seven to nine |
+| **RiverMind Lifelike** | Human-like AI combining self-play blueprints with a behavioral prior trained on openly licensed CC-BY-4.0 human hand histories via KL-regularized search (`piKL` at τ = 0.50), with six distinct named cardroom personas held per session and entropy-calibrated pacing ([report](docs/evaluations/pikl-lifelike-pareto.md)) |
+| **RiverMind Medium** | A single coherent intermediate regular built over each format’s champion blueprint with realistic cash-game sizing, sitting strictly between Easy and Hard at 2, 6 and 9 seats ([report](docs/evaluations/easy-medium-v2.md)) |
+| **RiverMind Easy** | Coherent stochastic recreational opponent calibrated from open human play: position- and limper-aware raises, stack-aware shove defense, selective bluffs, and readable leaks ([report](docs/evaluations/easy-medium-v2.md)) |
 | **Calling bot**, **Random bot** | The baselines: one checks or calls almost anything, the other picks any legal action |
 
-A model is served only after it passes a promotion gate: in duplicate matches,
+A trained blueprint is served only after it passes a promotion gate: in duplicate matches,
 where each deal is played twice with the seats swapped so that luck largely
 cancels, the lower end of its 95% interval must be above zero against both
 RiverMind Easy and the calling bot, and against the champion it would replace.
 The gate must hold twice, for the trained checkpoint and for the rounded
-strategy the site actually plays. These are the champions on 2026-11-30, in
+strategy the site actually plays. These are the live champions in
 big blinds won per 100 hands by the served strategy, over 20,000 duplicate
-deals each at 100 big blinds:
+deals each at 100 big blinds (historical pre-P10.2 evaluations played the frozen
+legacy Easy probe `heuristic_v1`; current Easy/Medium, Lifelike, and Hard
+adaptation reports are linked above):
 
 | Format | Champion | Training iterations | Against RiverMind Easy | Against the calling bot | Evaluations |
 | --- | --- | --- | --- | --- | --- |
@@ -165,34 +173,24 @@ design, the card abstraction, training and evaluation.
 
 ## Status and roadmap
 
-**Version 1.0.0, live and in maintenance mode.** The site at
-[rivermindpoker.com](https://rivermindpoker.com) and the native iPhone app
-(version 1.0.0, build 12 on TestFlight) are released with the current promoted
-champions (`hu-m1-s0-1024m`, `6max-s1-s0-3600m`, `9max-o1-e50-s0`). Active Rust
-poker solver engineering has moved to FeltPrep (D-33).
+**Version 1.0.0 is live, with active post-1.0 bot R&D and a four-bot lineup (D-35).**
+The site at [rivermindpoker.com](https://rivermindpoker.com) and the native iPhone app
+(version 1.0.0, build 14 on TestFlight; no public App Store submission, D-34) run on the
+single clean 2D look (D-18, D-36) and serve coherent **RiverMind Easy**, coherent
+**RiverMind Medium**, **RiverMind Hard** (with heads-up real-time river search and
+in-memory safe session adaptation), **`RiverMind Lifelike`** (with six named cardroom
+personas), and the practice/replay **Strategy Trainer**.
 
-[BUILD.md](BUILD.md) records the maintenance state and optional post-1.0
-backlog, and [docs/roadmap.md](docs/roadmap.md) explains why the phases came in
-this order.
+[BUILD.md](BUILD.md) tracks the active remaining bot training, multiway search promotion,
+and playtest work alongside the optional post-1.0 backlog, and
+[docs/roadmap.md](docs/roadmap.md) explains the architecture and phase order.
 
 | Phase | What | Status |
 | --- | --- | --- |
-| 0 | Prototype and foundation: training repairs, a bot baseline, a server-owned table, self-hosting | Done |
-| 1 | SvelteKit client, with browser tests in Chromium, Firefox and WebKit, and CI | Done |
-| 2 | No-limit hold’em engine for 2 to 9 seats: rules, fixtures, property tests, fuzzing, hand histories | Done |
-| 3 | Table server v2: multi-seat tables in PostgreSQL, action clocks, the live cutover | Done |
-| 4 | Multiplayer and identity: guests, play-chip wallets, the lobby, safety controls, fair dealing | Done |
-| 4B | TypeScript stack migration: SvelteKit on Node, Tailwind CSS 4, Drizzle | Done |
-| 4C | Table voice, end-to-end encrypted with SFrame under MLS keys | Done |
-| 5A | One-click practice, an evaluated heads-up opponent, replay from the table | Done |
-| 5B | 6-max and 9-max bots, difficulty levels | Done |
-| 5C | A clean, professional look, now the site’s only one | Done |
-| 5D | A native iPhone app on TestFlight, with cross-play | Done (1.0.0 build 12 on TestFlight; public App Store declined, D-34) |
-| 6 | The rest of the site: stats, settings, acting ahead of the turn, accessibility, content pages, friend invites | Done |
-| 6A | Fixes from a code review | Done |
-| 7 | Hardening and the 1.0 release: monitoring, backups, a load test, a security review | Done (`v1.0.0` released 2026-12-03) |
-| 8 | After 1.0: a guest transfer code, “What would Hard do?” in replay, shared replay links | Optional post-1.0 backlog |
-| 9 | Much stronger bots: better measurement, a Rust core and trainer, real-time search | Deferred (D-33): Rust core, trainer and CLI complete; further solver R&D moved to FeltPrep |
+| 0–7 | Engine, SvelteKit/Node/PostgreSQL stack, E2E table voice, clean 2D look, native iOS TestFlight app, stats/settings/a11y/invites, hardening and `v1.0.0` release | Done (`v1.0.0` released 2026-12-03; iOS TestFlight-only, D-34) |
+| 8 | Optional post-1.0 site/app backlog: guest transfer code (`P8.5`), shared replay links (`P6.1a`), iPad keyboard / 600 × 480 polish (`P5D.12`); `P8.6` closed with `P10.6` | Optional post-1.0 backlog |
+| 9 | Pinnacle Hard & rebuilt blueprints (resumed, D-35): Rust core/trainer/mmap (`P9.3`), HU river search (`P9.12`), safe session adaptation (`P9.15`), potential-aware EMD & 200 bb v2 abstractions (`P9.13`), multiway depth-limited search (`P9.14`) | Active: `P9.1`–`P9.3c`, `P9.11`, `P9.12`, `P9.15` done; `P9.13` v2 production runs & `P9.14` promotion gate in progress |
+| 10 | Coherent Easy & Medium (`P10.2`), CC-BY-4.0 PHH human prior (`P10.1`), `RiverMind Lifelike` via `piKL` with cardroom personas (`P10.3`/`P10.4`), Strategy Trainer (`P10.6`), structured poker-player playtest loop (`P10.5`) | Active: `P10.1`, `P10.2`, `P10.3` core, `P10.4`, `P10.6` live; `P10.3` v2 re-eval & `P10.5` playtest iteration remaining |
 
 ## How it works
 

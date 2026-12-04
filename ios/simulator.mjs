@@ -19,13 +19,17 @@ export function udid(list, name) {
 }
 
 /** The newest available iOS runtime's identifier, by version number, from simctl's `runtimes` list. */
-export function newestRuntime(list) {
+export function newestRuntime(list, deviceType) {
 	const parts = (r) => r.version.split('.').map(Number);
-	const ios = list.runtimes.filter((r) => r.platform === 'iOS' && r.isAvailable);
+	let ios = list.runtimes.filter((r) => r.platform === 'iOS' && r.isAvailable);
+	if (deviceType) {
+		const matching = ios.filter((r) => r.supportedDeviceTypes?.some((d) => d.identifier === deviceType));
+		if (matching.length) ios = matching;
+	}
 	ios.sort((a, b) => {
 		const [x, y] = [parts(a), parts(b)];
 		for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
-		return 0;
+		return (a.supportedDeviceTypes?.length ?? 0) - (b.supportedDeviceTypes?.length ?? 0);
 	});
 	if (!ios.length) throw new Error('no iOS runtime is installed');
 	return ios.at(-1).identifier;
@@ -37,9 +41,9 @@ if (import.meta.main) {
 		const found = udid(simctl('devices'), name);
 		if (found) console.log(found);
 	} else if (what === 'runtime') {
-		console.log(newestRuntime(simctl('runtimes')));
+		console.log(newestRuntime(simctl('runtimes'), name));
 	} else {
-		console.error('usage: node ios/simulator.mjs udid NAME | runtime');
+		console.error('usage: node ios/simulator.mjs udid NAME | runtime [DEVICE_TYPE]');
 		process.exit(64);
 	}
 }

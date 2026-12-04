@@ -324,6 +324,8 @@ struct DisplayFixture: Decodable {
         let lifelikeAbout: [String]
         let lifelikeReportPath: String
         let easyMediumReportPath: String
+        let hardAdaptationAbout: String
+        let hardAdaptationReportPath: String
         let measured: [Measured]
         let repository: String
     }
@@ -764,6 +766,9 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
         #expect(ContentWords.reportURL(content.lifelikeReportPath) != nil)
         #expect(ContentWords.easyMediumReportPath == content.easyMediumReportPath)
         #expect(ContentWords.reportURL(content.easyMediumReportPath) != nil)
+        #expect(ContentWords.hardAdaptationAbout == content.hardAdaptationAbout)
+        #expect(ContentWords.hardAdaptationReportPath == content.hardAdaptationReportPath)
+        #expect(ContentWords.reportURL(content.hardAdaptationReportPath) != nil)
         for case_ in content.measured {
             #expect(ContentWords.measuredText(seats: case_.seats) == case_.text)
         }

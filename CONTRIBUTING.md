@@ -254,9 +254,18 @@ crates/target/release/blueprint promote docs/evaluations/<run>.json --served doc
 
 Training gives the same files whatever `--threads` is, and the same bytes as Python's retired `nine-train` on this Mac (it reproduces both promoted runs). `bots-reference nine <model>` writes the nine-seat policy's hands, which Python's deleted writer wrote byte for byte (P9.3c). `--easy SHARE` plays that share of deals against a table of RiverMind Easy instead of the six-seat field (P6A.12), from a draw of its own, so a run without it is unchanged. In TypeScript, [`nine.ts`](web/src/lib/server/bots/nine.ts) ports the policy, `TablePolicy` gives it the hands of seven to nine dealt in, and `pnpm bots:parity` checks it against the Rust reference on a synthetic nine-seat model (`--nine-model` for a real one, which must build on `--multiway-bundle`). [`nine-seat.spec.ts`](web/src/lib/server/api/nine-seat.spec.ts) serves a synthetic one, and the browser tests' server has one too.
 
-### RiverMind Medium: a difficulty level (P5.7)
+### RiverMind Easy, Medium, Hard & Lifelike (P5.7, P9.12, P9.15, P10.1–P10.4)
 
-**RiverMind Medium** is the champion mixed with RiverMind Easy a hand at a time: at its first decision in a hand it draws one number from the bot generator and plays the whole hand as the champion when it is below one half, and as RiverMind Easy otherwise ([`levels.ts`](web/src/lib/server/bots/levels.ts), a port of [`rivermind/bots/levels.py`](rivermind/bots/levels.py); `pnpm bots:parity` checks the two draw for draw). The server offers it, at two seats and in practice, only for a champion whose Medium has an evaluation in `champions.json`, made with the site's share; a new champion has no Medium until its own is evaluated and recorded.
+Since Phase 10 (`D-35`), the site and app serve a four-bot lineup across 2 to 9 seats (plus the Calling and Random baselines):
+
+- **RiverMind Easy** (`heuristic`, [`policies.ts`](web/src/lib/server/bots/policies.ts), [`simple.rs`](crates/rivermind-core/src/simple.rs)) is a coherent stochastic recreational opponent calibrated from open human play (`P10.2`), replacing the legacy Chen-score nit (frozen as `heuristic_v1` so historical reports stay reproducible).
+- **RiverMind Medium** (`medium`, [`levels.ts`](web/src/lib/server/bots/levels.ts), [`levels.rs`](crates/rivermind-core/src/levels.rs)) is `CoherentMedium` (`P10.2`): a single consistent intermediate regular built over each format's champion blueprint with realistic cash-game sizing (retiring the legacy 50/50 per-hand coin-flip). `pnpm bots:parity` checks Rust and TypeScript draw for draw.
+- **RiverMind Hard** (`hard`) plays the promoted champion blueprint at each format, upgraded heads-up with real-time river search (`P9.12`, [`search.ts`](web/src/lib/server/bots/search.ts), [`search.rs`](crates/rivermind-core/src/search.rs)) and strictly in-memory exploitability-bounded session adaptation (`P9.15`, [`adaptive.rs`](crates/rivermind-core/src/adaptive.rs), [`session-tracker.ts`](web/src/lib/server/bots/session-tracker.ts)).
+- **`RiverMind Lifelike`** (`lifelike`, [`lifelike.ts`](web/src/lib/server/bots/lifelike.ts), [`personas.ts`](web/src/lib/server/bots/personas.ts), [`pikl.rs`](crates/rivermind-core/src/pikl.rs)) combines RiverMind's blueprints with a CC-BY-4.0 PHH human behavioral prior (`P10.1`, `licenses/PHH-dataset.txt`) via KL-regularized `piKL` search (τ = 0.50), six named cardroom personas held per session (all labelled `Bot`, D-7), in-memory table reads, and entropy-calibrated pacing (`P10.3`, `P10.4`).
+
+In practice and replay (never at competitive tables), the **Strategy Trainer** (`P10.6`, [`coach.ts`](web/src/lib/server/bots/coach.ts)) offers blueprint coaching (“What would Hard do?”), focused spot drills, and “Play it again from here”.
+
+To evaluate and record a champion's Medium level in the registry:
 
 ```sh
 crates/target/release/blueprint evaluate artifacts/models/<champion>/bundle --level medium --name <champion>-medium \
@@ -264,7 +273,7 @@ crates/target/release/blueprint evaluate artifacts/models/<champion>/bundle --le
 crates/target/release/blueprint level docs/evaluations/<champion>-medium.json   # Rust (P9.3c)
 ```
 
-`blueprint level` checks that the report's Medium is made from the champion's registered bundle and has played RiverMind Easy, the calling station and the champion itself at 100 big blinds, then records it in `docs/models.json` and writes `docs/models.md` and `champions.json`. `GET /api/config` lists `medium` before `hard`, with `champion` describing Medium's own results; the lobby shows each trained bot with its result against RiverMind Easy, and `/bots` shows Medium's evaluation under its champion.
+`blueprint level` checks that the report's Medium is made from the champion's registered bundle and has played RiverMind Easy, the calling station and the champion itself at 100 big blinds, then records it in `docs/models.json` and writes `docs/models.md` and `champions.json`. `GET /api/config` lists `medium`, `hard` and `lifelike`, with published evaluations linked from `/bots` and the iOS Bots screen.
 
 ## SvelteKit client
 

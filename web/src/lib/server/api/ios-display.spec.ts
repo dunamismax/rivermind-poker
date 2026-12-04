@@ -78,6 +78,8 @@ import {
 	BOTS_LEAD,
 	CONDUCT,
 	EASY_MEDIUM_REPORT_PATH,
+	HARD_ADAPTATION_ABOUT,
+	HARD_ADAPTATION_REPORT_PATH,
 	LIFELIKE_ABOUT,
 	LIFELIKE_REPORT_PATH,
 	measuredText,
@@ -1125,6 +1127,8 @@ describe('the iPhone app display fixture', () => {
 				lifelikeAbout: LIFELIKE_ABOUT,
 				lifelikeReportPath: LIFELIKE_REPORT_PATH,
 				easyMediumReportPath: EASY_MEDIUM_REPORT_PATH,
+				hardAdaptationAbout: HARD_ADAPTATION_ABOUT,
+				hardAdaptationReportPath: HARD_ADAPTATION_REPORT_PATH,
 				measured: [2, 3, 6, 9].map((seats) => ({ seats, text: measuredText(seats) })),
 				repository: REPOSITORY
 			},
