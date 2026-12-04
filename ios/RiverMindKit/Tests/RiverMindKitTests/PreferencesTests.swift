@@ -18,6 +18,7 @@ import Testing
         #expect(preferences.sounds)
         #expect(preferences.speed == .normal)
         #expect(preferences.shortcuts)
+        #expect(preferences.autoMuckLosing)
         #expect(preferences.motion(reduced: false) == 1)
     }
 
@@ -29,12 +30,14 @@ import Testing
         preferences.sounds = false
         preferences.speed = .fast
         preferences.shortcuts = false
+        preferences.autoMuckLosing = false
         let again = Preferences(defaults: store)
         #expect(again.cardBack == .green)
         #expect(!again.haptics)
         #expect(!again.sounds)
         #expect(again.speed == .fast)
         #expect(!again.shortcuts)
+        #expect(!again.autoMuckLosing)
     }
 
     /// The speed scales the table's motion (P6.5); off, or reduced motion, stills it.

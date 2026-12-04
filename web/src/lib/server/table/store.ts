@@ -35,7 +35,7 @@ import { withDeal } from './deal.ts';
 import type { Log, TableRunner } from './runner.ts';
 import { consoleLog } from './runner.ts';
 import { FORMAT as SNAPSHOT_FORMAT, READABLE, tableToDict } from './snapshot.ts';
-import type { Table } from './table.ts';
+import type { HandReveal, Table } from './table.ts';
 
 export interface FinishedHand {
 	handNo: number;
@@ -80,6 +80,8 @@ export interface Save {
 	current: { handNo: number; button: number } | null;
 	/** Hands that ended since the last save. */
 	finished?: readonly FinishedHand[];
+	/** Voluntary post-hand reveals since the last save (P8.1). */
+	reveals?: readonly HandReveal[];
 	/** Chips people took away since the last save. */
 	credits?: readonly Credit[];
 }
@@ -169,6 +171,14 @@ export class TableStore implements TableStorage {
 					});
 			}
 			await this.storeHands(tx, tableId, save.finished ?? []);
+			for (const reveal of save.reveals ?? []) {
+				await tx.execute(sql`
+					UPDATE hand_histories AS hh
+					SET record = jsonb_set(hh.record, '{voluntary_shown}', ${JSON.stringify(reveal.shown)}::jsonb, true)
+					FROM hands AS h
+					WHERE hh.hand_id = h.id AND h.table_id = ${tableId} AND h.hand_no = ${reveal.handNo}
+				`);
+			}
 			if (save.current !== null) {
 				await tx
 					.insert(hands)
@@ -296,6 +306,8 @@ export class TableSaver {
 	readonly store: TableStorage;
 	/** Finished hands not yet stored, kept until a save succeeds. */
 	pending: FinishedHand[] = [];
+	/** Post-hand voluntary reveals not yet stored, kept until a save succeeds (P8.1). */
+	pendingReveals: HandReveal[] = [];
 	/** Chips owed to wallets, kept until a save succeeds. */
 	credits: Credit[] = [];
 	failures = 0;
@@ -306,7 +318,7 @@ export class TableSaver {
 		this.log = log;
 	}
 
-	/** Move the table's newly finished hands into {@link pending}. */
+	/** Move the table's newly finished hands and post-hand reveals into pending queues. */
 	private collect(table: Table): void {
 		for (const finished of table.drainFinished()) {
 			this.pending.push({
@@ -315,6 +327,16 @@ export class TableSaver {
 				record: withDeal(handRecord(finished.state), finished.salts),
 				seats: seatRecords(finished)
 			});
+		}
+		for (const reveal of table.drainReveals()) {
+			const unsaved = this.pending.find((h) => h.handNo === reveal.handNo);
+			if (unsaved) {
+				unsaved.record.voluntary_shown = [...reveal.shown];
+			} else {
+				const existing = this.pendingReveals.findIndex((r) => r.handNo === reveal.handNo);
+				if (existing >= 0) this.pendingReveals[existing] = reveal;
+				else this.pendingReveals.push(reveal);
+			}
 		}
 	}
 
@@ -337,6 +359,7 @@ export class TableSaver {
 		const state: Record<string, unknown> = tableToDict(table);
 		state.lobby = runner.lobbyState();
 		const finished = [...this.pending];
+		const reveals = [...this.pendingReveals];
 		const credits = [...this.credits];
 		try {
 			await this.store.save({
@@ -346,6 +369,7 @@ export class TableSaver {
 				seats: seatRows(table),
 				current: table.hand === null ? null : { handNo: table.handNo, button: table.hand.button },
 				finished,
+				reveals,
 				credits
 			});
 		} catch (error) {
@@ -354,6 +378,7 @@ export class TableSaver {
 			return;
 		}
 		this.pending.splice(0, finished.length);
+		this.pendingReveals.splice(0, reveals.length);
 		this.credits.splice(0, credits.length);
 	};
 }

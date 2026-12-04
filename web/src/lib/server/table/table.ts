@@ -236,6 +236,13 @@ export interface Finished {
 	readonly salts?: readonly string[];
 }
 
+/** A voluntary post-hand reveal for an already-finished hand (P8.1). */
+export interface HandReveal {
+	readonly handNo: number;
+	/** Every seat that voluntarily revealed its hand in `handNo`. */
+	readonly shown: readonly number[];
+}
+
 export type EventData = Record<string, unknown>;
 
 /** A public change at the table. `seq` increases by one per event. */
@@ -328,8 +335,14 @@ export class Table {
 	events: TableEvent[] = [];
 	/** Finished hands not yet taken with `drainFinished`. */
 	finished: Finished[] = [];
+	/** Post-hand voluntary reveals not yet taken with `drainReveals` (P8.1). */
+	handReveals: HandReveal[] = [];
 	/** Players who left, not yet taken with `drainDepartures`. */
 	departures: Departure[] = [];
+	/** Seats that voluntarily revealed their cards after `hand` ended (P8.1). */
+	voluntaryShown = new Set<number>();
+	/** Seats that explicitly mucked after `hand` ended, dismissing the show prompt (P8.1). */
+	voluntaryMucked = new Set<number>();
 	/**
 	 * The current hand's secret salts and its commitment, when it was dealt with
 	 * them (P7.9, deal.ts); null for a hand dealt without, as the tests' are.
@@ -407,6 +420,56 @@ export class Table {
 	/** The engine's private view of the current or last hand for `seat`. */
 	view(seat: number): SeatView | null {
 		return this.hand === null ? null : seatView(this.hand, seat);
+	}
+
+	/**
+	 * Whether `seat` may voluntarily reveal or explicitly muck its hidden cards
+	 * after the last hand ended (P8.1): true only for a non-all-in losing showdown
+	 * seat (in `result.mucked`) or the sole uncontested pot winner, while they
+	 * have not yet shown or explicitly mucked. All-in hands and winning showdown
+	 * hands are already revealed, and folded hands never show (rule 12.4).
+	 */
+	canVoluntarilyShow(seat: number): boolean {
+		const hand = this.hand;
+		if (hand === null || !isOver(hand) || hand.result === null) return false;
+		if (!hand.dealtIn[seat] || hand.folded[seat]) return false;
+		if (hand.result.tabled) return false;
+		if (this.voluntaryShown.has(seat) || this.voluntaryMucked.has(seat)) return false;
+		if (hand.result.showdown) return hand.result.mucked.includes(seat);
+		return true;
+	}
+
+	/** Whether `playerId` may voluntarily show or explicitly muck right now (P8.1). */
+	canShowCards(playerId: string): boolean {
+		const seat = this.seatOf(playerId);
+		return seat !== null && this.handPlayers[seat] === playerId && this.canVoluntarilyShow(seat);
+	}
+
+	/** Seats whose hands are publicly shown for the current/last finished hand (engine + voluntary). */
+	effectiveShown(): number[] {
+		const result = this.hand?.result;
+		if (!result) return [];
+		const shown = [...result.shown];
+		for (const seat of [...this.voluntaryShown].sort((a, b) => a - b)) {
+			if (!shown.includes(seat)) shown.push(seat);
+		}
+		return shown;
+	}
+
+	/** Seats that mucked unseen at showdown and have not voluntarily shown since (P8.1). */
+	effectiveMucked(): number[] {
+		const result = this.hand?.result;
+		if (!result) return [];
+		return result.mucked.filter((seat) => !this.voluntaryShown.has(seat));
+	}
+
+	/** Whether `seat` is shown with a `Mucked` badge after the last hand ended (P8.1). */
+	isSeatMucked(seat: number): boolean {
+		const hand = this.hand;
+		const result = hand?.result ?? null;
+		if (hand === null || result === null || !hand.dealtIn[seat] || hand.folded[seat]) return false;
+		if (this.voluntaryShown.has(seat) || result.shown.includes(seat)) return false;
+		return result.mucked.includes(seat) || (!result.showdown && this.voluntaryMucked.has(seat));
 	}
 
 	// Seating
@@ -748,6 +811,8 @@ export class Table {
 			);
 		}
 		this.hand = state;
+		this.voluntaryShown.clear();
+		this.voluntaryMucked.clear();
 		this.deal = salts === null ? null : { salts, commitment: dealCommitment(state.deck, salts) };
 		this.handPlayers = this.seats.map((p) => p?.playerId ?? null);
 		this.handNo += 1;
@@ -800,6 +865,8 @@ export class Table {
 			);
 		}
 		this.hand = state;
+		this.voluntaryShown.clear();
+		this.voluntaryMucked.clear();
 		this.deal = salts === null ? null : { salts, commitment: dealCommitment(state.deck, salts) };
 		this.handPlayers = this.seats.map((p) => p?.playerId ?? null);
 		this.handNo += 1;
@@ -916,6 +983,83 @@ export class Table {
 		this.emit('timed_out', { seat: hand.toAct });
 		this.actSeat(hand.toAct, action, true);
 		return action;
+	}
+
+	/**
+	 * Voluntarily reveal the player's hidden cards after the hand ends (P8.1).
+	 * Allowed only for a mucked non-all-in showdown hand or an uncontested pot win,
+	 * while the player has not already shown or explicitly mucked.
+	 */
+	showCards(playerId: string): void {
+		const [seat] = this.seated(playerId);
+		const hand = this.hand;
+		if (hand === null) {
+			throw new TableError('hand_over', 'there is no finished hand to show');
+		}
+		if (!isOver(hand) || hand.result === null) {
+			throw new TableError('hand_in_progress', 'you can only show cards after the hand ends');
+		}
+		if (this.handPlayers[seat] !== playerId || !hand.dealtIn[seat]) {
+			throw new TableError('illegal_action', 'you were not dealt into this hand');
+		}
+		if (hand.folded[seat]) {
+			throw new TableError('illegal_action', 'folded hands cannot be shown');
+		}
+		if (hand.result.tabled) {
+			throw new TableError('illegal_action', 'all-in hands are already shown');
+		}
+		if (hand.result.shown.includes(seat) || this.voluntaryShown.has(seat)) {
+			throw new TableError('illegal_action', 'your hand is already shown');
+		}
+		if (this.voluntaryMucked.has(seat)) {
+			throw new TableError('illegal_action', 'you already mucked this hand');
+		}
+		if (hand.result.showdown && !hand.result.mucked.includes(seat)) {
+			throw new TableError('illegal_action', 'your hand cannot be shown');
+		}
+		const hole = hand.holeCards[seat];
+		if (hole === null) {
+			throw new TableError('illegal_action', 'there are no cards to show');
+		}
+		this.voluntaryShown.add(seat);
+		this.handReveals.push({
+			handNo: this.handNo,
+			shown: [...this.voluntaryShown].sort((a, b) => a - b)
+		});
+		this.emit('cards_shown', { seat, cards: hole.map(cardStr) });
+	}
+
+	/**
+	 * Explicitly muck (keep hidden) the player's cards after the hand ends (P8.1),
+	 * dismissing the show prompt. Never allowed for winning showdown hands or all-in showdowns.
+	 */
+	muckCards(playerId: string): void {
+		const [seat] = this.seated(playerId);
+		const hand = this.hand;
+		if (hand === null) {
+			throw new TableError('hand_over', 'there is no finished hand to muck');
+		}
+		if (!isOver(hand) || hand.result === null) {
+			throw new TableError('hand_in_progress', 'you can only muck after the hand ends');
+		}
+		if (this.handPlayers[seat] !== playerId || !hand.dealtIn[seat]) {
+			throw new TableError('illegal_action', 'you were not dealt into this hand');
+		}
+		if (hand.folded[seat]) {
+			throw new TableError('illegal_action', 'you already folded this hand');
+		}
+		if (hand.result.tabled) {
+			throw new TableError('illegal_action', 'all-in hands cannot be mucked');
+		}
+		if (hand.result.shown.includes(seat) || this.voluntaryShown.has(seat)) {
+			throw new TableError('illegal_action', 'your hand is already shown');
+		}
+		if (this.voluntaryMucked.has(seat)) return;
+		if (hand.result.showdown && !hand.result.mucked.includes(seat)) {
+			throw new TableError('illegal_action', 'your hand cannot be mucked');
+		}
+		this.voluntaryMucked.add(seat);
+		this.emit('cards_mucked', { seat });
 	}
 
 	/** Time out the player to act if their time has run out. Returns whether it did. */
@@ -1107,6 +1251,12 @@ export class Table {
 		const finished = this.finished;
 		this.finished = [];
 		return finished;
+	}
+
+	drainReveals(): HandReveal[] {
+		const reveals = this.handReveals;
+		this.handReveals = [];
+		return reveals;
 	}
 
 	drainDepartures(): Departure[] {

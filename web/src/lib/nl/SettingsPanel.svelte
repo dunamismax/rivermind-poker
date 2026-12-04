@@ -4,7 +4,7 @@
 	// table's bar; they keep in this browser (`preferences.svelte.ts`).
 	import { CARD_BACKS } from '../card-assets.ts';
 	import PlayingCard from '../components/PlayingCard.svelte';
-	import { BACK_TEXT, SPEEDS, SPEED_HINT, SPEED_TEXT } from './preferences.ts';
+	import { AUTO_MUCK_HINT, BACK_TEXT, SPEEDS, SPEED_HINT, SPEED_TEXT } from './preferences.ts';
 	import { preferences } from './preferences.svelte.ts';
 	import { SHORTCUTS } from './shortcuts.ts';
 	import { play } from './sounds.ts';
@@ -115,6 +115,20 @@
 			The table's keys work on your turn; voice's while you are in voice. None of them acts while
 			you type in a field.
 		</p>
+	</fieldset>
+
+	<fieldset class="grid gap-3">
+		<legend class="{heading} mb-3">Showdown</legend>
+		<label class="flex cursor-pointer items-center gap-3">
+			<input
+				type="checkbox"
+				class={box}
+				checked={preferences.autoMuckLosing}
+				onchange={(e) => preferences.set('autoMuckLosing', e.currentTarget.checked)}
+			/>
+			Auto-muck losing hands
+		</label>
+		<p class="text-paper-shade">{AUTO_MUCK_HINT}</p>
 	</fieldset>
 
 	<fieldset class="grid gap-3">

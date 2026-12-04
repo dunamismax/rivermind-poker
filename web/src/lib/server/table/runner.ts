@@ -133,6 +133,11 @@ export interface RunnerOptions {
 	 * null deals without a commitment, as the recorded fixtures were.
 	 */
 	dealSalts: (() => readonly string[]) | null;
+	/**
+	 * Offers voluntary Show / Muck after a hand ends (P8.1); false only for the
+	 * legacy recorded contract session (`table-contract.testing.ts`).
+	 */
+	voluntaryMucking: boolean;
 	/** Where failures are reported. */
 	log: Log;
 }
@@ -164,6 +169,7 @@ export function runnerOptions(options: Partial<RunnerOptions> = {}): RunnerOptio
 		clock: new SystemClock(),
 		dealer: () => cryptoDealer,
 		dealSalts: cryptoSalts,
+		voluntaryMucking: true,
 		log: consoleLog,
 		...options
 	};
@@ -526,6 +532,34 @@ export class TableRunner {
 		});
 	}
 
+	/** Voluntarily reveal a mucked showdown hand or uncontested winning hand (P8.1). */
+	showCards(playerId: string): Promise<void> {
+		return this.change(() => {
+			if (!this.options.voluntaryMucking) {
+				throw new TableError('illegal_action', 'voluntary showing is not enabled at this table');
+			}
+			const seat = this.table.seatOf(playerId);
+			if (seat !== null && this.isBot(seat)) {
+				throw new TableError('illegal_action', 'bots act for themselves');
+			}
+			this.table.showCards(playerId);
+		});
+	}
+
+	/** Explicitly muck a hidden hand after the hand ends, dismissing the show prompt (P8.1). */
+	muckCards(playerId: string): Promise<void> {
+		return this.change(() => {
+			if (!this.options.voluntaryMucking) {
+				throw new TableError('illegal_action', 'voluntary mucking is not enabled at this table');
+			}
+			const seat = this.table.seatOf(playerId);
+			if (seat !== null && this.isBot(seat)) {
+				throw new TableError('illegal_action', 'bots act for themselves');
+			}
+			this.table.muckCards(playerId);
+		});
+	}
+
 	/**
 	 * Refuse chips paid for after the table closed. Its seated chips went back
 	 * to the wallets when it closed, and nothing saves or pays out a closed
@@ -596,6 +630,7 @@ export class TableRunner {
 		for (const hook of this.beforePublish) await hook(this, events);
 		// Whatever the hooks did not take is not kept: tables play on for days.
 		table.drainFinished();
+		table.drainReveals();
 		table.drainDepartures();
 		for (const listener of [...this.listeners]) {
 			try {

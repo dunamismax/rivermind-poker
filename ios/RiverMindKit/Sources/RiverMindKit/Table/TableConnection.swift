@@ -312,6 +312,20 @@ public final class TableConnection {
         return send(.react(ReactMessage(tableID: tableID, reaction: reaction)), isAction: false)
     }
 
+    /// Voluntarily reveals the guest's hidden cards after the hand ends (P8.1).
+    @discardableResult
+    public func showCards() -> Bool {
+        guard let view, view.you.canShow == true else { return false }
+        return send(.showCards(ShowCardsMessage(tableID: view.tableID)), isAction: false)
+    }
+
+    /// Explicitly mucks the guest's hidden cards after the hand ends (P8.1).
+    @discardableResult
+    public func muckCards() -> Bool {
+        guard let view, view.you.canMuck == true else { return false }
+        return send(.muckCards(MuckCardsMessage(tableID: view.tableID)), isAction: false)
+    }
+
     /// Shows a short message, as for a refused request.
     public func notify(_ text: String) {
         notices += 1

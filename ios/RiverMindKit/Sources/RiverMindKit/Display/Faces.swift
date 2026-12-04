@@ -151,6 +151,7 @@ public enum Faces {
         if info.sittingOut { return "Sitting out" }
         if info.folded { return "Folded" }
         if info.allIn { return "All-in" }
+        if info.mucked == true { return "Mucked" }
         if !info.connected && info.kind == .human { return "Away" }
         return ""
     }

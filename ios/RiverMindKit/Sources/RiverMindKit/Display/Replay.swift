@@ -26,6 +26,8 @@ public struct ReplaySeat: Sendable, Hashable, Decodable {
     public var total: Int
     public var folded: Bool
     public var allIn: Bool
+    /// Mucked unseen at showdown (P8.1); set on showdown and result steps.
+    public var mucked: Bool
     /// Chips taken from the pots; set on the result step.
     public var won: Int
     /// Chips won or lost in the hand; set on the result step.
@@ -177,13 +179,16 @@ public enum Replay {
             pot += amount
             if isAllIn { allIn.insert(seat) }
         }
-        func seats(final: Bool) -> [ReplaySeat] {
-            detail.seats.map { s in
+        func seats(kind: StepKind) -> [ReplaySeat] {
+            let final = kind == .result
+            let settledShowdown = detail.hand.showdown && (kind == .showdown || final)
+            return detail.seats.map { s in
                 ReplaySeat(
                     seat: s.seat, name: s.name, kind: s.kind, bot: s.bot, you: s.you,
                     cards: s.cards != nil && (s.you || (revealed && s.shown)) ? s.cards : nil,
                     bet: bet[s.seat] ?? 0, total: total[s.seat] ?? 0,
                     folded: folded.contains(s.seat), allIn: allIn.contains(s.seat),
+                    mucked: settledShowdown && !folded.contains(s.seat) && !s.shown,
                     won: 0, net: final ? s.net : nil)
             }
         }
@@ -192,7 +197,7 @@ public enum Replay {
                 ReplayStep(
                     kind: kind, street: street, text: text, lines: [text],
                     board: Array(board.prefix(boardCount(street))), pot: pot,
-                    seats: seats(final: kind == .result), acting: acting, amount: amount, awards: []))
+                    seats: seats(kind: kind), acting: acting, amount: amount, awards: []))
         }
         func index(_ street: Street) -> Int { streets.firstIndex(of: street) ?? -1 }
         /// Deals the streets up to `target`, one step each, as far as the board goes.
@@ -245,6 +250,17 @@ public enum Replay {
         }
 
         var lines: [String] = []
+        if !detail.hand.showdown {
+            let voluntary = detail.seats.filter { $0.shown && $0.cards != nil }
+            if !voluntary.isEmpty {
+                revealed = true
+                for s in voluntary {
+                    if let cards = s.cards {
+                        lines.append("\(s.name) shows \(cards.map(Wording.shortCard).joined(separator: " ")).")
+                    }
+                }
+            }
+        }
         if let uncalled = detail.uncalled {
             pot -= uncalled.amount
             total[uncalled.seat, default: 0] -= uncalled.amount

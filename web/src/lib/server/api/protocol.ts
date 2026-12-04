@@ -111,7 +111,9 @@ export const ClientMessage = tagged({
 		amount: optional(nullable(int()), null)
 	}),
 	refresh: object({ type: literal('refresh'), table_id: str() }),
-	react: object({ type: literal('react'), table_id: str(), reaction: oneOf(REACTION_KINDS) })
+	react: object({ type: literal('react'), table_id: str(), reaction: oneOf(REACTION_KINDS) }),
+	show_cards: object({ type: literal('show_cards'), table_id: str() }),
+	muck_cards: object({ type: literal('muck_cards'), table_id: str() })
 });
 
 // Each schema produces exactly its generated type, with defaults filled in.

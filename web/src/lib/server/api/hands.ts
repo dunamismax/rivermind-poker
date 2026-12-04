@@ -163,6 +163,16 @@ export class MemoryHands implements HandArchive {
 		return hand;
 	}
 
+	/** Persist voluntary post-hand reveals on an already-stored hand (P8.1). */
+	reveal(tableId: string, handNo: number, seats: readonly number[]): void {
+		for (const hand of this.kept.values()) {
+			if (hand.tableId === tableId && hand.handNo === handNo) {
+				hand.record.voluntary_shown = [...seats];
+				break;
+			}
+		}
+	}
+
 	async played(playerId: string, limit: number, before?: string | null): Promise<PlayedHand[]> {
 		const cutoff = number(before);
 		const ids = this.byPlayer.get(playerId) ?? [];

@@ -3,6 +3,7 @@
 // the seat's bet on this street becomes 600.
 
 import type { ActionKind, HandInfo, HandResult, Legal, TableEvent } from '../protocol-v2.ts';
+import { shortCard } from './replay.ts';
 
 export interface Preset {
 	label: string;
@@ -97,6 +98,12 @@ export function describeEvent(event: TableEvent, nameOf: (seat: number) => strin
 			return event.reason === 'expired'
 				? `The hold on seat ${(event.seat ?? 0) + 1} ran out`
 				: null;
+		case 'cards_shown':
+			return event.cards?.length
+				? `${who} shows ${event.cards.map(shortCard).join(' ')}`
+				: `${who} shows their cards`;
+		case 'cards_mucked':
+			return `${who} mucks`;
 		default:
 			return null;
 	}

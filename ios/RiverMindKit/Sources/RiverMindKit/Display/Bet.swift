@@ -110,6 +110,13 @@ public enum Bet {
             return "Seat \(seatNumber) is held for \(event.name ?? "a player")"
         case .reservationEnded:
             return event.reason == "expired" ? "The hold on seat \(seatNumber) ran out" : nil
+        case .cardsShown:
+            if let cards = event.cards, !cards.isEmpty {
+                return "\(who) shows \(cards.map(Wording.shortCard).joined(separator: " "))"
+            }
+            return "\(who) shows their cards"
+        case .cardsMucked:
+            return "\(who) mucks"
         default:
             return nil
         }

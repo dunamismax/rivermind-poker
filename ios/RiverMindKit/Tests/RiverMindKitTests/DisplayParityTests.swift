@@ -267,6 +267,7 @@ struct DisplayFixture: Decodable {
         let preActions: [Choice]
         let speeds: [SpeedText]
         let speedHint: String
+        let autoMuckHint: String
         let shortcuts: [TableKeys.Shortcut]
     }
 
@@ -387,6 +388,9 @@ struct DisplayFixture: Decodable {
             let busted: Bool
             let dealtIn: Bool
             let reviewable: Bool
+            let canShow: Bool
+            let canMuckAuto: Bool
+            let canMuckPrompt: Bool
             let room: Bool
             let empty: [TableWords.EmptySeat]
             let handLine: String
@@ -668,6 +672,9 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             #expect(TableWords.busted(view) == case_.busted, "\(what)")
             #expect(TableWords.dealtIn(view) == case_.dealtIn, "\(what)")
             #expect(TableWords.reviewable(view) == case_.reviewable, "\(what)")
+            #expect(TableWords.canShowCards(view) == case_.canShow, "\(what)")
+            #expect(TableWords.canMuckCards(view, autoMuckLosing: true) == case_.canMuckAuto, "\(what)")
+            #expect(TableWords.canMuckCards(view, autoMuckLosing: false) == case_.canMuckPrompt, "\(what)")
             #expect(TableWords.hasSeatRoom(view) == case_.room, "\(what)")
             #expect(view.seats.indices.map { TableWords.emptySeat(view, $0) } == case_.empty, "\(what)")
             #expect(TableWords.handLine(view) == case_.handLine, "\(what)")
@@ -791,6 +798,7 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
         #expect(settings.speeds.map(\.speed) == Speed.allCases)
         for speed in settings.speeds { #expect(speed.speed.title == speed.text) }
         #expect(Speed.hint == settings.speedHint)
+        #expect(Preferences.autoMuckHint == settings.autoMuckHint)
         #expect(TableKeys.shortcuts == settings.shortcuts)
         #expect(fixture.table.cases.contains { $0.preActions })
     }

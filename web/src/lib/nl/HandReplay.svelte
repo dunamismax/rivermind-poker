@@ -266,7 +266,7 @@
 							class={quiet}
 						>
 							All-in
-						</span>{/if}
+						</span>{:else if seat.mucked}<span class={quiet}>Mucked</span>{/if}
 				</span>
 				<!-- The viewer's cards as they held them; anyone else's face down until shown. -->
 				<span

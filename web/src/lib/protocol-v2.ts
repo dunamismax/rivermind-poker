@@ -82,7 +82,7 @@ export interface Card {
 }
 
 /** Any message after the hello. */
-export type ClientMessage = JoinTableMessage | LeaveTableMessage | SitMessage | SitOutMessage | SitInMessage | RebuyMessage | ActMessage | RefreshMessage | ReactMessage;
+export type ClientMessage = JoinTableMessage | LeaveTableMessage | SitMessage | SitOutMessage | SitInMessage | RebuyMessage | ActMessage | RefreshMessage | ReactMessage | ShowCardsMessage | MuckCardsMessage;
 
 /** A focused basic-strategy drill category (P10.6). */
 export type DrillKind = 'preflop_open' | 'facing_3bet' | 'short_stack' | 'river_bluff_catch';
@@ -257,7 +257,7 @@ export interface ErrorMessage {
 }
 
 /** What a `TableEvent` reports. The fields it sets are listed per kind. */
-export type EventKind = 'seated' | 'left' | 'leaving' | 'sat_out' | 'sitting_out_next' | 'sat_in' | 'rebuy_pending' | 'rebought' | 'rebuy_dropped' | 'connected' | 'disconnected' | 'hand_started' | 'turn' | 'timed_out' | 'action' | 'board' | 'hand_ended' | 'reserved' | 'reservation_ended' | 'waitlist';
+export type EventKind = 'seated' | 'left' | 'leaving' | 'sat_out' | 'sitting_out_next' | 'sat_in' | 'rebuy_pending' | 'rebought' | 'rebuy_dropped' | 'connected' | 'disconnected' | 'hand_started' | 'turn' | 'timed_out' | 'action' | 'board' | 'hand_ended' | 'reserved' | 'reservation_ended' | 'waitlist' | 'cards_shown' | 'cards_mucked';
 
 /** `GET /api/hands/{hand_id}`: a hand the viewer played, with every card they may see. */
 export interface HandDetail {
@@ -541,6 +541,18 @@ export interface RefreshMessage {
 	table_id: string;
 }
 
+/** Voluntarily reveal your mucked or uncontested winning hand after the hand ends (P8.1). */
+export interface ShowCardsMessage {
+	type: 'show_cards';
+	table_id: string;
+}
+
+/** Explicitly muck (keep hidden) your hand after the hand ends, dismissing the show prompt (P8.1). */
+export interface MuckCardsMessage {
+	type: 'muck_cards';
+	table_id: string;
+}
+
 export interface RelationItem {
 	ref: string;
 	name: string;
@@ -611,6 +623,8 @@ export interface SeatInfo {
 	has_cards: boolean;
 	/** The viewer's own cards, or cards shown at showdown; null when hidden. */
 	cards: Card[] | null;
+	/** True after a hand ends when this seat mucked its hand unseen (P8.1). */
+	mucked?: boolean;
 }
 
 export type SeatKind = 'human' | 'bot';
@@ -867,4 +881,8 @@ export interface You {
 	pending_rebuy: number;
 	sitting_out: boolean;
 	sitting_out_next: boolean;
+	/** True after a hand ends when the viewer may voluntarily reveal their hidden cards (P8.1). */
+	can_show?: boolean;
+	/** True after a hand ends when the viewer may explicitly muck and dismiss the show prompt (P8.1). */
+	can_muck?: boolean;
 }

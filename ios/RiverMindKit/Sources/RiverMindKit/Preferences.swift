@@ -34,6 +34,14 @@ import Observation
         didSet { defaults.set(shortcuts, forKey: Keys.shortcuts) }
     }
 
+    /// Auto-muck losing hands at non-all-in showdowns (P8.1).
+    public var autoMuckLosing: Bool {
+        didSet { defaults.set(autoMuckLosing, forKey: Keys.autoMuckLosing) }
+    }
+
+    nonisolated public static let autoMuckHint =
+        "Hide losing hands automatically at showdown (you can still choose Show cards before the next hand). Winning hands and all-in showdowns are always shown."
+
     @ObservationIgnored private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -43,6 +51,7 @@ import Observation
         sounds = defaults.object(forKey: Keys.sounds) as? Bool ?? true
         speed = defaults.string(forKey: Keys.speed).flatMap(Speed.init(rawValue:)) ?? .normal
         shortcuts = defaults.object(forKey: Keys.shortcuts) as? Bool ?? true
+        autoMuckLosing = defaults.object(forKey: Keys.autoMuckLosing) as? Bool ?? true
     }
 
     /// How long the table's moves take against their drawn length, or nil when nothing
@@ -58,6 +67,7 @@ import Observation
         static let sounds = "rivermind.sounds"
         static let speed = "rivermind.speed"
         static let shortcuts = "rivermind.shortcuts"
+        static let autoMuckLosing = "rivermind.autoMuckLosing"
     }
 }
 

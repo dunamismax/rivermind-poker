@@ -77,6 +77,14 @@ struct SettingsView: View {
                 } footer: {
                     Text("With a keyboard attached: the table's keys work on your turn, voice's while you are in voice.")
                 }
+                Section {
+                    Toggle("Auto-muck losing hands", isOn: $preferences.autoMuckLosing)
+                        .accessibilityIdentifier("settings.autoMuckLosing")
+                } header: {
+                    Text("Showdown")
+                } footer: {
+                    Text(Preferences.autoMuckHint)
+                }
                 voiceSection
             }
             .scrollContentBackground(.hidden)

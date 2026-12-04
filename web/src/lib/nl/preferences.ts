@@ -19,13 +19,16 @@ export type Preferences = {
 	sound: boolean;
 	/** The table's keys and voice's: off leaves every key to the browser. */
 	shortcuts: boolean;
+	/** Auto-muck losing hands at non-all-in showdowns (P8.1). */
+	autoMuckLosing: boolean;
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
 	back: DEFAULT_BACK,
 	speed: 'normal',
 	sound: true,
-	shortcuts: true
+	shortcuts: true,
+	autoMuckLosing: true
 };
 
 export const PREFERENCES_KEY = 'rivermind.settings';
@@ -45,6 +48,9 @@ export const SPEED_TEXT: Record<Speed, string> = {
 
 export const SPEED_HINT =
 	'How quickly cards are dealt and chips move. Off leaves them still, as a system that asks for reduced motion does.';
+
+export const AUTO_MUCK_HINT =
+	'Hide losing hands automatically at showdown (you can still choose Show cards before the next hand). Winning hands and all-in showdowns are always shown.';
 
 /** Each duration of the table's motion is multiplied by this; at zero nothing moves. */
 export function motionFactor(speed: Speed): number {
@@ -69,6 +75,7 @@ export function parsePreferences(text: string | null): Preferences {
 	if (SPEEDS.includes(stored.speed as Speed)) prefs.speed = stored.speed as Speed;
 	if (typeof stored.sound === 'boolean') prefs.sound = stored.sound;
 	if (typeof stored.shortcuts === 'boolean') prefs.shortcuts = stored.shortcuts;
+	if (typeof stored.autoMuckLosing === 'boolean') prefs.autoMuckLosing = stored.autoMuckLosing;
 	return prefs;
 }
 
@@ -77,7 +84,8 @@ export function serializePreferences(prefs: Preferences): string {
 		back: prefs.back,
 		speed: prefs.speed,
 		sound: prefs.sound,
-		shortcuts: prefs.shortcuts
+		shortcuts: prefs.shortcuts,
+		autoMuckLosing: prefs.autoMuckLosing
 	});
 }
 

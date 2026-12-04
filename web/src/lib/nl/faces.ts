@@ -99,6 +99,7 @@ export function seatStatus(info: SeatInfo): string {
 	if (info.sitting_out) return 'Sitting out';
 	if (info.folded) return 'Folded';
 	if (info.all_in) return 'All-in';
+	if (info.mucked) return 'Mucked';
 	if (!info.connected && info.kind === 'human') return 'Away';
 	return '';
 }

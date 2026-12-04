@@ -188,9 +188,10 @@ and playtest work alongside the optional post-1.0 backlog, and
 | Phase | What | Status |
 | --- | --- | --- |
 | 0–7 | Engine, SvelteKit/Node/PostgreSQL stack, E2E table voice, clean 2D look, native iOS TestFlight app, stats/settings/a11y/invites, hardening and `v1.0.0` release | Done (`v1.0.0` released 2026-12-03; iOS TestFlight-only, D-34) |
-| 8 | Optional post-1.0 site/app backlog: guest transfer code (`P8.5`), shared replay links (`P6.1a`), iPad keyboard / 600 × 480 polish (`P5D.12`); `P8.6` closed with `P10.6` | Optional post-1.0 backlog |
-| 9 | Pinnacle Hard & rebuilt blueprints (resumed, D-35): Rust core/trainer/mmap (`P9.3`), HU river search (`P9.12`), safe session adaptation (`P9.15`), potential-aware EMD & 200 bb v2 abstractions (`P9.13`), multiway depth-limited search (`P9.14`) | Active: `P9.1`–`P9.3c`, `P9.11`, `P9.12`, `P9.15` done; `P9.13` v2 production runs & `P9.14` promotion gate in progress |
+| 8 | Table & iOS Essentials (rescoped, D-37): voluntary mucking (`P8.1`, Show/Muck in Web & iOS) and background native iOS E2E voice (`P8.2`) | Active (`P8.1` voluntary mucking, `P8.2` background native iOS voice) |
+| 9 | Pinnacle Hard & rebuilt blueprints (resumed, D-35/D-37): Rust core/trainer/mmap (`P9.3`), HU river search (`P9.12`), safe session adaptation (`P9.15`), potential-aware EMD & 200 bb v2 abstractions (`P9.13`), multiway depth-limited search (`P9.14`), ReBeL value network (`P9.6`), open research write-up (`P9.10`) | Active: `P9.1`–`P9.3c`, `P9.11`, `P9.12`, `P9.15` done; `P9.13` v2 runs, `P9.14` gate, `P9.6` & `P9.10` remaining |
 | 10 | Coherent Easy & Medium (`P10.2`), CC-BY-4.0 PHH human prior (`P10.1`), `RiverMind Lifelike` via `piKL` with cardroom personas (`P10.3`/`P10.4`), Strategy Trainer (`P10.6`), structured poker-player playtest loop (`P10.5`) | Active: `P10.1`, `P10.2`, `P10.3` core, `P10.4`, `P10.6` live; `P10.3` v2 re-eval & `P10.5` playtest iteration remaining |
+| 11 | Accounts (Google Auth), custom usernames, play-chip reloads, leaderboards, rich stats/graphs, friends & invites, push notifications, and play-money Sit-and-Go / MTT tournaments (`P11.1`–`P11.6`, D-37) | Planned post-1.0 roadmap (strictly D-1 play money only, Q-6 zero tracking) |
 
 ## How it works
 

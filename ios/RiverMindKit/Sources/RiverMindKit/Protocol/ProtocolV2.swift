@@ -401,6 +401,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case act(ActMessage)
     case refresh(RefreshMessage)
     case react(ReactMessage)
+    case showCards(ShowCardsMessage)
+    case muckCards(MuckCardsMessage)
 
     /// The `type` that names the message.
     public var type: String {
@@ -414,6 +416,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case .act: "act"
         case .refresh: "refresh"
         case .react: "react"
+        case .showCards: "show_cards"
+        case .muckCards: "muck_cards"
         }
     }
 
@@ -433,6 +437,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case "act": self = .act(try ActMessage(from: decoder))
         case "refresh": self = .refresh(try RefreshMessage(from: decoder))
         case "react": self = .react(try ReactMessage(from: decoder))
+        case "show_cards": self = .showCards(try ShowCardsMessage(from: decoder))
+        case "muck_cards": self = .muckCards(try MuckCardsMessage(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .tag, in: try decoder.container(keyedBy: TagKey.self),
@@ -451,6 +457,8 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case let .act(message): try message.encode(to: encoder)
         case let .refresh(message): try message.encode(to: encoder)
         case let .react(message): try message.encode(to: encoder)
+        case let .showCards(message): try message.encode(to: encoder)
+        case let .muckCards(message): try message.encode(to: encoder)
         }
     }
 }
@@ -1375,6 +1383,8 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
     public static let reserved = EventKind(rawValue: "reserved")
     public static let reservationEnded = EventKind(rawValue: "reservation_ended")
     public static let waitlist = EventKind(rawValue: "waitlist")
+    public static let cardsShown = EventKind(rawValue: "cards_shown")
+    public static let cardsMucked = EventKind(rawValue: "cards_mucked")
 
     /// The values this build knows, in the protocol's order.
     public static let known: [EventKind] = [
@@ -1398,6 +1408,8 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
         .reserved,
         .reservationEnded,
         .waitlist,
+        .cardsShown,
+        .cardsMucked,
     ]
 
     /// Whether this build knows the value.
@@ -2889,6 +2901,64 @@ public struct RefreshMessage: Codable, Sendable, Hashable {
     }
 }
 
+/// Voluntarily reveal your mucked or uncontested winning hand after the hand ends (P8.1).
+public struct ShowCardsMessage: Codable, Sendable, Hashable {
+    public static let type = "show_cards"
+
+    public var tableID: String
+
+    public init(
+        tableID: String
+    ) {
+        self.tableID = tableID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+    }
+}
+
+/// Explicitly muck (keep hidden) your hand after the hand ends, dismissing the show prompt (P8.1).
+public struct MuckCardsMessage: Codable, Sendable, Hashable {
+    public static let type = "muck_cards"
+
+    public var tableID: String
+
+    public init(
+        tableID: String
+    ) {
+        self.tableID = tableID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+    }
+}
+
 public struct RelationItem: Codable, Sendable, Hashable {
     public var ref: String
     public var name: String
@@ -3187,6 +3257,8 @@ public struct SeatInfo: Codable, Sendable, Hashable {
     public var hasCards: Bool
     /// The viewer's own cards, or cards shown at showdown; null when hidden.
     public var cards: [Card]?
+    /// True after a hand ends when this seat mucked its hand unseen (P8.1).
+    public var mucked: Bool?
 
     public init(
         seat: Int,
@@ -3203,7 +3275,8 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         leaving: Bool,
         connected: Bool,
         hasCards: Bool,
-        cards: [Card]? = nil
+        cards: [Card]? = nil,
+        mucked: Bool? = nil
     ) {
         self.seat = seat
         self.name = name
@@ -3220,6 +3293,7 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         self.connected = connected
         self.hasCards = hasCards
         self.cards = cards
+        self.mucked = mucked
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3238,6 +3312,7 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         case connected
         case hasCards = "has_cards"
         case cards
+        case mucked
     }
 
     public init(from decoder: any Decoder) throws {
@@ -3257,6 +3332,7 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         connected = try container.decode(Bool.self, forKey: .connected)
         hasCards = try container.decode(Bool.self, forKey: .hasCards)
         cards = try container.decodeIfPresent([Card].self, forKey: .cards)
+        mucked = try container.decodeIfPresent(Bool.self, forKey: .mucked)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -3276,6 +3352,7 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         try container.encode(connected, forKey: .connected)
         try container.encode(hasCards, forKey: .hasCards)
         if let cards { try container.encode(cards, forKey: .cards) } else { try container.encodeNil(forKey: .cards) }
+        try container.encodeIfPresent(mucked, forKey: .mucked)
     }
 }
 
@@ -4609,6 +4686,10 @@ public struct You: Codable, Sendable, Hashable {
     public var pendingRebuy: Int
     public var sittingOut: Bool
     public var sittingOutNext: Bool
+    /// True after a hand ends when the viewer may voluntarily reveal their hidden cards (P8.1).
+    public var canShow: Bool?
+    /// True after a hand ends when the viewer may explicitly muck and dismiss the show prompt (P8.1).
+    public var canMuck: Bool?
 
     public init(
         playerID: String,
@@ -4619,7 +4700,9 @@ public struct You: Codable, Sendable, Hashable {
         timeBank: Double? = nil,
         pendingRebuy: Int,
         sittingOut: Bool,
-        sittingOutNext: Bool
+        sittingOutNext: Bool,
+        canShow: Bool? = nil,
+        canMuck: Bool? = nil
     ) {
         self.playerID = playerID
         self.seat = seat
@@ -4630,6 +4713,8 @@ public struct You: Codable, Sendable, Hashable {
         self.pendingRebuy = pendingRebuy
         self.sittingOut = sittingOut
         self.sittingOutNext = sittingOutNext
+        self.canShow = canShow
+        self.canMuck = canMuck
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4642,6 +4727,8 @@ public struct You: Codable, Sendable, Hashable {
         case pendingRebuy = "pending_rebuy"
         case sittingOut = "sitting_out"
         case sittingOutNext = "sitting_out_next"
+        case canShow = "can_show"
+        case canMuck = "can_muck"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -4655,6 +4742,8 @@ public struct You: Codable, Sendable, Hashable {
         pendingRebuy = try container.decode(Int.self, forKey: .pendingRebuy)
         sittingOut = try container.decode(Bool.self, forKey: .sittingOut)
         sittingOutNext = try container.decode(Bool.self, forKey: .sittingOutNext)
+        canShow = try container.decodeIfPresent(Bool.self, forKey: .canShow)
+        canMuck = try container.decodeIfPresent(Bool.self, forKey: .canMuck)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -4668,5 +4757,7 @@ public struct You: Codable, Sendable, Hashable {
         try container.encode(pendingRebuy, forKey: .pendingRebuy)
         try container.encode(sittingOut, forKey: .sittingOut)
         try container.encode(sittingOutNext, forKey: .sittingOutNext)
+        try container.encodeIfPresent(canShow, forKey: .canShow)
+        try container.encodeIfPresent(canMuck, forKey: .canMuck)
     }
 }

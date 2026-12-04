@@ -383,6 +383,20 @@ export class NlConnection {
 			: false;
 	}
 
+	/** Voluntarily reveal hidden cards after the hand ends (P8.1). */
+	showCards(): boolean {
+		const view = this.view;
+		if (!view || !view.you.can_show) return false;
+		return this.#send({ type: 'show_cards', table_id: view.table_id }, false);
+	}
+
+	/** Explicitly muck hidden cards after the hand ends (P8.1). */
+	muckCards(): boolean {
+		const view = this.view;
+		if (!view || !view.you.can_muck) return false;
+		return this.#send({ type: 'muck_cards', table_id: view.table_id }, false);
+	}
+
 	/** Who this player muted or blocked, by public reference. */
 	relationOf(ref: string | null): RelationKind | null {
 		return ref ? (this.relations.find((r) => r.ref === ref)?.kind ?? null) : null;

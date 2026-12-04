@@ -626,6 +626,7 @@ struct DockLine: View {
     let model: TableModel
     let table: TableConnection
     let view: TableView
+    @Environment(Preferences.self) private var preferences
 
     /// The settled hand on the felt, when the guest was dealt into it: it can be reviewed.
     private var settled: Int? {
@@ -676,6 +677,29 @@ struct DockLine: View {
             .frame(maxWidth: .infinity, minHeight: 20)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Before your turn")
+        } else if TableWords.canShowCards(view) {
+            VStack(spacing: 2) {
+                Text(TableWords.dockLine(view))
+                    .font(.system(size: Metrics.textXS))
+                    .lineLimit(1)
+                    .frame(height: 13)
+                    .foregroundStyle(Palette.mist.text)
+                    .accessibilityIdentifier("table.dock")
+                HStack(spacing: 8) {
+                    Button("Show cards") { table.showCards() }
+                        .buttonStyle(.kit(.amber, small: true))
+                        .disabled(!table.connected)
+                        .accessibilityIdentifier("table.showCards")
+                    if TableWords.canMuckCards(view, autoMuckLosing: preferences.autoMuckLosing) {
+                        Button("Muck") { table.muckCards() }
+                            .buttonStyle(.kit(small: true))
+                            .disabled(!table.connected)
+                            .accessibilityIdentifier("table.muckCards")
+                    }
+                    reviewButton
+                }
+            }
+            .frame(maxWidth: .infinity)
         } else {
             HStack(spacing: 8) {
                 Text(TableWords.dockLine(view))

@@ -76,6 +76,8 @@ export interface ReplaySeat {
 	total: number;
 	folded: boolean;
 	allIn: boolean;
+	/** Mucked unseen at showdown (P8.1); set on showdown and result steps. */
+	mucked: boolean;
 	/** Chips taken from the pots; set on the result step. */
 	won: number;
 	/** Chips won or lost in the hand; set on the result step. */
@@ -185,8 +187,10 @@ export function buildReplay(detail: HandDetail): ReplayStep[] {
 		pot += amount;
 		if (isAllIn) allIn.add(seat);
 	};
-	const seats = (final = false): ReplaySeat[] =>
-		detail.seats.map((s) => ({
+	const seats = (kind: StepKind): ReplaySeat[] => {
+		const final = kind === 'result';
+		const settledShowdown = detail.hand.showdown && (kind === 'showdown' || final);
+		return detail.seats.map((s) => ({
 			seat: s.seat,
 			name: s.name,
 			kind: s.kind,
@@ -197,9 +201,11 @@ export function buildReplay(detail: HandDetail): ReplayStep[] {
 			total: total.get(s.seat) ?? 0,
 			folded: folded.has(s.seat),
 			allIn: allIn.has(s.seat),
+			mucked: settledShowdown && !folded.has(s.seat) && !s.shown,
 			won: 0,
 			net: final ? s.net : null
 		}));
+	};
 	const push = (
 		kind: StepKind,
 		text: string,
@@ -213,7 +219,7 @@ export function buildReplay(detail: HandDetail): ReplayStep[] {
 			lines: [text],
 			board: detail.hand.board.slice(0, BOARD[street]),
 			pot,
-			seats: seats(kind === 'result'),
+			seats: seats(kind),
 			acting,
 			amount,
 			awards: []
@@ -273,6 +279,15 @@ export function buildReplay(detail: HandDetail): ReplayStep[] {
 	}
 
 	const lines: string[] = [];
+	if (!detail.hand.showdown) {
+		const voluntary = detail.seats.filter((s) => s.shown && s.cards);
+		if (voluntary.length) {
+			revealed = true;
+			for (const s of voluntary) {
+				lines.push(`${s.name} shows ${s.cards!.map(shortCard).join(' ')}.`);
+			}
+		}
+	}
 	if (detail.uncalled) {
 		const { seat, amount } = detail.uncalled;
 		pot -= amount;

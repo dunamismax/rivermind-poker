@@ -62,6 +62,18 @@ public enum TableWords {
         return hand.result != nil || hand.handNo > 1
     }
 
+    /// Whether the viewer may voluntarily reveal their hidden cards after the last hand ended (P8.1).
+    public static func canShowCards(_ view: TableView) -> Bool {
+        view.you.canShow == true && view.hand?.result != nil
+    }
+
+    /// Whether to show an explicit Muck button beside Show cards (P8.1): always shown on
+    /// an uncontested pot win, and shown on a losing non-all-in showdown when auto-muck is off.
+    public static func canMuckCards(_ view: TableView, autoMuckLosing: Bool) -> Bool {
+        guard view.you.canMuck == true, let result = view.hand?.result else { return false }
+        return !result.showdown || !autoMuckLosing
+    }
+
     /// A seat the viewer could take: empty or a bot's, and not held for someone.
     public static func hasSeatRoom(_ view: TableView) -> Bool {
         let held = Set(view.holds.map(\.seat))
@@ -172,6 +184,10 @@ public enum TableWords {
         if event.kind == .board, let cards = event.cards, !cards.isEmpty {
             let street = event.street == .flop ? "Flop" : event.street == .turn ? "Turn" : "River"
             return "\(street): \(cards.map(Wording.cardName).joined(separator: ", "))"
+        }
+        if event.kind == .cardsShown, let cards = event.cards, !cards.isEmpty {
+            let who = entry.who ?? nameOf(view, event.seat ?? 0)
+            return "\(who) shows \(cards.map(Wording.cardName).joined(separator: ", "))"
         }
         if event.kind == .handEnded {
             guard let hand = view.hand, hand.handNo == event.handNo, let result = hand.result, !result.pots.isEmpty

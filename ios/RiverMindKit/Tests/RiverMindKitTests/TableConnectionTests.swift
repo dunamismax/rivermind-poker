@@ -490,4 +490,36 @@ final class Harness {
         #expect(watcher.moved(to: cellular))
         #expect(watcher.moved(to: wifi))
     }
+
+    @Test func showCardsAndMuckCardsSendOnlyWhenAllowed() async throws {
+        let h = Harness()
+        var message = recordedTable { ($0["hand"] as? [String: Any])?["result"] is [String: Any] }
+        let table = message["table_id"] as! String
+        h.connection.follow(table)
+        await eventually { h.socket.types == ["hello", "join_table"] && h.connection.connected }
+
+        // Without can_show / can_muck, neither message is sent.
+        h.socket.deliver(message)
+        await eventually { h.connection.view != nil }
+        #expect(!h.connection.showCards())
+        #expect(!h.connection.muckCards())
+
+        // With can_show and can_muck, both send the protocol v2 messages.
+        var view = message["view"] as! [String: Any]
+        var me = you(view)
+        me["can_show"] = true
+        me["can_muck"] = true
+        view["you"] = me
+        view["seq"] = (view["seq"] as! Int) + 1
+        message["view"] = view
+        h.socket.deliver(message)
+        await eventually { h.connection.view?.you.canShow == true }
+
+        #expect(h.connection.showCards())
+        #expect(h.connection.muckCards())
+        await eventually { h.socket.types.suffix(2) == ["show_cards", "muck_cards"] }
+        let lastTwo = h.socket.sent.suffix(2)
+        #expect(lastTwo.first?["table_id"] as? String == table)
+        #expect(lastTwo.last?["table_id"] as? String == table)
+    }
 }

@@ -467,10 +467,14 @@ function streetHeader(street: Street, board: readonly number[]): string {
  * With a seat number, only that seat's cards and the hands shown at showdown
  * appear; mucked and folded hands stay hidden (rule 12.4).
  */
-export function formatText(state: HandState, viewer: number | null = null): string {
+export function formatText(
+	state: HandState,
+	viewer: number | null = null,
+	extraShown?: readonly number[]
+): string {
 	const config = state.config;
 	const result = state.result;
-	const shown = new Set(result?.shown ?? []);
+	const shown = new Set([...(result?.shown ?? []), ...(extraShown ?? [])]);
 	const ante = config.ante ? ` · Ante ${chips(config.ante)}` : '';
 	const lines = [
 		`RiverMind Poker · No-limit hold'em · ${numSeats(state)} seats · ` +
@@ -524,6 +528,13 @@ export function formatText(state: HandState, viewer: number | null = null): stri
 				if (shown.has(seat)) lines.push(`S${seat} shows ${hand(hole)} (${describe(rank)})`);
 				else if (visible(seat)) lines.push(`S${seat} mucks ${hand(hole)}`);
 				else lines.push(`S${seat} mucks`);
+			}
+		} else if (extraShown && extraShown.length > 0) {
+			for (const seat of extraShown) {
+				const hole = state.holeCards[seat];
+				if (hole !== null && state.dealtIn[seat] && !state.folded[seat]) {
+					lines.push(`S${seat} shows ${hand(hole)}`);
+				}
 			}
 		}
 		lines.push('*** Result ***');

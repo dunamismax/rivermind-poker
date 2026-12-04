@@ -211,6 +211,8 @@ struct HandReplayView: View {
                         Tag(text: "Folded", colour: Palette.ink, ink: Palette.paperShade)
                     } else if seat.allIn {
                         Tag(text: "All-in", colour: Palette.ink, ink: Palette.paperShade)
+                    } else if seat.mucked {
+                        Tag(text: "Mucked", colour: Palette.ink, ink: Palette.paperShade)
                     }
                 }
             }

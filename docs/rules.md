@@ -188,7 +188,7 @@ The pots add up to the 1,800 contributed. If B has the best hand, B wins the mai
 
 12.3. The first hand is always shown. Each later player shows only if their hand beats or ties the best hand shown so far for at least one pot they are eligible for, or no hand has yet been shown for that pot. Otherwise their hand is mucked, and other players never see it. Every pot winner is therefore shown.
 
-12.4. A player who has folded never shows. A player who wins because everyone else folded does not show. Players cannot choose to show or muck in 1.0. Hand histories keep a mucked hand only for the player who held it.
+12.4. A player who has folded never shows. At a non-all-in showdown, winning hands and the first hand to show are always revealed; any subsequent losing hand in showdown order is mucked unseen by default, and a player who wins an uncontested pot (everyone else folded) keeps their cards hidden by default. Before the next hand starts, a seated player whose hand was mucked at a non-all-in showdown or who won an uncontested pot may voluntarily choose **Show cards** to reveal their hole cards to the table and hand history, or **Muck** to keep them hidden (P8.1). Mucked cards are never sent to other players or spectators; hand histories keep a mucked hand only for the player who held it.
 
 **Example.** On the river S1 bets and S3 and S5 call, with the button on S0. S1 shows first with two pair. S3 holds one pair, which loses to two pair, so S3 mucks. S5 holds a straight, so S5 shows and wins. If the river had been checked round, S1 would still show first, as the first player left of the button.
 
@@ -218,7 +218,7 @@ These are the points where card rooms differ, with the option this game uses.
 | Short big blind | Others must still call a full big blind (rule 3.3) | The short amount becomes the current bet | Common tournament and online rule; keeps the minimum raise unchanged. |
 | Reopening after an incomplete raise | Only a full raise in total reopens (section 8) | A raise of at least half the minimum reopens | Poker TDA rule, standard online. |
 | Odd chips | One at a time from the first seat left of the button, per pot (rule 11.2) | To the best suit by high card | Required by the plan, simple and deterministic. |
-| Showing hands | Auto-muck hands that cannot win or tie; all-in hands are tabled (section 12) | Every hand shown at showdown, or players choose | Matches online practice and keeps mucked cards private, which the hand replayer relies on (P6.1). |
+| Showing hands | Auto-muck hands that cannot win or tie, with voluntary **Show cards** / **Muck** before the next hand (`P8.1`); all-in hands and winning showdown hands are always tabled (section 12) | Every hand shown at showdown, or no voluntary show | Matches online cardroom practice, keeps mucked cards private unless the holder chooses to show, and prevents hiding winning or all-in hands. |
 | Burn cards | Burned before each street (rule 1.3) | No burn cards | Matches live dealing, so a deck order replays exactly as a dealer would deal it. |
 | Timeout action | Check if possible, otherwise fold (rule 13.1) | Always fold | The plan’s default; never folds a free hand. |
 | Time bank | 30 seconds, regaining 2 per hand; not used while disconnected (rule 13.1 and 13.2) | A fixed bank per session, or none | Lets players think on big decisions without letting a missing player stall the table. |

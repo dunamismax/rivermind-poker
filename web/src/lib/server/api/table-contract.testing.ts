@@ -100,8 +100,8 @@ export async function contractServer(options: ContractOptions = {}): Promise<Tes
 	const server = new TestServer({
 		seed: contract.seed / 1000,
 		now: () => contract.now,
-		// The session was recorded before deals were committed to (P7.9).
-		runner: { clock: new ManualClock(contract.now), dealSalts: null },
+		// The session was recorded before deals were committed to (P7.9) and voluntary mucking (P8.1).
+		runner: { clock: new ManualClock(contract.now), dealSalts: null, voluntaryMucking: false },
 		site: { secret: Buffer.from(contract.secret), ...options.site },
 		tables: {
 			tableIds: numbered('t'),

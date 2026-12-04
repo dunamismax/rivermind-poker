@@ -63,6 +63,21 @@ export function reviewable(view: TableView): boolean {
 	return view.hand !== null && ((view.hand.result ?? null) !== null || view.hand.hand_no > 1);
 }
 
+/** Whether the viewer may voluntarily reveal their hidden cards after the last hand ended (P8.1). */
+export function canShowCards(view: TableView): boolean {
+	return Boolean(view.you.can_show && view.hand?.result);
+}
+
+/**
+ * Whether to show an explicit Muck button beside Show cards (P8.1): always shown on
+ * an uncontested pot win, and shown on a losing non-all-in showdown when auto-muck is off.
+ */
+export function canMuckCards(view: TableView, autoMuckLosing: boolean): boolean {
+	const result = view.hand?.result;
+	if (!view.you.can_muck || !result) return false;
+	return !result.showdown || !autoMuckLosing;
+}
+
 /** A seat the viewer could take: empty or a bot's, and not held for someone. */
 export function hasSeatRoom(view: TableView): boolean {
 	const held = new Set(view.holds.map((h) => h.seat));
@@ -169,6 +184,10 @@ export function spokenEvent(
 	if (event.kind === 'board' && event.cards && event.cards.length > 0) {
 		const street = event.street === 'flop' ? 'Flop' : event.street === 'turn' ? 'Turn' : 'River';
 		return `${street}: ${event.cards.map(cardName).join(', ')}`;
+	}
+	if (event.kind === 'cards_shown' && event.cards && event.cards.length > 0) {
+		const seat = event.seat ?? 0;
+		return `${name(seat)} shows ${event.cards.map(cardName).join(', ')}`;
 	}
 	if (event.kind === 'hand_ended') {
 		const result = view.hand?.hand_no === event.hand_no ? (view.hand?.result ?? null) : null;

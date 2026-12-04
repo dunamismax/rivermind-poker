@@ -473,6 +473,9 @@ export class Tables {
 				this.site.clock()
 			);
 		}
+		for (const reveal of runner.table.handReveals) {
+			archive.reveal(runner.tableId, reveal.handNo, reveal.shown);
+		}
 	}
 
 	// Wallets
@@ -1494,6 +1497,12 @@ export class Tables {
 				break;
 			case 'react':
 				this.react(connection, runner, message.reaction);
+				break;
+			case 'show_cards':
+				await runner.showCards(playerId);
+				break;
+			case 'muck_cards':
+				await runner.muckCards(playerId);
 				break;
 			case 'sit_out':
 				await runner.sitOut(playerId);

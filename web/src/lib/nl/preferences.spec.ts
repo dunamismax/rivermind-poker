@@ -11,18 +11,25 @@ import {
 } from './preferences.ts';
 
 describe('table settings (P6.5)', () => {
-	test('start at the site defaults: the burgundy lattice, normal speed, sounds and keys on', () => {
+	test('start at the site defaults: the burgundy lattice, normal speed, sounds, keys and auto-muck on', () => {
 		expect(parsePreferences(null)).toEqual({
 			back: 'lattice-burgundy',
 			speed: 'normal',
 			sound: true,
-			shortcuts: true
+			shortcuts: true,
+			autoMuckLosing: true
 		});
 		expect(DEFAULT_PREFERENCES.back).toBe(CARD_BACKS[0]);
 	});
 
 	test('read each stored choice and fall back on anything malformed', () => {
-		const stored = { back: 'lattice-navy', speed: 'fast', sound: false, shortcuts: false };
+		const stored = {
+			back: 'lattice-navy',
+			speed: 'fast',
+			sound: false,
+			shortcuts: false,
+			autoMuckLosing: false
+		};
 		expect(parsePreferences(JSON.stringify(stored))).toEqual(stored);
 		expect(parsePreferences(serializePreferences(stored as never))).toEqual(stored);
 		for (const text of ['{', '[]', '"x"', 'null', '{"back":"pixel","speed":"slow","sound":1}'])

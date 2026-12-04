@@ -119,7 +119,12 @@ export function configFromDict(data: unknown): TableConfig {
 
 /** A complete, versioned snapshot of `table` between changes. */
 export function tableToDict(table: Table): JsonObject {
-	if (table.events.length || table.finished.length || table.departures.length) {
+	if (
+		table.events.length ||
+		table.finished.length ||
+		table.handReveals.length ||
+		table.departures.length
+	) {
 		throw new Error("drain a table's events, finished hands and departures before saving it");
 	}
 	const turn = table.turn;
@@ -157,7 +162,13 @@ export function tableToDict(table: Table): JsonObject {
 		})),
 		waitlist: table.waitlist.map((w) => ({ player_id: w.playerId, name: w.name })),
 		// A hand in progress keeps its deal's salts (P7.9), so a restart keeps its commitment.
-		...(table.deal !== null && table.handInProgress ? { deal_salts: [...table.deal.salts] } : {})
+		...(table.deal !== null && table.handInProgress ? { deal_salts: [...table.deal.salts] } : {}),
+		...(table.voluntaryShown.size
+			? { voluntary_shown: [...table.voluntaryShown].sort((a, b) => a - b) }
+			: {}),
+		...(table.voluntaryMucked.size
+			? { voluntary_mucked: [...table.voluntaryMucked].sort((a, b) => a - b) }
+			: {})
 	};
 }
 
@@ -248,6 +259,18 @@ export function tableFromDict(data: unknown, clock?: () => number): Table {
 				if (!isObject(w)) throw new Bad('a waitlist entry must be an object');
 				return { playerId: String(field(w, 'player_id')), name: String(field(w, 'name')) };
 			});
+		}
+		if (Array.isArray(data.voluntary_shown)) {
+			for (const s of data.voluntary_shown) {
+				const seat = int(s, 'voluntary_shown');
+				if (seat >= 0 && seat < config.seatCount) table.voluntaryShown.add(seat);
+			}
+		}
+		if (Array.isArray(data.voluntary_mucked)) {
+			for (const s of data.voluntary_mucked) {
+				const seat = int(s, 'voluntary_mucked');
+				if (seat >= 0 && seat < config.seatCount) table.voluntaryMucked.add(seat);
+			}
 		}
 		return table;
 	} catch (error) {

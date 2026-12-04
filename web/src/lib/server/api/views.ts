@@ -52,12 +52,28 @@ export function handSummary(played: PlayedHand, seat: number): p.HandSummary {
 	return summary(played, replayRecord(played.record), seat);
 }
 
+/** Voluntary post-hand shown seats recorded on a hand history document (P8.1). */
+function voluntaryShownOf(record: Record<string, unknown>, seatCount: number): number[] {
+	const raw = record.voluntary_shown;
+	if (!Array.isArray(raw)) return [];
+	const out: number[] = [];
+	for (const value of raw) {
+		if (Number.isInteger(value) && value >= 0 && value < seatCount && !out.includes(value)) {
+			out.push(value);
+		}
+	}
+	return out;
+}
+
 /** A hand as the player in `seat` may see it: their cards and the hands shown, nothing mucked. */
 export function handDetail(played: PlayedHand, seat: number): p.HandDetail {
 	const state = replayRecord(played.record);
 	const result = state.result;
 	if (result === null) throw new Error(`hand ${played.handId} is not over`);
-	const shown = new Set(result.shown);
+	const extraShown = voluntaryShownOf(played.record, state.startingStacks.length).filter(
+		(s) => state.dealtIn[s] && !state.folded[s] && !result.shown.includes(s)
+	);
+	const shown = new Set([...result.shown, ...extraShown]);
 	const names = new Map(played.seats.map((record) => [record.seat, record.name]));
 	const seats: p.HandSeat[] = played.seats.map((record) => {
 		const hole = state.holeCards[record.seat];
@@ -73,17 +89,17 @@ export function handDetail(played: PlayedHand, seat: number): p.HandDetail {
 			net: record.net
 		};
 	});
-	const text = formatText(state, seat).replace(
+	const text = formatText(state, seat, extraShown.length ? extraShown : undefined).replace(
 		/\bS([0-8])\b/g,
 		(found, n: string) => names.get(Number(n)) ?? found
 	);
 	// The deal's proof (P7.9) opens only what this viewer saw: their cards, the board
-	// dealt and the hands shown.
+	// dealt and the hands shown (including voluntary post-hand reveals, never mucked cards).
 	const salts = recordSalts(played.record);
 	const visible = [
 		...(state.holeCards[seat] ?? []),
 		...state.board,
-		...result.shown.flatMap((s) => state.holeCards[s] ?? [])
+		...[...shown].flatMap((s) => state.holeCards[s] ?? [])
 	];
 	const detail: p.HandDetail = {
 		hand: summary(played, state, seat),
@@ -187,7 +203,10 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 	const hand = table.hand;
 	const inProgress = table.handInProgress;
 	const result = hand?.result ?? null;
-	const shown = new Set(result?.shown ?? []);
+	const shownList = table.effectiveShown();
+	const shown = new Set(shownList);
+	const muckedList = table.effectiveMucked();
+	const voluntary = runner.options.voluntaryMucking;
 	const seats: (p.SeatInfo | null)[] = table.seats.map((player, seat) => {
 		if (player === null) return null;
 		const dealt =
@@ -216,7 +235,8 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 			leaving: player.leaving,
 			connected: player.connected,
 			has_cards: hasCards,
-			cards
+			cards,
+			...(voluntary && dealt && table.isSeatMucked(seat) ? { mucked: true } : {})
 		};
 	});
 	let handInfo: p.HandInfo | null = null;
@@ -235,8 +255,8 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 						? null
 						: { seat: result.uncalled[0], amount: result.uncalled[1] },
 				showdown: result.showdown,
-				shown: [...result.shown],
-				mucked: [...result.mucked],
+				shown: shownList,
+				mucked: muckedList,
 				winnings: [...result.winnings],
 				net: hand.stacks.map((stack, s) =>
 					hand.dealtIn[s] ? stack - (hand.startingStacks[s] ?? 0) : 0
@@ -310,7 +330,8 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 			time_bank: you?.timeBank ?? null,
 			pending_rebuy: you?.pendingRebuy ?? 0,
 			sitting_out: you?.sittingOut ?? false,
-			sitting_out_next: you?.sitOutNext ?? false
+			sitting_out_next: you?.sitOutNext ?? false,
+			...(voluntary && table.canShowCards(playerId) ? { can_show: true, can_muck: true } : {})
 		},
 		private: runner.private,
 		invite: runner.invite,
@@ -379,6 +400,9 @@ export function tableEvents(events: readonly TableEvent[]): p.TableEvent[] {
 				break;
 			case 'board':
 				out.street = data.street;
+				out.cards = (data.cards as string[]).map((c) => toCard(card(c)));
+				break;
+			case 'cards_shown':
 				out.cards = (data.cards as string[]).map((c) => toCard(card(c)));
 				break;
 		}

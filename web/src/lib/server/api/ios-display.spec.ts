@@ -110,11 +110,13 @@ import {
 	offersPreActions,
 	preActionMove
 } from '../../nl/preaction.ts';
-import { SPEEDS, SPEED_HINT, SPEED_TEXT } from '../../nl/preferences.ts';
+import { AUTO_MUCK_HINT, SPEEDS, SPEED_HINT, SPEED_TEXT } from '../../nl/preferences.ts';
 import { SHORTCUTS } from '../../nl/shortcuts.ts';
 import {
 	buyInHint,
 	busted,
+	canMuckCards,
+	canShowCards,
 	dealtIn,
 	dockLine,
 	emptySeat,
@@ -403,6 +405,12 @@ function seatCases(views: p.TableView[]) {
 		ref: null,
 		bot: 'lifelike'
 	});
+	infos.push({
+		...SEAT,
+		seat: 1,
+		name: 'Bob',
+		mucked: true
+	});
 	const seen = new Set<string>();
 	return infos
 		.filter((info) => {
@@ -455,7 +463,10 @@ const EVENTS: Omit<p.TableEvent, 'seq'>[] = [
 	{ kind: 'leaving', seat: 1 },
 	{ kind: 'waitlist', count: 2 },
 	{ kind: 'sitting_out_next', seat: 0 },
-	{ kind: 'rebuy_pending', seat: 0, amount: 100 }
+	{ kind: 'rebuy_pending', seat: 0, amount: 100 },
+	{ kind: 'cards_shown', seat: 1, cards: parse('As Kd') },
+	{ kind: 'cards_shown', seat: 1 },
+	{ kind: 'cards_mucked', seat: 2 }
 ];
 
 function eventCases(messages: p.TableMessage[]) {
@@ -898,6 +909,14 @@ function tableViews(views: p.TableView[]): p.TableView[] {
 				view.seats.map((s, i) => (i === mine && s ? { ...s, stack } : s));
 			add({ ...view, you: { ...view.you, sitting_out: true } });
 			add({ ...view, you: { ...view.you, pending_rebuy: 250 } });
+			if (view.hand?.result) {
+				add({ ...view, you: { ...view.you, can_show: true, can_muck: true } });
+				add({
+					...view,
+					hand: { ...view.hand, result: { ...view.hand.result, showdown: false } },
+					you: { ...view.you, can_show: true, can_muck: true }
+				});
+			}
 			add({ ...view, seats: seats(0) });
 			add({ ...view, seats: seats(0), hand: view.hand ? { ...view.hand, result: null } : null });
 			add({ ...view, seats: seats(me.stack + 1) });
@@ -940,6 +959,9 @@ function tableCases(messages: p.TableMessage[]) {
 		busted: busted(view),
 		dealtIn: dealtIn(view),
 		reviewable: reviewable(view),
+		canShow: canShowCards(view),
+		canMuckAuto: canMuckCards(view, true),
+		canMuckPrompt: canMuckCards(view, false),
 		room: hasSeatRoom(view),
 		empty: view.seats.map((_, seat) => emptySeat(view, seat)),
 		handLine: handLine(view),
@@ -1160,6 +1182,7 @@ describe('the iPhone app display fixture', () => {
 				})),
 				speeds: SPEEDS.map((speed) => ({ speed, text: SPEED_TEXT[speed] })),
 				speedHint: SPEED_HINT,
+				autoMuckHint: AUTO_MUCK_HINT,
 				shortcuts: SHORTCUTS
 			},
 			replays,

@@ -112,8 +112,10 @@
 					at once, before the rest of the board is dealt.
 				</li>
 				<li>
-					You cannot choose to show or to muck. A folded hand is never shown, and a mucked hand
-					stays in your own hand history alone.
+					Before the next hand starts, you may choose <strong>Show cards</strong> to reveal a mucked
+					losing hand or an uncontested pot win (or <strong>Muck</strong> to keep it hidden). A folded
+					hand is never shown, winning and all-in hands are always shown, and a mucked hand stays in your
+					own hand history alone.
 				</li>
 			</ul>
 			<p class={example}>

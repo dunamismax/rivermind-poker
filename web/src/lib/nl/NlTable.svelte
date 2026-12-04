@@ -36,6 +36,8 @@
 		EMPTY_SEAT_TEXT,
 		buyInHint,
 		busted as bustedAt,
+		canMuckCards,
+		canShowCards,
 		dealtIn as dealtInAt,
 		dockLine,
 		emptySeat as emptyAt,
@@ -310,6 +312,8 @@
 		result ? potLines(result, nameOf).map((text, i) => ({ key: i, text })) : []
 	);
 	const myTurn = $derived(myTurnAt(view));
+	const canShow = $derived(canShowCards(view));
+	const canMuck = $derived(canMuckCards(view, preferences.autoMuckLosing));
 
 	// Acting ahead of the turn (P6.5): one choice at a time, for this hand only, taken
 	// once when the turn comes. The boxes stand in the dock where the action panel's
@@ -1254,9 +1258,29 @@
 				</div>
 			{/if}
 			<div
-				class="waiting ui-inset flex min-h-32 flex-wrap items-center justify-center gap-x-6 gap-y-2 px-6 py-2 text-center text-mist phone:min-h-28 phone:py-0 phone:text-s"
+				class="waiting ui-inset flex min-h-32 flex-wrap items-center justify-center gap-x-4 gap-y-2 px-6 py-2 text-center text-mist phone:min-h-28 phone:py-1 phone:text-s"
 			>
 				<p role="status">{dockLine(view) || '\u00a0'}</p>
+				{#if canShow}
+					<button
+						type="button"
+						class="ui-btn small amber"
+						disabled={!connection.connected}
+						onclick={() => connection.showCards()}
+					>
+						Show cards
+					</button>
+				{/if}
+				{#if canMuck}
+					<button
+						type="button"
+						class="ui-btn small"
+						disabled={!connection.connected}
+						onclick={() => connection.muckCards()}
+					>
+						Muck
+					</button>
+				{/if}
 				{#if result && hand && dealtIn}
 					<button
 						type="button"
