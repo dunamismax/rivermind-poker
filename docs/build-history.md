@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff rotated from BUILD.md on 2026-12-04 (`P9.13` `hu-m2-s0-1500m`)
+
+**2026-12-03 · Closed `P9.12`: evaluated river, safe Maxmargin, turn and flop search; promoted heads-up real-time river search on `hu-m1-s0-1024m` and published Slumbot & GTO Wizard benchmarks.**
+- **Evaluated & compared all HU search levels (`b88a836`, `b7db936`, `c965dfb`, `docs/bots.md`):** flop search (`flop-search-resolve`/`maxmargin`, 11.7–12.1 s mean / 17.9–20.2 s p95 on Mac) and `turn-search-maxmargin` (60% timeouts at 4 tables on `ubuntu-vm`, 88% straight fold in `bet-audit q8` Scenario B) do not fit live multi-table serving; `search-maxmargin` missed the 40k gate (`−1.93`, `−8.78 to +4.92`, AIVAT `−5.72`; 20k LBR `+91.93`) because pure Maxmargin without reach weighting over-defends OOP in the big blind (`−21.35 bb/100` vs unsafe river search) against an imperfect blueprint without lowering LBR.
+- **Promoted heads-up river `search` through the raised gate (`docs/models.json`, `docs/models.md`, `web/src/lib/champions.json`):** 50,000-deal duplicate evaluation with AIVAT (`hu-m1-s0-1024m-search-50k.md`) passed every matchup (`+54.93` vs Easy, `+252.93` vs calling station, **`+7.03` (`+0.81 to +13.25`)** vs blueprint), alongside 20,000-deal LBR **`+91.61` (`+73.06 to +110.16`)** vs blueprint `+126.52` and 100% pass on `bet-audit q8` (100% call Aces full, 100% fold all two pair).
+- **Published 200 bb outside benchmarks (`P9.2`) & verified `ubuntu-vm` serving budget:** river `search` led both external benchmarks (**GTO Wizard AIVAT `−18.81` (`−25.65 to −11.97`)** vs blueprint `−22.50` / Maxmargin `−26.50`; **Slumbot `+0.65` (`−31.41 to +32.72`)** vs `−10.35` / `−7.10`), while pre-river 200 bb mapping leaks (`20.9–22.0%` `below_smallest`) confirm `P9.13`'s 200 bb depth class is the next leap. On `ubuntu-vm` (`SEARCH_TIME_LIMIT_MS = 2000`), river `search` had **0% timeouts across 1/2/4 concurrent tables** (`p95` `1,057 / 1,146 / 1,374 ms`), 29.5% clean fallback at 8 tables, and 4 concurrent `rivermind.node` calls kept event-loop tick gap at `10.5 ms` (zero blocking) and RSS at `121.2 MiB`.
+- **Full Web & Rust gates passed (changes what is deployed: `web/src/lib/champions.json`):** `pnpm check`, `pnpm lint`, `champions-verify`, Vitest with PostgreSQL (121 files, 1,442 passed, 8 skipped), `pnpm build` (CSP clean), Playwright Chromium desktop+phone (114 passed, 10 skipped), and clean-scratch Rust `fmt`/`clippy`/`registry` (17/17). **Next:** deploy promoted HU river search live, then continue `P9.13` (rebuilt 200 bb / EMD / native 9-seat blueprints) and `P10.2`/`P10.3`.
+
 ### P10.2 · Rebuild RiverMind Easy and Medium as coherent players (closed 2026-12-04)
 
 - [x] **P10.2 · Rebuild RiverMind Easy and Medium as coherent players** · Depends on: P9.13, P10.1

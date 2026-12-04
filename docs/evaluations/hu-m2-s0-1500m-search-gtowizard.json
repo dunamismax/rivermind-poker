@@ -1,0 +1,51 @@
+{
+  "aivat": {
+    "bb_per_100": -10.22,
+    "hands": 4000,
+    "high": -3.91,
+    "low": -16.54
+  },
+  "decisions": 10061,
+  "in_the_big_blind": {
+    "bb_per_100": -80.91,
+    "hands": 2016,
+    "high": -8.06,
+    "low": -153.76
+  },
+  "on_the_button": {
+    "bb_per_100": 6.71,
+    "hands": 1984,
+    "high": 81.93,
+    "low": -68.51
+  },
+  "policy": {
+    "below_smallest": 1782,
+    "decisions": 8685,
+    "hands": 4000,
+    "off_tree": 1300,
+    "reentries": 6,
+    "searched": 1376,
+    "trained": 8685,
+    "trained_share": 1.0
+  },
+  "run": {
+    "bundle": "artifacts/models/hu-m2-s0-1500m/bundle",
+    "bundle_identity": "580fe51d5ac043c97d749f979e8bd0a1166c31ad9e2d942bf60a35a7113a84aa",
+    "player": "river search",
+    "search": {
+      "floor": 0.002,
+      "iterations": 400,
+      "rivers_per_iteration": 3,
+      "turn": false,
+      "turn_iterations": 100
+    },
+    "seed": 0,
+    "service": "gtowizard"
+  },
+  "winnings": {
+    "bb_per_100": -37.45,
+    "hands": 4000,
+    "high": 14.9,
+    "low": -89.81
+  }
+}
