@@ -99,3 +99,36 @@ nice -n 19 crates/target/release/blueprint evaluate artifacts/models/<6max-s2>/b
 nice -n 19 crates/target/release/blueprint lbr artifacts/models/<6max-s2>/bundle \
   --level multiway-search --name <6max-s2>-mw-search-lbr --deals 5000 --threads 3
 ```
+
+---
+
+## 7. Preview on the unpromoted v2 `6max-s2-s0-6000m` (2026-12-04)
+
+**A preview, not the gate.** `6max-s2-s0-6000m` (`artifacts/models/6max-s2-s0-6000m/bundle`, [its report](6max-s2-s0-6000m.md)) is trained and exported but not promoted: its promotion waits on the owner's decision about the inconclusive 100 bb head-to-head (`P9.13`). This run repeats sections 2 to 5 at 6-max, with the same sizes, seed (`20261204`) and settings (`multiway-search`, `turn = false`), on the v2 bundle, through `multiway-search-eval --six-only` (`83b9dbb`; the report records `7a7aabe`, whose `crates/` are the same). It ran at `threads = 3`, `nice -n 19`, beside the 5-worker native `9max-s2` training run. Nine-seat cells wait for native `9max-s2`. Raw JSON: [`p9-14-multiway-search-6max-s2-preview.json`](p9-14-multiway-search-6max-s2-preview.json).
+
+| Measure (6-max) | v1 `6max-s1-s0-3600m` (sections 2–5) | v2 `6max-s2-s0-6000m` (preview) |
+| --- | --- | --- |
+| 100 bb duplicate, `multiway-search` vs its blueprint (2,000 deals, 12,000 hands) | `−1.48` (`−15.81 to +12.86`) | `+3.04` (`−13.48 to +19.56`); searched `1,319 / 17,230` decisions (`1,094` HU river, `171` multiway river, `54` preflop) |
+| 150 bb vs 35 bb shover, blueprint alone (400 deals) | `−0.94` (`−15.48 to +13.61`), call `4.76%` | `−12.34` (`−26.38 to +1.69`), call `4.38%` |
+| 150 bb vs 35 bb shover, `multiway-search` | `+73.22` (`+44.71 to +101.73`), call `39.12%` | **`+81.74` (`+53.80 to +109.69`), call `42.07%`** |
+| Shover gain from search | `+74.16` | **`+94.08`** |
+| LBR-from-HU, blueprint (500 deals, 3,000 hands; paired / plain) | `+84.89` / `+58.00` | `+69.54` (`+25.62 to +113.45`) / `+43.00` |
+| LBR-from-HU, `multiway-search` (paired / plain) | `+72.93` / `+52.79` | `+63.16` (`+15.14 to +111.19`) / `+32.08` |
+| LBR change from search (paired) | `−11.96` | `−6.38` |
+| LBR's river folds / raises / all-ins against search | `48` / `55` / `23` | `27` / `36` / `22` (`45` ranges emptied) |
+| Served search latency (`ServedMultiwaySearch`, 150 hands, `1.5 s` limit): searched p50 / p95 / p99 / max | `68.2` / `182.3` / `198.4` / `212.2 ms` | `138.5` / `403.5` / `572.0` / `715.6 ms` |
+| Timeouts | `0 / 167` | `0 / 165` |
+
+**Reading it.**
+
+- Search does what it did on v1, a little more strongly: against the 35 bb shover it turns the v2 blueprint's `−12.34` into `+81.74` (`+94.08`, intervals far apart), and it lowers LBR-from-HU again (`−6.38` paired, `−10.92` plain), now from the v2 blueprint's lower starting point (`+69.54` against v1's `+84.89` on these 500 deals; the 100,000-deal figures are `+67.16` and `+77.14`).
+- Against its own blueprint at equal 100 bb stacks, search is flat (`+3.04 ± 16.5`), as on v1. The raised gate asks for `95% CI > 0` there; 2,000 deals cannot show a gain this small, so the gate's 10,000-deal run decides it.
+- Searched decisions take about twice as long on v2 (`p95 403.5 ms`, `max 715.6 ms`), likely from the larger v2 graphs (862M slots, with more raise sizes and a 200 bb class) and a busier machine (the 9-max trainer at 5 workers). That is still inside `ubuntu-vm`'s `p95 ≤ 2.0 s` budget with no timeouts, but it should be measured again on `ubuntu-vm` itself with several tables at once before `P9.14` goes live.
+
+Reproduce:
+
+```sh
+nice -n 19 crates/target/release/multiway-search-eval --six artifacts/models/6max-s2-s0-6000m/bundle --six-only \
+  --deals 2000 --lbr-deals 500 --shover-deals 400 --bench-hands 150 --threads 3 --seed 20261204 \
+  --out docs/evaluations/p9-14-multiway-search-6max-s2-preview.json
+```
