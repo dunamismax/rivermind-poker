@@ -43,6 +43,7 @@
 //! `engine-reference rules` exports to `rules.json`.
 
 pub mod abstraction;
+pub mod adaptive;
 pub mod aivat;
 pub mod bundle;
 pub mod cards;

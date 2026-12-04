@@ -786,6 +786,10 @@ mod tests {
         let answer = decide(&bot, &request).unwrap();
         assert!(answer.contains("\"action\""), "{answer}");
         assert!(answer.contains("\"searched\":false"), "{answer}");
+        // Optional session snapshot (P9.15) is accepted cleanly.
+        let session = r#"{"seat_count":2,"seats":[{"seat":0,"hands_observed":0,"vpip":0.5,"vpip_confidence":0.0,"pfr":0.35,"pfr_confidence":0.0,"three_bet":0.14,"three_bet_confidence":0.0,"fold_to_cbet":0.45,"fold_to_cbet_confidence":0.0,"open_shove_rate":0.002,"open_shove_confidence":0.0,"consecutive_open_shoves":0,"rolling_open_shoves":0,"rolling_open_shove_opps":0,"recent_preflop_all_ins":0,"recent_shown_bluffs":0.0},{"seat":1,"hands_observed":0,"vpip":0.5,"vpip_confidence":0.0,"pfr":0.35,"pfr_confidence":0.0,"three_bet":0.14,"three_bet_confidence":0.0,"fold_to_cbet":0.45,"fold_to_cbet_confidence":0.0,"open_shove_rate":0.002,"open_shove_confidence":0.0,"consecutive_open_shoves":0,"rolling_open_shoves":0,"rolling_open_shove_opps":0,"recent_preflop_all_ins":0,"recent_shown_bluffs":0.0}]}"#;
+        let with_session = format!(r#"{{"view":{view},"rng":{},"session":{session}}}"#, serde_json_words(&rng));
+        assert!(decide(&bot, &with_session).unwrap().contains("\"action\""));
         fs::remove_dir_all(&dir).unwrap();
     }
 

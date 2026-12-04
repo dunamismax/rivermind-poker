@@ -613,9 +613,36 @@ impl FormatPriors {
     }
 }
 
+/// Prior probability that a brand-new opponent is in the wide-shove regime.
+pub const HMM_SHOVE_PRIOR: f64 = 0.01;
+/// Emission probability of open-shoving in the wide-shove regime.
+const HMM_P_SHOVE_WIDE: f64 = 0.85;
+/// Emission probability of open-shoving in the normal/tight regime.
+const HMM_P_SHOVE_NORMAL: f64 = 0.04;
+/// Per-opportunity transition probability from wide-shove back to normal (regime switch).
+const HMM_SWITCH_TO_NORMAL: f64 = 0.10;
+/// Per-opportunity transition probability from normal into wide-shove.
+const HMM_SWITCH_TO_WIDE: f64 = 0.005;
+
+/// Exact 2-state Bayesian Hidden Markov Model filter step for non-stationary
+/// repeated open-shove detection (P9.15).
+///
+/// - Catches a pure shover within 2–3 shoves (`0.01 -> 0.23 -> 0.86 -> 0.985`).
+/// - Collapses back to baseline within 2–3 non-shoves (`0.99 -> 0.57 -> 0.14 -> 0.02`),
+///   preventing adversarial trap-switchers from counter-exploiting stale memory.
+pub fn hmm_shove_step(prev_prob: f64, shoved: bool) -> f64 {
+    let p = if prev_prob.is_finite() && prev_prob > 0.0 { prev_prob.clamp(1e-6, 1.0 - 1e-6) } else { HMM_SHOVE_PRIOR };
+    let pred = p * (1.0 - HMM_SWITCH_TO_NORMAL) + (1.0 - p) * HMM_SWITCH_TO_WIDE;
+    let like_w = if shoved { HMM_P_SHOVE_WIDE } else { 1.0 - HMM_P_SHOVE_WIDE };
+    let like_n = if shoved { HMM_P_SHOVE_NORMAL } else { 1.0 - HMM_P_SHOVE_NORMAL };
+    let num = pred * like_w;
+    let den = num + (1.0 - pred) * like_n;
+    if den > 0.0 { (num / den).clamp(1e-6, 1.0 - 1e-6) } else { HMM_SHOVE_PRIOR }
+}
+
 /// Compact per-seat opponent session read compatible with `SeatSessionRead` in
-/// `web/src/lib/server/bots/session-tracker.ts` (JSON-serializable for `P10.4`
-/// `rivermind-node` serving).
+/// `web/src/lib/server/bots/session-tracker.ts` (JSON-serializable for `P9.15`
+/// and `P10.4` `rivermind-node` serving).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct OpponentRead {
     pub seat: usize,
@@ -626,15 +653,34 @@ pub struct OpponentRead {
     pub pfr_confidence: f64,
     pub three_bet: f64,
     pub three_bet_confidence: f64,
+    #[serde(default)]
+    pub fold_to_three_bet: f64,
+    #[serde(default)]
+    pub fold_to_three_bet_confidence: f64,
+    #[serde(default)]
+    pub cbet: f64,
+    #[serde(default)]
+    pub cbet_confidence: f64,
     pub fold_to_cbet: f64,
     pub fold_to_cbet_confidence: f64,
+    #[serde(default)]
+    pub river_aggression: f64,
+    #[serde(default)]
+    pub river_aggression_confidence: f64,
+    #[serde(default)]
+    pub river_agg_factor: f64,
     pub open_shove_rate: f64,
     pub open_shove_confidence: f64,
     pub consecutive_open_shoves: u32,
+    #[serde(default)]
+    pub consecutive_non_shoves: u32,
     pub rolling_open_shoves: u32,
     pub rolling_open_shove_opps: u32,
     pub recent_preflop_all_ins: u32,
     pub recent_shown_bluffs: f64,
+    /// Online 2-state Bayesian HMM posterior `P(wide_shover | history)` in `[0, 1]`.
+    #[serde(default)]
+    pub hmm_shove_prob: f64,
 }
 
 impl OpponentRead {
@@ -706,6 +752,20 @@ impl TableSessionSnapshot {
     pub fn read_for(&self, seat: usize) -> Option<&OpponentRead> {
         self.seats.get(seat)
     }
+
+    /// True if any seat in this snapshot has at least one recorded hand or
+    /// live public action signal. Fresh tables with zero observations return
+    /// `false` so static baseline parity holds bit-for-bit.
+    pub fn has_observations(&self) -> bool {
+        self.seats.iter().any(|r| {
+            r.hands_observed > 0
+                || r.consecutive_open_shoves > 0
+                || r.rolling_open_shoves > 0
+                || r.recent_preflop_all_ins > 0
+                || r.recent_shown_bluffs > 0.0
+                || r.hmm_shove_prob > HMM_SHOVE_PRIOR + 1e-6
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -737,18 +797,49 @@ impl DecayedCounter {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct SeatTrackerState {
     hands_observed: u32,
     vpip: DecayedCounter,
     pfr: DecayedCounter,
     three_bet: DecayedCounter,
+    fold_to_three_bet: DecayedCounter,
+    cbet: DecayedCounter,
     fold_to_cbet: DecayedCounter,
+    river_aggression: DecayedCounter,
+    river_bets_raises: f64,
+    river_calls: f64,
     open_shove: DecayedCounter,
     consecutive_open_shoves: u32,
+    consecutive_non_shoves: u32,
     rolling_open_shoves: VecDeque<bool>,
     rolling_all_ins: VecDeque<bool>,
     recent_shown_bluffs: f64,
+    hmm_shove_prob: f64,
+}
+
+impl Default for SeatTrackerState {
+    fn default() -> Self {
+        Self {
+            hands_observed: 0,
+            vpip: DecayedCounter::default(),
+            pfr: DecayedCounter::default(),
+            three_bet: DecayedCounter::default(),
+            fold_to_three_bet: DecayedCounter::default(),
+            cbet: DecayedCounter::default(),
+            fold_to_cbet: DecayedCounter::default(),
+            river_aggression: DecayedCounter::default(),
+            river_bets_raises: 0.0,
+            river_calls: 0.0,
+            open_shove: DecayedCounter::default(),
+            consecutive_open_shoves: 0,
+            consecutive_non_shoves: 0,
+            rolling_open_shoves: VecDeque::new(),
+            rolling_all_ins: VecDeque::new(),
+            recent_shown_bluffs: 0.0,
+            hmm_shove_prob: HMM_SHOVE_PRIOR,
+        }
+    }
 }
 
 /// Strictly in-memory per-table public opponent session tracker mirroring
@@ -809,13 +900,22 @@ impl SessionTracker {
         let mut preflop_all_in = vec![false; n];
         let mut three_bet_opp = vec![false; n];
         let mut three_bet = vec![false; n];
+        let mut fold_to_three_bet_opp = vec![false; n];
+        let mut fold_to_three_bet = vec![false; n];
+        let mut cbet_opp = vec![false; n];
+        let mut cbet = vec![false; n];
         let mut fold_to_cbet_opp = vec![false; n];
         let mut fold_to_cbet = vec![false; n];
+        let mut river_actions: Vec<Vec<bool>> = vec![Vec::new(); n];
+        let mut river_bets_raises = vec![0u32; n];
+        let mut river_calls = vec![0u32; n];
         let mut was_river_aggressor = vec![false; n];
 
         let mut pf_raises = 0usize;
+        let mut opener_seat: Option<usize> = None;
+        let mut three_bettor_seat: Option<usize> = None;
         let mut pf_aggressor: Option<usize> = None;
-        let mut flop_cbet_made = false;
+        let mut flop_cbet_by: Option<usize> = None;
         let mut flop_bets = 0usize;
 
         for a in &state.actions {
@@ -823,25 +923,45 @@ impl SessionTracker {
             if s >= n {
                 continue;
             }
+            let is_agg = matches!(a.kind, ActionKind::Bet | ActionKind::Raise);
             match a.street {
                 Street::Preflop => {
                     if pf_raises == 0 {
-                        open_shove_opp[s] = true;
-                        if matches!(a.kind, ActionKind::Bet | ActionKind::Raise) && a.all_in && a.to >= 6 * bb {
-                            open_shoved[s] = true;
+                        if !open_shove_opp[s] {
+                            open_shove_opp[s] = true;
+                            if is_agg && a.all_in && a.to >= 6 * bb {
+                                open_shoved[s] = true;
+                            }
                         }
-                    } else if pf_raises == 1 {
-                        three_bet_opp[s] = true;
-                        if matches!(a.kind, ActionKind::Bet | ActionKind::Raise) {
-                            three_bet[s] = true;
+                    } else if pf_raises == 1 && opener_seat != Some(s) {
+                        if !three_bet_opp[s] {
+                            three_bet_opp[s] = true;
+                            if is_agg {
+                                three_bet[s] = true;
+                                three_bettor_seat = Some(s);
+                            }
+                        }
+                    } else if pf_raises >= 2
+                        && opener_seat == Some(s)
+                        && three_bettor_seat.is_some()
+                        && !fold_to_three_bet_opp[s]
+                    {
+                        fold_to_three_bet_opp[s] = true;
+                        if a.kind == ActionKind::Fold {
+                            fold_to_three_bet[s] = true;
                         }
                     }
                     if matches!(a.kind, ActionKind::Call | ActionKind::Bet | ActionKind::Raise) {
                         vpip[s] = true;
                     }
-                    if matches!(a.kind, ActionKind::Bet | ActionKind::Raise) {
+                    if is_agg {
                         pfr[s] = true;
                         pf_raises += 1;
+                        if pf_raises == 1 {
+                            opener_seat = Some(s);
+                        } else if pf_raises == 2 && three_bettor_seat.is_none() {
+                            three_bettor_seat = Some(s);
+                        }
                         pf_aggressor = Some(s);
                         if a.all_in {
                             preflop_all_in[s] = true;
@@ -849,21 +969,33 @@ impl SessionTracker {
                     }
                 }
                 Street::Flop => {
-                    if matches!(a.kind, ActionKind::Bet | ActionKind::Raise) {
-                        if flop_bets == 0 && pf_aggressor == Some(s) {
-                            flop_cbet_made = true;
+                    if pf_aggressor == Some(s) && flop_bets == 0 && !cbet_opp[s] {
+                        cbet_opp[s] = true;
+                        if a.kind == ActionKind::Bet {
+                            cbet[s] = true;
+                            flop_cbet_by = Some(s);
                         }
-                        flop_bets += 1;
-                    } else if flop_cbet_made && flop_bets == 1 && pf_aggressor != Some(s) {
+                    } else if flop_cbet_by.is_some()
+                        && flop_cbet_by != Some(s)
+                        && flop_bets == 1
+                        && !fold_to_cbet_opp[s]
+                    {
                         fold_to_cbet_opp[s] = true;
                         if a.kind == ActionKind::Fold {
                             fold_to_cbet[s] = true;
                         }
                     }
+                    if is_agg {
+                        flop_bets += 1;
+                    }
                 }
                 Street::River => {
-                    if matches!(a.kind, ActionKind::Bet | ActionKind::Raise) {
+                    river_actions[s].push(is_agg);
+                    if is_agg {
+                        river_bets_raises[s] += 1;
                         was_river_aggressor[s] = true;
+                    } else if a.kind == ActionKind::Call {
+                        river_calls[s] += 1;
                     }
                 }
                 Street::Turn => {}
@@ -906,15 +1038,31 @@ impl SessionTracker {
             if three_bet_opp[s] {
                 rec.three_bet.record(three_bet[s], self.general_decay);
             }
+            if fold_to_three_bet_opp[s] {
+                rec.fold_to_three_bet.record(fold_to_three_bet[s], self.general_decay);
+            }
+            if cbet_opp[s] {
+                rec.cbet.record(cbet[s], self.general_decay);
+            }
             if fold_to_cbet_opp[s] {
                 rec.fold_to_cbet.record(fold_to_cbet[s], self.general_decay);
             }
+            for &agg in &river_actions[s] {
+                rec.river_aggression.record(agg, self.general_decay);
+            }
+            if river_bets_raises[s] > 0 || river_calls[s] > 0 {
+                rec.river_bets_raises = rec.river_bets_raises * self.general_decay + river_bets_raises[s] as f64;
+                rec.river_calls = rec.river_calls * self.general_decay + river_calls[s] as f64;
+            }
             if open_shove_opp[s] {
                 rec.open_shove.record(open_shoved[s], self.shove_decay);
+                rec.hmm_shove_prob = hmm_shove_step(rec.hmm_shove_prob, open_shoved[s]);
                 if open_shoved[s] {
                     rec.consecutive_open_shoves = rec.consecutive_open_shoves.saturating_add(1);
+                    rec.consecutive_non_shoves = 0;
                 } else {
                     rec.consecutive_open_shoves = 0;
+                    rec.consecutive_non_shoves = rec.consecutive_non_shoves.saturating_add(1);
                 }
                 if rec.rolling_open_shoves.len() >= self.rolling_window {
                     rec.rolling_open_shoves.pop_front();
@@ -942,11 +1090,19 @@ impl SessionTracker {
         let (pfr, pfr_confidence) = rec.pfr.estimate(self.priors.pfr, self.general_prior_weight);
         let (three_bet, three_bet_confidence) =
             rec.three_bet.estimate(self.priors.three_bet, self.general_prior_weight);
+        let (fold_to_three_bet, fold_to_three_bet_confidence) =
+            rec.fold_to_three_bet.estimate(self.priors.fold_to_three_bet, self.general_prior_weight);
+        let (cbet, cbet_confidence) = rec.cbet.estimate(self.priors.cbet, self.general_prior_weight);
         let (fold_to_cbet, fold_to_cbet_confidence) =
             rec.fold_to_cbet.estimate(self.priors.fold_to_cbet, self.general_prior_weight);
+        let (river_aggression, river_aggression_confidence) =
+            rec.river_aggression.estimate(self.priors.river_aggression, self.general_prior_weight);
+        let river_agg_factor = (rec.river_bets_raises + 2.0) / (rec.river_calls + 1.0);
 
         let mut open_shove_counter = rec.open_shove.clone();
         let mut consecutive = rec.consecutive_open_shoves;
+        let mut consecutive_non = rec.consecutive_non_shoves;
+        let mut hmm_prob = rec.hmm_shove_prob;
         let mut rolling_shoves = rec.rolling_open_shoves.iter().filter(|&&b| b).count() as u32;
         let mut rolling_opps = rec.rolling_open_shoves.len() as u32;
         let mut recent_all_ins = rec.rolling_all_ins.iter().filter(|&&b| b).count() as u32;
@@ -954,22 +1110,33 @@ impl SessionTracker {
         if let Some(v) = current_view {
             let bb = v.config.big_blind.max(1);
             let mut pf_raises = 0usize;
+            let mut seen_unopened_opp = false;
             for a in &v.actions {
                 if a.street != Street::Preflop {
                     break;
                 }
-                if a.seat == seat && matches!(a.kind, ActionKind::Bet | ActionKind::Raise) {
-                    if a.all_in {
+                let is_agg = matches!(a.kind, ActionKind::Bet | ActionKind::Raise);
+                if a.seat == seat {
+                    if is_agg && a.all_in {
                         recent_all_ins = recent_all_ins.saturating_add(1);
                     }
-                    if pf_raises == 0 && a.all_in && a.to >= 6 * bb {
-                        open_shove_counter.record(true, self.shove_decay);
-                        consecutive = consecutive.saturating_add(1);
-                        rolling_shoves = rolling_shoves.saturating_add(1);
+                    if pf_raises == 0 && !seen_unopened_opp {
+                        seen_unopened_opp = true;
+                        let shoved = is_agg && a.all_in && a.to >= 6 * bb;
+                        open_shove_counter.record(shoved, self.shove_decay);
+                        hmm_prob = hmm_shove_step(hmm_prob, shoved);
+                        if shoved {
+                            consecutive = consecutive.saturating_add(1);
+                            consecutive_non = 0;
+                            rolling_shoves = rolling_shoves.saturating_add(1);
+                        } else {
+                            consecutive = 0;
+                            consecutive_non = consecutive_non.saturating_add(1);
+                        }
                         rolling_opps = (rolling_opps + 1).min(self.rolling_window as u32);
                     }
                 }
-                if matches!(a.kind, ActionKind::Bet | ActionKind::Raise) {
+                if is_agg {
                     pf_raises += 1;
                 }
             }
@@ -987,15 +1154,24 @@ impl SessionTracker {
             pfr_confidence,
             three_bet,
             three_bet_confidence,
+            fold_to_three_bet,
+            fold_to_three_bet_confidence,
+            cbet,
+            cbet_confidence,
             fold_to_cbet,
             fold_to_cbet_confidence,
+            river_aggression,
+            river_aggression_confidence,
+            river_agg_factor,
             open_shove_rate,
             open_shove_confidence,
             consecutive_open_shoves: consecutive,
+            consecutive_non_shoves: consecutive_non,
             rolling_open_shoves: rolling_shoves,
             rolling_open_shove_opps: rolling_opps,
             recent_preflop_all_ins: recent_all_ins,
             recent_shown_bluffs: rec.recent_shown_bluffs,
+            hmm_shove_prob: hmm_prob,
         }
     }
 

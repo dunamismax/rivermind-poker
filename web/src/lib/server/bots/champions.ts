@@ -41,6 +41,7 @@ import { PythonRandom } from './mt.ts';
 import type { NativeSearch } from './native.ts';
 import type { BotRandom, Policy } from './policies.ts';
 import { SearchPolicy, type SearchSettings } from './search.ts';
+import type { ReadonlyTableSession } from './session-tracker.ts';
 
 /** The bot kind that plays a format's champion. */
 export const HARD = 'hard';
@@ -522,15 +523,17 @@ export class ChampionPolicy {
 		return this.shared.act(view, rng);
 	}
 
-	/** Policies with their own memory of hands, for one table. */
-	forTable(): TablePolicy | SearchingTablePolicy {
+	/** Policies with their own memory of hands and strictly in-memory table session reads, for one table. */
+	forTable(session?: ReadonlyTableSession): TablePolicy | SearchingTablePolicy {
 		const table = new TablePolicy(
 			HARD,
 			this.bundle,
 			this.multi?.bundle ?? null,
 			this.nine?.bundle ?? null
 		);
-		return this.search === null ? table : new SearchingTablePolicy(table, this.search.forTable());
+		return this.search === null
+			? table
+			: new SearchingTablePolicy(table, this.search.forTable(session));
 	}
 }
 

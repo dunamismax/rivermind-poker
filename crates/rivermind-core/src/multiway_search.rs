@@ -33,6 +33,9 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 
 use crate::abstraction::{Abstraction, ActionContext, Size, abstract_actions_in, street_level};
+use crate::adaptive::{
+    AdaptConfig, SubgameOppBias, adapt_blueprint_probs, adjust_opponent_range, has_actionable_signal, subgame_opp_bias,
+};
 use crate::bundle::{ServingBundle, Tree};
 use crate::cards::{Card, DECK_SIZE};
 use crate::evaluator::Ranker;
@@ -41,6 +44,7 @@ use crate::multiway::{
     ACTIONS as EARLY_ACTIONS, EarlyTable, MultiwayPolicy, early_options, effective_stack_bb, is_early_first, sum4,
 };
 use crate::nprandom::Pcg64;
+use crate::pikl::TableSessionSnapshot;
 use crate::policy::{PolicyError, Served, Stats, bump, depth_class, draw_index, served};
 use crate::pots::{Pot, build_pots, uncalled_bet};
 use crate::pyrandom::PythonRandom;
@@ -747,6 +751,7 @@ pub struct TwoWayRiverSolve {
     strategy_sum: Vec<F>,
     fixed: Option<(usize, usize)>,
     real_path: Vec<(usize, usize)>,
+    opp_bias: Option<SubgameOppBias>,
     pub iterations: usize,
 }
 
@@ -902,8 +907,14 @@ impl TwoWayRiverSolve {
             strategy_sum: vec![0.0; slots * h],
             fixed,
             real_path,
+            opp_bias: None,
             iterations: 0,
         })
+    }
+
+    pub fn with_opp_bias(mut self, opp_bias: Option<SubgameOppBias>) -> Self {
+        self.opp_bias = opp_bias;
+        self
     }
 
     fn strategy(&self, node_id: usize, out: &mut [F]) {
@@ -929,6 +940,11 @@ impl TwoWayRiverSolve {
                     out[a * h + i] = uniform;
                 }
             }
+        }
+        if let Some(bias) = self.opp_bias
+            && matches!(node.kind, TwoWayKind::Decision { role } if role == bias.opp_role)
+        {
+            bias.apply_to_strategy(&node.actions, h, out);
         }
         // Hold hero's own prior actions on this street fixed for hero's real hand (Pluribus).
         if let Some((f_role, f_idx)) = self.fixed
@@ -2036,6 +2052,8 @@ pub struct MultiwaySubgameSolve<'a> {
     strategy_sum: Vec<f32>,
     /// Per-leaf, per-seat continuation bias regrets: `(leaf_idx * num_seats + seat) * NUM_BIASES`.
     leaf_regret: Vec<f32>,
+    /// Optional bounded RNR opponent biases keyed by seat index (`P9.15`).
+    opp_biases: HashMap<usize, SubgameOppBias>,
     bundle: &'a ServingBundle,
     abstraction: &'static Abstraction,
     rng: Pcg64,
@@ -2326,11 +2344,17 @@ impl<'a> MultiwaySubgameSolve<'a> {
             regret: vec![0.0; slots * bucket_count],
             strategy_sum: vec![0.0; slots * bucket_count],
             leaf_regret: vec![0.0; leaf_count * num_seats * NUM_BIASES],
+            opp_biases: HashMap::new(),
             bundle: blueprint.bundle,
             abstraction: blueprint.abstraction,
             rng: Pcg64::default_rng(&[seed]),
             iterations: 0,
         })
+    }
+
+    pub fn with_opp_biases(mut self, opp_biases: HashMap<usize, SubgameOppBias>) -> Self {
+        self.opp_biases = opp_biases;
+        self
     }
 
     fn current_strategy(&self, slot: usize, n_actions: usize, bucket: usize, out: &mut [f32]) {
@@ -2753,6 +2777,10 @@ impl<'a> MultiwaySubgameSolve<'a> {
                     }
                     ev
                 } else {
+                    if let Some(bias) = self.opp_biases.get(&seat) {
+                        let acts = actions.clone();
+                        bias.apply_to_probs(&acts, &mut strat[..n_actions]);
+                    }
                     let a = Self::sample_from_probs(&strat[..n_actions], &mut self.rng);
                     self.traverse(children[a], traverser, holes, buckets, board5, weight)
                 }
@@ -2851,6 +2879,10 @@ pub struct MultiwaySearchPolicy<'a> {
     /// When true, records `last_model` on searched 2-way decisions for `lbr.rs`.
     pub record_models: bool,
     pub last_model: Option<SearchModel>,
+    /// Strictly in-memory per-table opponent session snapshot (`P9.15`).
+    pub session: Option<TableSessionSnapshot>,
+    /// Hard safety bounds for safe session adaptation (`P9.15`).
+    pub adapt: AdaptConfig,
 }
 
 enum SearchOutcome {
@@ -2874,7 +2906,18 @@ impl<'a> MultiwaySearchPolicy<'a> {
             times: Vec::new(),
             record_models: false,
             last_model: None,
+            session: None,
+            adapt: AdaptConfig::default(),
         })
+    }
+
+    /// Update the strictly in-memory per-table opponent session snapshot (`P9.15`).
+    pub fn set_session(&mut self, session: Option<TableSessionSnapshot>) {
+        self.session = session;
+    }
+
+    fn has_active_session(&self, view: &SeatView) -> bool {
+        self.session.as_ref().is_some_and(|s| has_actionable_signal(s, view, &self.adapt))
     }
 
     pub fn new_hand(&mut self) {
@@ -2962,17 +3005,33 @@ impl<'a> MultiwaySearchPolicy<'a> {
         };
         let seed = public_seed(view, "mw-search");
 
+        let active_session = self.has_active_session(view);
+        let n_dealt = view.seat_order.len();
+
         if view.street == Street::Preflop {
             let Ok(cur) = rebuild_current_state(view) else {
                 return SearchOutcome::Failed;
             };
             let hands = hands_off(&[]);
             let stop_idx = view.actions.len();
-            let Ok(beliefs) =
+            let Ok(mut beliefs) =
                 compute_multiway_beliefs(&mut self.blueprint, view, &hands, stop_idx, self.settings.floor, seed)
             else {
                 return SearchOutcome::Failed;
             };
+            let mut opp_biases = HashMap::new();
+            if active_session {
+                for (&s, range) in &mut beliefs {
+                    if s != view.seat {
+                        let opp_shoved =
+                            view.actions.iter().any(|r| r.street == Street::Preflop && r.seat == s && r.all_in);
+                        adjust_opponent_range(range, self.session.as_ref(), s, n_dealt, opp_shoved, &self.adapt);
+                        if let Some(bias) = subgame_opp_bias(self.session.as_ref(), s, s, n_dealt, &self.adapt) {
+                            opp_biases.insert(s, bias);
+                        }
+                    }
+                }
+            }
             let Ok(mut solve) = MultiwaySubgameSolve::new(
                 &cur,
                 &[],
@@ -2985,6 +3044,9 @@ impl<'a> MultiwaySearchPolicy<'a> {
             ) else {
                 return SearchOutcome::Failed;
             };
+            if !opp_biases.is_empty() {
+                solve = solve.with_opp_biases(opp_biases);
+            }
             solve.run(self.settings.preflop_shove_iterations, deadline);
             if solve.iterations < self.settings.preflop_shove_iterations {
                 return SearchOutcome::TimedOut;
@@ -3002,11 +3064,22 @@ impl<'a> MultiwaySearchPolicy<'a> {
         let live_ordered = live_seats_postflop(&start);
         let hands = hands_off(&start.board);
         let stop_idx = view.actions.iter().take_while(|r| r.street < view.street).count();
-        let Ok(beliefs) =
+        let Ok(mut beliefs) =
             compute_multiway_beliefs(&mut self.blueprint, view, &hands, stop_idx, self.settings.floor, seed)
         else {
             return SearchOutcome::Failed;
         };
+        let mut opp_biases = HashMap::new();
+        if active_session {
+            for (&s, range) in &mut beliefs {
+                if s != view.seat {
+                    adjust_opponent_range(range, self.session.as_ref(), s, n_dealt, false, &self.adapt);
+                    if let Some(bias) = subgame_opp_bias(self.session.as_ref(), s, s, n_dealt, &self.adapt) {
+                        opp_biases.insert(s, bias);
+                    }
+                }
+            }
+        }
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == view.street).map(record_to_action).collect();
 
         // Mode 1: Exact 2-way full-range solver on River and Turn!
@@ -3016,6 +3089,12 @@ impl<'a> MultiwaySearchPolicy<'a> {
                 return SearchOutcome::Failed;
             };
             let role = if view.seat == pair[0] { 0 } else { 1 };
+            let opp_seat = pair[1 - role];
+            let two_way_bias = if active_session {
+                subgame_opp_bias(self.session.as_ref(), opp_seat, 1 - role, n_dealt, &self.adapt)
+            } else {
+                None
+            };
             let acted_here = view.actions.iter().any(|r| r.street == view.street && r.seat == view.seat);
 
             if view.street == Street::River {
@@ -3029,6 +3108,9 @@ impl<'a> MultiwaySearchPolicy<'a> {
                 ) else {
                     return SearchOutcome::Failed;
                 };
+                if two_way_bias.is_some() {
+                    solve = solve.with_opp_bias(two_way_bias);
+                }
                 solve.run(self.settings.hu_river_iterations, deadline);
                 if solve.iterations < self.settings.hu_river_iterations {
                     return SearchOutcome::TimedOut;
@@ -3116,6 +3198,9 @@ impl<'a> MultiwaySearchPolicy<'a> {
         ) else {
             return SearchOutcome::Failed;
         };
+        if !opp_biases.is_empty() {
+            solve = solve.with_opp_biases(opp_biases);
+        }
         solve.run(self.settings.multiway_iterations, deadline);
         if solve.iterations < self.settings.multiway_iterations {
             return SearchOutcome::TimedOut;
@@ -3136,6 +3221,14 @@ impl<'a> MultiwaySearchPolicy<'a> {
         self.last_model = None;
         self.last_probabilities = None;
         if !self.searches(view) {
+            if self.has_active_session(view) {
+                let session = self.session.as_ref();
+                let adapt = self.adapt;
+                bump(&mut self.stats, "adapted");
+                return self.blueprint.act_adapted(view, rng, |tokens, probs, bucket, num_buckets| {
+                    adapt_blueprint_probs(view, tokens, probs, bucket, num_buckets, session, &adapt)
+                });
+            }
             return self.blueprint.act(view, rng);
         }
         let started = Instant::now();

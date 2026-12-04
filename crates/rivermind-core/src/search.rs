@@ -31,11 +31,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::abstraction::{Abstraction, abstract_actions, street_level};
+use crate::adaptive::{
+    AdaptConfig, SubgameOppBias, adapt_blueprint_probs, adjust_opponent_range, has_actionable_signal, subgame_opp_bias,
+};
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
 use crate::evaluator::evaluate;
 use crate::flop::{DEFAULT_RUNOUT_POOL, FlopSolve, SEARCH_FLOP, flop_sizes_named};
 use crate::iso::pair_cards;
+use crate::pikl::TableSessionSnapshot;
 use crate::policy::{BlueprintPolicy, PolicyError, Served, served, street_entry};
 use crate::pyrandom::PythonRandom;
 use crate::state::{Action, ActionKind, ActionRecord, HandState, Street, apply, legal_actions, start_hand};
@@ -628,6 +632,8 @@ pub struct RiverSolve {
     frozen: Vec<Option<(usize, usize)>>,
     /// Optional safety gadget at the subgame root.
     gadget: Option<Gadget>,
+    /// Optional bounded Restricted Nash Response opponent bias (`P9.15`).
+    opp_bias: Option<SubgameOppBias>,
     /// The terminals in lanes of `W`, showdowns apart from folds, for
     /// `Board::showdown_lanes` and `Board::fold_lanes`.
     groups: Vec<(bool, Vec<usize>)>,
@@ -946,6 +952,7 @@ impl RiverSolve {
             average: Vec::new(),
             frozen: Vec::new(),
             gadget: None,
+            opp_bias: None,
             groups: Vec::new(),
             lanes: Vec::new(),
             current: usize::MAX,
@@ -1063,7 +1070,19 @@ impl RiverSolve {
         let (n, h) = (node.actions.len(), self.hands.len());
         let regrets = &self.regrets[node.slot..node.slot + n * h];
         normalize(regrets, n, h, out);
+        if let Some(bias) = self.opp_bias
+            && matches!(node.kind, Kind::Decision { role } if role == bias.opp_role)
+        {
+            bias.apply_to_strategy(&node.actions, h, out);
+        }
         self.freeze(v, out);
+    }
+
+    /// Attach an exploitability-bounded Restricted Nash Response opponent bias
+    /// (`P9.15`). Passing `None` leaves the solve bit-exact identical to static CFR+.
+    pub fn with_opp_bias(mut self, opp_bias: Option<SubgameOppBias>) -> RiverSolve {
+        self.opp_bias = opp_bias;
+        self
     }
 
     fn freeze(&self, v: usize, out: &mut [F]) {
@@ -1533,6 +1552,8 @@ struct Inputs {
     d: usize,
     /// The river-start node in `bundle.trees[d]` (for the safety gadget).
     entry: Option<usize>,
+    /// Optional bounded Restricted Nash Response opponent bias (`P9.15`).
+    opp_bias: Option<SubgameOppBias>,
 }
 
 /// Whether `view.seat` has already acted on this street: only then does a
@@ -1571,6 +1592,11 @@ pub struct SearchPolicy<'a> {
     last_flop: Option<FlopSolve>,
     /// This hand's last turn solve, whose ranges the river search carries.
     last_turn: Option<TurnSolve>,
+    /// Strictly in-memory per-table opponent session snapshot (`P9.15`).
+    /// When `None` or empty, search plays bit-exact identical to static Hard.
+    pub session: Option<TableSessionSnapshot>,
+    /// Hard safety bounds for safe session adaptation (`P9.15`).
+    pub adapt: AdaptConfig,
 }
 
 impl<'a> SearchPolicy<'a> {
@@ -1587,7 +1613,18 @@ impl<'a> SearchPolicy<'a> {
             last_probabilities: None,
             last_flop: None,
             last_turn: None,
+            session: None,
+            adapt: AdaptConfig::default(),
         })
+    }
+
+    /// Update the strictly in-memory per-table opponent session snapshot (`P9.15`).
+    pub fn set_session(&mut self, session: Option<TableSessionSnapshot>) {
+        self.session = session;
+    }
+
+    fn has_active_session(&self, view: &SeatView) -> bool {
+        self.session.as_ref().is_some_and(|s| has_actionable_signal(s, view, &self.adapt))
     }
 
     pub fn new_hand(&mut self) {
@@ -1652,7 +1689,25 @@ impl<'a> SearchPolicy<'a> {
         let entry = (self.settings.safety != Safety::None)
             .then(|| river_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start))
             .flatten();
-        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry })
+        let opp_bias = if self.has_active_session(view) {
+            let opp_seat = view.seat_order.iter().copied().find(|&s| s != view.seat);
+            if let Some(os) = opp_seat {
+                adjust_opponent_range(
+                    &mut ranges[1 - role],
+                    self.session.as_ref(),
+                    os,
+                    view.seat_order.len(),
+                    false,
+                    &self.adapt,
+                );
+                subgame_opp_bias(self.session.as_ref(), os, 1 - role, view.seat_order.len(), &self.adapt)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry, opp_bias })
     }
 
     /// The river solve of `inputs`, holding the seat's own river actions fixed
@@ -1666,7 +1721,8 @@ impl<'a> SearchPolicy<'a> {
             inputs.ranges.clone(),
             inputs.hands.clone(),
             fixed,
-        )?;
+        )?
+        .with_opp_bias(inputs.opp_bias);
         if self.settings.safety != Safety::None {
             solve = solve.with_blueprint_safety(
                 self.settings.safety,
@@ -1745,7 +1801,7 @@ impl<'a> SearchPolicy<'a> {
         let entry = (self.settings.safety != Safety::None)
             .then(|| street_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Flop))
             .flatten();
-        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry })
+        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry, opp_bias: None })
     }
 
     /// The depth-limited flop solve of `inputs`, holding the seat's own flop
@@ -1818,7 +1874,7 @@ impl<'a> SearchPolicy<'a> {
         let entry = (self.settings.safety != Safety::None)
             .then(|| street_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Turn))
             .flatten();
-        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry })
+        Ok(Inputs { start, real, ranges, hands, role, hole, d, entry, opp_bias: None })
     }
 
     /// The depth-limited turn solve of `inputs`, holding the seat's own turn
@@ -1958,6 +2014,14 @@ impl<'a> SearchPolicy<'a> {
         self.last_model = None;
         self.last_probabilities = None;
         if !self.searches(view) {
+            if self.has_active_session(view) {
+                self.bump("adapted");
+                let session = self.session.as_ref();
+                let adapt = self.adapt;
+                return self.blueprint.act_adapted(view, rng, |tokens, probs, bucket, num_buckets| {
+                    adapt_blueprint_probs(view, tokens, probs, bucket, num_buckets, session, &adapt)
+                });
+            }
             return self.blueprint.act(view, rng);
         }
         let street = view.street;

@@ -612,6 +612,55 @@ impl<'a> BlueprintPolicy<'a> {
         Ok(self.real_action(view, d, node, &token))
     }
 
+    /// Choose an action for the seat to act, applying a caller-provided bounded
+    /// probability transform `(tokens, served_probs, bucket, num_buckets) -> adapted_probs`
+    /// (used by `P9.15` safe session adaptation while preserving exact blueprint
+    /// tree tracking and `last_path` bookkeeping for later streets).
+    pub fn act_adapted<F>(
+        &mut self,
+        view: &SeatView,
+        rng: &mut PythonRandom,
+        transform: F,
+    ) -> Result<Action, PolicyError>
+    where
+        F: FnOnce(&[String], &[f64], usize, usize) -> Vec<f64>,
+    {
+        let legal = view.legal.ok_or_else(|| PolicyError(format!("S{} is not the seat to act", view.seat)))?;
+        if view.seat_order.len() != 2 {
+            return Err(PolicyError("the blueprint plays heads-up only".into()));
+        }
+        bump(&mut self.stats, "decisions");
+        self.last_probabilities = None;
+        let i = self.hand_index(view);
+        let node = self.position(view, i, rng);
+        let passive = if legal.can_check { Action::CHECK } else { Action::CALL };
+        let Some(node) = node else {
+            bump(&mut self.stats, "lost");
+            return Ok(passive);
+        };
+        let d = self.hands[i].1.d;
+        let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
+        let bucket = self.bundle.tables.bucket(hole, &view.board).map_err(|e| PolicyError(e.to_string()))? as usize;
+        let decision = view.actions.len();
+        let Some(bp_probs) = self.strategy_at(d, node, bucket) else {
+            let hand = &mut self.hands[i].1;
+            hand.tokens.insert(decision, if legal.can_check { "k" } else { "c" }.into());
+            hand.seen = view.actions.clone();
+            return Ok(passive);
+        };
+        let street_idx = self.bundle.trees[d].street[node] as usize;
+        let num_buckets = self.bundle.buckets[street_idx];
+        let tokens = self.bundle.trees[d].actions(node);
+        let probabilities = transform(tokens, &bp_probs, bucket, num_buckets);
+        let choice = draw_index(&probabilities, rng.random());
+        self.last_probabilities = Some(probabilities);
+        let token = self.bundle.trees[d].actions(node)[choice].clone();
+        let hand = &mut self.hands[i].1;
+        hand.tokens.insert(decision, token.clone());
+        hand.seen = view.actions.clone();
+        Ok(self.real_action(view, d, node, &token))
+    }
+
     /// The engine action for an abstract choice, sized from the real pot and stacks.
     fn real_action(&mut self, view: &SeatView, d: usize, node: usize, token: &str) -> Action {
         real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, token)

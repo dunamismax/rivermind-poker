@@ -17,43 +17,23 @@ import { PythonRandom } from './mt.ts';
 import { nativeLifelike, type LifelikeHandle, type NativeLifelike } from './native.ts';
 import type { TablePersonaRoster } from './personas.ts';
 import type { BotRandom } from './policies.ts';
-import type { ReadonlyTableSession } from './session-tracker.ts';
+import {
+	serializeSessionSnapshot,
+	type NativeSessionSnapshot,
+	type ReadonlyTableSession
+} from './session-tracker.ts';
 
 /** Protocol bot kind for `RiverMind Lifelike` (D-35). */
 export const LIFELIKE = 'lifelike';
 /** Recommended operating KL-regularization parameter from `docs/evaluations/pikl-lifelike-pareto.md`. */
 export const RECOMMENDED_TAU = 0.5;
+export { serializeSessionSnapshot, type NativeSessionSnapshot };
 
 export interface LifelikeBundles {
 	readonly heads: string;
 	readonly multi?: string;
 	readonly nine?: string;
 	readonly tau?: number;
-}
-
-interface NativeOpponentRead {
-	readonly seat: number;
-	readonly hands_observed: number;
-	readonly vpip: number;
-	readonly vpip_confidence: number;
-	readonly pfr: number;
-	readonly pfr_confidence: number;
-	readonly three_bet: number;
-	readonly three_bet_confidence: number;
-	readonly fold_to_cbet: number;
-	readonly fold_to_cbet_confidence: number;
-	readonly open_shove_rate: number;
-	readonly open_shove_confidence: number;
-	readonly consecutive_open_shoves: number;
-	readonly rolling_open_shoves: number;
-	readonly rolling_open_shove_opps: number;
-	readonly recent_preflop_all_ins: number;
-	readonly recent_shown_bluffs: number;
-}
-
-export interface NativeSessionSnapshot {
-	readonly seat_count: number;
-	readonly seats: NativeOpponentRead[];
 }
 
 interface Answer {
@@ -65,41 +45,6 @@ interface Answer {
 	readonly klToHuman: number;
 	readonly stats: Stats;
 	readonly seconds: number;
-}
-
-/**
- * Convert a strictly in-memory `TableSessionTracker` into the compact JSON
- * `TableSessionSnapshot` expected by `crates/rivermind-core/src/pikl.rs`.
- * Includes the current hand's public actions via `readWithCurrentHand`.
- */
-export function serializeSessionSnapshot(
-	session: ReadonlyTableSession,
-	view: SeatView
-): NativeSessionSnapshot {
-	const seats: NativeOpponentRead[] = [];
-	for (let s = 0; s < session.seatCount; s++) {
-		const r = session.readWithCurrentHand(s, view);
-		seats.push({
-			seat: r.seat,
-			hands_observed: r.handsObserved,
-			vpip: r.vpip.estimate,
-			vpip_confidence: r.vpip.confidence,
-			pfr: r.pfr.estimate,
-			pfr_confidence: r.pfr.confidence,
-			three_bet: r.threeBet.estimate,
-			three_bet_confidence: r.threeBet.confidence,
-			fold_to_cbet: r.foldToCbet.estimate,
-			fold_to_cbet_confidence: r.foldToCbet.confidence,
-			open_shove_rate: r.openShove.estimate,
-			open_shove_confidence: r.openShove.confidence,
-			consecutive_open_shoves: r.consecutiveOpenShoves,
-			rolling_open_shoves: r.rollingOpenShoves,
-			rolling_open_shove_opps: r.rollingOpenShoveOpps,
-			recent_preflop_all_ins: r.recentPreflopAllIns,
-			recent_shown_bluffs: r.recentShownBluffs
-		});
-	}
-	return { seat_count: session.seatCount, seats };
 }
 
 /** One table's `RiverMind Lifelike` policy, bound to that table's in-memory session & persona roster. */

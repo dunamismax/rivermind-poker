@@ -4,7 +4,10 @@ import { seatView } from '../engine/view.ts';
 import { deal, play } from '../engine/testing.ts';
 import {
 	FORMAT_PRIORS,
+	HMM_SHOVE_PRIOR,
 	TableSessionTracker,
+	hmmShoveStep,
+	serializeSessionSnapshot,
 	sessionFormatForSeats,
 	type ObservedFinishedHand
 } from './session-tracker.ts';
@@ -210,5 +213,38 @@ describe('TableSessionTracker', () => {
 		expect(tracker.handsObserved).toBe(0);
 		expect(tracker.seatRead(1).handsObserved).toBe(0);
 		expect(tracker.seatRead(1).playerId).toBeNull();
+	});
+
+	it('updates Bayesian HMM shove posterior and serializes full P9.15 session snapshots', () => {
+		expect(hmmShoveStep(HMM_SHOVE_PRIOR, true)).toBeLessThan(0.35);
+		const after2 = hmmShoveStep(hmmShoveStep(HMM_SHOVE_PRIOR, true), true);
+		expect(after2).toBeGreaterThan(0.75);
+
+		const tracker = TableSessionTracker.forTable(2);
+		for (let i = 1; i <= 4; i++) {
+			tracker.observeHand(finish(i, play(headsUpHand(0), 'S0:a S1:f')));
+		}
+		expect(tracker.seatRead(0).hmmShoveProb).toBeGreaterThan(0.95);
+		expect(tracker.seatRead(0).consecutiveNonShoves).toBe(0);
+
+		// Two non-shoves collapse HMM below 0.25 (trap-switcher defense).
+		tracker.observeHand(finish(5, play(headsUpHand(0), 'S0:f')));
+		tracker.observeHand(finish(6, play(headsUpHand(0), 'S0:f')));
+		expect(tracker.seatRead(0).consecutiveNonShoves).toBe(2);
+		expect(tracker.seatRead(0).hmmShoveProb).toBeLessThan(0.25);
+
+		const view = seatView(headsUpHand(0), 0);
+		const snap = serializeSessionSnapshot(tracker, view);
+		expect(snap.seat_count).toBe(2);
+		expect(snap.seats[0]).toMatchObject({
+			seat: 0,
+			hands_observed: 6,
+			consecutive_open_shoves: 0,
+			consecutive_non_shoves: 2
+		});
+		expect(typeof snap.seats[0].fold_to_three_bet).toBe('number');
+		expect(typeof snap.seats[0].cbet).toBe('number');
+		expect(typeof snap.seats[0].river_aggression).toBe('number');
+		expect(typeof snap.seats[0].hmm_shove_prob).toBe('number');
 	});
 });

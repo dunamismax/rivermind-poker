@@ -741,17 +741,20 @@ impl ServedMultiwaySearch {
         self.policy.new_hand();
     }
 
-    /// Decide `{"view": …, "rng": [625 words]}` and answer
+    /// Decide `{"view": …, "rng": [625 words], "session": TableSessionSnapshot | null}` and answer
     /// `{"action": {"kind", "amount"}, "rng", "probabilities", "stats", "seconds", "searched"}`.
     pub fn act_json(&mut self, request: &str) -> Result<String, String> {
         #[derive(Deserialize)]
         struct Request {
             view: ViewDocument,
             rng: Vec<u32>,
+            #[serde(default)]
+            session: Option<TableSessionSnapshot>,
         }
         let request: Request = serde_json::from_str(request).map_err(|e| format!("a multiway search decision: {e}"))?;
         let view = view_from(request.view)?;
         let mut rng = PythonRandom::from_state(&request.rng)?;
+        self.policy.set_session(request.session);
         let searches = self.policy.searches(&view);
         let started = Instant::now();
         let action = self.policy.act(&view, &mut rng).map_err(|e| e.to_string())?;
@@ -796,17 +799,20 @@ impl ServedSearch {
         self.policy.new_hand();
     }
 
-    /// Decide `{"view": …, "rng": [625 words]}` and answer
+    /// Decide `{"view": …, "rng": [625 words], "session": TableSessionSnapshot | null}` and answer
     /// `{"action": {"kind", "amount"}, "rng", "probabilities", "stats", "seconds", "searched"}`.
     pub fn act_json(&mut self, request: &str) -> Result<String, String> {
         #[derive(Deserialize)]
         struct Request {
             view: ViewDocument,
             rng: Vec<u32>,
+            #[serde(default)]
+            session: Option<TableSessionSnapshot>,
         }
         let request: Request = serde_json::from_str(request).map_err(|e| format!("a decision: {e}"))?;
         let view = view_from(request.view)?;
         let mut rng = PythonRandom::from_state(&request.rng)?;
+        self.policy.set_session(request.session);
         let searches = self.policy.searches(&view);
         let started = Instant::now();
         let action = self.policy.act(&view, &mut rng).map_err(|e| e.to_string())?;
@@ -1121,6 +1127,115 @@ mod tests {
         assert!(ServedMultiwaySearch::open(r#"{}"#).is_err());
         assert!(multiway_settings_from(r#"{"huRiverIterations": 0}"#).is_err());
         assert!(multiway_settings_from(r#"{"unknownField": 1}"#).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn served_search_and_multiway_forward_session_and_stay_static_without_it() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-adapt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let hu_dir = base.join("hu");
+        let six_dir = base.join("six");
+        synthetic_bundle(&hu_dir, 0, "hu-m1", &[50, 100]).unwrap();
+        synthetic_bundle(&six_dir, 0, "6max-s1", &[50, 100]).unwrap();
+
+        let mut hu_a = ServedSearch::open(&hu_dir, r#"{"iterations": 16}"#).unwrap();
+        let mut hu_b = ServedSearch::open(&hu_dir, r#"{"iterations": 16}"#).unwrap();
+        let mut mw_a = ServedMultiwaySearch::open(
+            &json!({
+                "bundle": six_dir.to_str().unwrap(),
+                "settings": {"huRiverIterations": 16, "multiwayIterations": 40, "preflopShoveIterations": 40}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut mw_b = ServedMultiwaySearch::open(
+            &json!({
+                "bundle": six_dir.to_str().unwrap(),
+                "settings": {"huRiverIterations": 16, "multiwayIterations": 40, "preflopShoveIterations": 40}
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        let deck: Vec<Card> = (0..52).collect();
+
+        // 1. Omitted session vs empty fresh-table session must be byte-identical on HU and 6-max.
+        let hu_state = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
+        let hu_view = seat_view(&hu_state, hu_state.to_act.unwrap());
+        let words = PythonRandom::new(77).state();
+        let empty_hu_session = serde_json::to_value(crate::pikl::SessionTracker::for_table(2).snapshot(None)).unwrap();
+        let strip_seconds = |raw: String| -> Value {
+            let mut v: Value = serde_json::from_str(&raw).unwrap();
+            v.as_object_mut().unwrap().remove("seconds");
+            v
+        };
+        let req_omit = json!({"view": view_document(&hu_view), "rng": words}).to_string();
+        let req_empty = json!({"view": view_document(&hu_view), "rng": words, "session": empty_hu_session}).to_string();
+        assert_eq!(strip_seconds(hu_a.act_json(&req_omit).unwrap()), strip_seconds(hu_b.act_json(&req_empty).unwrap()));
+
+        let mw_state = start_hand(config, &[Some(10_000); 6], 0, &deck).unwrap();
+        let mw_view = seat_view(&mw_state, mw_state.to_act.unwrap());
+        let empty_mw_session = serde_json::to_value(crate::pikl::SessionTracker::for_table(6).snapshot(None)).unwrap();
+        let mw_omit = json!({"view": view_document(&mw_view), "rng": words}).to_string();
+        let mw_empty = json!({"view": view_document(&mw_view), "rng": words, "session": empty_mw_session}).to_string();
+        assert_eq!(strip_seconds(mw_a.act_json(&mw_omit).unwrap()), strip_seconds(mw_b.act_json(&mw_empty).unwrap()));
+
+        // 2. Repeated-shover session must widen A9o calling probability facing a 100 bb open-shove.
+        // Put A9o in BB (seat 1) and force SB (seat 0) to shove all-in.
+        // HU deals alternating starting left of the button (BB = seat 1 gets indices 0, 2).
+        let as_c = crate::cards::card("As").unwrap();
+        let h9_c = crate::cards::card("9h").unwrap();
+        let mut custom_deck = vec![as_c, crate::cards::card("2c").unwrap(), h9_c, crate::cards::card("7d").unwrap()];
+        for c in 0..52u8 {
+            if !custom_deck.contains(&c) {
+                custom_deck.push(c);
+            }
+        }
+        let mut st = start_hand(config, &[Some(10_000), Some(10_000)], 0, &custom_deck).unwrap();
+        let sb_legal = crate::state::legal_actions(&st).unwrap();
+        st = apply(&st, crate::state::Action { kind: ActionKind::Raise, amount: Some(sb_legal.max_to) }).unwrap();
+        let bb_view = seat_view(&st, 1);
+        assert_eq!(bb_view.hole_cards, Some([as_c, h9_c]));
+
+        let mut shover_snap = crate::pikl::SessionTracker::for_table(2).snapshot(None);
+        shover_snap.seats[0].hands_observed = 10;
+        shover_snap.seats[0].vpip = 0.90;
+        shover_snap.seats[0].vpip_confidence = 0.65;
+        shover_snap.seats[0].pfr = 0.85;
+        shover_snap.seats[0].pfr_confidence = 0.65;
+        shover_snap.seats[0].open_shove_rate = 0.85;
+        shover_snap.seats[0].open_shove_confidence = 0.70;
+        shover_snap.seats[0].consecutive_open_shoves = 6;
+        shover_snap.seats[0].consecutive_non_shoves = 0;
+        shover_snap.seats[0].hmm_shove_prob = 0.99;
+        shover_snap.seats[0].rolling_open_shoves = 6;
+        shover_snap.seats[0].rolling_open_shove_opps = 6;
+        shover_snap.seats[0].recent_preflop_all_ins = 6;
+        let shover_session = serde_json::to_value(shover_snap).unwrap();
+
+        hu_a.new_hand();
+        hu_b.new_hand();
+        let ans_static: Value = serde_json::from_str(
+            &hu_a.act_json(&json!({"view": view_document(&bb_view), "rng": words}).to_string()).unwrap(),
+        )
+        .unwrap();
+        let ans_adapt: Value = serde_json::from_str(
+            &hu_b
+                .act_json(
+                    &json!({"view": view_document(&bb_view), "rng": words, "session": shover_session}).to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let p_call_static = ans_static["probabilities"][1].as_f64().unwrap();
+        let p_call_adapt = ans_adapt["probabilities"][1].as_f64().unwrap();
+        assert!(
+            p_call_adapt > p_call_static + 0.05 || p_call_adapt > 0.85,
+            "expected shover session to widen A9o call prob: static={p_call_static}, adapt={p_call_adapt}"
+        );
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

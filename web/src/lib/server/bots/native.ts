@@ -23,6 +23,9 @@ export type SearchHandle = object & { readonly __searchHandle: unique symbol };
 /** A table's `RiverMind Lifelike` (`piKL`) bot, held by the addon (P10.4). */
 export type LifelikeHandle = object & { readonly __lifelikeHandle: unique symbol };
 
+/** A table's multiway searching bot (3-9 seats), held by the addon (P9.14). */
+export type MultiwaySearchHandle = object & { readonly __multiwaySearchHandle: unique symbol };
+
 export interface NativeSearch {
 	searchOpen(bundle: string, settings: string): SearchHandle;
 	searchDescribe(bot: SearchHandle): string;
@@ -37,7 +40,14 @@ export interface NativeLifelike {
 	lifelikeAct(bot: LifelikeHandle, request: string): Promise<string>;
 }
 
-export interface NativeAddon extends NativeSearch, NativeLifelike {
+export interface NativeMultiwaySearch {
+	multiwaySearchOpen(config: string): MultiwaySearchHandle;
+	multiwaySearchDescribe(bot: MultiwaySearchHandle): string;
+	multiwaySearchNewHand(bot: MultiwaySearchHandle): void;
+	multiwaySearchAct(bot: MultiwaySearchHandle, request: string): Promise<string>;
+}
+
+export interface NativeAddon extends NativeSearch, NativeLifelike, NativeMultiwaySearch {
 	map: MapFile;
 }
 
@@ -96,4 +106,26 @@ export function nativeLifelike(env: NodeJS.ProcessEnv = process.env): NativeLife
 		}
 	}
 	return addon as NativeLifelike;
+}
+
+/** The addon's multiway searching bot (P9.14), or null when RIVERMIND_NATIVE is unset. */
+export function nativeMultiwaySearch(
+	env: NodeJS.ProcessEnv = process.env
+): NativeMultiwaySearch | null {
+	const path = env.RIVERMIND_NATIVE;
+	if (!path) return null;
+	const addon = load(path);
+	for (const name of [
+		'multiwaySearchOpen',
+		'multiwaySearchDescribe',
+		'multiwaySearchNewHand',
+		'multiwaySearchAct'
+	] as const) {
+		if (typeof addon[name] !== 'function') {
+			throw new Error(
+				`${path} is an addon without the multiway searching bot: it has no ${name}()`
+			);
+		}
+	}
+	return addon as NativeMultiwaySearch;
 }

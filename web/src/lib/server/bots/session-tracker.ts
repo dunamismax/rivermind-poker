@@ -158,6 +158,30 @@ export interface SeatReadFlags {
 	readonly recentBluffer: boolean;
 }
 
+/** Prior probability a fresh seat is in the wide-shove regime (matches Rust `HMM_SHOVE_PRIOR`). */
+export const HMM_SHOVE_PRIOR = 0.01;
+const HMM_P_SHOVE_WIDE = 0.85;
+const HMM_P_SHOVE_NORMAL = 0.04;
+const HMM_SWITCH_TO_NORMAL = 0.1;
+const HMM_SWITCH_TO_WIDE = 0.005;
+
+/**
+ * Exact 2-state Bayesian Hidden Markov Model filter step for repeated open-shoves
+ * (`P9.15`, mirrors `hmm_shove_step` in `crates/rivermind-core/src/pikl.rs`).
+ */
+export function hmmShoveStep(prevProb: number, shoved: boolean): number {
+	const p =
+		Number.isFinite(prevProb) && prevProb > 0
+			? Math.min(1 - 1e-6, Math.max(1e-6, prevProb))
+			: HMM_SHOVE_PRIOR;
+	const pred = p * (1 - HMM_SWITCH_TO_NORMAL) + (1 - p) * HMM_SWITCH_TO_WIDE;
+	const likeW = shoved ? HMM_P_SHOVE_WIDE : 1 - HMM_P_SHOVE_WIDE;
+	const likeN = shoved ? HMM_P_SHOVE_NORMAL : 1 - HMM_P_SHOVE_NORMAL;
+	const num = pred * likeW;
+	const den = num + (1 - pred) * likeN;
+	return den > 0 ? Math.min(1 - 1e-6, Math.max(1e-6, num / den)) : HMM_SHOVE_PRIOR;
+}
+
 /** Immutable read-only snapshot of one seat's public session tendencies. */
 export interface SeatSessionRead {
 	readonly seat: number;
@@ -178,6 +202,10 @@ export interface SeatSessionRead {
 	readonly openShove: RateEstimate;
 	/** Consecutive unopened preflop opportunities in which this seat open-shoved. */
 	readonly consecutiveOpenShoves: number;
+	/** Consecutive trailing unopened preflop opportunities without an open-shove. */
+	readonly consecutiveNonShoves: number;
+	/** Online 2-state Bayesian HMM posterior `P(wide_shover | history)` in `[0, 1]`. */
+	readonly hmmShoveProb: number;
 	/** Open-shoves in the most recent rolling window of unopened opportunities. */
 	readonly rollingOpenShoves: number;
 	/** Number of unopened opportunities currently in the rolling window. */
@@ -271,6 +299,8 @@ interface SeatRecord {
 	riverCalls: number;
 	openShove: DecayedCounter;
 	consecutiveOpenShoves: number;
+	consecutiveNonShoves: number;
+	hmmShoveProb: number;
 	rollingOpenShoveHistory: boolean[];
 	rollingAllInHistory: boolean[];
 	recentShownBluffs: number;
@@ -294,6 +324,8 @@ function emptySeatRecord(playerId: string | null = null): SeatRecord {
 		riverCalls: 0,
 		openShove: emptyCounter(),
 		consecutiveOpenShoves: 0,
+		consecutiveNonShoves: 0,
+		hmmShoveProb: HMM_SHOVE_PRIOR,
 		rollingOpenShoveHistory: [],
 		rollingAllInHistory: [],
 		recentShownBluffs: 0,
@@ -318,6 +350,8 @@ function cloneSeatRecord(r: SeatRecord): SeatRecord {
 		riverCalls: r.riverCalls,
 		openShove: cloneCounter(r.openShove),
 		consecutiveOpenShoves: r.consecutiveOpenShoves,
+		consecutiveNonShoves: r.consecutiveNonShoves,
+		hmmShoveProb: r.hmmShoveProb,
 		rollingOpenShoveHistory: [...r.rollingOpenShoveHistory],
 		rollingAllInHistory: [...r.rollingAllInHistory],
 		recentShownBluffs: r.recentShownBluffs,
@@ -522,7 +556,14 @@ function applyHandMetrics(rec: SeatRecord, m: SeatHandMetrics, config: SessionTr
 
 	if (m.openShoveOpp) {
 		recordCounter(rec.openShove, m.openShoved, config.shoveDecay);
-		rec.consecutiveOpenShoves = m.openShoved ? rec.consecutiveOpenShoves + 1 : 0;
+		rec.hmmShoveProb = hmmShoveStep(rec.hmmShoveProb, m.openShoved);
+		if (m.openShoved) {
+			rec.consecutiveOpenShoves += 1;
+			rec.consecutiveNonShoves = 0;
+		} else {
+			rec.consecutiveOpenShoves = 0;
+			rec.consecutiveNonShoves += 1;
+		}
 		pushBounded(rec.rollingOpenShoveHistory, m.openShoved, config.rollingShoveWindow);
 	}
 	pushBounded(rec.rollingAllInHistory, m.preflopAllIn, config.rollingAllInWindow);
@@ -593,6 +634,8 @@ function buildSeatRead(
 		riverAggFactor,
 		openShove,
 		consecutiveOpenShoves: rec.consecutiveOpenShoves,
+		consecutiveNonShoves: rec.consecutiveNonShoves,
+		hmmShoveProb: rec.hmmShoveProb,
 		rollingOpenShoves,
 		rollingOpenShoveOpps,
 		recentPreflopAllIns,
@@ -784,4 +827,84 @@ export class TableSessionTracker implements ReadonlyTableSession {
 			)
 		);
 	}
+}
+
+/** Compact JSON shape matching `OpponentRead` in `crates/rivermind-core/src/pikl.rs`. */
+export interface NativeOpponentRead {
+	readonly seat: number;
+	readonly hands_observed: number;
+	readonly vpip: number;
+	readonly vpip_confidence: number;
+	readonly pfr: number;
+	readonly pfr_confidence: number;
+	readonly three_bet: number;
+	readonly three_bet_confidence: number;
+	readonly fold_to_three_bet: number;
+	readonly fold_to_three_bet_confidence: number;
+	readonly cbet: number;
+	readonly cbet_confidence: number;
+	readonly fold_to_cbet: number;
+	readonly fold_to_cbet_confidence: number;
+	readonly river_aggression: number;
+	readonly river_aggression_confidence: number;
+	readonly river_agg_factor: number;
+	readonly open_shove_rate: number;
+	readonly open_shove_confidence: number;
+	readonly consecutive_open_shoves: number;
+	readonly consecutive_non_shoves: number;
+	readonly rolling_open_shoves: number;
+	readonly rolling_open_shove_opps: number;
+	readonly recent_preflop_all_ins: number;
+	readonly recent_shown_bluffs: number;
+	readonly hmm_shove_prob: number;
+}
+
+/** Compact JSON shape matching `TableSessionSnapshot` in `crates/rivermind-core/src/pikl.rs`. */
+export interface NativeSessionSnapshot {
+	readonly seat_count: number;
+	readonly seats: NativeOpponentRead[];
+}
+
+/**
+ * Convert a strictly in-memory `TableSessionTracker` into the compact JSON
+ * `TableSessionSnapshot` expected by `crates/rivermind-core` (`adapt.rs` and `pikl.rs`).
+ * Folds the current hand's public actions via `readWithCurrentHand` without mutating state.
+ */
+export function serializeSessionSnapshot(
+	session: ReadonlyTableSession,
+	view: SeatView
+): NativeSessionSnapshot {
+	const seats: NativeOpponentRead[] = [];
+	for (let s = 0; s < session.seatCount; s++) {
+		const r = session.readWithCurrentHand(s, view);
+		seats.push({
+			seat: r.seat,
+			hands_observed: r.handsObserved,
+			vpip: r.vpip.estimate,
+			vpip_confidence: r.vpip.confidence,
+			pfr: r.pfr.estimate,
+			pfr_confidence: r.pfr.confidence,
+			three_bet: r.threeBet.estimate,
+			three_bet_confidence: r.threeBet.confidence,
+			fold_to_three_bet: r.foldToThreeBet.estimate,
+			fold_to_three_bet_confidence: r.foldToThreeBet.confidence,
+			cbet: r.cbet.estimate,
+			cbet_confidence: r.cbet.confidence,
+			fold_to_cbet: r.foldToCbet.estimate,
+			fold_to_cbet_confidence: r.foldToCbet.confidence,
+			river_aggression: r.riverAggression.estimate,
+			river_aggression_confidence: r.riverAggression.confidence,
+			river_agg_factor: r.riverAggFactor,
+			open_shove_rate: r.openShove.estimate,
+			open_shove_confidence: r.openShove.confidence,
+			consecutive_open_shoves: r.consecutiveOpenShoves,
+			consecutive_non_shoves: r.consecutiveNonShoves,
+			rolling_open_shoves: r.rollingOpenShoves,
+			rolling_open_shove_opps: r.rollingOpenShoveOpps,
+			recent_preflop_all_ins: r.recentPreflopAllIns,
+			recent_shown_bluffs: r.recentShownBluffs,
+			hmm_shove_prob: r.hmmShoveProb
+		});
+	}
+	return { seat_count: session.seatCount, seats };
 }

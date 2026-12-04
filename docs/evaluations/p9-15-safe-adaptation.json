@@ -1,0 +1,440 @@
+{
+  "adapt_config": {
+    "max_kl_nats": 0.8,
+    "max_range_blend": 0.4,
+    "max_rnr_eps": 0.45,
+    "shove_safety_floor": 0.15
+  },
+  "elapsed_seconds": 1094.37,
+  "hu_bundle": "artifacts/models/hu-m1-s0-1024m/bundle",
+  "kind": "rivermind-p9-15-safe-adaptation",
+  "latency": {
+    "adaptive": {
+      "all_p50_ms": 0.01,
+      "all_p95_ms": 751.54,
+      "decisions": 160,
+      "searched": 40,
+      "searched_max_ms": 907.97,
+      "searched_p50_ms": 632.22,
+      "searched_p95_ms": 816.71,
+      "timeouts": 0
+    },
+    "hands": 40,
+    "static": {
+      "all_p50_ms": 0.01,
+      "all_p95_ms": 879.79,
+      "decisions": 160,
+      "searched": 40,
+      "searched_max_ms": 1401.04,
+      "searched_p50_ms": 676.67,
+      "searched_p95_ms": 1039.86,
+      "timeouts": 0
+    },
+    "time_limit_ms": 2000
+  },
+  "results": [
+    {
+      "adapted_decision_pct": 93.52,
+      "adaptive_bb_per_100": 132.56,
+      "adaptive_ci95": [
+        98.99,
+        166.13
+      ],
+      "adaptive_shove_call_pct": 24.73,
+      "delta_bb_per_100": 94.29,
+      "delta_ci95": [
+        71.94,
+        116.63
+      ],
+      "format": "hu",
+      "hands_per_session": 30,
+      "name": "hu_shover_40bb",
+      "sessions": 160,
+      "stack_bb": 40,
+      "static_bb_per_100": 38.28,
+      "static_ci95": [
+        11.6,
+        64.95
+      ],
+      "static_shove_call_pct": 13.75,
+      "total_hands": 9600,
+      "villain": "shover"
+    },
+    {
+      "adapted_decision_pct": 93.33,
+      "adaptive_bb_per_100": 476.96,
+      "adaptive_ci95": [
+        402.2,
+        551.73
+      ],
+      "adaptive_shove_call_pct": 21.37,
+      "delta_bb_per_100": 247.45,
+      "delta_ci95": [
+        185.61,
+        309.28
+      ],
+      "format": "hu",
+      "hands_per_session": 30,
+      "name": "hu_shover_100bb",
+      "sessions": 160,
+      "stack_bb": 100,
+      "static_bb_per_100": 229.52,
+      "static_ci95": [
+        174.4,
+        284.63
+      ],
+      "static_shove_call_pct": 8.97,
+      "total_hands": 9600,
+      "villain": "shover"
+    },
+    {
+      "adapted_decision_pct": 93.33,
+      "adaptive_bb_per_100": 886.97,
+      "adaptive_ci95": [
+        734.11,
+        1039.82
+      ],
+      "adaptive_shove_call_pct": 20.04,
+      "delta_bb_per_100": 488.63,
+      "delta_ci95": [
+        372.06,
+        605.21
+      ],
+      "format": "hu",
+      "hands_per_session": 30,
+      "name": "hu_shover_200bb",
+      "sessions": 160,
+      "stack_bb": 200,
+      "static_bb_per_100": 398.34,
+      "static_ci95": [
+        285.07,
+        511.61
+      ],
+      "static_shove_call_pct": 8.82,
+      "total_hands": 9600,
+      "villain": "shover"
+    },
+    {
+      "adapted_decision_pct": 55.1,
+      "adaptive_bb_per_100": 1117.0,
+      "adaptive_ci95": [
+        935.22,
+        1298.79
+      ],
+      "delta_bb_per_100": 871.18,
+      "delta_ci95": [
+        693.79,
+        1048.57
+      ],
+      "format": "hu",
+      "hands_per_session": 35,
+      "name": "hu_calling_station_100bb",
+      "sessions": 24,
+      "stack_bb": 100,
+      "static_bb_per_100": 245.82,
+      "static_ci95": [
+        170.04,
+        321.61
+      ],
+      "total_hands": 1680,
+      "villain": "calling_station"
+    },
+    {
+      "adapted_decision_pct": 79.5,
+      "adaptive_bb_per_100": 57.74,
+      "adaptive_ci95": [
+        52.41,
+        63.07
+      ],
+      "delta_bb_per_100": 17.58,
+      "delta_ci95": [
+        11.79,
+        23.38
+      ],
+      "format": "hu",
+      "hands_per_session": 50,
+      "name": "hu_nit_100bb",
+      "sessions": 320,
+      "stack_bb": 100,
+      "static_bb_per_100": 40.15,
+      "static_ci95": [
+        33.31,
+        47.0
+      ],
+      "total_hands": 32000,
+      "villain": "nit"
+    },
+    {
+      "adapted_decision_pct": 64.55,
+      "adaptive_bb_per_100": 135.82,
+      "adaptive_ci95": [
+        95.67,
+        175.98
+      ],
+      "adaptive_shove_call_pct": 19.76,
+      "delta_bb_per_100": 66.27,
+      "delta_ci95": [
+        36.04,
+        96.5
+      ],
+      "format": "hu",
+      "hands_per_session": 45,
+      "name": "hu_trap_switcher_100bb",
+      "phase1_delta_bb_per_100": 194.86,
+      "phase1_delta_ci95": [
+        103.82,
+        285.91
+      ],
+      "phase2_adaptive_bb_per_100": 54.06,
+      "phase2_delta_bb_per_100": 1.97,
+      "phase2_delta_ci95": [
+        -2.99,
+        6.93
+      ],
+      "phase2_static_bb_per_100": 52.09,
+      "sessions": 160,
+      "stack_bb": 100,
+      "static_bb_per_100": 69.56,
+      "static_ci95": [
+        41.44,
+        97.67
+      ],
+      "static_shove_call_pct": 8.92,
+      "total_hands": 14400,
+      "villain": "trap_switcher"
+    },
+    {
+      "adapted_decision_pct": 0.09,
+      "adaptive_bb_per_100": -22.74,
+      "adaptive_ci95": [
+        -68.14,
+        22.66
+      ],
+      "adaptive_shove_call_pct": 66.67,
+      "delta_bb_per_100": 0.0,
+      "delta_ci95": [
+        0.0,
+        0.0
+      ],
+      "format": "hu",
+      "hands_per_session": 35,
+      "name": "hu_blueprint_100bb",
+      "sessions": 24,
+      "stack_bb": 100,
+      "static_bb_per_100": -22.74,
+      "static_ci95": [
+        -68.14,
+        22.66
+      ],
+      "static_shove_call_pct": 66.67,
+      "total_hands": 1680,
+      "villain": "blueprint"
+    },
+    {
+      "adapted_decision_pct": 41.11,
+      "adaptive_bb_per_100": 140.56,
+      "adaptive_ci95": [
+        81.58,
+        199.53
+      ],
+      "adaptive_shove_call_pct": 41.38,
+      "delta_bb_per_100": -0.25,
+      "delta_ci95": [
+        -17.88,
+        17.38
+      ],
+      "format": "6max",
+      "hands_per_session": 30,
+      "name": "6max_shover_40bb",
+      "sessions": 36,
+      "stack_bb": 40,
+      "static_bb_per_100": 140.81,
+      "static_ci95": [
+        85.14,
+        196.47
+      ],
+      "static_shove_call_pct": 39.12,
+      "total_hands": 1080,
+      "villain": "shover"
+    },
+    {
+      "adapted_decision_pct": 41.07,
+      "adaptive_bb_per_100": 322.77,
+      "adaptive_ci95": [
+        204.13,
+        441.42
+      ],
+      "adaptive_shove_call_pct": 37.12,
+      "delta_bb_per_100": 27.73,
+      "delta_ci95": [
+        -41.45,
+        96.91
+      ],
+      "format": "6max",
+      "hands_per_session": 30,
+      "name": "6max_shover_100bb",
+      "sessions": 36,
+      "stack_bb": 100,
+      "static_bb_per_100": 295.04,
+      "static_ci95": [
+        179.99,
+        410.1
+      ],
+      "static_shove_call_pct": 32.01,
+      "total_hands": 1080,
+      "villain": "shover"
+    },
+    {
+      "adapted_decision_pct": 34.23,
+      "adaptive_bb_per_100": 385.94,
+      "adaptive_ci95": [
+        103.07,
+        668.8
+      ],
+      "adaptive_shove_call_pct": 35.26,
+      "delta_bb_per_100": -14.55,
+      "delta_ci95": [
+        -175.07,
+        145.97
+      ],
+      "format": "6max",
+      "hands_per_session": 30,
+      "name": "6max_shover_200bb",
+      "sessions": 36,
+      "stack_bb": 200,
+      "static_bb_per_100": 400.49,
+      "static_ci95": [
+        160.68,
+        640.3
+      ],
+      "static_shove_call_pct": 29.49,
+      "total_hands": 1080,
+      "villain": "shover"
+    },
+    {
+      "adapted_decision_pct": 77.19,
+      "adaptive_bb_per_100": 2048.68,
+      "adaptive_ci95": [
+        357.92,
+        3739.44
+      ],
+      "delta_bb_per_100": 687.92,
+      "delta_ci95": [
+        141.74,
+        1234.09
+      ],
+      "format": "6max",
+      "hands_per_session": 30,
+      "name": "6max_calling_station_100bb",
+      "sessions": 12,
+      "stack_bb": 100,
+      "static_bb_per_100": 1360.76,
+      "static_ci95": [
+        -328.11,
+        3049.64
+      ],
+      "total_hands": 360,
+      "villain": "calling_station"
+    },
+    {
+      "adapted_decision_pct": 60.36,
+      "adaptive_bb_per_100": 53.5,
+      "adaptive_ci95": [
+        -0.22,
+        107.21
+      ],
+      "delta_bb_per_100": -1.66,
+      "delta_ci95": [
+        -41.12,
+        37.81
+      ],
+      "format": "6max",
+      "hands_per_session": 40,
+      "name": "6max_nit_100bb",
+      "sessions": 36,
+      "stack_bb": 100,
+      "static_bb_per_100": 55.16,
+      "static_ci95": [
+        19.62,
+        90.69
+      ],
+      "total_hands": 1440,
+      "villain": "nit"
+    },
+    {
+      "adapted_decision_pct": 21.04,
+      "adaptive_bb_per_100": 25.59,
+      "adaptive_ci95": [
+        -38.69,
+        89.87
+      ],
+      "adaptive_shove_call_pct": 35.73,
+      "delta_bb_per_100": -37.79,
+      "delta_ci95": [
+        -67.72,
+        -7.86
+      ],
+      "format": "6max",
+      "hands_per_session": 45,
+      "name": "6max_trap_switcher_100bb",
+      "phase1_delta_bb_per_100": -117.15,
+      "phase1_delta_ci95": [
+        -204.13,
+        -30.17
+      ],
+      "phase2_adaptive_bb_per_100": -5.89,
+      "phase2_delta_bb_per_100": 1.89,
+      "phase2_delta_ci95": [
+        -1.81,
+        5.59
+      ],
+      "phase2_static_bb_per_100": -7.78,
+      "sessions": 36,
+      "stack_bb": 100,
+      "static_bb_per_100": 63.38,
+      "static_ci95": [
+        12.44,
+        114.32
+      ],
+      "static_shove_call_pct": 31.73,
+      "total_hands": 1620,
+      "villain": "trap_switcher"
+    },
+    {
+      "adapted_decision_pct": 1.72,
+      "adaptive_bb_per_100": 6.19,
+      "adaptive_ci95": [
+        -72.17,
+        84.54
+      ],
+      "adaptive_shove_call_pct": 33.33,
+      "delta_bb_per_100": 0.0,
+      "delta_ci95": [
+        0.0,
+        0.0
+      ],
+      "format": "6max",
+      "hands_per_session": 30,
+      "name": "6max_blueprint_100bb",
+      "sessions": 12,
+      "stack_bb": 100,
+      "static_bb_per_100": 6.19,
+      "static_ci95": [
+        -72.17,
+        84.54
+      ],
+      "static_shove_call_pct": 33.33,
+      "total_hands": 360,
+      "villain": "blueprint"
+    }
+  ],
+  "search_settings": {
+    "hu_river_iterations": 80,
+    "mw_hu_river_iterations": 60,
+    "mw_iterations": 800,
+    "served_bench_hu_iterations": 400
+  },
+  "seed": 20261204,
+  "six_bundle": "artifacts/models/6max-s1-s0-3600m/bundle",
+  "threads": 3
+}

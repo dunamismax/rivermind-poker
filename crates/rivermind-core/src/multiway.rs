@@ -670,6 +670,72 @@ impl<'a> MultiwayPolicy<'a> {
         Ok(real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, &token))
     }
 
+    /// Choose an action for the seat to act with a bounded probability transform
+    /// `(tokens, served_probs, bucket, num_buckets) -> adapted_probs` (`P9.15`
+    /// safe session adaptation). Preserves exact tree tracking on non-early nodes.
+    pub fn act_adapted<F>(
+        &mut self,
+        view: &SeatView,
+        rng: &mut PythonRandom,
+        transform: F,
+    ) -> Result<Action, PolicyError>
+    where
+        F: FnOnce(&[String], &[f64], usize, usize) -> Vec<f64>,
+    {
+        let legal = view.legal.ok_or_else(|| PolicyError(format!("S{} is not the seat to act", view.seat)))?;
+        if self.nine.is_some() && is_early_first(view) {
+            return self.early(view, rng);
+        }
+        self.check_table(view)?;
+        bump(&mut self.stats, "decisions");
+        self.last_probabilities = None;
+        let i = self.hand_index(view);
+        let node = self.position(view, i, rng);
+        let passive = if legal.can_check { Action::CHECK } else { Action::CALL };
+        let Some(node) = node else {
+            bump(&mut self.stats, "lost");
+            return match self.nine.as_mut() {
+                Some(nine) => {
+                    bump(&mut self.stats, "easy");
+                    nine.easy.act(view, rng)
+                }
+                None => Ok(passive),
+            };
+        };
+        let d = self.hands[i].1.d;
+        let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
+        let bucket = self.bundle.tables.bucket(hole, &view.board).map_err(|e| PolicyError(e.to_string()))? as usize;
+        let decision = view.actions.len();
+        let bp_probs = match served(self.bundle, d, node, bucket) {
+            Served::Trained(p) => {
+                bump(&mut self.stats, "trained");
+                p
+            }
+            Served::Borrowed(p) => {
+                bump(&mut self.stats, "borrowed");
+                p
+            }
+            Served::Untrained => {
+                bump(&mut self.stats, "untrained_node");
+                let hand = &mut self.hands[i].1;
+                hand.tokens.insert(decision, if legal.can_check { "k" } else { "c" }.into());
+                hand.seen = view.actions.clone();
+                return Ok(passive);
+            }
+        };
+        let street_idx = self.bundle.trees[d].street[node] as usize;
+        let num_buckets = self.bundle.buckets[street_idx];
+        let tokens = self.bundle.trees[d].actions(node);
+        let probabilities = transform(tokens, &bp_probs, bucket, num_buckets);
+        let choice = draw_index(&probabilities, rng.random());
+        self.last_probabilities = Some(probabilities);
+        let token = self.bundle.trees[d].actions(node)[choice].clone();
+        let hand = &mut self.hands[i].1;
+        hand.tokens.insert(decision, token.clone());
+        hand.seen = view.actions.clone();
+        Ok(real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, &token))
+    }
+
     /// An early seat's first decision, from the early table.
     fn early(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError> {
         self.check_table(view)?;

@@ -18,8 +18,14 @@ import { seatView } from '../engine/view.ts';
 import { BlueprintPolicy } from './blueprint.ts';
 import { loadBundle } from './bundle.ts';
 import { PythonRandom } from './mt.ts';
-import { nativeSearch } from './native.ts';
-import { SearchPolicy } from './search.ts';
+import { nativeMultiwaySearch, nativeSearch } from './native.ts';
+import { MultiwaySearchPolicy, SearchPolicy } from './search.ts';
+import { TableSessionTracker } from './session-tracker.ts';
+import { deal, play } from '../engine/testing.ts';
+import { ManualClock } from '../table/clock.ts';
+import { TableRunner, runnerOptions } from '../table/runner.ts';
+import { tableToDict } from '../table/snapshot.ts';
+import { Table, tableConfig } from '../table/table.ts';
 
 describe('the generator state the searching bot draws from', () => {
 	it('hands a generator on where it was', () => {
@@ -143,5 +149,138 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('the searching bot in the Rust addo
 		expect(() => new SearchPolicy(made.path, { carry: 'nobody' as 'own' })).toThrow(/carry/);
 		expect(() => new SearchPolicy(join(dir, 'missing'))).toThrow();
 		expect(nativeSearch({})).toBeNull();
+	});
+
+	it('isolates P9.15 session adaptation strictly per table and resets cleanly on seat change', async () => {
+		const shared = new SearchPolicy(made.path, { iterations: 30 });
+		const sessionA = TableSessionTracker.forTable(2);
+		const sessionB = TableSessionTracker.forTable(2);
+		const botA = shared.forTable(sessionA);
+		const botB = shared.forTable(sessionB);
+		const staticBot = shared.forTable();
+
+		// Build a 200 bb preflop shove view where seat 1 (BB) holds 8s 8d facing seat 0's open-shove.
+		const shoveState = apply(
+			deal([20_000, 20_000], 0, { 0: '7c 2d', 1: '8s 8d' }),
+			Action.raiseTo(20_000)
+		);
+		const shoveView = seatView(shoveState, 1);
+
+		// Fresh table (0 observed hands): adaptive bots match static Hard bit-for-bit!
+		const r0 = new PythonRandom(9n);
+		const r1 = new PythonRandom(9n);
+		const r2 = new PythonRandom(9n);
+		const staticAct = await staticBot.act(shoveView, r0);
+		expect(await botA.act(shoveView, r1)).toEqual(staticAct);
+		expect(await botB.act(shoveView, r2)).toEqual(staticAct);
+		expect(botA.lastProbabilities).toEqual(staticBot.lastProbabilities);
+		expect(botB.lastProbabilities).toEqual(staticBot.lastProbabilities);
+
+		// Table A observes 4 consecutive open-shoves by seat 0 ('maniac'); Table B observes nothing.
+		for (let h = 1; h <= 4; h++) {
+			const finished = play(deal([10_000, 10_000], 0), 'S0:a S1:f');
+			sessionA.observeHand({
+				handNo: h,
+				state: finished,
+				seats: [{ playerId: 'maniac' }, { playerId: 'bot:hard:1' }]
+			});
+		}
+
+		// Table A adapts (records `adapted` stat and widens call prob), while Table B stays identical to static!
+		await botA.act(shoveView, new PythonRandom(11n));
+		await botB.act(shoveView, new PythonRandom(11n));
+		await staticBot.act(shoveView, new PythonRandom(11n));
+		expect(botA.stats.adapted).toBeGreaterThan(0);
+		expect(botB.stats.adapted ?? 0).toBe(0);
+		expect(botB.lastProbabilities).toEqual(staticBot.lastProbabilities);
+
+		// Seat 0 leaves Table A and a new occupant sits down -> seat 0 resets immediately to static baseline!
+		sessionA.syncSeats([{ playerId: 'newcomer' }, { playerId: 'bot:hard:1' }]);
+		const resetA = new PythonRandom(11n);
+		const resetStatic = new PythonRandom(11n);
+		expect(await botA.act(shoveView, resetA)).toEqual(await staticBot.act(shoveView, resetStatic));
+		expect(botA.lastProbabilities).toEqual(staticBot.lastProbabilities);
+	});
+
+	it('wires P9.14 multiwaySearch* bindings through rivermind-node with P9.15 session isolation', async () => {
+		expect(nativeMultiwaySearch({})).toBeNull();
+		const sixPath = join(dir, 'six-bundle');
+		let binary = process.env.RIVERMIND_BOTS_REFERENCE;
+		if (!binary) {
+			const crates = resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'crates');
+			binary = join(crates, 'target', 'release', 'bots-reference');
+		}
+		const wroteSix = spawnSync(
+			binary,
+			['synthetic', sixPath, '--seed', '0', '--abstraction', '6max-s1', '--depths', '50'],
+			{ stdio: 'inherit' }
+		);
+		if (wroteSix.status !== 0)
+			throw new Error('bots-reference could not write synthetic 6max bundle');
+
+		const shared = new MultiwaySearchPolicy({
+			bundle: sixPath,
+			settings: { huRiverIterations: 16, multiwayIterations: 60, preflopShoveIterations: 60 }
+		});
+		expect(shared.describe()).toMatchObject({ max_seats: 6, abstraction: '6max-s1' });
+
+		const sessionA = TableSessionTracker.forTable(6);
+		const sessionB = TableSessionTracker.forTable(6);
+		const botA = shared.forTable(sessionA);
+		const botB = shared.forTable(sessionB);
+		const staticBot = shared.forTable();
+
+		const stacks6 = [10_000, 10_000, 10_000, 10_000, 10_000, 10_000];
+		const state6 = deal(stacks6, 0);
+		const firstSeat = state6.toAct as number;
+		const view6 = seatView(state6, firstSeat);
+
+		// Fresh tables match static multiway search draw-for-draw.
+		const rngA = new PythonRandom(21n);
+		const rngB = new PythonRandom(21n);
+		const rngS = new PythonRandom(21n);
+		const actS = await staticBot.act(view6, rngS);
+		expect(await botA.act(view6, rngA)).toEqual(actS);
+		expect(await botB.act(view6, rngB)).toEqual(actS);
+		expect(rngA.getState()).toEqual(rngS.getState());
+
+		// Also verify multiway preflop unequal-stack search executes cleanly and returns legal action.
+		const shortShove = apply(
+			deal([15_000, 15_000, 15_000, 3_500, 15_000, 15_000], 0),
+			Action.raiseTo(3_500)
+		);
+		const nextView = seatView(shortShove, shortShove.toAct as number);
+		const mwAct = await botA.act(nextView, new PythonRandom(22n));
+		expect(mwAct).toHaveProperty('kind');
+		expect(botA.lastSearched).toBe(true);
+		expect(() => new MultiwaySearchPolicy({ bundle: join(dir, 'missing') })).toThrow();
+	}, 60_000);
+
+	it('never persists session tracker state into table snapshots or lobby state (Q-6, D-12)', async () => {
+		const table = new Table(tableConfig({ seatCount: 2, smallBlind: 50, bigBlind: 100 }));
+		const runner = new TableRunner(
+			't-ephemeral',
+			table,
+			{},
+			runnerOptions({ clock: new ManualClock(), handPause: 0, botDelay: 0 })
+		);
+		const finished = play(deal([10_000, 10_000], 0), 'S0:a S1:f');
+		runner.session.observeHand({
+			handNo: 1,
+			state: finished,
+			seats: [{ playerId: 'guest-a' }, { playerId: 'bot:hard:1' }]
+		});
+		expect(runner.session.handsObserved).toBe(1);
+		expect(runner.session.seatRead(0).consecutiveOpenShoves).toBe(1);
+
+		// Neither tableToDict(table) nor TableRunner.lobbyState() contains any session tracking data.
+		const snapText = JSON.stringify(tableToDict(table));
+		const lobbyText = JSON.stringify(runner.lobbyState());
+		for (const forbidden of ['hmmShove', 'openShove', 'consecutiveOpenShoves', 'session']) {
+			expect(snapText).not.toContain(forbidden);
+			expect(lobbyText).not.toContain(forbidden);
+		}
+		await runner.stop();
+		expect(runner.session.handsObserved).toBe(0);
 	});
 });
