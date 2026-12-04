@@ -37,6 +37,11 @@ public struct VoiceIdentity: Equatable, Hashable, Sendable {
 public struct VoiceLeaf: Equatable, Sendable {
     public var leaf: Int
     public var identity: VoiceIdentity?
+
+    public init(leaf: Int, identity: VoiceIdentity?) {
+        self.leaf = leaf
+        self.identity = identity
+    }
 }
 
 /// What a received message did.

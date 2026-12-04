@@ -136,11 +136,18 @@ compile_platform() { # sdk target
 compile_platform iphoneos "arm64-apple-ios$DEPLOYMENT"
 compile_platform iphonesimulator "arm64-apple-ios$DEPLOYMENT-simulator"
 
+# The headers in a folder named after their module: a target that also links
+# another static XCFramework (RiverMindMLS, for RiverMindVoice) would otherwise
+# get two module.modulemap files at the top of one include directory.
+headers="$build/headers"
+rm -rf "$headers"
+mkdir -p "$headers/RiverMindMediaCore"
+cp bridge/include/* "$headers/RiverMindMediaCore/"
 out="$frameworks/RiverMindMedia.xcframework"
 rm -rf "$out"
 xcodebuild -create-xcframework \
-	-library "$build/iphoneos/libRiverMindMedia.a" -headers bridge/include \
-	-library "$build/iphonesimulator/libRiverMindMedia.a" -headers bridge/include \
+	-library "$build/iphoneos/libRiverMindMedia.a" -headers "$headers" \
+	-library "$build/iphonesimulator/libRiverMindMedia.a" -headers "$headers" \
 	-output "$out" >/dev/null
 for sdk in iphoneos iphonesimulator; do
 	printf '%-16s %s bytes\n' "$sdk" "$(stat -f %z "$build/$sdk/libRiverMindMedia.a")"
