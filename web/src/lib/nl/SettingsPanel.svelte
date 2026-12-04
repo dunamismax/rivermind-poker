@@ -4,7 +4,15 @@
 	// table's bar; they keep in this browser (`preferences.svelte.ts`).
 	import { CARD_BACKS } from '../card-assets.ts';
 	import PlayingCard from '../components/PlayingCard.svelte';
-	import { BACK_TEXT, SPEEDS, SPEED_HINT, SPEED_TEXT } from './preferences.ts';
+	import {
+		BACK_TEXT,
+		SPEEDS,
+		SPEED_HINT,
+		SPEED_TEXT,
+		TABLE_MODES,
+		TABLE_MODE_HINT,
+		TABLE_MODE_TEXT
+	} from './preferences.ts';
 	import { preferences } from './preferences.svelte.ts';
 	import { SHORTCUTS } from './shortcuts.ts';
 	import { play } from './sounds.ts';
@@ -17,6 +25,26 @@
 </script>
 
 <div class="settings-panel grid gap-8 text-s text-mist">
+	<fieldset class="grid gap-3">
+		<legend class="{heading} mb-3">Table view</legend>
+		<div class="flex flex-wrap gap-6">
+			{#each TABLE_MODES as mode (mode)}
+				<label class="flex cursor-pointer items-center gap-3">
+					<input
+						type="radio"
+						class={box}
+						name="table-mode"
+						value={mode}
+						checked={preferences.tableMode === mode}
+						onchange={() => preferences.set('tableMode', mode)}
+					/>
+					{TABLE_MODE_TEXT[mode]}
+				</label>
+			{/each}
+		</div>
+		<p class="text-paper-shade">{TABLE_MODE_HINT}</p>
+	</fieldset>
+
 	<fieldset class="grid gap-3">
 		<legend class="{heading} mb-3">Card back</legend>
 		<div class="backs flex flex-wrap gap-6">

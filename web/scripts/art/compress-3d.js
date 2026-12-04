@@ -104,7 +104,7 @@ async function compressModels(
 		}
 		await doc.transform(
 			weld(),
-			prune(),
+			prune({ keepAttributes: true }),
 			quantize(),
 			meshopt({ encoder: MeshoptEncoder, level: 'medium' })
 		);

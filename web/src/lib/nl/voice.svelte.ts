@@ -10,6 +10,7 @@
 // the card's click, so autoplay rules never silence the room; a remembered
 // choice that the browser holds back for want of a click asks for one.
 import { placeOf, places } from './layout.ts';
+import { seatAudioPosition, type Vec3Tuple } from './table3d/layout3d.ts';
 import { fetchVoiceOffer, fetchVoiceToken } from './api.ts';
 import type { RelationItem, TableView } from '../protocol-v2.ts';
 import type { Epoch } from '../voice/group-keys.ts';
@@ -164,6 +165,7 @@ export class TableVoice {
 	#joining = 0;
 	#offerAsked = false;
 	#destroyed = false;
+	#spatial3d = false;
 	#log = (line: string) => console.info(line);
 
 	#at: SiteAt | null;
@@ -478,6 +480,14 @@ export class TableVoice {
 		};
 	}
 
+	/** Switch remote voice playback between 2D stereo panning and gentle 3D HRTF seat panning (P12.5). */
+	setSpatial3D(enabled: boolean): void {
+		if (this.#spatial3d === enabled) return;
+		this.#spatial3d = enabled;
+		this.#playback?.setSpatial3D(enabled);
+		this.#place();
+	}
+
 	destroy(): void {
 		this.#destroyed = true;
 		this.#leaveRoom(false);
@@ -547,6 +557,7 @@ export class TableVoice {
 		this.#playback.start();
 		this.#playback.setDeafened(this.deafened);
 		this.#playback.setSpatial(this.settings.spatial);
+		this.#playback.setSpatial3D(this.#spatial3d);
 		this.#syncPlayback();
 		if (this.settings.output) void this.#playback.setOutput(this.settings.output);
 	}
@@ -760,6 +771,9 @@ export class TableVoice {
 			ref ? this.volumeOf(ref) : 1,
 			this.#panOf(person?.seat ?? null)
 		);
+		if (person) {
+			this.#playback?.setPan(heard.peer, this.#panOf(person.seat), this.#pos3dOf(person.seat));
+		}
 	}
 
 	#unhear(heard: Heard): void {
@@ -784,13 +798,20 @@ export class TableVoice {
 		this.#place();
 	}
 
-	// Put each voice on its seat's side, at the volume this person gave it.
+	// Put each voice on its seat's side (2D stereo or 3D HRTF), at the volume this person gave it.
 	#place(): void {
 		for (const person of this.#people) {
 			if (!this.#playback?.has(person.peer)) continue;
-			this.#playback.setPan(person.peer, this.#panOf(person.seat));
+			this.#playback.setPan(person.peer, this.#panOf(person.seat), this.#pos3dOf(person.seat));
 			if (person.player) this.#playback.setVolume(person.peer, this.volumeOf(person.player));
 		}
+	}
+
+	#pos3dOf(seat: number | null): Vec3Tuple | null {
+		const view = this.#view;
+		if (!view || seat === null) return null;
+		const count = view.settings.seat_count;
+		return seatAudioPosition(seat, view.you.seat, count);
 	}
 
 	#panOf(seat: number | null): number {

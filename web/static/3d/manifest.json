@@ -51,7 +51,7 @@
 					1.22
 				],
 				"triangles": 11068,
-				"bytes": 123052,
+				"bytes": 157244,
 				"materials": [
 					"felt-baize",
 					"betting-line-brass",
@@ -140,7 +140,7 @@
 					0.039
 				],
 				"triangles": 512,
-				"bytes": 10744,
+				"bytes": 14412,
 				"materials": [
 					"clay-chip-body",
 					"clay-chip-stripe",
@@ -167,7 +167,7 @@
 					0.0883
 				],
 				"triangles": 188,
-				"bytes": 5456,
+				"bytes": 6876,
 				"materials": [
 					"card-face",
 					"card-back",
@@ -433,11 +433,11 @@
 		]
 	},
 	"totals": {
-		"modelsBytes": 174052,
+		"modelsBytes": 213332,
 		"texturesBytes": 1613862,
 		"cardsAtlasJsonBytes": 15368,
 		"envBytes": 345723,
 		"audioBytes": 35950,
-		"totalBytes": 2184955
+		"totalBytes": 2224235
 	}
 }
