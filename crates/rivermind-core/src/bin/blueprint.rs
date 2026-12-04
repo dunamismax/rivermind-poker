@@ -435,10 +435,13 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
                 | "flop-search"
                 | "flop-search-resolve"
                 | "flop-search-maxmargin"
+                | "multiway-search"
+                | "multiway-turn-search"
+                | "multiway-flop-search"
         )
     }) {
         return Err(
-            "LBR's --level is search, search-resolve, search-maxmargin, turn-search, turn-search-resolve, turn-search-maxmargin, flop-search, flop-search-resolve or flop-search-maxmargin"
+            "LBR's --level is search, search-resolve, search-maxmargin, turn-search, turn-search-resolve, turn-search-maxmargin, flop-search, flop-search-resolve, flop-search-maxmargin, multiway-search, multiway-turn-search or multiway-flop-search"
                 .into(),
         );
     }

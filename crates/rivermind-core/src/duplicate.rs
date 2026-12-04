@@ -34,6 +34,9 @@ use crate::cards::Card;
 use crate::export::{KIND as BUNDLE_KIND, NINE_BUNDLE_KIND, NINE_CHECKPOINT_KIND, open_checkpoint};
 use crate::levels::{MEDIUM_SHARE, medium};
 use crate::multiway::{EarlyTable, MultiwayPolicy, SEATS as NINE_SEATS, load_table};
+use crate::multiway_search::{
+    MultiwaySearchPolicy, describe_settings as describe_mw_settings, evaluation_settings as mw_evaluation_settings,
+};
 use crate::nprandom::Pcg64;
 use crate::parity::hex;
 use crate::policy::BlueprintPolicy;
@@ -71,6 +74,8 @@ const SEARCH_SOURCES: [(&str, &[u8]); 2] = [
     ("crates/rivermind-core/src/turn.rs", include_bytes!("turn.rs")),
 ];
 const FLOP_SOURCE: (&str, &[u8]) = ("crates/rivermind-core/src/flop.rs", include_bytes!("flop.rs"));
+const MULTIWAY_SEARCH_SOURCE: (&str, &[u8]) =
+    ("crates/rivermind-core/src/multiway_search.rs", include_bytes!("multiway_search.rs"));
 
 /// `int.from_bytes(sha256(repr(("name", *numbers))).digest()[:8], "big")`, Python's `_seed_int`.
 pub fn seed_int(name: &str, numbers: &[u64]) -> u64 {
@@ -104,6 +109,7 @@ pub enum Spec {
     Bundle(PathBuf),
     Nine(PathBuf),
     Search { bundle: PathBuf, flop: bool, turn: bool, safety: Safety },
+    MultiwaySearch { model: PathBuf, turn: bool, flop: bool },
     Medium(Box<Spec>),
 }
 
@@ -162,9 +168,18 @@ impl Spec {
             "flop-search-maxmargin" if !rest.is_empty() => {
                 Ok(Spec::Search { bundle: PathBuf::from(rest), flop: true, turn: true, safety: Safety::Maxmargin })
             }
+            "multiway-search" if !rest.is_empty() => {
+                Ok(Spec::MultiwaySearch { model: PathBuf::from(rest), turn: false, flop: false })
+            }
+            "multiway-turn-search" if !rest.is_empty() => {
+                Ok(Spec::MultiwaySearch { model: PathBuf::from(rest), turn: true, flop: false })
+            }
+            "multiway-flop-search" if !rest.is_empty() => {
+                Ok(Spec::MultiwaySearch { model: PathBuf::from(rest), turn: true, flop: true })
+            }
             "medium" if !rest.is_empty() => Ok(Spec::Medium(Box::new(Spec::parse(rest)?))),
             _ => Err(format!(
-                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle>, turn-search-resolve:<bundle>, turn-search-maxmargin:<bundle>, flop-search:<bundle>, flop-search-resolve:<bundle>, flop-search-maxmargin:<bundle> or medium:<any of them>",
+                "unknown bot {text:?}; use one of {}, blueprint:<checkpoint>, bundle:<directory>, nine:<directory>, search:<bundle>, search-resolve:<bundle>, search-maxmargin:<bundle>, turn-search:<bundle>, turn-search-resolve:<bundle>, turn-search-maxmargin:<bundle>, flop-search:<bundle>, flop-search-resolve:<bundle>, flop-search-maxmargin:<bundle>, multiway-search:<model>, multiway-turn-search:<model>, multiway-flop-search:<model> or medium:<any of them>",
                 SIMPLE_ALL.join(", ")
             )),
         }
@@ -178,6 +193,16 @@ impl Spec {
             Spec::Nine(p) => format!("nine:{}", p.display()),
             Spec::Search { bundle, flop, turn, safety } => {
                 format!("{}:{}", search_spec_name(*flop, *turn, *safety), bundle.display())
+            }
+            Spec::MultiwaySearch { model, turn, flop } => {
+                let prefix = if *flop {
+                    "multiway-flop-search"
+                } else if *turn {
+                    "multiway-turn-search"
+                } else {
+                    "multiway-search"
+                };
+                format!("{prefix}:{}", model.display())
             }
             Spec::Medium(inner) => format!("medium:{}", inner.text()),
         }
@@ -193,6 +218,22 @@ impl Spec {
                 2 => Ok(2),
                 _ => Err(format!("{} is not a heads-up bundle: search plays heads-up only", bundle.display())),
             },
+            Spec::MultiwaySearch { model, .. } => {
+                let manifest = read_json(&model.join("manifest.json"))?;
+                match manifest["kind"].as_str() {
+                    Some(NINE_BUNDLE_KIND | NINE_CHECKPOINT_KIND) => Ok(NINE_SEATS),
+                    _ => {
+                        let seats = Spec::Bundle(model.clone()).seats()?;
+                        if seats < 3 {
+                            return Err(format!(
+                                "{} is a {seats}-seat bundle: multiway-search plays 3 to 9 seats",
+                                model.display()
+                            ));
+                        }
+                        Ok(seats)
+                    }
+                }
+            }
             Spec::Blueprint(p) | Spec::Bundle(p) => {
                 let manifest = read_json(&p.join("manifest.json"))?;
                 let name = manifest["abstraction"].as_str().unwrap_or("hu-m1");
@@ -202,7 +243,10 @@ impl Spec {
     }
 
     fn served(&self) -> bool {
-        matches!(self, Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) | Spec::Search { .. })
+        matches!(
+            self,
+            Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) | Spec::Search { .. } | Spec::MultiwaySearch { .. }
+        )
     }
 }
 
@@ -239,6 +283,13 @@ impl Models {
                 }
                 Ok(())
             }
+            Spec::MultiwaySearch { model, .. } => {
+                let manifest = read_json(&model.join("manifest.json"))?;
+                match manifest["kind"].as_str() {
+                    Some(NINE_BUNDLE_KIND | NINE_CHECKPOINT_KIND) => self.load(&Spec::Nine(model.clone())),
+                    _ => self.bundle(model),
+                }
+            }
         }
     }
 
@@ -258,6 +309,13 @@ impl Models {
             Spec::Nine(p) => {
                 let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
                 Ok((bundle(six)?, Some(early.clone())))
+            }
+            Spec::MultiwaySearch { model, .. } => {
+                if let Some((six, early)) = self.nine.get(model) {
+                    Ok((bundle(six)?, Some(early.clone())))
+                } else {
+                    Ok((bundle(model)?, None))
+                }
             }
             _ => Err(format!("{} is not a served model", spec.text())),
         }
@@ -286,6 +344,12 @@ impl Models {
             Spec::Search { bundle, flop, turn, safety } => Box::new(
                 SearchPolicy::new(opened(bundle)?, search_settings_for(*flop, *turn, *safety)).map_err(|e| e.0)?,
             ),
+            Spec::MultiwaySearch { turn, flop, .. } => {
+                let (bundle, early) = self.opened(spec)?;
+                Box::new(
+                    MultiwaySearchPolicy::new(bundle, early, mw_evaluation_settings(*turn, *flop)).map_err(|e| e.0)?,
+                )
+            }
         })
     }
 }
@@ -364,6 +428,30 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
                 "spec": search_spec_name(*flop, *turn, *safety),
                 "settings": describe_settings(&search_settings_for(*flop, *turn, *safety)),
                 "blueprint": describe(&Spec::Bundle(bundle.clone()))?,
+                "sources_sha256": sources,
+            })
+        }
+        Spec::MultiwaySearch { model, turn, flop } => {
+            let manifest = read_json(&model.join("manifest.json"))?;
+            let inner = match manifest["kind"].as_str() {
+                Some(NINE_BUNDLE_KIND | NINE_CHECKPOINT_KIND) => Spec::Nine(model.clone()),
+                _ => Spec::Bundle(model.clone()),
+            };
+            let (path, sha) = source(MULTIWAY_SEARCH_SOURCE);
+            let mut sources = Map::new();
+            sources.insert(path.to_string(), json!(sha));
+            let s = mw_evaluation_settings(*turn, *flop);
+            let spec_name = if *flop {
+                "multiway-flop-search"
+            } else if *turn {
+                "multiway-turn-search"
+            } else {
+                "multiway-search"
+            };
+            json!({
+                "spec": spec_name,
+                "settings": describe_mw_settings(&s),
+                "blueprint": describe(&inner)?,
                 "sources_sha256": sources,
             })
         }
@@ -926,6 +1014,22 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
             iterations(&b["iteration"]),
             strategy(b),
         )
+    } else if matches!(spec, "multiway-search" | "multiway-turn-search" | "multiway-flop-search") {
+        let b = &c["blueprint"];
+        let what = match spec {
+            "multiway-flop-search" => {
+                "solves flop, turn, river and preflop unequal-stack shoves with Pluribus multiway depth-limited search"
+            }
+            "multiway-turn-search" => {
+                "solves turn, river and preflop unequal-stack shoves with Pluribus multiway depth-limited search"
+            }
+            _ => "solves river and preflop unequal-stack shoves with Pluribus multiway real-time search",
+        };
+        let label = b["bundle"].as_str().or_else(|| b["model"].as_str()).unwrap_or("");
+        format!(
+            "Candidate: the multiway model `{label}` ({} iterations) with real-time search: {what} (`crates/rivermind-core/src/multiway_search.rs`), with the report's recorded settings and no time limit.",
+            iterations(&b["iteration"]),
+        )
     } else if spec == "bundle" {
         let it = if c["iteration"].as_u64().is_some_and(|i| i > 0) {
             format!(", {} iterations", iterations(&c["iteration"]))
@@ -1134,8 +1238,22 @@ pub fn candidate_for(directory: &Path, level: Option<&str>) -> Result<Spec, Stri
             ),
             _,
         ) => Err(format!("search plays a heads-up serving bundle, and {} is not one", directory.display())),
+        (
+            Some(name @ ("multiway-search" | "multiway-turn-search" | "multiway-flop-search")),
+            Spec::Bundle(p) | Spec::Nine(p),
+        ) => {
+            let flop = name == "multiway-flop-search";
+            let turn = flop || name == "multiway-turn-search";
+            let searching = Spec::MultiwaySearch { model: p.clone(), turn, flop };
+            searching.seats()?;
+            Ok(searching)
+        }
+        (Some("multiway-search" | "multiway-turn-search" | "multiway-flop-search"), _) => Err(format!(
+            "multiway-search plays a multiway serving bundle or nine-seat model, and {} is not one",
+            directory.display()
+        )),
         (Some(other), _) => Err(format!(
-            "unknown level {other:?}; use medium, search, search-resolve, search-maxmargin, turn-search, turn-search-resolve, turn-search-maxmargin, flop-search, flop-search-resolve or flop-search-maxmargin"
+            "unknown level {other:?}; use medium, search, search-resolve, search-maxmargin, turn-search, turn-search-resolve, turn-search-maxmargin, flop-search, flop-search-resolve, flop-search-maxmargin, multiway-search, multiway-turn-search or multiway-flop-search"
         )),
     }
 }

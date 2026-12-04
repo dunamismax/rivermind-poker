@@ -52,6 +52,7 @@ use crate::duplicate::{self, Models, Spec, deck_for, py_round, search_settings_f
 use crate::evaluator::Ranker;
 use crate::iso::{PAIRS, pair_cards, pair_index};
 use crate::multiway::{ACTIONS, CLASSES, MultiwayPolicy, early_options, is_early_first, sum4};
+use crate::multiway_search::{MultiwaySearchPolicy, evaluation_settings as mw_evaluation_settings};
 use crate::nprandom::Pcg64;
 use crate::policy::{BlueprintPolicy, Stats, bump};
 use crate::pyrandom::PythonRandom;
@@ -257,6 +258,9 @@ pub enum Policy<'a> {
     /// A heads-up bundle that searches its river, or its turn and river
     /// (`search.rs`, P5.8), modelled by its solves (`SearchPolicy::record_models`).
     Search(SearchPolicy<'a>),
+    /// A 3-to-9-seat model that searches postflop and unequal-stack preflop
+    /// subgames (`multiway_search.rs`, P9.14).
+    MultiwaySearch(MultiwaySearchPolicy<'a>),
 }
 
 impl Policy<'_> {
@@ -265,6 +269,7 @@ impl Policy<'_> {
             Policy::HeadsUp(p) => p.bundle,
             Policy::Table(p) => p.bundle,
             Policy::Search(p) => p.blueprint.bundle,
+            Policy::MultiwaySearch(p) => p.blueprint.bundle,
         }
     }
 
@@ -273,6 +278,7 @@ impl Policy<'_> {
             Policy::HeadsUp(p) => p.act(view, rng),
             Policy::Table(p) => p.act(view, rng),
             Policy::Search(p) => p.act(view, rng),
+            Policy::MultiwaySearch(p) => p.act(view, rng),
         }
         .map_err(|e| e.0)
     }
@@ -282,6 +288,7 @@ impl Policy<'_> {
             Policy::HeadsUp(p) => p.new_hand(),
             Policy::Table(p) => p.new_hand(),
             Policy::Search(p) => p.new_hand(),
+            Policy::MultiwaySearch(p) => p.new_hand(),
         }
     }
 
@@ -292,6 +299,7 @@ impl Policy<'_> {
             Policy::HeadsUp(p) => &p.stats,
             Policy::Table(p) => &p.stats,
             Policy::Search(p) => &p.blueprint.stats,
+            Policy::MultiwaySearch(p) => &p.blueprint.stats,
         }
     }
 
@@ -300,6 +308,8 @@ impl Policy<'_> {
     pub fn report_stats(&self) -> Stats {
         let mut out = self.stats().clone();
         if let Policy::Search(p) = self {
+            out.extend(p.stats.iter().map(|(k, &v)| (k.clone(), v)));
+        } else if let Policy::MultiwaySearch(p) = self {
             out.extend(p.stats.iter().map(|(k, &v)| (k.clone(), v)));
         }
         out
@@ -310,6 +320,7 @@ impl Policy<'_> {
             Policy::HeadsUp(p) => p.stats = stats,
             Policy::Table(p) => p.stats = stats,
             Policy::Search(p) => p.blueprint.stats = stats,
+            Policy::MultiwaySearch(p) => p.blueprint.stats = stats,
         }
     }
 
@@ -318,6 +329,7 @@ impl Policy<'_> {
             Policy::HeadsUp(p) => p.probe(view, rng),
             Policy::Table(p) => p.probe(view, rng),
             Policy::Search(p) => p.blueprint.probe(view, rng),
+            Policy::MultiwaySearch(p) => p.blueprint.probe(view, rng),
         }
     }
 
@@ -326,6 +338,7 @@ impl Policy<'_> {
             Policy::HeadsUp(p) => p.real_action_at(view, d, node, token),
             Policy::Table(p) => p.real_action_at(view, d, node, token),
             Policy::Search(p) => p.blueprint.real_action_at(view, d, node, token),
+            Policy::MultiwaySearch(p) => p.blueprint.real_action_at(view, d, node, token),
         }
     }
 }
@@ -445,6 +458,11 @@ impl<'a> Model<'a> {
         {
             return Ok((action, Some(searched_probabilities(model))));
         }
+        if let Policy::MultiwaySearch(p) = &mut self.policy
+            && let Some(model) = p.last_model.take()
+        {
+            return Ok((action, Some(searched_probabilities(model))));
+        }
         if self.policy.stats().get("lost").copied() != lost {
             return Ok((action, None));
         }
@@ -462,13 +480,22 @@ impl<'a> Model<'a> {
         {
             return Some(searched_probabilities(model));
         }
+        if let Policy::MultiwaySearch(p) = &mut self.policy
+            && let Some(model) = p.probe_model(view, rng)
+        {
+            return Some(searched_probabilities(model));
+        }
         let (d, node) = self.node(view, rng);
         self.probabilities(view, d, node)
     }
 
     /// A nine-seat early seat's first decision as the early table plays it, by pair.
     fn early_probabilities(&mut self, view: &SeatView) -> Early {
-        let Policy::Table(policy) = &self.policy else { return Early::No };
+        let policy = match &self.policy {
+            Policy::Table(p) => p,
+            Policy::MultiwaySearch(p) if !p.searches(view) => &p.blueprint,
+            _ => return Early::No,
+        };
         let Some(nine) = &policy.nine else { return Early::No };
         if view.legal.is_none() || !is_early_first(view) {
             return Early::No;
@@ -967,9 +994,16 @@ fn policy_for<'m>(models: &'m Models, spec: &Spec) -> Result<Policy<'m>, String>
             policy.record_models = true;
             return Ok(Policy::Search(policy));
         }
+        Spec::MultiwaySearch { turn, flop, .. } => {
+            let (bundle, early) = models.opened(spec)?;
+            let mut policy =
+                MultiwaySearchPolicy::new(bundle, early, mw_evaluation_settings(*turn, *flop)).map_err(|e| e.0)?;
+            policy.record_models = true;
+            return Ok(Policy::MultiwaySearch(policy));
+        }
         _ => {
             return Err(format!(
-                "LBR plays a checkpoint, a serving bundle, a nine-seat model or a searching heads-up bundle, not {}",
+                "LBR plays a checkpoint, a serving bundle, a nine-seat model or a searching bundle, not {}",
                 spec.text()
             ));
         }
@@ -1244,6 +1278,13 @@ pub fn render_markdown(report: &Value, name: &str, command: &str) -> String {
         }
         Some("flop-search-maxmargin") => {
             " searching its flop, turn and river in real time with the Maxmargin safety gadget"
+        }
+        Some("multiway-search") => " searching multiway river and unequal-stack preflop subgames in real time",
+        Some("multiway-turn-search") => {
+            " searching multiway turn, river and unequal-stack preflop subgames in real time"
+        }
+        Some("multiway-flop-search") => {
+            " searching multiway flop, turn, river and unequal-stack preflop subgames in real time"
         }
         _ => "",
     };

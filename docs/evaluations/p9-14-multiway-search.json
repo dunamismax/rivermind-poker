@@ -1,0 +1,440 @@
+{
+  "commit": "6216eea68fdc7b6e4e845dd0c8cc6d850ad40d19",
+  "dirty": true,
+  "duplicate_vs_blueprint": {
+    "nine_max_100bb": {
+      "stats": {
+        "borrowed": 9,
+        "decisions": 24526,
+        "dropped": 9053,
+        "early": 5878,
+        "easy": 12,
+        "lost": 12,
+        "mw_hu_river_searched": 1303,
+        "mw_preflop_searched": 958,
+        "mw_river_searched": 372,
+        "mw_searched": 2633,
+        "trained": 24505
+      },
+      "summary": {
+        "bb_per_100": 10.99,
+        "call_rate_vs_shove_pct": null,
+        "ci95_bb_per_100": [
+          -14.62,
+          36.6
+        ],
+        "deals": 2000,
+        "hands": 18000,
+        "preflop_searched": 958,
+        "searched": 2633,
+        "seconds": 75.78,
+        "shove_calls": 0,
+        "shove_spots": 0
+      }
+    },
+    "six_max_100bb": {
+      "stats": {
+        "decisions": 18542,
+        "mw_hu_river_searched": 1389,
+        "mw_preflop_searched": 89,
+        "mw_river_searched": 245,
+        "mw_searched": 1723,
+        "trained": 18542
+      },
+      "summary": {
+        "bb_per_100": -1.48,
+        "call_rate_vs_shove_pct": null,
+        "ci95_bb_per_100": [
+          -15.81,
+          12.86
+        ],
+        "deals": 2000,
+        "hands": 12000,
+        "preflop_searched": 89,
+        "searched": 1723,
+        "seconds": 83.55,
+        "shove_calls": 0,
+        "shove_spots": 0
+      }
+    }
+  },
+  "kind": "rivermind-p9-14-multiway-search-eval",
+  "lbr_from_hu": {
+    "nine_max_blueprint": {
+      "ci95_bb_per_100": [
+        27.72,
+        83.96
+      ],
+      "deals": 500,
+      "hands": 4500,
+      "lbr_actions": {
+        "flop_all_in": 62,
+        "flop_call": 11,
+        "flop_check": 53,
+        "flop_fold": 35,
+        "flop_raise": 393,
+        "preflop_all_in": 31,
+        "preflop_call": 28,
+        "preflop_check": 24,
+        "preflop_fold": 27,
+        "preflop_raise": 275,
+        "river_all_in": 40,
+        "river_call": 9,
+        "river_check": 46,
+        "river_fold": 26,
+        "river_raise": 66,
+        "turn_all_in": 41,
+        "turn_call": 13,
+        "turn_check": 73,
+        "turn_fold": 26,
+        "turn_raise": 147
+      },
+      "lbr_bb_per_100": 55.84,
+      "mbb_per_hand": 558.4,
+      "plain_bb_per_100": 75.46,
+      "plain_ci95_bb_per_100": [
+        29.66,
+        121.25
+      ],
+      "policy_decisions": {
+        "below_smallest": 596,
+        "borrowed": 52,
+        "decisions": 59726,
+        "dropped": 22706,
+        "early": 13500,
+        "easy": 87,
+        "lost": 87,
+        "off_tree": 269,
+        "reentries": 41,
+        "resized": 87,
+        "trained": 59576,
+        "untrained_node": 11
+      },
+      "policy_trained_share": 0.9975,
+      "positions_bb_per_100": {
+        "BB": 68.24,
+        "BTN": 66.14,
+        "CO": 48.81,
+        "HJ": 126.11,
+        "LJ": 62.82,
+        "SB": 55.81,
+        "UTG": -27.17,
+        "UTG+1": 44.24,
+        "UTG+2": 57.58
+      },
+      "showdown_share": 0.2356,
+      "took_over_share": 0.17
+    },
+    "nine_max_multiway_search": {
+      "ci95_bb_per_100": [
+        4.52,
+        73.7
+      ],
+      "deals": 500,
+      "hands": 4500,
+      "lbr_actions": {
+        "flop_all_in": 62,
+        "flop_call": 11,
+        "flop_check": 53,
+        "flop_fold": 35,
+        "flop_raise": 393,
+        "preflop_all_in": 31,
+        "preflop_call": 25,
+        "preflop_check": 24,
+        "preflop_fold": 16,
+        "preflop_raise": 275,
+        "range_emptied": 161,
+        "river_all_in": 28,
+        "river_call": 4,
+        "river_check": 67,
+        "river_fold": 52,
+        "river_raise": 47,
+        "turn_all_in": 41,
+        "turn_call": 13,
+        "turn_check": 73,
+        "turn_fold": 26,
+        "turn_raise": 147
+      },
+      "lbr_bb_per_100": 39.11,
+      "mbb_per_hand": 391.1,
+      "plain_bb_per_100": 8.36,
+      "plain_ci95_bb_per_100": [
+        -45.82,
+        62.55
+      ],
+      "policy_decisions": {
+        "below_smallest": 557,
+        "borrowed": 37,
+        "decisions": 54335,
+        "dropped": 19500,
+        "early": 13259,
+        "easy": 25,
+        "lost": 25,
+        "mw_hu_river_searched": 3327,
+        "mw_preflop_searched": 1967,
+        "mw_river_searched": 1036,
+        "mw_searched": 6330,
+        "off_tree": 244,
+        "reentries": 24,
+        "resized": 76,
+        "trained": 54265,
+        "untrained_node": 8
+      },
+      "policy_trained_share": 0.9987,
+      "positions_bb_per_100": {
+        "BB": 5.08,
+        "BTN": 93.76,
+        "CO": 71.58,
+        "HJ": 47.03,
+        "LJ": 35.4,
+        "SB": 2.97,
+        "UTG": -31.46,
+        "UTG+1": 77.89,
+        "UTG+2": 49.77
+      },
+      "showdown_share": 0.2331,
+      "took_over_share": 0.1671
+    },
+    "six_max_blueprint": {
+      "ci95_bb_per_100": [
+        36.37,
+        133.41
+      ],
+      "deals": 500,
+      "hands": 3000,
+      "lbr_actions": {
+        "flop_all_in": 50,
+        "flop_call": 21,
+        "flop_check": 46,
+        "flop_fold": 26,
+        "flop_raise": 447,
+        "preflop_all_in": 9,
+        "preflop_call": 27,
+        "preflop_check": 3,
+        "preflop_fold": 15,
+        "preflop_raise": 465,
+        "river_all_in": 29,
+        "river_call": 7,
+        "river_check": 61,
+        "river_fold": 23,
+        "river_raise": 74,
+        "turn_all_in": 19,
+        "turn_call": 20,
+        "turn_check": 81,
+        "turn_fold": 21,
+        "turn_raise": 151
+      },
+      "lbr_bb_per_100": 84.89,
+      "mbb_per_hand": 848.9,
+      "plain_bb_per_100": 58.0,
+      "plain_ci95_bb_per_100": [
+        9.6,
+        106.39
+      ],
+      "policy_decisions": {
+        "below_smallest": 831,
+        "borrowed": 11,
+        "decisions": 28480,
+        "off_tree": 291,
+        "reentries": 46,
+        "resized": 77,
+        "trained": 28451,
+        "untrained_node": 18
+      },
+      "policy_trained_share": 0.999,
+      "positions_bb_per_100": {
+        "BB": 245.11,
+        "BTN": 35.91,
+        "CO": 42.35,
+        "HJ": 28.39,
+        "SB": 101.54,
+        "UTG": 56.03
+      },
+      "showdown_share": 0.1773,
+      "took_over_share": 0.2607
+    },
+    "six_max_multiway_search": {
+      "ci95_bb_per_100": [
+        24.1,
+        121.77
+      ],
+      "deals": 500,
+      "hands": 3000,
+      "lbr_actions": {
+        "flop_all_in": 50,
+        "flop_call": 21,
+        "flop_check": 46,
+        "flop_fold": 26,
+        "flop_raise": 447,
+        "preflop_all_in": 9,
+        "preflop_call": 27,
+        "preflop_check": 3,
+        "preflop_fold": 15,
+        "preflop_raise": 465,
+        "range_emptied": 81,
+        "river_all_in": 23,
+        "river_call": 13,
+        "river_check": 75,
+        "river_fold": 48,
+        "river_raise": 55,
+        "turn_all_in": 19,
+        "turn_call": 20,
+        "turn_check": 81,
+        "turn_fold": 21,
+        "turn_raise": 151
+      },
+      "lbr_bb_per_100": 72.93,
+      "mbb_per_hand": 729.3,
+      "plain_bb_per_100": 52.79,
+      "plain_ci95_bb_per_100": [
+        -4.8,
+        110.37
+      ],
+      "policy_decisions": {
+        "below_smallest": 782,
+        "borrowed": 11,
+        "decisions": 26405,
+        "mw_hu_river_searched": 2112,
+        "mw_preflop_searched": 133,
+        "mw_river_searched": 522,
+        "mw_searched": 2767,
+        "off_tree": 270,
+        "reentries": 32,
+        "resized": 69,
+        "trained": 26383,
+        "untrained_node": 11
+      },
+      "policy_trained_share": 0.9992,
+      "positions_bb_per_100": {
+        "BB": 171.32,
+        "BTN": -49.4,
+        "CO": 86.08,
+        "HJ": 62.6,
+        "SB": 62.41,
+        "UTG": 104.58
+      },
+      "showdown_share": 0.174,
+      "took_over_share": 0.2617
+    }
+  },
+  "models": {
+    "nine_max": "artifacts/models/9max-o1-e50-s0/bundle",
+    "six_max": "artifacts/models/6max-s1-s0-3600m/bundle"
+  },
+  "seed": 20261204,
+  "serving_benchmark": {
+    "nine_max": {
+      "all_max_ms": 447.96,
+      "all_p50_ms": 0.04,
+      "all_p95_ms": 72.19,
+      "all_p99_ms": 165.72,
+      "hands": 150,
+      "searched_decisions": 368,
+      "searched_max_ms": 447.96,
+      "searched_p50_ms": 7.43,
+      "searched_p95_ms": 168.87,
+      "searched_p99_ms": 179.38,
+      "seats": 9,
+      "time_limit_ms": 1500,
+      "timed_out": 0,
+      "timeout_rate_pct": 0.0,
+      "total_decisions": 2069
+    },
+    "six_max": {
+      "all_max_ms": 212.23,
+      "all_p50_ms": 0.04,
+      "all_p95_ms": 77.74,
+      "all_p99_ms": 174.35,
+      "hands": 150,
+      "searched_decisions": 167,
+      "searched_max_ms": 212.23,
+      "searched_p50_ms": 68.16,
+      "searched_p95_ms": 182.31,
+      "searched_p99_ms": 198.42,
+      "seats": 6,
+      "time_limit_ms": 1500,
+      "timed_out": 0,
+      "timeout_rate_pct": 0.0,
+      "total_decisions": 1458
+    }
+  },
+  "settings": {
+    "bias_scale": 5.0,
+    "continuation_biases": 4,
+    "floor": 0.002,
+    "flop": false,
+    "hu_river_iterations": 150,
+    "hu_turn_iterations": 36,
+    "hu_turn_rivers": 2,
+    "multiway_iterations": 1600,
+    "preflop_shove_iterations": 2000,
+    "preflop_unequal": true,
+    "turn": false,
+    "unequal_stack_threshold": 0.25
+  },
+  "threads": 3,
+  "unequal_stack_150bb_vs_35bb_shover": {
+    "nine_max_blueprint": {
+      "bb_per_100": 11.45,
+      "call_rate_vs_shove_pct": 7.61,
+      "ci95_bb_per_100": [
+        0.33,
+        22.56
+      ],
+      "deals": 400,
+      "hands": 3600,
+      "preflop_searched": 0,
+      "searched": 0,
+      "seconds": 0.25,
+      "shove_calls": 1294,
+      "shove_spots": 17008
+    },
+    "nine_max_delta_bb_per_100": 69.22,
+    "nine_max_multiway_search": {
+      "bb_per_100": 80.67,
+      "call_rate_vs_shove_pct": 34.89,
+      "ci95_bb_per_100": [
+        62.98,
+        98.36
+      ],
+      "deals": 400,
+      "hands": 3600,
+      "preflop_searched": 20278,
+      "searched": 20298,
+      "seconds": 291.91,
+      "shove_calls": 6187,
+      "shove_spots": 17735
+    },
+    "six_max_blueprint": {
+      "bb_per_100": -0.94,
+      "call_rate_vs_shove_pct": 4.76,
+      "ci95_bb_per_100": [
+        -15.48,
+        13.61
+      ],
+      "deals": 400,
+      "hands": 2400,
+      "preflop_searched": 0,
+      "searched": 0,
+      "seconds": 0.1,
+      "shove_calls": 357,
+      "shove_spots": 7500
+    },
+    "six_max_delta_bb_per_100": 74.16,
+    "six_max_multiway_search": {
+      "bb_per_100": 73.22,
+      "call_rate_vs_shove_pct": 39.12,
+      "ci95_bb_per_100": [
+        44.71,
+        101.73
+      ],
+      "deals": 400,
+      "hands": 2400,
+      "preflop_searched": 8883,
+      "searched": 8900,
+      "seconds": 118.17,
+      "shove_calls": 3119,
+      "shove_spots": 7973
+    }
+  }
+}

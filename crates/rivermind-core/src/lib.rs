@@ -60,6 +60,7 @@ pub mod lbr;
 pub mod levels;
 pub mod mccfr;
 pub mod multiway;
+pub mod multiway_search;
 pub mod nine;
 pub mod nprandom;
 pub mod parity;

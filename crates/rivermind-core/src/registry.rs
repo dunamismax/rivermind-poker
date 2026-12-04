@@ -991,10 +991,10 @@ fn level_rows(report: &Py, current: &Py) -> Result<Vec<Py>> {
 
 // Search levels (P5.8)
 
-/// The real-time search a heads-up champion's served bundle may be played
-/// with as RiverMind Hard: its river searched, or its turn and river (unsafe,
-/// Resolve or Maxmargin).
-pub const SEARCH_LEVELS: [&str; 9] = [
+/// The real-time search levels a champion's served bundle may be played with
+/// as RiverMind Hard: heads-up river/turn/flop (unsafe, Resolve or Maxmargin)
+/// and multiway depth-limited search (`multiway-search`, `multiway-flop-search`, P9.14).
+pub const SEARCH_LEVELS: [&str; 12] = [
     "search",
     "search-resolve",
     "search-maxmargin",
@@ -1004,6 +1004,9 @@ pub const SEARCH_LEVELS: [&str; 9] = [
     "flop-search",
     "flop-search-resolve",
     "flop-search-maxmargin",
+    "multiway-search",
+    "multiway-turn-search",
+    "multiway-flop-search",
 ];
 
 /// What a search level is recorded with: the level's evaluation, its LBR report and the registry's directory.
@@ -1051,13 +1054,22 @@ pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
         return Err("the report did not evaluate real-time search: evaluate with --level search or turn-search".into());
     }
     let fmt = format_of(report)?;
-    if fmt != "heads-up" {
+    let is_multiway = matches!(spec, "multiway-search" | "multiway-turn-search" | "multiway-flop-search");
+    if is_multiway && fmt == "heads-up" {
+        return Err("multiway real-time search plays multiway formats (6max/9max), not heads-up".into());
+    }
+    if !is_multiway && fmt != "heads-up" {
         return Err(format!("real-time search is heads-up only; the report played the {fmt} format"));
     }
     let current = champion(registry, fmt).ok_or_else(|| format!("the {fmt} format has no champion to search with"))?;
     let name = current["name"].str();
     let blueprint = &c["blueprint"];
-    if blueprint["spec"].str() != "bundle" || blueprint.get("files") != Some(&current["bundle"]["files"]) {
+    let valid_spec = if is_multiway {
+        matches!(blueprint["spec"].str(), "bundle" | "nine")
+    } else {
+        blueprint["spec"].str() == "bundle"
+    };
+    if !valid_spec || blueprint.get("files") != Some(&current["bundle"]["files"]) {
         return Err(format!("the report's search does not play the {fmt} champion's served bundle, {name}"));
     }
     if levels(registry).iter().any(|e| e["sha256"].str() == s.report.sha256) {
@@ -1248,6 +1260,9 @@ fn search_line(entry: &Py) -> String {
         "turn-search-maxmargin" => "its turn and river, safe Maxmargin",
         "search-resolve" => "its river, safe Resolve",
         "search-maxmargin" => "its river, safe Maxmargin",
+        "multiway-search" => "multiway river and unequal-stack preflop subgames",
+        "multiway-turn-search" => "multiway turn, river and unequal-stack preflop subgames",
+        "multiway-flop-search" => "multiway flop, turn, river and unequal-stack preflop subgames",
         _ => "its river",
     };
     let results: Vec<String> = entry["results"]

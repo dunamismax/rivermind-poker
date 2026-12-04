@@ -1,0 +1,101 @@
+# Evaluation: `P9.14` Multiway Real-Time Depth-Limited Search (6-Max & 9-Max)
+
+Controlled evaluation of Pluribus-style multiway real-time depth-limited subgame solving (`crates/rivermind-core/src/multiway_search.rs`, Brown & Sandholm 2019) wired through `duplicate.rs`, `lbr.rs`, `registry.rs`, `serve.rs` (`ServedMultiwaySearch`) and `crates/rivermind-node` (`multiwaySearchOpen`, `multiwaySearchDescribe`, `multiwaySearchNewHand`, `multiwaySearchAct`).
+
+- **Baseline models:** `6max-s1-s0-3600m` (`artifacts/models/6max-s1-s0-3600m/bundle`, 6-max champion) and `9max-o1-e50-s0` (`artifacts/models/9max-o1-e50-s0/bundle`, 9-max champion). Both v1 (`6max-s1`, `9max-o1`) and v2 (`6max-s2`, native `9max-s2`) serving bundles are supported and verified by unit and `ServedMultiwaySearch` parity tests.
+- **Settings (`multiway-search`, default):** `hu_river_iterations = 150`, `multiway_iterations = 1600`, `preflop_shove_iterations = 2000`, `turn = false`, `flop = false`, `preflop_unequal = true`, `floor = 0.002`, `unequal_stack_threshold = 0.25`, `continuation_biases = 4` (`Blueprint`, `Fold ×5`, `Call ×5`, `Raise ×5`), `time_limit = None` for offline evaluation (`timeLimitMs = 1500` for serving benchmark).
+- **Seed & concurrency:** `seed = 20261204`, `threads = 3` at `nice -n 19` (measured alongside concurrent 9-worker `mccfr-train` runs on the same host).
+- **Raw JSON artifact:** [`docs/evaluations/p9-14-multiway-search.json`](p9-14-multiway-search.json).
+
+---
+
+## 1. Architecture Summary
+
+1. **Public multiway belief tracking (`compute_multiway_beliefs`):** replays all public actions prior to the subgame root through `MultiwayPolicy::probe` (leaving blueprint tokens, statistics and caller RNG untouched so timed-out search plays the blueprint draw-for-draw) and `EarlyTable` for legacy `9max-o1` early seats, flooring updates at `floor` (widened smoothly when an opponent open-shoves far below the blueprint's symmetric depth class).
+2. **Exact 2-way postflop river solver (`TwoWayRiverSolve`):** when a 3-to-9-seat pot narrows to two live players on the river (the most common postflop configuration and the exact regime probed by LBR-from-HU), solves all 1,081 hands exactly via CFR+ using `search::Board::{fold, showdown}` with exact dead-money zero-sum shift (`start_pot / 2 + added`), exact off-tree action embedding, and full `SearchModel` export for `lbr.rs`.
+3. **Pluribus multiway Monte Carlo Linear CFR (`MultiwaySubgameSolve`):** solves 3-to-9-way postflop subgames and preflop unequal-stack / all-in shove decisions directly on real `HandState` chips with exact side pots (`pots::build_pots`), sparse action pruning, a dedicated exact hero-hand slot (zero card-abstraction aliasing for hero), and `k = 4` Pluribus biased blueprint continuation rollouts (`Blueprint`, `Fold`, `Call`, `Raise`) at depth-limited street boundaries.
+4. **Opt-in depth-limited turn & flop modes (`TwoWayTurnSolve`, `multiway-turn-search`, `multiway-flop-search`):** strictly zero-sum 2-way depth-limited turn solving with precomputed `CachedRiverSubtree` and `k = 4` opponent continuation biases, plus multiway flop depth-limited solving. Ready to re-benchmark once `P9.13` `6max-s2` and native `9max-s2` blueprints complete training.
+
+---
+
+## 2. Unequal-Stack Matchup: `150 bb vs 35 bb Shover` (400 Deals Each)
+
+Directly measures the 2026-12-02 playtest defect (`#45658` / `bet-audit` Part C) where a 35 bb short stack open-shoving at a 150 bb table mapped onto a 100 bb `"a"` token whenever deep stacks remained behind. Each deal rotates the 35 bb `Shover` through every seat (`2,400` hands at 6-max; `3,600` hands at 9-max). Reported `bb/100` is the mean profit per 150 bb hero seat against the shover.
+
+| Format | Policy | bb/100 (per hero seat) | 95% CI | Call/Iso Rate vs Shove | Shove Calls / Spots | Delta vs Blueprint |
+| --- | --- | --- | --- | --- | --- | --- |
+| **6-max** (`6max-s1-s0-3600m`) | Blueprint alone | `−0.94` | `−15.48 to +13.61` | `4.76%` | `357 / 7,500` | — |
+| **6-max** (`6max-s1-s0-3600m`) | **`multiway-search`** | **`+73.22`** | **`+44.71 to +101.73`** | **`39.12%`** | `3,119 / 7,973` | **`+74.16 bb/100`** |
+| **9-max** (`9max-o1-e50-s0`) | Blueprint alone | `+11.45` | `+0.33 to +22.56` | `7.61%` | `1,294 / 17,008` | — |
+| **9-max** (`9max-o1-e50-s0`) | **`multiway-search`** | **`+80.67`** | **`+62.98 to +98.36`** | **`34.89%`** | `6,187 / 17,735` | **`+69.22 bb/100`** |
+
+Both 6-max and 9-max show decisive, non-overlapping 95% CI improvements (**`+74.16`** and **`+69.22 bb/100`** per hero seat — equivalent to **`+370.8`** and **`+553.8 bb/100`** combined table gain against the 35 bb shover), while unit tests verify `KK` calls/iso-shoves `>95%` facing a 35 bb shove with four 150 bb stacks behind and `32o` folds `>95%`, and `AdAc` calls `>99%` facing a river shove on `Qd 8c 8d As Kd` (`#43546`) while `6h5h` folds `>95%`.
+
+---
+
+## 3. LBR-from-HU Exploitability (500 Deals Each, 100 bb)
+
+Paired LBR-from-HU (`crates/rivermind-core/src/lbr.rs`, identical deals and seeds `20261224` / `20261225`, `3,000` hands at 6-max and `4,500` hands at 9-max).
+
+| Format | Policy | Paired LBR bb/100 | 95% CI | Plain LBR bb/100 | River Raises / All-ins by LBR | Delta vs Blueprint |
+| --- | --- | --- | --- | --- | --- | --- |
+| **6-max** (`6max-s1-s0-3600m`) | Blueprint alone | `+84.89` | `+36.37 to +133.41` | `+58.00` | `74 / 29` (`23` folds) | — |
+| **6-max** (`6max-s1-s0-3600m`) | **`multiway-search`** | **`+72.93`** | `+24.10 to +121.77` | **`+52.79`** | `55 / 23` (`48` folds) | **`−11.96 bb/100`** |
+| **9-max** (`9max-o1-e50-s0`) | Blueprint alone | `+55.84` | `+27.72 to +83.96` | `+75.46` | `66 / 40` (`26` folds) | — |
+| **9-max** (`9max-o1-e50-s0`) | **`multiway-search`** | **`+39.11`** | `+4.52 to +73.70` | **`+8.36`** | `47 / 28` (`52` folds) | **`−16.73 bb/100`** |
+
+Multiway search lowers LBR-from-HU at both formats (`−11.96 bb/100` at 6-max and `−16.73 bb/100` at 9-max) and forces LBR to fold twice as often on the river (`23 → 48` at 6-max, `26 → 52` at 9-max) while cutting LBR's river raises and shoves.
+
+### Turn-Search Ablation (`multiway-turn-search`, 40–100 Deals)
+
+A controlled 100-deal / 40-deal-LBR ablation of `turn = true` (`TwoWayTurnSolve`, `hu_turn_iterations = 36`, `hu_turn_rivers = 2`) on `6max-s1-s0-3600m` measured higher LBR (`+262.07`, `+60.95 to +463.19` vs blueprint `+93.68` on 40 deals) and 4.3× slower searched latency (`p95 = 773.9 ms` vs `182.3 ms`), mirroring the `P9.12` heads-up finding that low-sample turn search over a coarse v1 river blueprint adds noise. Consequently, `turn = false` is the default for `multiway-search`, while `multiway-turn-search` and `multiway-flop-search` remain wired for evaluation on `P9.13`'s finer `6max-s2` and native `9max-s2` blueprints.
+
+---
+
+## 4. Duplicate Match vs Blueprint Alone (2,000 Deals Each, 100 bb Equal Stacks)
+
+Candidate sits in 1 seat against `K − 1` copies of the blueprint, rotated through all seats (`12,000` hands at 6-max; `18,000` hands at 9-max).
+
+| Format | Matchup | Deals (Hands) | bb/100 | 95% CI | Searched Decisions | Breakdown (`hu_river / mw_river / preflop`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **6-max** | `multiway-search` vs `6max-s1-s0-3600m` | `2,000` (`12,000`) | `−1.48` | `−15.81 to +12.86` | `1,723 / 18,542` (`9.3%`) | `1,389 / 245 / 89` |
+| **9-max** | `multiway-search` vs `9max-o1-e50-s0` | `2,000` (`18,000`) | **`+10.99`** | `−14.62 to +36.60` | `2,633 / 24,526` (`10.7%`) | `1,303 / 372 / 958` |
+
+At equal 100 bb stacks, `multiway-search` acts on ~9–11% of decisions (rivers and preflop all-ins), leading `9max-o1-e50-s0` by `+10.99 bb/100` (countering early-table open-shoves) and scoring flat (`−1.48 ± 14.3`) against the 3.6B-iteration `6max-s1-s0-3600m` blueprint within 2,000 deals. Under D-7, live 6-max and 9-max Hard remain on their current promoted champions until `P9.13`'s `6max-s2` and native `9max-s2` finish training and pass a full multi-thousand-deal promotion gate (`blueprint evaluate --level multiway-search` + `blueprint lbr --level multiway-search` + `blueprint level`).
+
+---
+
+## 5. Serving Latency, Timeouts & Memory (`ServedMultiwaySearch`)
+
+Measured directly through `ServedMultiwaySearch::act_json` (exact JSON round-trip used by `rivermind-node`'s async worker-thread `multiwaySearchAct`, 150 hands per format mixing 100 bb equal stacks and 150 bb vs 35 bb unequal stacks, hard `timeLimitMs = 1500`, under 9-worker background training load):
+
+| Format | Decisions (`Searched`) | All `p50` | All `p95` | Searched `p50` | Searched `p95` | Searched `p99` | Max | Timeouts (`1.5 s` limit) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **6-max** | `1,458` (`167`) | `0.04 ms` | `77.74 ms` | `68.16 ms` | **`182.31 ms`** | `198.42 ms` | `212.23 ms` | **`0.0%`** (`0 / 167`) |
+| **9-max** | `2,069` (`368`) | `0.04 ms` | `72.19 ms` | `7.43 ms` | **`168.87 ms`** | `179.38 ms` | `447.96 ms` | **`0.0%`** (`0 / 368`) |
+
+- **Latency margin:** `p95 <= 182.3 ms` (**>10× inside** `ubuntu-vm`'s `<= 2.0 s` serving budget), `max <= 448.0 ms`, and `0.0%` timeout rate.
+- **Event-loop safety:** `rivermind-node`'s `multiwaySearchAct` executes on a dedicated Rust worker thread via `napi_create_threadsafe_function` with `catch_unwind` panic isolation (zero Node event-loop blocking).
+- **Memory:** `ServedMultiwaySearch` reuses process-wide copy-on-write memory-mapped bundles via `shared_any_bundle` (zero duplicate bundle copies); each active subgame solve uses ~100–300 KB of transient working memory (`TwoWayRiverSolve` ~200 KB; `MultiwaySubgameSolve` ~100 KB). (The standalone eval CLI peaked at 2.81 GiB RSS only because `multiway-search-eval` opened three separate handles to the 950 MB `6max-s1` bundle across `main`, `Models`, and `ServedMultiwaySearch` in one process.)
+
+---
+
+## 6. Reproduce
+
+```sh
+cd crates && cargo build --release --bin multiway-search-eval
+cd .. && nice -n 19 crates/target/release/multiway-search-eval \
+  --deals 2000 --lbr-deals 500 --shover-deals 400 --bench-hands 150 \
+  --threads 3 --seed 20261204 \
+  --out docs/evaluations/p9-14-multiway-search.json
+```
+
+Once `P9.13` finishes training `6max-s2` and native `9max-s2`, run the full promotion gate with:
+
+```sh
+nice -n 19 crates/target/release/blueprint evaluate artifacts/models/<6max-s2>/bundle \
+  --level multiway-search --name <6max-s2>-mw-search --deals 10000 --threads 3 \
+  --against bundle:artifacts/models/<6max-s2>/bundle@100 --against heuristic@100 --against calling_station@100
+nice -n 19 crates/target/release/blueprint lbr artifacts/models/<6max-s2>/bundle \
+  --level multiway-search --name <6max-s2>-mw-search-lbr --deals 5000 --threads 3
+```

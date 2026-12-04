@@ -29,6 +29,7 @@ use crate::cards::{Card, DECK_SIZE};
 use crate::flop::flop_sizes_named;
 use crate::human_prior::{Archetype, HumanPriorModel};
 use crate::multiway::{EarlyTable, NINE_BUNDLE_KIND, load_table};
+use crate::multiway_search::{MultiwaySearchPolicy, MultiwaySearchSettings, describe_settings as describe_mw_settings};
 use crate::pikl::{LifelikePolicy, PiklConfig, RECOMMENDED_TAU, TableSessionSnapshot};
 use crate::pyrandom::PythonRandom;
 use crate::search::{Carry, Safety, SearchPolicy, SearchSettings, describe_settings};
@@ -608,6 +609,170 @@ impl ServedLifelike {
     }
 }
 
+/// Multiway search settings parsed from camelCase JSON (P9.14).
+pub fn multiway_settings_from(text: &str) -> Result<MultiwaySearchSettings, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Document {
+        hu_river_iterations: Option<usize>,
+        hu_turn_iterations: Option<usize>,
+        hu_turn_rivers: Option<usize>,
+        multiway_iterations: Option<usize>,
+        preflop_shove_iterations: Option<usize>,
+        turn: Option<bool>,
+        flop: Option<bool>,
+        preflop_unequal: Option<bool>,
+        floor: Option<f64>,
+        unequal_stack_threshold: Option<f64>,
+        time_limit_ms: Option<u64>,
+    }
+    let d: Document = serde_json::from_str(text).map_err(|e| format!("multiway search settings: {e}"))?;
+    let mut s = MultiwaySearchSettings::default();
+    let positive = |name: &str, n: usize| if n > 0 { Ok(n) } else { Err(format!("{name} must be positive")) };
+    if let Some(n) = d.hu_river_iterations {
+        s.hu_river_iterations = positive("huRiverIterations", n)?;
+    }
+    if let Some(n) = d.hu_turn_iterations {
+        s.hu_turn_iterations = positive("huTurnIterations", n)?;
+    }
+    if let Some(n) = d.hu_turn_rivers {
+        s.hu_turn_rivers = positive("huTurnRivers", n)?;
+    }
+    if let Some(n) = d.multiway_iterations {
+        s.multiway_iterations = positive("multiwayIterations", n)?;
+    }
+    if let Some(n) = d.preflop_shove_iterations {
+        s.preflop_shove_iterations = positive("preflopShoveIterations", n)?;
+    }
+    if let Some(v) = d.turn {
+        s.turn = v;
+    }
+    if let Some(v) = d.flop {
+        s.flop = v;
+    }
+    if let Some(v) = d.preflop_unequal {
+        s.preflop_unequal = v;
+    }
+    if let Some(v) = d.floor {
+        if !v.is_finite() || v <= 0.0 || v >= 1.0 {
+            return Err(format!("floor must be in (0, 1), not {v}"));
+        }
+        s.floor = v;
+    }
+    if let Some(v) = d.unequal_stack_threshold {
+        if !v.is_finite() || v <= 0.0 || v >= 1.0 {
+            return Err(format!("unequalStackThreshold must be in (0, 1), not {v}"));
+        }
+        s.unequal_stack_threshold = v;
+    }
+    s.time_limit = d.time_limit_ms.map(Duration::from_millis);
+    Ok(s)
+}
+
+/// One table's multiway searching bot (P9.14), supporting both v1 (`6max-s1`,
+/// `9max-o1`) and v2 (`6max-s2`, native `9max-s2`) serving bundles across 3 to 9 seats.
+pub struct ServedMultiwaySearch {
+    policy: MultiwaySearchPolicy<'static>,
+}
+
+impl ServedMultiwaySearch {
+    /// Open from JSON:
+    /// `{"bundle": "<6max or native 9max bundle>", "nine": "<optional 9max-o1 early bundle>", "settings": {...}}`
+    /// where `"bundle"` can also be omitted if `"nine"` points to a native `9max-s2` bundle.
+    pub fn open(config_json: &str) -> Result<ServedMultiwaySearch, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Config {
+            bundle: Option<String>,
+            nine: Option<String>,
+            #[serde(default)]
+            settings: Value,
+        }
+        let cfg: Config = serde_json::from_str(config_json).map_err(|e| format!("multiway search config: {e}"))?;
+        let settings_text = if cfg.settings.is_null() { "{}".to_string() } else { cfg.settings.to_string() };
+        let settings = multiway_settings_from(&settings_text)?;
+
+        let (bundle_ref, early) = match (cfg.bundle.as_deref(), cfg.nine.as_deref()) {
+            (Some(b_path), Some(n_path)) => {
+                let nine_path = Path::new(n_path);
+                if is_early_nine_bundle(nine_path) {
+                    let b = shared_any_bundle(Path::new(b_path))?;
+                    let early = shared_early_table(nine_path)?;
+                    (b, Some(early))
+                } else {
+                    let b = shared_any_bundle(nine_path)?;
+                    (b, None)
+                }
+            }
+            (Some(b_path), None) => {
+                let path = Path::new(b_path);
+                if is_early_nine_bundle(path) {
+                    return Err(format!("{b_path} is an early-seat nine-max bundle and needs a six-seat bundle"));
+                }
+                (shared_any_bundle(path)?, None)
+            }
+            (None, Some(n_path)) => {
+                let path = Path::new(n_path);
+                if is_early_nine_bundle(path) {
+                    return Err(format!("{n_path} is an early-seat nine-max bundle and needs bundle"));
+                }
+                (shared_any_bundle(path)?, None)
+            }
+            (None, None) => return Err("multiway search config needs bundle or nine".into()),
+        };
+
+        let seats = bundle_seats(bundle_ref)?;
+        if seats < 3 {
+            return Err(format!("multiway search requires a 3..=9-seat bundle, got {seats} seats"));
+        }
+        let policy = MultiwaySearchPolicy::new(bundle_ref, early, settings).map_err(|e| e.to_string())?;
+        Ok(ServedMultiwaySearch { policy })
+    }
+
+    pub fn describe(&self) -> Value {
+        let mut out = describe_mw_settings(&self.policy.settings);
+        out["time_limit_ms"] = json!(self.policy.settings.time_limit.map(|t| t.as_millis() as u64));
+        out["max_seats"] = json!(self.policy.blueprint.table());
+        out["abstraction"] = json!(self.policy.blueprint.abstraction.name);
+        out
+    }
+
+    pub fn new_hand(&mut self) {
+        self.policy.new_hand();
+    }
+
+    /// Decide `{"view": …, "rng": [625 words]}` and answer
+    /// `{"action": {"kind", "amount"}, "rng", "probabilities", "stats", "seconds", "searched"}`.
+    pub fn act_json(&mut self, request: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Request {
+            view: ViewDocument,
+            rng: Vec<u32>,
+        }
+        let request: Request = serde_json::from_str(request).map_err(|e| format!("a multiway search decision: {e}"))?;
+        let view = view_from(request.view)?;
+        let mut rng = PythonRandom::from_state(&request.rng)?;
+        let searches = self.policy.searches(&view);
+        let started = Instant::now();
+        let action = self.policy.act(&view, &mut rng).map_err(|e| e.to_string())?;
+        let seconds = started.elapsed().as_secs_f64();
+        let legal = view.legal.expect("a checked view has legal actions");
+        if !legal.allows(&action) {
+            return Err(format!("multiway search chose {action:?}, which the seat may not play"));
+        }
+        let stats: BTreeMap<String, u64> = Bot::stats(&self.policy).unwrap_or_default();
+        let answer = json!({
+            "action": {"kind": action.kind.name(), "amount": action.amount},
+            "rng": rng.state(),
+            "probabilities": Bot::last_probabilities(&self.policy),
+            "stats": stats,
+            "seconds": seconds,
+            "searched": searches,
+        });
+        Ok(answer.to_string())
+    }
+}
+
 /// One table's searching bot, with the hand's memory its blueprint keeps.
 pub struct ServedSearch {
     policy: SearchPolicy<'static>,
@@ -870,6 +1035,92 @@ mod tests {
         assert!(served.act_json(&json!({"view": good}).to_string()).is_err());
         assert!(ServedLifelike::open(r#"{"heads": "/missing", "tau": -1}"#).is_err());
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn served_multiway_search_matches_direct_policy_across_v1_and_v2() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-mw-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let six_v1 = base.join("6max-s1");
+        let nine_v1 = base.join("9max-o1");
+        let nine_v2 = base.join("9max-s2");
+        synthetic_bundle(&six_v1, 0, "6max-s1", &[50, 100]).unwrap();
+        crate::reference::synthetic_nine(&nine_v1, &six_v1, 0).unwrap();
+        synthetic_bundle(&nine_v2, 0, "9max-s2", &[50]).unwrap();
+
+        let fast_json = json!({
+            "huRiverIterations": 16,
+            "huTurnIterations": 6,
+            "huTurnRivers": 2,
+            "multiwayIterations": 80,
+            "preflopShoveIterations": 80,
+            "turn": true,
+            "flop": true,
+            "preflopUnequal": true,
+        });
+        let settings = multiway_settings_from(&fast_json.to_string()).unwrap();
+
+        // Check bit-exact parity for 6-max v1, 9-max v1 (early table), and native 9-max v2.
+        let cases = [
+            (
+                json!({"bundle": six_v1.to_str().unwrap(), "settings": fast_json}),
+                shared_any_bundle(&six_v1).unwrap(),
+                None,
+                6usize,
+            ),
+            (
+                json!({"bundle": six_v1.to_str().unwrap(), "nine": nine_v1.to_str().unwrap(), "settings": fast_json}),
+                shared_any_bundle(&six_v1).unwrap(),
+                Some(shared_early_table(&nine_v1).unwrap()),
+                9usize,
+            ),
+            (
+                json!({"bundle": nine_v2.to_str().unwrap(), "settings": fast_json}),
+                shared_any_bundle(&nine_v2).unwrap(),
+                None,
+                9usize,
+            ),
+        ];
+
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        for (cfg_val, bundle, early, seats) in cases {
+            let mut served = ServedMultiwaySearch::open(&cfg_val.to_string()).unwrap();
+            assert_eq!(served.describe()["max_seats"], json!(seats));
+            let mut direct = MultiwaySearchPolicy::new(bundle, early, settings).unwrap();
+            let mut deals = PythonRandom::new(200 + seats as u64);
+            let mut rng = PythonRandom::new(33);
+            let mut words = rng.state();
+
+            for h in 0..4 {
+                let deck = crate::fuzz::shuffled_deck(&mut deals);
+                let mut stacks = vec![Some(10_000); seats];
+                if h == 0 {
+                    stacks[0] = Some(3_500);
+                }
+                let mut state = start_hand(config, &stacks, h % seats, &deck).unwrap();
+                served.new_hand();
+                direct.new_hand();
+                while !state.is_over() {
+                    let seat = state.to_act.unwrap();
+                    let view = seat_view(&state, seat);
+                    let req = json!({"view": view_document(&view), "rng": words}).to_string();
+                    let ans: Value = serde_json::from_str(&served.act_json(&req).unwrap()).unwrap();
+                    let action = direct.act(&view, &mut rng).unwrap();
+                    assert_eq!(ans["action"]["kind"], action.kind.name());
+                    assert_eq!(ans["action"]["amount"], json!(action.amount));
+                    words = serde_json::from_value(ans["rng"].clone()).unwrap();
+                    assert_eq!(words, rng.state());
+                    assert_eq!(ans["probabilities"], json!(Bot::last_probabilities(&direct)));
+                    state = apply(&state, action).unwrap();
+                }
+            }
+        }
+
+        // Validation errors.
+        assert!(ServedMultiwaySearch::open(r#"{}"#).is_err());
+        assert!(multiway_settings_from(r#"{"huRiverIterations": 0}"#).is_err());
+        assert!(multiway_settings_from(r#"{"unknownField": 1}"#).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

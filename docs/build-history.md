@@ -15,6 +15,14 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+### Handoff · 2026-12-04 (`P10.2` closed & deployed live)
+
+**2026-12-04 · Closed `P10.2`: rebuilt RiverMind Easy and Medium as coherent players (2–9 seats), verified byte-exact Rust/TS/iOS parity, and deployed live.**
+- **Frozen `heuristic_v1` & rebuilt coherent Easy/Medium (`crates/rivermind-core`, `web/src/lib/server/bots/`):** froze the legacy Chen-score bot verbatim as `HeuristicV1` (`heuristic_v1`) so all historical evaluations, registry replays, `table-contract.json`, `build-12.json` and `9max-o1-e50-s0` remain byte-for-byte reproducible; rebuilt RiverMind Easy (`Heuristic`/`HeuristicPolicy`) as a stochastic, stack-, position-, limper- and draw-aware recreational opponent; retired `MixedPolicy`'s 50/50 per-hand Hard/Easy coin-flip in favor of `CoherentMedium` (`MEDIUM_BP_WEIGHT = 0.44`) over each format's v1/v2 champion blueprint (`hu-m1`/`hu-m2`, `6max-s1`/`6max-s2`, `9max-o1`/`9max-s2`) with sizing and nuts guardrails.
+- **Published reproducible evaluation ([docs/evaluations/easy-medium-v2.md](docs/evaluations/easy-medium-v2.md), `easy-medium-eval`, seed `20261204`):** proved strict **`Hard > Medium > Easy`** at every format (95% CI > 0 on every rung: HU `hu-m1` `+60.29 / +89.46 / +88.24`, HU `hu-m2` `+70.45 / +69.51 / +87.91`, 6-max `+41.50 / +70.60 / +76.37`, 9-max `+25.02 / +117.13 / +63.13`), **18/18 `shover` wins** across 40/100/200 bb × 2/6/9 seats (Easy `+104` to `+599`, Medium `+169` to `+715` bb/100), `0.00%` deep open-shoves, `100%` non-all-in 3-bets/4-bets, `100%` 100 bb shove calls with `AA–TT, AK`, `0%` with `96s/32o`, and `0.00%` river nuts folds.
+- **UI, iOS parity & full gates (`55c2bce`):** updated `/bots`, lobby, `runtime.ts`, `content.ts`/`ContentWords.swift`, `lobby.ts`/`LobbyWords.swift`, `HandsView.swift`, regenerated `display.json`/`session.json` (`SESSION_SEED = BUST_SEED = 4`, `OLDEST_APP_BUILD = 12` preserved). Passed Rust `fmt`/`clippy`/`test` (201/201), `pnpm native`, `pnpm bots:parity` (`largest_difference: 0` across v1/v2 + native search), `pnpm check`/`lint`/`build`, Vitest w/ PG + native (123 files, 1,465/1,465), Playwright Chromium desktop+phone (114 passed), `ios/test.sh package` (160/160), and Simulator build (`BUILD SUCCEEDED` `-warnings-as-errors`).
+- **Deployed live (release `20261204T020803Z-55c2bcef97e4`, `55c2bce`):** host build + Vitest + `rivermind.node` in 177 s, live `347.2 MiB` / peak `432.9 MiB`, restart 5 s; verified live `/healthz`, `/api/config`, `/bots`, and Easy/Medium practice tables. **Next:** finish `P9.13` production training/promotion, cut the batched TestFlight build (`D-28`), and run `P10.5` playtests.
+
 ### P10.4, P10.6 & P8.6 · Shipped in TestFlight 1.0.0 build 13 (closed 2026-12-04)
 
 - [x] **P10.4 · Serve `RiverMind Lifelike` across Web, iOS and Practice (2–9 seats)** · Depends on: P10.3 · Settled in D-35
