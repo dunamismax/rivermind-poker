@@ -18,6 +18,8 @@ The registry of RiverMind’s trained bots: which evaluated blueprint is the **c
 | 6-max | `6max-s2-s0-6000m` | `6max-s2` | 6,000,000,000 | 2026-12-04 | [checkpoint](evaluations/6max-s2-s0-6000m.md), [served bundle](evaluations/6max-s2-s0-6000m-served.md) |
 | 9-max | `9max-o1-e50-s0` | `9max-o1` | 30,000,000 | 2026-12-01 | [checkpoint](evaluations/9max-o1-e50-s0.md), [served bundle](evaluations/9max-o1-e50-s0-served.md) |
 
+**Served on the site instead:** the heads-up tables play `hu-m1-s0-1024m`, not the champion `hu-m2-s0-3500m`, by the owner's decision (D-38) of 2026-12-05. The owner splits the D-38 deploy: heads-up tables keep hu-m1-s0-1024m with its recorded river search and P9.15 session reads until hu-m2-s0-3500m's own search level passes the raised gate (its 50,000-deal search beat its blueprint by +6.09, -0.13 to +12.30, plain). 6-max serves 6max-s2-s0-6000m now.
+
 ### Heads-up: `hu-m2-s0-3500m`
 
 Promoted on 2026-12-04, replacing `hu-m1-s0-1024m`, by the owner's decision (D-38): the gate found it inconclusive against `hu-m1-s0-1024m` on 2026-12-04 and passed it against everything else. The owner promotes it over an inconclusive 100 bb head-to-head with hu-m1-s0-1024m (+1.09, -5.30 to +7.48 served): it passes every other gate check and the LBR rule (+107.11 against +126.52), plays 200 bb (+16.37 against hu-m1 at 200 bb) and passes bet-audit (D-38).

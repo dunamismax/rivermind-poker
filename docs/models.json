@@ -3103,5 +3103,15 @@
       ],
       "after_decisions": 13
     }
+  ],
+  "served": [
+    {
+      "format": "heads-up",
+      "model": "hu-m1-s0-1024m",
+      "champion": "hu-m2-s0-3500m",
+      "by": "D-38",
+      "date": "2026-12-05",
+      "note": "The owner splits the D-38 deploy: heads-up tables keep hu-m1-s0-1024m with its recorded river search and P9.15 session reads until hu-m2-s0-3500m's own search level passes the raised gate (its 50,000-deal search beat its blueprint by +6.09, -0.13 to +12.30, plain). 6-max serves 6max-s2-s0-6000m now."
+    }
   ]
 }

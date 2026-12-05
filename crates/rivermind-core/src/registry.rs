@@ -135,6 +135,66 @@ pub fn champions(registry: &Py) -> Vec<(&'static str, &Py)> {
     FORMATS.iter().filter_map(|(_, fmt)| champion(registry, fmt).map(|d| (*fmt, d))).collect()
 }
 
+/// The pin the owner set on what the site serves for a format (`blueprint serve`), if any.
+fn pin_of<'a>(registry: &'a Py, fmt: &str) -> Option<&'a Py> {
+    registry.get("served")?.list().iter().rev().find(|p| p["format"].str() == fmt)
+}
+
+/// The model the site serves for a format: the champion, unless a settled
+/// decision of the owner pins an earlier promoted model there (`blueprint serve`,
+/// D-38). The gate always compares candidates with the champion itself.
+pub fn served<'a>(registry: &'a Py, fmt: &str) -> Option<&'a Py> {
+    match pin_of(registry, fmt) {
+        Some(pin) if pin["model"].truthy() => registry["decisions"]
+            .list()
+            .iter()
+            .rev()
+            .find(|d| d["format"].str() == fmt && d["outcome"].str() == "promoted" && d["name"] == pin["model"]),
+        _ => champion(registry, fmt),
+    }
+}
+
+/// What the site serves for each format, in the order of `FORMATS`.
+pub fn served_models(registry: &Py) -> Vec<(&'static str, &Py)> {
+    FORMATS.iter().filter_map(|(_, fmt)| served(registry, fmt).map(|d| (*fmt, d))).collect()
+}
+
+/// Pin what the site serves for `fmt` to the promoted model `model`, or with
+/// `None` back to the champion, by the owner's settled decision `by` (D-38).
+pub fn pin_served(registry: &mut Py, fmt: &str, model: Option<&str>, by: &str, date: &str, note: &str) -> Result<Py> {
+    if !FORMATS.iter().any(|(_, f)| *f == fmt) {
+        return Err(format!("no format is called {fmt}"));
+    }
+    if !settled(by) {
+        return Err(format!("a pin cites the owner's settled decision, D-n in BUILD.md, not '{by}'"));
+    }
+    if note.trim().is_empty() {
+        return Err("a pin says why, in its note".into());
+    }
+    if let Some(name) = model {
+        let promoted = registry["decisions"]
+            .list()
+            .iter()
+            .any(|d| d["format"].str() == fmt && d["outcome"].str() == "promoted" && d["name"].str() == name);
+        if !promoted {
+            return Err(format!("{name} was never promoted as the {fmt} champion"));
+        }
+    }
+    let champion_name = champion(registry, fmt).map(|c| c["name"].clone()).unwrap_or(Py::Null);
+    let entry = dict![
+        ("format", fmt),
+        ("model", model.map_or(Py::Null, Py::from)),
+        ("champion", champion_name),
+        ("by", by),
+        ("date", date),
+        ("note", note),
+    ];
+    let mut pins: Vec<Py> = registry.get("served").map(|p| p.list().to_vec()).unwrap_or_default();
+    pins.push(entry.clone());
+    registry.set("served", Py::List(pins));
+    Ok(entry)
+}
+
 fn format_of(report: &Py) -> Result<&'static str> {
     let seats = &report["game"]["seats"];
     FORMATS
@@ -1321,6 +1381,20 @@ pub fn render(registry: &Py) -> String {
         }
         lines.push(String::new());
         for (fmt, d) in &current {
+            let Some(pin) = pin_of(registry, fmt).filter(|p| p["model"].truthy() && p["model"] != d["name"]) else {
+                continue;
+            };
+            lines.push(format!(
+                "**Served on the site instead:** the {fmt} tables play `{}`, not the champion `{}`, by the owner's decision ({}) of {}. {}",
+                pin["model"].str(),
+                d["name"].str(),
+                pin["by"].str(),
+                pin["date"].str(),
+                pin["note"].str()
+            ));
+            lines.push(String::new());
+        }
+        for (fmt, d) in &current {
             let (c, b) = (&d["checkpoint"], &d["bundle"]);
             let mut replaced = if d["incumbent"].truthy() {
                 format!("replacing `{}`", d["incumbent"].str())
@@ -1570,7 +1644,7 @@ fn site_evaluation(candidate: Py, path: &str, report: &Py, results: Py) -> Py {
 /// where its reports are.
 pub fn site_data(registry: &Py, docs: &Path) -> Result<Py> {
     let mut found = Vec::new();
-    for (fmt, d) in champions(registry) {
+    for (fmt, d) in served_models(registry) {
         let mut ordered: Vec<&Py> = d["evaluations"].list().iter().collect();
         ordered.sort_by_key(|e| e["candidate"].str() != "bundle");
         let mut evaluations = Vec::new();
@@ -1680,6 +1754,19 @@ pub fn site_data(registry: &Py, docs: &Path) -> Result<Py> {
         }
         if site_levels.truthy() {
             entry.set("levels", site_levels);
+        }
+        if let Some(current) = champion(registry, fmt).filter(|c| c["name"] != d["name"]) {
+            // Served by the owner's pin while a newer champion waits (D-38): the site says so.
+            let pin = pin_of(registry, fmt).cloned().unwrap_or(Py::Null);
+            entry.set(
+                "pinned",
+                dict![
+                    ("by", pin["by"].clone()),
+                    ("note", pin["note"].clone()),
+                    ("champion", current["name"].clone()),
+                    ("champion_abstraction", current["checkpoint"]["abstraction"].clone()),
+                ],
+            );
         }
         found.push(entry);
     }

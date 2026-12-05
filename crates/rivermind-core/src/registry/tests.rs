@@ -153,6 +153,18 @@ fn the_published_registry_follows_from_its_reports() {
     }
     apply_levels(&mut replayed, &mut pending_levels);
     assert!(pending_levels.is_empty());
+    // The owner's pins on what the site serves (`blueprint serve`, D-38), in order.
+    for pin in published.get("served").map(|p| p.list().to_vec()).unwrap_or_default() {
+        let found = pin_served(
+            &mut replayed,
+            pin["format"].str(),
+            pin["model"].as_str(),
+            pin["by"].str(),
+            pin["date"].str(),
+            pin["note"].str(),
+        );
+        assert_eq!(found.as_ref(), Ok(&pin));
+    }
     assert_eq!(dumps(&replayed), dumps(&published));
 }
 
@@ -463,6 +475,40 @@ fn a_replacement_must_also_beat_the_champion() {
         rows,
         [("heuristic", Py::Null, true), ("calling_station", Py::Null, true), ("champion", "first".into(), true)]
     );
+}
+
+#[test]
+fn the_owner_may_pin_an_earlier_champion_as_served() {
+    let mut site = Site::new();
+    let (first, second) = (Run::new("first"), Run::new("second"));
+    site.promote(&first, &good(), Some(&good()), None).unwrap();
+    let better = with(good(), (first.checkpoint_spec(), (2.0, 12.0)));
+    let served_better = with(good(), (first.bundle_spec(), (1.0, 11.0)));
+    site.promote(&second, &better, Some(&served_better), None).unwrap();
+    // Only a promoted model, by a settled decision, with a reason.
+    assert!(pin_served(&mut site.reg, "heads-up", Some("third"), "D-38", "2026-12-05", "why").is_err());
+    assert!(pin_served(&mut site.reg, "heads-up", Some("first"), "the owner", "2026-12-05", "why").is_err());
+    assert!(pin_served(&mut site.reg, "heads-up", Some("first"), "D-38", "2026-12-05", " ").is_err());
+    let pin = pin_served(&mut site.reg, "heads-up", Some("first"), "D-38", "2026-12-05", "Search waits.").unwrap();
+    assert_eq!((pin["model"].str(), pin["champion"].str()), ("first", "second"));
+    // The champion stays the champion; the site serves the pinned model and says why.
+    assert_eq!(site.champion().as_deref(), Some("second"));
+    assert_eq!(served(&site.reg, "heads-up").unwrap()["name"].str(), "first");
+    let extract = site_data(&site.reg, &site.docs()).unwrap();
+    let model = &extract["champions"][0];
+    assert_eq!(model["name"].str(), "first");
+    assert_eq!((model["pinned"]["by"].str(), model["pinned"]["champion"].str()), ("D-38", "second"));
+    let page = render(&site.reg);
+    assert!(page.contains("### Heads-up: `second`"));
+    assert!(
+        page.contains("**Served on the site instead:** the heads-up tables play `first`, not the champion `second`")
+    );
+    // Back to the champion.
+    pin_served(&mut site.reg, "heads-up", None, "D-38", "2026-12-06", "Search passed.").unwrap();
+    assert_eq!(served(&site.reg, "heads-up").unwrap()["name"].str(), "second");
+    let extract = site_data(&site.reg, &site.docs()).unwrap();
+    assert!(!extract["champions"][0].contains("pinned"));
+    assert!(!render(&site.reg).contains("Served on the site instead"));
 }
 
 #[test]

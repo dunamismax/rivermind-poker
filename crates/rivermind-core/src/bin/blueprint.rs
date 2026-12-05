@@ -68,6 +68,11 @@
 //!     [--site S] [--store DIR]
 //!     Promote a run the gate found inconclusive against the champion alone,
 //!     by the owner's settled decision (D-30).
+//!   blueprint serve FORMAT (NAME | --champion) --by D-n --note TEXT [--date D]
+//!     [--registry R] [--page P] [--site S]
+//!     Pin what the site serves for a format to an earlier promoted model, or
+//!     back to the champion, by the owner's settled decision (D-38). The gate
+//!     keeps comparing candidates with the champion itself.
 //!   blueprint info <checkpoint or run> [--verify]
 //!     Summarize a checkpoint, or a run's latest: its iteration, settings,
 //!     trees, card tables, stats and software; `--verify` checks every file
@@ -758,6 +763,25 @@ fn override_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn serve_command(args: &[String]) -> Result<(), String> {
+    let usage = "blueprint serve FORMAT (NAME | --champion) --by D-n --note TEXT [--date D] [--registry R] [--page P] [--site S]";
+    let o = Options::parse(args, &["--by", "--note", "--date", "--registry", "--page", "--site"], &["--champion"])?;
+    let back = o.flags.iter().any(|f| f == "--champion");
+    let (fmt, model) = match (o.positional.as_slice(), back) {
+        ([fmt], true) => (fmt.as_str(), None),
+        ([fmt, name], false) => (fmt.as_str(), Some(name.as_str())),
+        _ => return Err(usage.into()),
+    };
+    let need = |key: &str| o.get(key).ok_or_else(|| format!("{key} is required: {usage}"));
+    let (by, note) = (need("--by")?, need("--note")?);
+    let registry_path = o.path("--registry", registry::REGISTRY);
+    let mut reg = registry::load(&registry_path)?;
+    let entry = registry::pin_served(&mut reg, fmt, model, by, &o.date(), note)?;
+    registry::write(&reg, &registry_path, &o.path("--page", registry::PAGE), o.site().as_deref())?;
+    println!("{}", entry.dumps_indented());
+    Ok(())
+}
+
 fn champions_command(args: &[String]) -> Result<bool, String> {
     let o = Options::parse(args, &["--registry", "--verify"], &[])?;
     if !o.positional.is_empty() {
@@ -766,7 +790,14 @@ fn champions_command(args: &[String]) -> Result<bool, String> {
     let reg = registry::load(&o.path("--registry", registry::REGISTRY))?;
     let mut shown = Vec::new();
     let mut bad = false;
-    for (fmt, d) in registry::champions(&reg) {
+    let mut listed = registry::champions(&reg);
+    // A model the owner pinned as served in a champion's place (D-38) is listed, and checked, too.
+    for (fmt, d) in registry::served_models(&reg) {
+        if !listed.iter().any(|(_, c)| c["name"] == d["name"]) {
+            listed.push((fmt, d));
+        }
+    }
+    for (fmt, d) in listed {
         let files = &d["bundle"]["files"];
         let served =
             if files.contains("strategy.u8") { files["strategy.u8"].clone() } else { files["early.u8"].clone() };
@@ -918,6 +949,7 @@ fn main() -> ExitCode {
         Some("level") => passed(level_command(&args[1..])),
         Some("record-lbr") => record_lbr_command(&args[1..]),
         Some("override") => override_command(&args[1..]),
+        Some("serve") => serve_command(&args[1..]),
         _ => Err("usage: blueprint tree [--abstraction NAME] [--against BUNDLE] | blueprint game OUT --tables DIR \
                       | blueprint export CHECKPOINT --out DIR [--tables DIR] \
                       | blueprint nine-train OUT --bundle DIR --batches N \
@@ -928,6 +960,7 @@ fn main() -> ExitCode {
                       | blueprint level REPORT | blueprint record-lbr REPORT \
                       | blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR \
                       | blueprint info CHECKPOINT [--verify] | blueprint strategy CHECKPOINT HOLE [BOARD] [--history H] \
+                      | blueprint serve FORMAT (NAME | --champion) --by D-n --note TEXT \
                       | blueprint champions [--verify DIR]"
             .into()),
     };

@@ -298,6 +298,12 @@
 		// A nine-seat model (P5.6, option 1) plays on the six-seat champion it names.
 		buildsOn: ((c as { builds_on?: string }).builds_on ?? null) as string | null,
 		// The owner's promotion of a model the gate found even with the one before it (D-30).
+		// Served in a newer champion's place by the owner's pin (D-38).
+		pinned: ((c as { pinned?: { by: string; note: string; champion: string } }).pinned ?? null) as {
+			by: string;
+			note: string;
+			champion: string;
+		} | null,
 		override: ((c as { override?: { by: string; note: string; lbr_waived: boolean } }).override ??
 			null) as { by: string; note: string; lbr_waived: boolean } | null
 	}));
@@ -438,6 +444,14 @@
 							? ' The owner also passed over the gate’s rule that it may be no easier to exploit than the model before it.'
 							: ''}
 						{champion.override.note}
+					</p>
+				{/if}
+				{#if champion.pinned}
+					<p class="pinned mt-5 text-paper">
+						Still served by the owner’s decision ({champion.pinned.by}): a newer model,
+						<code class="text-green-light">{champion.pinned.champion}</code>, has been promoted for
+						these tables, but they keep playing this one until the newer model's real-time search
+						passes its own gate. The results here are this model's.
 					</p>
 				{/if}
 				{#if !SERVED_SEATS.includes(champion.seats)}

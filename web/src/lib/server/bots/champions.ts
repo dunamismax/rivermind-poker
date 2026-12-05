@@ -89,6 +89,12 @@ export interface Champion {
 	 * champion it replaced (`blueprint override`, D-30): the settled decision and its reason.
 	 */
 	override?: { by: string; note: string; lbr_waived: boolean };
+	/**
+	 * Set when the owner pinned this earlier champion as the one the site serves
+	 * while a newer champion waits (`blueprint serve`, D-38): the decision, its
+	 * reason and the newer champion's name.
+	 */
+	pinned?: { by: string; note: string; champion: string; champion_abstraction: string };
 	/** The champion's difficulty levels with a recorded evaluation (`blueprint level`, P5.7). */
 	levels?: { medium?: ChampionLevel; search?: ChampionSearch };
 }
