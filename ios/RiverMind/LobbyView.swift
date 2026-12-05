@@ -242,6 +242,12 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.analytics")
                 NavigationLink {
+                    TournamentsView(lobby: model, table: table, config: config)
+                } label: {
+                    Label("Sit & Go tournaments", systemImage: "flag.checkered")
+                }
+                .accessibilityIdentifier("lobby.tournaments")
+                NavigationLink {
                     LeaderboardView(lobby: model)
                 } label: {
                     Label("Leaderboards", systemImage: "trophy")
@@ -266,7 +272,7 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.fairness")
             } footer: {
-                Text("Sign in or choose a username, step through any hand you played, see your stats, the leaderboards and your friends, how each bot was measured, and how the cards are dealt.")
+                Text("Sign in or choose a username, step through any hand you played, play a Sit & Go, see your stats, the leaderboards and your friends, how each bot was measured, and how the cards are dealt.")
             }
             Section {
                 Text(model.server.origin.host() ?? model.server.origin.absoluteString)
@@ -506,17 +512,19 @@ struct WalletSection: View {
                     .disabled(model.busy != nil)
                     .accessibilityIdentifier("lobby.reload.\(offer.kind.rawValue)")
                 }
+                // One row, always with the hint in it: a row of the wait lines alone was empty
+                // whenever no reload was waiting, and the accessibility audit flagged it.
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     let now = context.date.timeIntervalSince1970
-                    ForEach(offers.compactMap { ReloadWords.wait($0, now: now) }, id: \.self) { line in
-                        Text(line)
-                            .kitFont(Metrics.textS)
-                            .foregroundStyle(Palette.haze.text)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(offers.compactMap { ReloadWords.wait($0, now: now) }, id: \.self) { line in
+                            Text(line)
+                        }
+                        Text(ReloadWords.hint)
                     }
-                }
-                Text(ReloadWords.hint)
                     .kitFont(Metrics.textS)
                     .foregroundStyle(Palette.haze.text)
+                }
             }
         } header: {
             Text("Your play chips")

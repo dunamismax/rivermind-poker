@@ -228,6 +228,10 @@ export interface ConfigResponse {
 	 * client is configured. Guests play without signing in either way.
 	 */
 	sign_in?: SignInProvider[];
+	/** Play-chip buy-ins a Sit-and-Go may have, 0 (free) first (P11.6). */
+	tournament_buy_ins?: number[];
+	/** Level lengths a Sit-and-Go may have, in seconds (P11.6). */
+	tournament_level_seconds?: number[];
 }
 
 /** A way to sign in (P11.1). */
@@ -265,7 +269,7 @@ export interface ErrorMessage {
 }
 
 /** What a `TableEvent` reports. The fields it sets are listed per kind. */
-export type EventKind = 'seated' | 'left' | 'leaving' | 'sat_out' | 'sitting_out_next' | 'sat_in' | 'rebuy_pending' | 'rebought' | 'rebuy_dropped' | 'connected' | 'disconnected' | 'hand_started' | 'turn' | 'timed_out' | 'action' | 'board' | 'hand_ended' | 'reserved' | 'reservation_ended' | 'waitlist' | 'cards_shown' | 'cards_mucked';
+export type EventKind = 'seated' | 'left' | 'leaving' | 'sat_out' | 'sitting_out_next' | 'sat_in' | 'rebuy_pending' | 'rebought' | 'rebuy_dropped' | 'connected' | 'disconnected' | 'hand_started' | 'turn' | 'timed_out' | 'action' | 'board' | 'hand_ended' | 'reserved' | 'reservation_ended' | 'waitlist' | 'cards_shown' | 'cards_mucked' | 'level' | 'eliminated';
 
 /** `GET /api/hands/{hand_id}`: a hand the viewer played, with every card they may see. */
 export interface HandDetail {
@@ -557,6 +561,8 @@ export interface PublicProfile {
 	/** Wallet hands both were dealt into, and tables those were at; zero for the player themself. */
 	mutual_hands: number;
 	mutual_tables: number;
+	/** Their tournament record (P11.6); null when hidden, absent before P11.6. */
+	trophies?: TournamentTrophies | null;
 }
 
 export interface HandResult {
@@ -646,7 +652,11 @@ export interface LedgerItem {
 	at: number;
 }
 
-/** `reload_daily` and `reload_bust` are the free reloads of P11.2; a client keeps unknown kinds. */
+/**
+ * `reload_daily` and `reload_bust` are the free reloads of P11.2; `tourney_entry`,
+ * `tourney_prize` and `tourney_refund` a tournament's play-chip entry, prize and entry
+ * given back (P11.6). A client keeps unknown kinds.
+ */
 export type LedgerKind =
 	| 'grant'
 	| 'top_up'
@@ -655,7 +665,10 @@ export type LedgerKind =
 	| 'cash_out'
 	| 'refund'
 	| 'reload_daily'
-	| 'reload_bust';
+	| 'reload_bust'
+	| 'tourney_entry'
+	| 'tourney_prize'
+	| 'tourney_refund';
 
 export interface LeftTableMessage {
 	type: 'left_table';
@@ -1101,6 +1114,8 @@ export interface TableSummary {
 	waitlist_position: number | null;
 	/** Someone the viewer blocked, or who blocked the viewer, is seated here. */
 	blocked: boolean;
+	/** A tournament table's tournament (P11.6); absent at any other table. */
+	tournament?: TournamentInfo | null;
 }
 
 /** Everything one player may see at a table. */
@@ -1127,6 +1142,8 @@ export interface TableView {
 	practice?: boolean;
 	/** Present when this practice table is playing a set-up hand or focused drill (P8.6, P10.6). */
 	setup?: PracticeSetup | null;
+	/** A tournament table's tournament (P11.6); absent at any other table. */
+	tournament?: TournamentInfo | null;
 }
 
 /** The clock of the seat to act, in seconds since the epoch on the server. */
@@ -1232,4 +1249,143 @@ export interface You {
 	can_show?: boolean;
 	/** True after a hand ends when the viewer may explicitly muck and dismiss the show prompt (P8.1). */
 	can_muck?: boolean;
+}
+
+// Tournaments (P11.6): play-money Sit-and-Go tournaments, D-1. Chips at a tournament
+// table are tournament chips; only the entry and the prize touch a wallet.
+
+export type TournamentStatus = 'registering' | 'running' | 'finished' | 'cancelled';
+
+/** Blinds and ante of a tournament level. */
+export interface TournamentLevel {
+	small_blind: number;
+	big_blind: number;
+	ante: number;
+}
+
+/** A place a player has taken. */
+export interface TournamentPlace {
+	/** 1 for the winner. */
+	place: number;
+	name: string;
+	bot: boolean;
+	/** Play chips won; 0 out of the money. */
+	prize: number;
+	/** Whether this is the viewer. */
+	you: boolean;
+}
+
+/** A tournament as its table shows it and the lobby lists it (P11.6). */
+export interface TournamentInfo {
+	status: TournamentStatus;
+	/** Play chips each person pays to enter; 0 for a free one, which pays no prize. */
+	buy_in: number;
+	start_stack: number;
+	/** How long each level lasts, in seconds. */
+	level_seconds: number;
+	/** The level the blinds are at, from 1. */
+	level: number;
+	small_blind: number;
+	big_blind: number;
+	ante: number;
+	/** The next level's blinds; null at the last level. */
+	next: TournamentLevel | null;
+	/** When the next level begins (from the next hand dealt after it), in seconds since the epoch. */
+	next_level_at: number | null;
+	started_at: number | null;
+	finished_at: number | null;
+	/** Seats at the table. */
+	seats: number;
+	/** People and bots seated while it registers, or everyone dealt in at the start. */
+	entrants: number;
+	/** Players still in. */
+	left: number;
+	/** The prize pool in play chips: the buy-in times the entrants. */
+	pool: number;
+	/** The prize for each paid place, first place first. */
+	payouts: number[];
+	/** The places taken so far, first place first. */
+	places: TournamentPlace[];
+	/** Whether the viewer made it, and so may start it early. */
+	host: boolean;
+	/** The bots that fill the empty seats at an early start; null for none. */
+	fill: string | null;
+}
+
+/** `POST /api/tournaments`: make a Sit-and-Go and take a seat in it. Answers like `POST /api/tables`. */
+export interface NewTournamentRequest {
+	/** 2 to 9; 6 by default. */
+	seats?: number;
+	/** One of the config's `tournament_buy_ins`; 0 (free) by default. */
+	buy_in?: number;
+	/** One of the config's `tournament_level_seconds`; the first by default. */
+	level_seconds?: number;
+	/** The kind of bot that fills the empty seats when the host starts early; null for none. */
+	bots?: string | null;
+	/** Unlisted; people register with the invite code. */
+	private?: boolean;
+}
+
+/** `POST /api/tournaments/{table_id}/register`: take a seat, paying the buy-in. */
+export interface TournamentRegisterRequest {
+	/** A private tournament's invite code. */
+	invite?: string | null;
+}
+
+/** `GET /api/tournaments`: the tournaments people may join or follow, and the viewer's own. */
+export interface TournamentListResponse {
+	tournaments: TableSummary[];
+}
+
+/** One tournament a player finished. */
+export interface TournamentResultItem {
+	table_id: string;
+	place: number;
+	entrants: number;
+	buy_in: number;
+	prize: number;
+	/** When it finished, in seconds since the epoch. */
+	at: number;
+}
+
+/** A player's tournament record. */
+export interface TournamentTrophies {
+	played: number;
+	/** First places. */
+	wins: number;
+	/** Places that paid a prize. */
+	cashes: number;
+	/** Play chips won in prizes. */
+	prizes: number;
+	/** Prizes less entries paid. */
+	net: number;
+}
+
+/** `GET /api/tournaments/history`: the viewer's finishes, newest first, and their record. */
+export interface TournamentHistoryResponse {
+	results: TournamentResultItem[];
+	trophies: TournamentTrophies;
+}
+
+/** One account on the tournament leaderboard. */
+export interface TournamentBoardEntry {
+	rank: number;
+	name: string;
+	played: number;
+	wins: number;
+	cashes: number;
+	/** Prizes less entries over the period. */
+	net: number;
+	you: boolean;
+}
+
+/**
+ * `GET /api/tournaments/leaderboard?period=day|week|all`: accounts ranked by prizes less
+ * entries over the period, then wins. Guests and hidden accounts are never listed.
+ */
+export interface TournamentBoardResponse {
+	period: LeaderboardPeriod;
+	entries: TournamentBoardEntry[];
+	/** Whether the viewer can be listed (an account with a username, not hidden). */
+	listed: boolean;
 }

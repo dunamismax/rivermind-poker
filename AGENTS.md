@@ -91,7 +91,7 @@ Approval for one of these does not carry over to the next.
     - **Docs / prose only** (`BUILD.md`, `**/AGENTS.md`, `docs/` prose): no test suite required.
     A failure in the gate is fixed by a new commit before pushing.
   - **The app's slow checks and batched TestFlight builds are the coordinator's** (owner, 2026-11-30; batched under D-28). A build run never runs full `ios/test.sh` (`ios/test.sh app`), `ios/voice-crossplay.sh`, `ios/crossplay.sh` or `ios/release.sh`. It builds the app for the Simulator and runs `ios/test.sh package` when `ios/` changed. **Batch TestFlight builds (D-28):** only bump `AppBuild.number`, record a new `build-<n>.json`, run local `ios/test.sh app` and upload to TestFlight when a batch of app changes is ready, a protocol/API shape changed, or right before an owner test—not after every micro-tweak.
-  - **CI jobs and slow macOS runners (P6A.17, D-27, D-28).** CI runs `changes` (which also runs the CI and deploy scripts' own tests, `node --test`), `web`, six `e2e` projects, `voice-check`, `voice-mls`, fast `ios-package` (`ios/test.sh package` with PostgreSQL, on kit or server/API changes), app-only `ios-ui` (`ios/test.sh app`, ~30 min, on `ios/RiverMind/`, `ios/RiverMindUITests/`, the kit's `Sources/` or `web/voice/app/`; a `concurrency` group lets a later push replace a queued run) `ios-mls` (only when `ios/mls/` changes) (P6A.13) and `rust` (P9.3: `crates/`). `.github/ci-changes.mjs` skips heavy jobs for prose (`BUILD.md`, `**/AGENTS.md`, `docs/` prose); update it and `.github/ci-changes.test.mjs` if a check reads a new path from outside its tree. Run Firefox or WebKit locally only for changes aimed at them or to reproduce a CI failure. Nobody waits for CI after a push: the next session reads it on arrival and fixes real failures forward (check `ios-package`, `web` and `test` before letting a known macOS runner timeout/banner flake derail unrelated work).
+  - **CI jobs and slow macOS runners (P6A.17, D-27, D-28).** CI runs `changes` (which also runs the CI and deploy scripts' own tests, `node --test`), `web`, six `e2e` projects, `voice-check`, `voice-mls`, fast `ios-package` (`ios/test.sh package` with PostgreSQL, on kit or server/API changes), app-only `ios-ui` (`ios/test.sh app`, ~30 min, on `ios/RiverMind/`, `ios/RiverMindUITests/`, the kit's `Sources/` or native voice; a `concurrency` group lets a later push replace a queued run) `ios-mls` (only when `ios/mls/` changes) (P6A.13) and `rust` (P9.3: `crates/`). `.github/ci-changes.mjs` skips heavy jobs for prose (`BUILD.md`, `**/AGENTS.md`, `docs/` prose); update it and `.github/ci-changes.test.mjs` if a check reads a new path from outside its tree. Run Firefox or WebKit locally only for changes aimed at them or to reproduce a CI failure. Nobody waits for CI after a push: the next session reads it on arrival and fixes real failures forward (check `ios-package`, `web` and `test` before letting a known macOS runner timeout/banner flake derail unrelated work).
 - **Before committing:** check `git status` for stray files, make sure every intended change is staged, and never commit anything `.gitignore` excludes.
 - **Messages:** a short imperative summary line, then a brief body saying what changed and why, naming the BUILD.md step (`P7.2`) where there is one.
 - **Shared checkout:** stage explicit paths (`git commit -- <paths>`).
@@ -152,7 +152,8 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
                                  search.ts plays the Rust core's searching heads-up bot through the addon (P5.8)
   src/lib/champions.json         the site's extract of the model registry, written by blueprint promote (Rust)
   src/lib/server/db/             Drizzle schema, pool, migrator and test-database guard (P4B.3)
-  src/lib/server/table/          table, clock, snapshot, runner and Drizzle table store (P4B.5b)
+  src/lib/server/table/          table, clock, snapshot, runner and Drizzle table store (P4B.5b);
+                                 tournament.ts, Sit & Go tournaments (P11.6)
   src/lib/server/api/            sessions, players, wallets, safety, hands, the HTTP API (P4B.5a),
                                  the lobby, seating, practice and /ws sockets (P4B.5b)
   src/lib/server/voice/          the voice service's rooms, media server, tokens, announced address
@@ -183,9 +184,6 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
                                  the voice service with a keyless listener at the SFU (tap.check.ts, P4C.8);
                                  recovery.check.ts kills a media worker, breaks the network with relay.ts
                                  and fills a service (P4C.7); *.measure.ts are `pnpm voice:measure`
-  voice/app/                     the iPhone app's voice page of P5D.10 (bridge.svelte.ts ran the site's
-                                 TableVoice in a web view); the app's voice is native since P8.2 and no
-                                 longer carries it
   voice/prototype/               the voice prototype (P4C.1): a mediasoup service, a test page and its
                                  Playwright checks (`pnpm voice:proto`); not part of the site or its build
   e2e/                           Playwright tests against the Node table server; journey.e2e.ts against one
@@ -339,7 +337,7 @@ The journey tests (`journey.e2e.ts`) share one database-backed server and empty 
 
 `pnpm voice:app` (P5D.9) puts the iPhone app, running the site's voice code in a web view, and a person in Chromium in one voice room and measures it; it needs `VOICE_APP_DEVICE`, a booted simulator of your own with a debug build installed, and is run by hand, never in CI ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
 
-`pnpm voice:bundle` (P5D.10) builds the web-view voice page from `voice/app/` into `ios/RiverMind/Voice.bundle`, which the app no longer carries since its voice went native (P8.2); `ios/voice-crossplay.sh` checks the native app with the browsers ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
+The app's voice is native since P8.2 (the web-view page of P5D.10, `voice/app/` and `pnpm voice:bundle`, are gone); `ios/voice-crossplay.sh` checks the native app with the browsers ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
 
 `pnpm voice:mls` (P5D.9) builds the app's MLS member (`ios/mls`, with cargo) and puts mls-rs and ts-mls members in one group under the voice service's delivery rules, comparing every member's epoch, tree, pending removals, authenticator and SFrame base key at every step of scripted and seeded rooms (`-- --rooms 60 --steps 40 --seed N` for more). CI runs it; run it after a change to `group.ts`, `delivery.ts`, the ts-mls patch or `ios/mls/src`.
 

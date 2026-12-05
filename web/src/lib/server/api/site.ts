@@ -31,6 +31,14 @@ import { publicRef, readSession, type Secret } from './auth.ts';
 import type { GoogleConfig } from './google.ts';
 import { ClientCounts } from './clients.ts';
 import { DatabaseFriends, MemoryFriends, type FriendStore } from './friends.ts';
+import {
+	boardOrder,
+	DatabaseTournaments,
+	MemoryTournaments,
+	trophiesOf,
+	type TournamentStore,
+	type TournamentTotals
+} from './tournaments.ts';
 import { DatabaseHands, MemoryHands, type HandArchive } from './hands.ts';
 import {
 	DatabasePlayers,
@@ -108,6 +116,8 @@ export interface SiteOptions {
 	hands?: HandArchive;
 	/** Friendships between accounts (P11.4). */
 	friends?: FriendStore;
+	/** People's tournament finishes (P11.6). */
+	tournaments?: TournamentStore;
 	/** The app's rate limits; {@link DEFAULT_LIMITS} unless tests turn them off with `UNLIMITED`. */
 	limits?: Readonly<Limits>;
 	/** The bot kinds offered, in order; the simple bots, then the trained ones, by default. */
@@ -130,6 +140,7 @@ export class Site {
 	readonly safety: SafetyStore;
 	readonly hands: HandArchive;
 	readonly friends: FriendStore;
+	readonly tournaments: TournamentStore;
 	/** The in-memory archive, when there is no database: tables add their hands to it. */
 	readonly memoryHands: MemoryHands | null;
 	readonly limiters: Limiters;
@@ -172,6 +183,8 @@ export class Site {
 		this.memoryHands = options.hands || db ? null : new MemoryHands();
 		this.hands = options.hands ?? (db ? new DatabaseHands(db) : this.memoryHands!);
 		this.friends = options.friends ?? (db ? new DatabaseFriends(db) : new MemoryFriends());
+		this.tournaments =
+			options.tournaments ?? (db ? new DatabaseTournaments(db) : new MemoryTournaments());
 		this.limiters = new Limiters(options.limits ?? DEFAULT_LIMITS);
 		this.trained = options.trained ?? {};
 		this.bots = options.bots ?? [...SIMPLE_BOTS, ...Object.keys(this.trained)];
@@ -322,6 +335,45 @@ export class Site {
 		});
 	}
 
+	/** A player's tournament finishes and record (P11.6). */
+	async tournamentHistory(playerId: string): Promise<p.TournamentHistoryResponse> {
+		const [mine] = await this.tournaments.totals(null, playerId);
+		return {
+			results: await this.tournaments.history(playerId),
+			trophies: trophiesOf(mine ?? null)
+		};
+	}
+
+	/**
+	 * The tournament leaderboard (P11.6): accounts with a username that have not hidden
+	 * themselves, by prizes less entries over the period, then wins; the first 50.
+	 */
+	async tournamentBoard(
+		viewer: PlayerRecord,
+		period: LeaderboardPeriod
+	): Promise<p.TournamentBoardResponse> {
+		const seconds = PERIOD_SECONDS[period];
+		const since = seconds === null ? null : this.clock() - seconds;
+		const all = (await this.tournaments.totals(since)).sort(boardOrder);
+		const entries: p.TournamentBoardEntry[] = [];
+		for (const totals of all as TournamentTotals[]) {
+			if (entries.length >= 50) break;
+			const record = await this.player(totals.playerId);
+			if (!record?.username || record.listed === false) continue;
+			const trophies = trophiesOf(totals);
+			entries.push({
+				rank: entries.length + 1,
+				name: record.username,
+				played: trophies.played,
+				wins: trophies.wins,
+				cashes: trophies.cashes,
+				net: trophies.net,
+				you: totals.playerId === viewer.playerId
+			});
+		}
+		return { period, entries, listed: (await this.unlistedBecause(viewer)) === null };
+	}
+
 	/** End every session of a player, on every device (P11.1). */
 	async endSessions(playerId: string): Promise<void> {
 		await this.players.endSessions(playerId, this.clock());
@@ -349,6 +401,7 @@ export class Site {
 		await this.hands.anonymize(playerId);
 		await this.safety.erase(playerId);
 		await this.friends.erase(playerId);
+		await this.tournaments.erase(playerId);
 		await this.wallet.erase(playerId);
 		await this.players.erase(playerId);
 		this.known.delete(playerId);

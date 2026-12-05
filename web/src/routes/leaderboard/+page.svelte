@@ -6,6 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { replaceState } from '$app/navigation';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import TournamentBoard from '#lib/nl/TournamentBoard.svelte';
 	import { ApiError, fetchLeaderboard, startSession } from '#lib/nl/api.ts';
 	import {
 		entryValue,
@@ -186,4 +187,5 @@
 			<p role="status">Loading…</p>
 		{/if}
 	</section>
+	<TournamentBoard {period} />
 </main>

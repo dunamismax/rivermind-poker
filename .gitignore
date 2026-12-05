@@ -18,8 +18,6 @@ node_modules/
 /ios/mls/swift/Frameworks/
 /ios/mls/swift/.build/
 
-# The app's voice page, built by `pnpm voice:bundle` (P5D.10)
-/ios/RiverMind/Voice.bundle/
 /crates/target/
 
 # The app's native voice media (P8.2), fetched and built by ios/voice/build-apple.sh

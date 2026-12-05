@@ -109,7 +109,12 @@ struct TableArena: View {
                                 info, seat: seat, place: place, spot: spot, at: point, stage: stage, mine: mySeat,
                                 shape: shape, scale: scale)
                         } else {
-                            EmptySeatView(kind: TableWords.emptySeat(view, seat), seat: seat, busy: model.busy) {
+                            // A tournament seats only those who register (P11.6): its empty seats are not for taking.
+                            let kind = TableWords.emptySeat(view, seat)
+                            EmptySeatView(
+                                kind: view.tournament != nil && kind == .open ? .empty : kind, seat: seat,
+                                busy: model.busy
+                            ) {
                                 Task { await model.holdSeat(seat) }
                             }
                             .scaleEffect(scale)

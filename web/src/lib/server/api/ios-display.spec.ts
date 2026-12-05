@@ -470,7 +470,11 @@ const EVENTS: Omit<p.TableEvent, 'seq'>[] = [
 	{ kind: 'rebuy_pending', seat: 0, amount: 100 },
 	{ kind: 'cards_shown', seat: 1, cards: parse('As Kd') },
 	{ kind: 'cards_shown', seat: 1 },
-	{ kind: 'cards_mucked', seat: 2 }
+	{ kind: 'cards_mucked', seat: 2 },
+	{ kind: 'eliminated', seat: 4, name: 'Dee', reason: 'busted' },
+	{ kind: 'eliminated', seat: 0, name: 'Ann', reason: 'left' },
+	{ kind: 'level', amount: 100, added: 50, count: 0 },
+	{ kind: 'level', amount: 200, added: 100, count: 20 }
 ];
 
 function eventCases(messages: p.TableMessage[]) {

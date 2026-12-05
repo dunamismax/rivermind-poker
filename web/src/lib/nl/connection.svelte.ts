@@ -27,6 +27,7 @@ import type {
 	ActionKind,
 	ClientMessage,
 	NewTableRequest,
+	NewTournamentRequest,
 	PracticeResponse,
 	PracticeSetupRequest,
 	Reaction,
@@ -43,6 +44,8 @@ import type {
 import { rememberDeal } from '../deal.ts';
 import {
 	createTable,
+	createTournament,
+	registerTournament,
 	fetchRelations,
 	fetchWallet,
 	giveUpSeat,
@@ -222,6 +225,23 @@ export class NlConnection {
 		this.#autoSit = null;
 		this.madePrivate = request.private ? created.table_id : null;
 		this.#follow(created.table_id);
+		void this.refreshBalance();
+	}
+
+	/** Make a Sit-and-Go and follow its table, where the player has a seat (P11.6). */
+	async newTournament(request: NewTournamentRequest): Promise<void> {
+		const created = await this.#withSession(() => createTournament(request, this.#fetch));
+		this.#autoSit = null;
+		this.madePrivate = request.private ? created.table_id : null;
+		this.#follow(created.table_id);
+		void this.refreshBalance();
+	}
+
+	/** Register for a tournament and follow its table (P11.6). */
+	async registerTournament(tableId: string, invite: string | null = null): Promise<void> {
+		await this.#withSession(() => registerTournament(tableId, invite, this.#fetch));
+		this.#autoSit = null;
+		this.#follow(tableId);
 		void this.refreshBalance();
 	}
 

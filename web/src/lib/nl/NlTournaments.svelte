@@ -1,0 +1,238 @@
+<script lang="ts">
+	// Sit & Go tournaments in the lobby (P11.6): the ones registering or under way, the
+	// player's own, and a form for one of their own. Play money only (D-1): a buy-in and
+	// a prize are play chips.
+	import type { ConfigResponse, TableSummary } from '../protocol-v2.ts';
+	import {
+		fetchTournamentHistory,
+		listTournaments,
+		startTournament,
+		unregisterTournament
+	} from './api.ts';
+	import type { NlConnection } from './connection.svelte.ts';
+	import { botsFor } from './lobby.ts';
+	import {
+		buyInChoice,
+		canStart,
+		lobbyAction,
+		prizeLine,
+		speedChoice,
+		statusLine,
+		TOURNAMENT_FILL_NOTE,
+		TOURNAMENT_NOTE,
+		trophiesLine
+	} from './tournament.ts';
+
+	let {
+		connection,
+		config,
+		balance = null
+	}: {
+		connection: NlConnection;
+		config: ConfigResponse | null;
+		balance?: number | null;
+	} = $props();
+
+	const REFRESH_MS = 4000;
+	let list = $state<TableSummary[] | null>(null);
+	let busy = $state<string | null>(null);
+	let error = $state('');
+	let open = $state(false);
+	let seats = $state(6);
+	let buyIn = $state(0);
+	let levelSeconds = $state(180);
+	let bots = $state('heuristic');
+	let privateGame = $state(false);
+
+	const buyIns = $derived(config?.tournament_buy_ins ?? [0, 1000, 5000, 10000]);
+	const speeds = $derived(config?.tournament_level_seconds ?? [180, 300]);
+	const offered = $derived(botsFor(config?.bots ?? [], seats));
+	$effect(() => {
+		if (config && bots !== 'none' && !offered.some((b) => b.kind === bots)) {
+			bots = offered.find((b) => b.kind === 'heuristic')?.kind ?? offered[0]?.kind ?? 'none';
+		}
+	});
+
+	/** The player's record (profile trophies), read once with the list. */
+	let record = $state<string | null>(null);
+	$effect(() => {
+		fetchTournamentHistory()
+			.then((h) => (record = trophiesLine(h.trophies)))
+			.catch(() => {
+				// The record is a nicety; the list says what went wrong.
+			});
+	});
+
+	async function refresh(): Promise<void> {
+		try {
+			list = await listTournaments();
+		} catch (e) {
+			error = `Could not load the tournaments: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	$effect(() => {
+		void refresh();
+		const timer = setInterval(() => void refresh(), REFRESH_MS);
+		return () => clearInterval(timer);
+	});
+
+	async function run(key: string, task: () => Promise<unknown>): Promise<void> {
+		busy = key;
+		error = '';
+		try {
+			await task();
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			busy = null;
+			void refresh();
+		}
+	}
+
+	function create(event: SubmitEvent): void {
+		event.preventDefault();
+		void run('create', () =>
+			connection.newTournament({
+				seats,
+				buy_in: buyIn,
+				level_seconds: levelSeconds,
+				bots: bots === 'none' ? null : bots,
+				private: privateGame
+			})
+		);
+	}
+
+	const fieldLabel = 'field-label mb-3 block text-gold text-shadow-ink';
+</script>
+
+<section class="tournaments ui-panel grid gap-5 px-7 pt-6 pb-7" aria-labelledby="tournaments-title">
+	<div class="head flex items-center justify-between gap-6">
+		<h2 id="tournaments-title" class="text-l text-gold text-shadow-ink">Sit &amp; Go</h2>
+		<button
+			type="button"
+			class="ui-btn amber tournament-open min-h-24 px-9 lt-460:px-5"
+			aria-expanded={open}
+			aria-controls="tournament-form"
+			onclick={() => (open = !open)}
+		>
+			New tournament
+		</button>
+	</div>
+	<p class="hint text-s text-mist">{TOURNAMENT_NOTE}</p>
+	{#if record}<p class="record text-s text-gold-light">{record}</p>{/if}
+
+	<form id="tournament-form" class="grid gap-6" hidden={!open} onsubmit={create}>
+		<div class="grid grid-cols-2 gap-6 lt-460:grid-cols-1">
+			<label>
+				<span class={fieldLabel}>Seats</span>
+				<select class="ui-field w-full" name="seats" bind:value={seats}>
+					{#each config?.seat_counts ?? [2, 3, 4, 5, 6, 7, 8, 9] as count (count)}
+						<option value={count}>{count}</option>
+					{/each}
+				</select>
+			</label>
+			<label>
+				<span class={fieldLabel}>Buy-in</span>
+				<select class="ui-field w-full" name="buy_in" bind:value={buyIn}>
+					{#each buyIns as chips (chips)}
+						<option value={chips} disabled={balance !== null && chips > balance}>
+							{buyInChoice(chips)}
+						</option>
+					{/each}
+				</select>
+			</label>
+			<label>
+				<span class={fieldLabel}>Speed</span>
+				<select class="ui-field w-full" name="level_seconds" bind:value={levelSeconds}>
+					{#each speeds as seconds (seconds)}
+						<option value={seconds}>{speedChoice(seconds)}</option>
+					{/each}
+				</select>
+			</label>
+			<label>
+				<span class={fieldLabel}>Empty seats at an early start</span>
+				<select class="ui-field w-full" name="bots" bind:value={bots}>
+					{#each offered as bot (bot.kind)}
+						<option value={bot.kind}>{bot.label}</option>
+					{/each}
+					<option value="none">Wait for people</option>
+				</select>
+			</label>
+		</div>
+		<p class="text-s text-haze">{TOURNAMENT_FILL_NOTE}</p>
+		<label class="private flex cursor-pointer items-start gap-5 text-paper-shade">
+			<input type="checkbox" class="mt-1 size-10 accent-gold" bind:checked={privateGame} />
+			<span>
+				Private
+				<span class="note block text-s text-mist">Unlisted; friends join with its link.</span>
+			</span>
+		</label>
+		<button type="submit" class="ui-btn amber create min-h-28" disabled={busy !== null || !config}>
+			{busy === 'create' ? 'Making it…' : 'Make it and take a seat'}
+		</button>
+	</form>
+
+	{#if list === null}
+		<p class="text-s text-haze">Loading…</p>
+	{:else if !list.length}
+		<p class="empty text-s text-haze">No tournaments right now: make one.</p>
+	{:else}
+		<ul class="list grid gap-4">
+			{#each list as t (t.table_id)}
+				{@const info = t.tournament!}
+				{@const action = lobbyAction(t)}
+				<li class="tournament ui-inset grid gap-3 px-5 py-4" data-table={t.table_id}>
+					<p class="name text-gold-light">{t.name}</p>
+					<p class="status text-s text-mist">{statusLine(info)}</p>
+					<p class="prize text-s text-mist">{prizeLine(info)}</p>
+					<div class="flex flex-wrap gap-3">
+						{#if action === 'register'}
+							<button
+								type="button"
+								class="ui-btn small amber register"
+								disabled={busy !== null || (balance !== null && info.buy_in > balance)}
+								onclick={() => run(t.table_id, () => connection.registerTournament(t.table_id))}
+							>
+								{info.buy_in ? `Register · ${buyInChoice(info.buy_in)}` : 'Register · free'}
+							</button>
+						{:else}
+							<button
+								type="button"
+								class="ui-btn small open-table"
+								onclick={() => connection.watch(t.table_id)}
+							>
+								{action === 'open' ? 'Open the table' : 'Watch'}
+							</button>
+						{/if}
+						{#if t.seated && info.status === 'registering'}
+							{#if canStart(info)}
+								<button
+									type="button"
+									class="ui-btn small blue start-now"
+									disabled={busy !== null}
+									onclick={() => run(`start:${t.table_id}`, () => startTournament(t.table_id))}
+								>
+									Start now
+								</button>
+							{/if}
+							<button
+								type="button"
+								class="ui-btn small unregister"
+								disabled={busy !== null}
+								onclick={() =>
+									run(`leave:${t.table_id}`, async () => {
+										await unregisterTournament(t.table_id);
+										await connection.refreshBalance();
+									})}
+							>
+								Unregister
+							</button>
+						{/if}
+					</div>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+	{#if error}<p class="error text-red-light" role="alert">{error}</p>{/if}
+</section>

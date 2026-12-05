@@ -14,7 +14,10 @@
 // restart still means the same moment after it.
 //
 // Format 2 (P4.3) adds held seats and the waitlist. Format 1 documents, saved
-// before them, still load, with neither.
+// before them, still load, with neither. Optional keys added since, which an
+// older document lacks: `deal_salts` (P7.9), `voluntary_shown` and
+// `voluntary_mucked` (P8.1), and `tournament` (P11.6), true at a tournament
+// table, whose current blinds are its config's.
 
 import { FormatError, stateFromDict, stateToDict, type JsonObject } from '../engine/history.ts';
 import { dealCommitment, parseSalts } from './deal.ts';
@@ -168,7 +171,8 @@ export function tableToDict(table: Table): JsonObject {
 			: {}),
 		...(table.voluntaryMucked.size
 			? { voluntary_mucked: [...table.voluntaryMucked].sort((a, b) => a - b) }
-			: {})
+			: {}),
+		...(table.tournament ? { tournament: true } : {})
 	};
 }
 
@@ -260,6 +264,7 @@ export function tableFromDict(data: unknown, clock?: () => number): Table {
 				return { playerId: String(field(w, 'player_id')), name: String(field(w, 'name')) };
 			});
 		}
+		table.tournament = data.tournament === true;
 		if (Array.isArray(data.voluntary_shown)) {
 			for (const s of data.voluntary_shown) {
 				const seat = int(s, 'voluntary_shown');

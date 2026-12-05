@@ -51,7 +51,8 @@ const identity = (name: string) => chips(name).generatedByDefaultAsIdentity();
 
 /**
  * The ledger's kinds of balance change (P4.2). Grants, top-ups, cash-outs, refunds and the
- * reloads of P11.2 (the daily bonus and a bust reload) add chips.
+ * reloads of P11.2 (the daily bonus and a bust reload) add chips. A tournament's entry
+ * (`tourney_entry`) takes chips, and its prize and an entry given back add them (P11.6).
  */
 export const LEDGER_KINDS = [
 	'grant',
@@ -61,7 +62,10 @@ export const LEDGER_KINDS = [
 	'cash_out',
 	'refund',
 	'reload_daily',
-	'reload_bust'
+	'reload_bust',
+	'tourney_entry',
+	'tourney_prize',
+	'tourney_refund'
 ] as const;
 export type LedgerKind = (typeof LEDGER_KINDS)[number];
 
@@ -172,13 +176,13 @@ export const ledgerEntries = pgTable(
 		index('ix_ledger_entries_player_id').on(t.playerId),
 		check(
 			'ck_ledger_entries_kind',
-			sql`kind IN ('grant', 'top_up', 'buy_in', 'rebuy', 'cash_out', 'refund', 'reload_daily', 'reload_bust')`
+			sql`kind IN ('grant', 'top_up', 'buy_in', 'rebuy', 'cash_out', 'refund', 'reload_daily', 'reload_bust', 'tourney_entry', 'tourney_prize', 'tourney_refund')`
 		),
 		check('ck_ledger_entries_amount', sql`amount <> 0`),
 		check('ck_ledger_entries_balance_after', sql`balance_after >= 0`),
 		check(
 			'ck_ledger_entries_direction',
-			sql`(kind IN ('grant', 'top_up', 'cash_out', 'refund', 'reload_daily', 'reload_bust')) = (amount > 0)`
+			sql`(kind IN ('grant', 'top_up', 'cash_out', 'refund', 'reload_daily', 'reload_bust', 'tourney_prize', 'tourney_refund')) = (amount > 0)`
 		)
 	]
 );
@@ -507,5 +511,37 @@ export const friendships = pgTable(
 		check('ck_friendships_status', sql`status IN ('pending', 'accepted')`),
 		check('ck_friendships_not_self', sql`requester_id <> addressee_id`),
 		check('ck_friendships_accepted_at', sql`(status = 'accepted') = (accepted_at IS NOT NULL)`)
+	]
+);
+
+/**
+ * A person's finish in a play-money tournament (P11.6): one row per person who played
+ * it, written with the save that ended it. Bots have none. Goes with the player.
+ */
+export const tournamentResults = pgTable(
+	'tournament_results',
+	{
+		tableId: varchar('table_id', { length: 64 }).notNull(),
+		playerId: varchar('player_id', { length: 64 }).notNull(),
+		place: smallint('place').notNull(),
+		/** Play chips won; 0 out of the money. */
+		prize: chips('prize').notNull(),
+		/** Everyone who played it, bots included. */
+		entrants: smallint('entrants').notNull(),
+		buyIn: chips('buy_in').notNull(),
+		finishedAt: now('finished_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_tournament_results', columns: [t.tableId, t.playerId] }),
+		foreignKey({
+			name: 'fk_tournament_results_player_id_players',
+			columns: [t.playerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		index('ix_tournament_results_player_id').on(t.playerId),
+		index('ix_tournament_results_finished_at').on(t.finishedAt),
+		check('ck_tournament_results_place', sql`place BETWEEN 1 AND entrants`),
+		check('ck_tournament_results_prize', sql`prize >= 0`),
+		check('ck_tournament_results_buy_in', sql`buy_in >= 0`)
 	]
 );

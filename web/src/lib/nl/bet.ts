@@ -104,6 +104,12 @@ export function describeEvent(event: TableEvent, nameOf: (seat: number) => strin
 				: `${who} shows their cards`;
 		case 'cards_mucked':
 			return `${who} mucks`;
+		case 'eliminated':
+			return event.reason === 'left'
+				? `${event.name ?? who} leaves the tournament`
+				: `${event.name ?? who} is out of the tournament`;
+		case 'level':
+			return `Blinds go up to ${event.added ?? 0}/${event.amount ?? 0}${event.count ? ` ante ${event.count}` : ''}`;
 		default:
 			return null;
 	}

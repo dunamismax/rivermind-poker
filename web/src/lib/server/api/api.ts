@@ -44,6 +44,8 @@ import {
 	AppSignInRequest,
 	DeleteGuestRequest,
 	NewTableRequest,
+	NewTournamentRequest,
+	TournamentRegisterRequest,
 	PROTOCOL_VERSION,
 	PracticeCoachRequest,
 	PracticeRequest,
@@ -62,6 +64,10 @@ import {
 	WaitlistRequest
 } from './protocol.ts';
 import { PERIODS, RANKS } from './leaderboard.ts';
+import {
+	BUY_INS as TOURNAMENT_BUY_INS,
+	LEVEL_SECONDS as TOURNAMENT_LEVEL_SECONDS
+} from '../table/tournament.ts';
 import { addressTag, clientAddress, REACTIONS, suspendIfDue } from './safety.ts';
 import { networkOf } from '../network.ts';
 import { OLDEST_APP_BUILD, STAKES, type Site } from './site.ts';
@@ -295,7 +301,9 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			})),
 			practice_stack: site.practiceStack,
 			oldest_app_build: site.oldestAppBuild ?? OLDEST_APP_BUILD,
-			sign_in: site.signInProviders()
+			sign_in: site.signInProviders(),
+			tournament_buy_ins: [...TOURNAMENT_BUY_INS],
+			tournament_level_seconds: [...TOURNAMENT_LEVEL_SECONDS]
 		};
 		return json(response);
 	};
@@ -625,6 +633,24 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		);
 	};
 
+	/** The player's tournament finishes and record (P11.6). */
+	const tournamentHistory: Route = async (request) => {
+		const player = await readerOf(request);
+		return json(await site.tournamentHistory(player.playerId), 200, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	/** The tournament leaderboard (P11.6). */
+	const tournamentBoard: Route = async (request) => {
+		const period = new URL(request.url).searchParams.get('period') ?? 'week';
+		if (!(PERIODS as readonly string[]).includes(period)) {
+			throw new HttpError(400, 'The period is day, week or all.');
+		}
+		const player = await readerOf(request);
+		return json(await site.tournamentBoard(player, period as p.LeaderboardPeriod));
+	};
+
 	/** Why a player cannot have friends yet (P11.4), in words, or null when they can. */
 	async function friendlessBecause(player: PlayerRecord): Promise<string | null> {
 		if (!(await site.accounts.of(player.playerId))) return FRIENDLESS.guest;
@@ -746,11 +772,13 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const account = await site.accounts.of(target.playerId);
 		let stats: p.ProfileStats | null = null;
 		let badges: p.Badge[] = [];
+		let trophies: p.TournamentTrophies | null = null;
 		if (visible) {
 			const analytics = await site.hands.analytics(target.playerId);
 			const { hands, vpip, pfr, bb_per_100 } = analytics.stats;
 			stats = { hands, vpip, pfr, bb_per_100 };
 			badges = analytics.badges.filter((b) => b.earned);
+			trophies = (await site.tournamentHistory(target.playerId)).trophies;
 		}
 		const mutual = you
 			? { hands: 0, tables: 0 }
@@ -765,7 +793,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			relation,
 			you,
 			mutual_hands: mutual.hands,
-			mutual_tables: mutual.tables
+			mutual_tables: mutual.tables,
+			trophies
 		};
 		return json(response, 200, { 'cache-control': 'no-store' });
 	};
@@ -872,6 +901,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },
 		{ pattern: /^\/api\/analytics$/, methods: { GET: analytics } },
 		{ pattern: /^\/api\/leaderboard$/, methods: { GET: leaderboard } },
+		{ pattern: /^\/api\/tournaments\/history$/, methods: { GET: tournamentHistory } },
+		{ pattern: /^\/api\/tournaments\/leaderboard$/, methods: { GET: tournamentBoard } },
 		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach } },
 		{ pattern: /^\/api\/hands\/([^/]+)$/, methods: { GET: hand } },
 		{ pattern: /^\/api\/relations$/, methods: { GET: relations } },
@@ -896,6 +927,51 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 				invite: made.invite
 			};
 			return json(response, 201);
+		};
+
+		const newTournament: Route = async (request) => {
+			const asked = await body(request, NewTournamentRequest);
+			const player = await playerOf(request);
+			const made = await tables.createTournament(player, asked);
+			const response: p.NewTableResponse = {
+				table_id: made.tableId,
+				seat: made.seat,
+				invite: made.invite
+			};
+			return json(response, 201);
+		};
+
+		const listTournaments: Route = async (request) => {
+			const player = await playerOf(request);
+			const blocks = await site.safety.blocksInvolving(player.playerId);
+			const response: p.TournamentListResponse = {
+				tournaments: tables.listTournaments(player.playerId, blocks)
+			};
+			return json(response, 200, { 'cache-control': 'no-store' });
+		};
+
+		const register: Route = async (request, [tableId]) => {
+			const asked = await body(request, TournamentRegisterRequest);
+			const player = await playerOf(request);
+			const runner = tables.tournamentRunner(tableId, player.playerId, asked.invite);
+			const seat = await tables.register(player, runner);
+			const response: p.NewTableResponse = { table_id: tableId, seat, invite: runner.invite };
+			return json(response);
+		};
+
+		const unregister: Route = async (request, [tableId]) => {
+			const player = await playerOf(request);
+			await tables.unregister(player.playerId, tables.tournamentRunner(tableId, player.playerId));
+			return new Response(null, { status: 204 });
+		};
+
+		const startTournament: Route = async (request, [tableId]) => {
+			const player = await playerOf(request);
+			await tables.startTournament(
+				player.playerId,
+				tables.tournamentRunner(tableId, player.playerId)
+			);
+			return new Response(null, { status: 204 });
 		};
 
 		const listTables: Route = async (request) => {
@@ -925,6 +1001,14 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const takeSeat: Route = async (request, [tableId]) => {
 			const asked = await body(request, SeatRequest);
 			const player = await playerOf(request);
+			// A seat at a tournament is a registration (P11.6): an invite opened in any
+			// client, an older app's included, sits the guest down as registering does.
+			const lobby = tables.lobbyRunner(tableId, player.playerId, asked.invite);
+			if (lobby.tournament !== null && !asked.hold_only) {
+				const seat = await tables.register(player, lobby);
+				const response: p.SeatResponse = { table_id: tableId, seat, seated: true, hold: null };
+				return json(response);
+			}
 			const runner = tables.seatingRunner(tableId, player.playerId, asked.invite);
 			return json(await tables.takeSeat(player, runner, asked.seat, asked.buy_in, asked.hold_only));
 		};
@@ -1098,6 +1182,10 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		routes.find((r) => r.pattern.source === '^\\/api\\/relations$')!.methods.PUT = setRelation;
 		routes.push(
 			{ pattern: /^\/api\/tables$/, methods: { POST: newTable, GET: listTables } },
+			{ pattern: /^\/api\/tournaments$/, methods: { POST: newTournament, GET: listTournaments } },
+			{ pattern: /^\/api\/tournaments\/([^/]+)\/register$/, methods: { POST: register } },
+			{ pattern: /^\/api\/tournaments\/([^/]+)\/unregister$/, methods: { POST: unregister } },
+			{ pattern: /^\/api\/tournaments\/([^/]+)\/start$/, methods: { POST: startTournament } },
 			{ pattern: /^\/api\/invites\/([^/]+)$/, methods: { GET: invite } },
 			{ pattern: /^\/api\/friends\/([^/]+)\/invite$/, methods: { POST: inviteFriend } },
 			{

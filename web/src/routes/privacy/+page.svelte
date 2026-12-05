@@ -131,6 +131,13 @@
 					{FRIEND_INVITE_MINUTES} minutes. Blocking someone ends a friendship and its invites, and a friend
 					who muted you is never shown your invites.
 				</li>
+				<li>
+					Sit &amp; Go tournaments: the site keeps each finish of a guest or account that played one
+					(the tournament, the place, the number who played, the buy-in and the prize, in play
+					chips). They make your tournament record, which your profile shows to those who may see
+					it, and the tournament leaderboard, which lists accounts with a username alone, by what
+					tournaments won them less what they paid to enter.
+				</li>
 			</ul>
 		</section>
 
@@ -211,10 +218,10 @@
 				Your guest or account and what it has are kept until you delete it.
 				<a class="text-gold-light" href={resolve('/profile')}>Your profile</a> (in the app, “Delete this
 				guest” or “Delete this account” in the lobby) deletes it and everything it has, for good: its
-				name and username, chips and their history, its hands, mutes, blocks and reports, its friends,
-				and its link to your Google account. In the hands of the others who played with it, its seat shows
-				as “Former guest”, so they can still replay their own hands. Signing in with the same Google account
-				afterwards makes a new, empty account.
+				name and username, chips and their history, its hands, its tournament finishes, mutes, blocks
+				and reports, its friends, and its link to your Google account. In the hands of the others who
+				played with it, its seat shows as “Former guest”, so they can still replay their own hands. Signing
+				in with the same Google account afterwards makes a new, empty account.
 			</p>
 		</section>
 

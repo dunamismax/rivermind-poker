@@ -617,17 +617,23 @@ struct TableZone: View {
     @Environment(Preferences.self) private var preferences
     /// The sheet of friends to invite to this table (P11.4).
     @State private var invitingFriends = false
+    /// The sheet with a tournament's level, clock, prizes and places (P11.6).
+    @State private var showingTournament = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            if TableWords.me(view) == nil {
+            if TableWords.me(view) == nil, let info = view.tournament {
+                TournamentJoinPanel(lobby: lobby, table: table, view: view, info: info, showing: $showingTournament)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else if TableWords.me(view) == nil {
                 JoinPanel(lobby: lobby, model: model, table: table, view: view)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 VStack(spacing: TableMetrics.gap) {
                     SeatTools(
                         model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
-                        showingVoice: $showingVoice, invitingFriends: $invitingFriends
+                        showingVoice: $showingVoice, invitingFriends: $invitingFriends,
+                        showingTournament: $showingTournament
                     )
                     .frame(height: ButtonPalette.smallHeight)
                     .sheet(isPresented: $invitingFriends) {
@@ -647,6 +653,15 @@ struct TableZone: View {
                     }
                     .transition(.opacity)  // it never slides: nothing moves under a finger
                 }
+            }
+        }
+        .sheet(isPresented: $showingTournament) {
+            if let info = view.tournament {
+                TournamentSheet(
+                    lobby: lobby, tableID: view.tableID, info: info,
+                    offset: view.serverTime - Date().timeIntervalSince1970, seated: TableWords.me(view) != nil
+                )
+                .presentationDetents([.medium, .large])
             }
         }
     }
@@ -766,6 +781,7 @@ struct SeatTools: View {
     let voice: AppVoice
     @Binding var showingVoice: Bool
     @Binding var invitingFriends: Bool
+    @Binding var showingTournament: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -797,7 +813,13 @@ struct SeatTools: View {
                 .buttonStyle(.kit(small: true))
                 .accessibilityIdentifier("table.opponent")
             }
-            if view.practice != true {
+            if let info = view.tournament {
+                // The tournament's level, clock and places (P11.6), in a sheet over the table;
+                // a tournament seats only those who register, so it takes the Invite's place.
+                Button(TournamentWords.tag(info)) { showingTournament = true }
+                    .buttonStyle(.kit(.blue, small: true))
+                    .accessibilityIdentifier("table.tournament")
+            } else if view.practice != true {
                 // Friends to invite here (P11.4): a sheet over the table, as the seat tools' rule asks.
                 Button("Invite") { invitingFriends = true }
                     .buttonStyle(.kit(small: true))
@@ -813,7 +835,9 @@ struct SeatTools: View {
             .buttonStyle(.kit(small: true))
             .disabled(!table.connected)
             .accessibilityIdentifier("table.react")
-            if TableWords.rebuyRoom(view) > 0, TableWords.me(view)?.leaving == false, view.practice != true {
+            if TableWords.rebuyRoom(view) > 0, TableWords.me(view)?.leaving == false, view.practice != true,
+                view.tournament == nil
+            {
                 Button("Rebuy") { rebuying = true }
                     .buttonStyle(.kit(small: true))
                     .accessibilityIdentifier("table.rebuy")

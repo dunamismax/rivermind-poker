@@ -155,7 +155,7 @@ func roundTrip(named type: String, _ data: Data, _ comment: String) throws {
         var message = try #require(JSONSerialization.jsonObject(with: first) as? [String: Any])
         message["future"] = ["anything": [1, 2, 3]]
         var view = try #require(message["view"] as? [String: Any])
-        view["tournament"] = ["level": 3]
+        view["league"] = ["level": 3]
         var you = try #require(view["you"] as? [String: Any])
         you["coach"] = true
         view["you"] = you

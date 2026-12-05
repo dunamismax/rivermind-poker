@@ -57,6 +57,13 @@
       "when": 1796488887192,
       "tag": "0007_friends",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796504461335,
+      "tag": "0008_tournaments",
+      "breakpoints": true
     }
   ]
 }

@@ -61,6 +61,7 @@ The app speaks exactly what a page speaks. Nothing on the server is for the app 
 | `POST /api/wallet/reload` | the daily bonus and a bust reload; the wallet's bankroll on the profile | P11.2 |
 | `GET /api/analytics`, `GET /api/leaderboard`, `PUT /api/account/listed` | Your stats (the figures, Swift Charts' graph, positions, streets, pots, milestones), the leaderboards, and showing or hiding the account | P11.3 |
 | `GET`/`POST /api/friends`, `POST /api/friends/{ref}/accept`, `DELETE /api/friends/{ref}`, `DELETE /api/friends/invites/{code}`, `POST /api/friends/{ref}/invite`, `GET /api/players/{username}` | Friends, a friend's invite (opened as any invite, `GET /api/invites/{code}`), invites from the table's seat tools, and public profiles | P11.4 |
+| `GET`/`POST /api/tournaments`, `POST /api/tournaments/{id}/register`, `/unregister`, `/start`, `GET /api/tournaments/history` | the Sit & Go screen: the tournaments, a new one, registering and giving it up, the host's early start, and the player's record | P11.6 |
 | `GET /api/tables`, `POST /api/tables` | the open tables, and a new one | P5D.6 |
 | `POST`, `DELETE /api/tables/{id}/seat`, `/waitlist` | sitting down and waiting, and giving either up | P5D.6 |
 | `POST /api/quick-seat`, `POST /api/practice` | quick seat and one-click practice | P5D.6 |
@@ -274,6 +275,7 @@ App Store Connect asks for a privacy label, an age rating and the app's use of e
 | A username, if chosen | `PUT /api/account/username` | the username and when it last changed |
 | Hiding an account from the leaderboards (P11.3) | `PUT /api/account/listed` | one yes or no on the player |
 | Friend requests by username, and invites to tables (P11.4) | the API | who asked whom and when, until either removes it; an invite only in the server's memory, for 15 minutes |
+| Registering for a Sit & Go (P11.6) | the API | the entry and prize in the ledger, and each finish: the place, how many played, the buy-in and the prize, in play chips |
 | Voice: MLS handshakes, mediasoup's requests and each Opus frame sealed with SFrame | `/voice` and the media port | nothing: the service relays frames it cannot open and logs counts, durations and errors |
 | The network address, with every request | by the connection itself | Caddy's access log, deleted after seven days; keyed hashes in safety signals and reports |
 
@@ -284,7 +286,7 @@ The app holds no other identifier: no advertising identifier, no device identifi
 | Data type | Linked to the person | Purpose | Why |
 | --- | --- | --- | --- |
 | Identifiers → User ID | yes | App Functionality | the guest's random id and the name the site gives it; for a person who signs in, the Google account number and the username they choose (P11.1) |
-| User Content → Gameplay Content | yes | App Functionality | the hands, the balance and its ledger |
+| User Content → Gameplay Content | yes | App Functionality | the hands, the balance and its ledger, and tournament finishes (P11.6) |
 | User Content → Other User Content | yes | App Functionality | mutes, blocks and reports (reasons from a fixed list); friends and friend requests between accounts (P11.4) |
 | Other Data → Other Data Types | yes | App Functionality | keyed hashes of the network address in safety signals and reports, against collusion and abuse |
 | Usage Data → Other Usage Data | no | Analytics | the build number, counted in aggregate by kind of client |

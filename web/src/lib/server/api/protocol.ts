@@ -63,6 +63,19 @@ export const NewTableRequest = object({
 	private: optional(bool(), false)
 });
 
+/** `POST /api/tournaments` (P11.6); buy-in and level length are checked against the lists. */
+export const NewTournamentRequest = object({
+	seats: optional(int({ ge: 2, le: 9 }), 6),
+	buy_in: optional(int({ ge: 0 }), 0),
+	level_seconds: optional(int({ ge: 1 }), 180),
+	bots: optional(nullable(str({ maxLength: 40 })), 'heuristic' as string | null),
+	private: optional(bool(), false)
+});
+
+export const TournamentRegisterRequest = object({
+	invite: optional(nullable(str({ maxLength: 64 })), null)
+});
+
 export const PracticeRequest = object({
 	bot: optional(nullable(str({ maxLength: 40 })), null)
 });

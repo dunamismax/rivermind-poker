@@ -117,6 +117,13 @@ public enum Bet {
             return "\(who) shows their cards"
         case .cardsMucked:
             return "\(who) mucks"
+        case .eliminated:
+            let name = event.name ?? who
+            return event.reason == "left"
+                ? "\(name) leaves the tournament" : "\(name) is out of the tournament"
+        case .level:
+            let ante = (event.count ?? 0) > 0 ? " ante \(event.count ?? 0)" : ""
+            return "Blinds go up to \(event.added ?? 0)/\(event.amount ?? 0)\(ante)"
         default:
             return nil
         }

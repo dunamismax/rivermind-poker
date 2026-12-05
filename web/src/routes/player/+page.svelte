@@ -14,6 +14,7 @@
 		startSession
 	} from '#lib/nl/api.ts';
 	import { HIDDEN_PROFILE, mutualLine, relationAction } from '#lib/nl/friends.ts';
+	import { trophiesLine } from '#lib/nl/tournament.ts';
 	import { statLines } from '#lib/nl/stats.ts';
 	import type { PublicProfile } from '#lib/protocol-v2.ts';
 
@@ -103,6 +104,9 @@
 				<p class="mt-6">{HIDDEN_PROFILE}</p>
 			{/if}
 			{#if mutual}<p class="mutual mt-6 text-paper">{mutual}</p>{/if}
+			{#if trophiesLine(profile.trophies)}
+				<p class="trophies mt-6 text-gold-light">{trophiesLine(profile.trophies)}</p>
+			{/if}
 			{#if profile.badges.length}
 				<ul class="mt-6 flex flex-wrap gap-3" aria-label="Milestones">
 					{#each profile.badges as badge (badge.key)}

@@ -1,13 +1,13 @@
-// Third-party notices for the code the site and the app send to a browser (P7.7).
+// Third-party notices for the code the site sends to a browser (P7.7).
 //
-// The pages' scripts, and the iPhone app's voice page (voice/app/), bundle
-// packages from node_modules: Svelte, mediasoup-client, ts-mls and what they
-// import. Their licences ask that the notices go with every copy, so each
-// client build emits licenses/browser-packages.txt as third-party-notices.txt:
-// the site serves it at /third-party-notices.txt and the app carries it in
-// Voice.bundle. The plugin fails a client build that bundles a package, or a
-// version, the file does not list, so a new dependency cannot ship without
-// its notice. `pnpm notices` writes the file again from a fresh site build.
+// The pages' scripts bundle packages from node_modules: Svelte,
+// mediasoup-client, ts-mls and what they import. Their licences ask that the
+// notices go with every copy, so each client build emits
+// licenses/browser-packages.txt as third-party-notices.txt, which the site
+// serves at /third-party-notices.txt. The plugin fails a client build that
+// bundles a package, or a version, the file does not list, so a new dependency
+// cannot ship without its notice. `pnpm notices` writes the file again from a
+// fresh site build.
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';

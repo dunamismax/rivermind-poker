@@ -62,6 +62,36 @@ import {
 	type HandPause
 } from './pace.ts';
 import { Table, TableError, type Departure, type TableConfig, type TableEvent } from './table.ts';
+import {
+	applyLevel,
+	decided,
+	eliminate,
+	finishTournament,
+	startTournament,
+	tournamentFromJson,
+	type Placed,
+	type TournamentState
+} from './tournament.ts';
+
+/** Play chips a tournament owes a person (P11.6): a prize, or an entry given back. */
+export interface TournamentCredit {
+	playerId: string;
+	amount: number;
+	kind: 'tourney_prize' | 'tourney_refund';
+	tableId: string;
+}
+
+/** A person's finish in a tournament (P11.6), stored once it is over. */
+export interface TournamentResult {
+	tableId: string;
+	playerId: string;
+	place: number;
+	prize: number;
+	entrants: number;
+	buyIn: number;
+	/** Seconds since the epoch. */
+	finishedAt: number;
+}
 
 export const BOT_LABELS: Readonly<Record<string, string>> = {
 	random: 'Random bot',
@@ -210,6 +240,8 @@ export interface LobbyState {
 	human_at?: number;
 	/** Set-up / drill practice metadata (P8.6, P10.6), omitted for normal tables. */
 	setup?: p.PracticeSetup;
+	/** A tournament table's tournament (P11.6). */
+	tournament?: TournamentState;
 }
 
 export interface RunnerSettings {
@@ -222,6 +254,8 @@ export interface RunnerSettings {
 	humanAt?: number;
 	/** Set-up or drill practice metadata (P8.6, P10.6). */
 	setup?: p.PracticeSetup | null;
+	/** A tournament table's tournament (P11.6). */
+	tournament?: TournamentState | null;
 }
 
 export class TableRunner {
@@ -272,6 +306,16 @@ export class TableRunner {
 	readonly drill: p.DrillKind | null;
 	/** One-shot set-up hand queued to be dealt next on this practice table. */
 	private pendingSetup: SetupHandSpec | null = null;
+	/**
+	 * At a tournament table (P11.6), its tournament, saved with the lobby settings. Its
+	 * chips never come from or go to a wallet; entries and prizes do, through
+	 * {@link takeTournamentCredits}.
+	 */
+	readonly tournament: TournamentState | null;
+	/** Prizes and refunds not yet taken by a hook, which pays them with the next save. */
+	private tournamentCredits: TournamentCredit[] = [];
+	/** Finishes not yet taken by a hook, which stores them with the next save. */
+	private tournamentResults: TournamentResult[] = [];
 
 	constructor(
 		tableId: string,
@@ -298,6 +342,8 @@ export class TableRunner {
 		this.humanAt = settings.humanAt ?? this.lastActive;
 		this.setup = settings.setup ?? null;
 		this.drill = settings.setup?.kind === 'drill' ? (settings.setup.drill ?? null) : null;
+		this.tournament = settings.tournament ?? null;
+		if (this.tournament !== null && this.tournament.status === 'running') table.tournament = true;
 		this.session = TableSessionTracker.forTable(table.config.seatCount);
 		this.session.syncSeats(table.seats);
 		this.personas = TablePersonaRoster.forTable(table.config.seatCount, tableId);
@@ -347,7 +393,127 @@ export class TableRunner {
 		if (this.practice !== null) state.practice = this.practice;
 		state.human_at = this.humanAt;
 		if (this.setup !== null) state.setup = this.setup;
+		if (this.tournament !== null) state.tournament = this.tournament;
 		return state;
+	}
+
+	// Tournaments (P11.6)
+
+	/**
+	 * Keep the tournament up to date after a change: give back the entry of a person who
+	 * leaves before the start, start it when every seat is taken, place whoever left the
+	 * table since, and finish it once it is decided. Call under the lock, before the hooks.
+	 */
+	private tournamentStep(): void {
+		const state = this.tournament;
+		if (state === null) return;
+		const table = this.table;
+		const now = this.options.clock.now();
+		if (state.status === 'registering') {
+			for (const d of table.departures) {
+				if (!d.bot && state.buy_in > 0 && d.left) {
+					this.tournamentCredits.push({
+						playerId: d.playerId,
+						amount: state.buy_in,
+						kind: 'tourney_refund',
+						tableId: this.tableId
+					});
+				}
+			}
+			if (table.players().length === table.config.seatCount) startTournament(state, table, now);
+			return;
+		}
+		if (state.status !== 'running') return;
+		eliminate(state, table.departures);
+		if (decided(state) && !table.handInProgress) {
+			finishTournament(state, table, now);
+			table.tournament = false;
+			this.settleTournament(state, now);
+		}
+	}
+
+	/** Owe each person their prize, and record every person's finish. */
+	private settleTournament(state: TournamentState, now: number): void {
+		const people = state.entrants.filter((e) => e.bot === null).length;
+		for (const place of state.places as Placed[]) {
+			if (place.bot !== null) continue;
+			if (place.prize > 0) {
+				this.tournamentCredits.push({
+					playerId: place.player_id,
+					amount: place.prize,
+					kind: 'tourney_prize',
+					tableId: this.tableId
+				});
+			}
+			this.tournamentResults.push({
+				tableId: this.tableId,
+				playerId: place.player_id,
+				place: place.place,
+				prize: place.prize,
+				entrants: state.entrants.length,
+				buyIn: state.buy_in,
+				finishedAt: now
+			});
+		}
+		this.options.log.info(
+			`Tournament ${this.tableId} finished: ${state.entrants.length} entrants, ${people} people, pool ${state.pool}`
+		);
+	}
+
+	/**
+	 * At a tournament still registering: start now (the host's choice), filling the empty
+	 * seats with its bots first if it has a kind to fill them with (P11.6).
+	 */
+	startTournamentNow(playerId: string): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			const state = this.tournament;
+			if (state === null) throw new TableError('bad_request', 'this table is not a tournament');
+			if (state.status !== 'registering') {
+				throw new TableError('bad_request', 'the tournament has started');
+			}
+			if (state.host !== playerId) {
+				throw new TableError('bad_request', 'only the host starts the tournament early');
+			}
+			const bots = state.fill === null ? [] : this.table.freeSeats();
+			if (this.table.players().length + bots.length < 2) {
+				throw new TableError('bad_request', 'a tournament needs at least two players');
+			}
+			for (const seat of bots) this.sitBot(seat, state.fill as string, state.start_stack);
+			startTournament(state, this.table, this.options.clock.now());
+		});
+	}
+
+	/** Prizes and refunds owed since the last take; a hook pays them with its save. */
+	takeTournamentCredits(): TournamentCredit[] {
+		return this.tournamentCredits.splice(0);
+	}
+
+	/** Finishes recorded since the last take; a hook stores them with its save. */
+	takeTournamentResults(): TournamentResult[] {
+		return this.tournamentResults.splice(0);
+	}
+
+	/**
+	 * What closing the table owes (P11.6): nothing once the tournament is over; otherwise
+	 * every person's entry back, those who entered if it started (busted or not: a
+	 * tournament cut short has no winner) or those seated if it had not.
+	 */
+	tournamentRefunds(): TournamentCredit[] {
+		const state = this.tournament;
+		if (state === null || state.status === 'finished' || state.status === 'cancelled') return [];
+		const people =
+			state.status === 'running'
+				? state.entrants.filter((e) => e.bot === null).map((e) => e.player_id)
+				: this.table.players().flatMap(([, p]) => (p.bot === null ? [p.playerId] : []));
+		state.status = 'cancelled';
+		if (state.buy_in === 0) return [];
+		return people.map((playerId) => ({
+			playerId,
+			amount: state.buy_in,
+			kind: 'tourney_refund' as const,
+			tableId: this.tableId
+		}));
 	}
 
 	/** Whether the player is seated, holds a seat or is waiting here. */
@@ -619,6 +785,7 @@ export class TableRunner {
 				}
 			}
 		}
+		this.tournamentStep();
 		const events = table.drainEvents();
 		if (!events.length || this.isClosed) return;
 		for (const finished of table.finished) this.session.observeHand(finished);
@@ -667,6 +834,7 @@ export class TableRunner {
 
 	mayDeal(): boolean {
 		const table = this.table;
+		if (this.tournament !== null && this.tournament.status !== 'running') return false;
 		if (!table.canStart()) return false;
 		if (!this.options.requirePerson) return true;
 		return table.dealtInNext().some((seat) => !this.isBot(seat));
@@ -696,6 +864,8 @@ export class TableRunner {
 					table.startSetupHand(spec, salts);
 				} else {
 					if (this.setup !== null) this.setup = null;
+					if (this.tournament !== null)
+						applyLevel(this.tournament, table, this.options.clock.now());
 					table.startHand(this.rng, salts);
 				}
 				await this.changed();
@@ -900,7 +1070,8 @@ export class TableManager {
 					? lobby.human_at
 					: undefined,
 			setup:
-				lobby.setup && typeof lobby.setup === 'object' ? (lobby.setup as p.PracticeSetup) : null
+				lobby.setup && typeof lobby.setup === 'object' ? (lobby.setup as p.PracticeSetup) : null,
+			tournament: lobby.tournament === undefined ? null : tournamentFromJson(lobby.tournament)
 		});
 		runner.adoptBots();
 		this.tables.set(tableId, runner);

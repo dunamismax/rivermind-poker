@@ -37,6 +37,10 @@ const out = 'ios/RiverMindKit/Sources/RiverMindKit/Protocol';
 
 /** Numbers that are not whole: seconds since the epoch, durations and rates. */
 const FRACTIONAL = new Set([
+	'TournamentInfo.next_level_at',
+	'TournamentInfo.started_at',
+	'TournamentInfo.finished_at',
+	'TournamentResultItem.at',
 	'AccountResponse.since',
 	'AccountResponse.username_change_at',
 	'AnalyticsResponse.af',

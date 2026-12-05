@@ -27,6 +27,7 @@
 	} from './lobby.ts';
 	import LobbyTables from './LobbyTables.svelte';
 	import NlReloads from './NlReloads.svelte';
+	import NlTournaments from './NlTournaments.svelte';
 
 	let {
 		connection,
@@ -447,6 +448,8 @@
 			{/if}
 			{#if practiceError}<p class="error text-red-light" role="alert">{practiceError}</p>{/if}
 		</section>
+
+		<NlTournaments {connection} {config} {balance} />
 
 		<LobbyTables {connection} {config} {balance} />
 	</div>

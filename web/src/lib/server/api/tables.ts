@@ -56,10 +56,18 @@ import {
 	type Listener,
 	type Log,
 	type RunnerOptions,
-	type TableRunner
+	type TableRunner,
+	type TournamentResult
 } from '../table/runner.ts';
 import { Signal } from '../table/clock.ts';
 import { tableFromDict } from '../table/snapshot.ts';
+import {
+	BUY_INS,
+	LEVEL_SECONDS,
+	newTournament,
+	RESULTS_SECONDS,
+	START_STACK
+} from '../table/tournament.ts';
 import { TableSaver, type FinishedHand, type TableStorage } from '../table/store.ts';
 import { tableConfig, TableError, type TableConfig, type TableEvent } from '../table/table.ts';
 import { publicRef, sameText } from './auth.ts';
@@ -104,6 +112,10 @@ export const PRACTICE_FULL = 'Every practice table is in use; try again later.';
 export const GUEST_DELETED = 'This guest has been deleted. Reload to start again as a new guest.';
 export const PRACTICE_REFUSED =
 	'Practice chips are not from your wallet: start practice from the lobby.';
+/** What a request to sit at a tournament table any other way than registering is told (P11.6). */
+export const TOURNAMENT_SEATING = 'Register for the tournament to play in it.';
+/** What the people at a finished tournament's table are told when it closes (P11.6). */
+export const TOURNAMENT_CLOSED = 'The tournament is over; its table has closed.';
 
 /** Python's `repr` of a list of strings or whole numbers, for messages that quote one. */
 function pythonList(items: readonly (string | number)[]): string {
@@ -253,6 +265,8 @@ export class Tables {
 	/** Deleted guests still being taken out of their tables, not to be erased till that is done. */
 	private readonly sweeping = new Set<string>();
 	private readonly inviteCodes: () => string;
+	/** Finished tournaments' tables waiting to close (P11.6). */
+	private readonly finishing = new Set<string>();
 	/** Invites from friends to their tables (P11.4), by code; they last {@link FRIEND_INVITE_SECONDS}. */
 	private readonly friendInvites = new Map<string, FriendInviteRecord>();
 	private readonly onTable: ((runner: TableRunner) => void) | null;
@@ -350,7 +364,7 @@ export class Tables {
 	chipsInPlay(playerId: string): number {
 		let chips = 0;
 		for (const runner of this.manager.tables.values()) {
-			if (runner.closed || runner.practice !== null) continue;
+			if (runner.closed || runner.practice !== null || runner.tournament !== null) continue;
 			for (const [seat, player] of runner.table.players()) {
 				if (player.playerId !== playerId) continue;
 				chips += runner.table.stackOf(seat) + runner.table.inPotOf(seat) + player.pendingRebuy;
@@ -472,8 +486,12 @@ export class Tables {
 	/** Without a database: pay departing chips back to the wallets (practice chips stay at the table). */
 	private async cashOut(runner: TableRunner): Promise<void> {
 		const departures = runner.table.drainDepartures();
-		if (runner.practice !== null) return;
-		for (const credit of creditsFor(runner.tableId, departures)) {
+		for (const result of runner.takeTournamentResults()) this.site.tournaments.add(result);
+		const credits =
+			runner.practice !== null || runner.tournament !== null
+				? []
+				: creditsFor(runner.tableId, departures);
+		for (const credit of [...credits, ...runner.takeTournamentCredits()]) {
 			await this.site.wallet.credit(credit.playerId, credit.amount, credit.kind, credit.tableId);
 		}
 	}
@@ -564,6 +582,10 @@ export class Tables {
 			}
 			restored += 1;
 			if (runner.practice !== null) this.practice.set(runner.practice, saved.tableId);
+			if (runner.tournament?.status === 'finished') {
+				this.closeFinished(runner);
+				continue;
+			}
 			if (!runner.hasPeople()) {
 				this.scheduleClose(saved.tableId, 'Everyone has left the table.');
 				continue;
@@ -804,6 +826,180 @@ export class Tables {
 			throw error;
 		}
 		return { tableId: runner.tableId, seat: 0, invite };
+	}
+
+	// Tournaments (P11.6)
+
+	/**
+	 * Make a Sit-and-Go and seat its host, who pays the buy-in from their wallet. Its seats
+	 * fill as people register; the host may start it early with two or more, the empty
+	 * seats then going to bots of `request.bots` if it names a kind.
+	 */
+	async createTournament(
+		player: PlayerRecord,
+		request: Required<p.NewTournamentRequest>
+	): Promise<{ tableId: string; seat: number; invite: string | null }> {
+		if (!Number.isInteger(request.seats) || request.seats < 2 || request.seats > 9) {
+			throw new HttpError(400, 'seats must be 2 to 9');
+		}
+		if (!BUY_INS.includes(request.buy_in)) {
+			throw new HttpError(400, `buy_in must be one of ${pythonList([...BUY_INS])}`);
+		}
+		if (!LEVEL_SECONDS.includes(request.level_seconds)) {
+			throw new HttpError(400, `level_seconds must be one of ${pythonList([...LEVEL_SECONDS])}`);
+		}
+		const bots = request.bots;
+		if (bots !== null && !Object.hasOwn(this.bots, bots)) {
+			const kinds = Object.keys(this.bots).sort();
+			throw new HttpError(400, `bots must be one of ${pythonList(kinds)} or null`);
+		}
+		if (bots !== null && !this.site.botPlays(bots, request.seats)) {
+			throw new HttpError(
+				400,
+				`${BOT_LABELS[bots] ?? bots} plays only at tables of ${sizes(this.site.trained[bots]?.seats ?? [])} seats`
+			);
+		}
+		const [small, big] = [10, 20];
+		const config = tableConfig({
+			seatCount: request.seats,
+			smallBlind: small,
+			bigBlind: big,
+			minBuyIn: START_STACK,
+			maxBuyIn: START_STACK
+		});
+		this.makeRoom(false);
+		const free = request.buy_in === 0 ? 'Free' : `${commas(request.buy_in)}-chip`;
+		const name = `${free} ${request.seats}-seat Sit & Go`;
+		const invite = request.private ? this.inviteCodes() : null;
+		const tournament = newTournament({
+			buyIn: request.buy_in,
+			levelSeconds: request.level_seconds,
+			host: player.playerId,
+			fill: bots
+		});
+		const runner = this.manager.create(config, {
+			name,
+			lobby: { fill: null, private: request.private, invite, tournament }
+		});
+		try {
+			const seat = await this.register(player, runner);
+			return { tableId: runner.tableId, seat, invite };
+		} catch (error) {
+			this.scheduleClose(runner.tableId, 'The tournament was not needed.');
+			throw error;
+		}
+	}
+
+	/** Seat a person in a tournament that is registering, taking its buy-in from their wallet. */
+	async register(player: PlayerRecord, runner: TableRunner): Promise<number> {
+		const state = runner.tournament;
+		if (state === null) throw new HttpError(400, 'That table is not a tournament.');
+		if (state.status !== 'registering') {
+			throw new HttpError(409, 'That tournament has already started.');
+		}
+		const playerId = player.playerId;
+		const mine = runner.table.seatOf(playerId);
+		if (mine !== null) return mine;
+		const free = runner.table.freeSeats();
+		if (!free.length) throw new HttpError(409, 'That tournament is full.');
+		const blocks = await this.site.safety.blocksInvolving(playerId);
+		if (runner.table.players().some(([, other]) => blocks.has(other.playerId))) {
+			throw new HttpError(409, 'You cannot play in that tournament.');
+		}
+		if (state.buy_in > 0) {
+			try {
+				await this.payIn(playerId, state.buy_in, 'tourney_entry', runner.tableId);
+			} catch (error) {
+				if (error instanceof RequestError) throw new HttpError(400, error.message);
+				throw error;
+			}
+		}
+		const seat = free[Math.floor(Math.random() * free.length)];
+		try {
+			await runner.sit(seat, playerId, player.handle, state.start_stack);
+		} catch (error) {
+			if (state.buy_in > 0) await this.refund(playerId, state.buy_in, runner.tableId);
+			if (error instanceof TableError) {
+				throw new HttpError(409, 'That seat was just taken, or the tournament started; try again.');
+			}
+			throw error;
+		}
+		return seat;
+	}
+
+	/** Give up a seat in a tournament that has not started; the buy-in goes back. */
+	async unregister(playerId: string, runner: TableRunner): Promise<void> {
+		const state = runner.tournament;
+		if (state === null) throw new HttpError(400, 'That table is not a tournament.');
+		if (state.status !== 'registering') {
+			throw new HttpError(
+				409,
+				'That tournament has started; leaving the table forfeits your seat.'
+			);
+		}
+		if (runner.table.seatOf(playerId) === null) return;
+		await runner.leave(playerId);
+	}
+
+	/** The host starts a tournament early (P11.6). */
+	async startTournament(playerId: string, runner: TableRunner): Promise<void> {
+		try {
+			await runner.startTournamentNow(playerId);
+		} catch (error) {
+			if (error instanceof TableError) throw new HttpError(409, error.message);
+			throw error;
+		}
+	}
+
+	/** A tournament table the player may see (public, theirs, or with its invite). */
+	tournamentRunner(tableId: string, playerId: string, invite: string | null = null): TableRunner {
+		const runner = this.lobbyRunner(tableId, playerId, invite);
+		if (runner.tournament === null) throw new HttpError(404, GONE);
+		return runner;
+	}
+
+	/**
+	 * Tournaments for the lobby: those still registering and those under way that are
+	 * public, and any the viewer is in; registering first, then by people.
+	 */
+	listTournaments(playerId: string, blocks: ReadonlySet<string> = new Set()): p.TableSummary[] {
+		const summaries: p.TableSummary[] = [];
+		for (const runner of this.openTables()) {
+			const state = runner.tournament;
+			if (state === null) continue;
+			if (runner.private && !runner.isMember(playerId)) continue;
+			if (
+				state.status !== 'registering' &&
+				state.status !== 'running' &&
+				!runner.isMember(playerId)
+			) {
+				continue;
+			}
+			summaries.push(tableSummary(runner, playerId, blocks));
+		}
+		const order = (t: p.TableSummary) => (t.tournament?.status === 'registering' ? 0 : 1);
+		summaries.sort(
+			(a, b) =>
+				Number(b.seated) - Number(a.seated) ||
+				order(a) - order(b) ||
+				b.people - a.people ||
+				(a.table_id < b.table_id ? -1 : a.table_id > b.table_id ? 1 : 0)
+		);
+		return summaries.slice(0, LIST_LIMIT);
+	}
+
+	/** Close a finished tournament's table once its results have been up for a while. */
+	private closeFinished(runner: TableRunner): void {
+		if (this.finishing.has(runner.tableId)) return;
+		this.finishing.add(runner.tableId);
+		const clock = this.options.clock;
+		const finished = runner.tournament?.finished_at ?? clock.now();
+		void clock.wait(this.stopSignal, finished + RESULTS_SECONDS).then(() => {
+			this.finishing.delete(runner.tableId);
+			if (!this.stopping && this.manager.get(runner.tableId) === runner) {
+				this.scheduleClose(runner.tableId, TOURNAMENT_CLOSED);
+			}
+		});
 	}
 
 	// Practice (P6.0b)
@@ -1084,6 +1280,7 @@ export class Tables {
 	seatingRunner(tableId: string, playerId: string, invite: string | null = null): TableRunner {
 		const runner = this.lobbyRunner(tableId, playerId, invite);
 		if (runner.practice !== null) throw new HttpError(400, PRACTICE_REFUSED);
+		if (runner.tournament !== null) throw new HttpError(400, TOURNAMENT_SEATING);
 		return runner;
 	}
 
@@ -1097,6 +1294,7 @@ export class Tables {
 		const summaries: p.TableSummary[] = [];
 		for (const runner of this.openTables()) {
 			if (runner.practice !== null || (runner.private && !runner.isMember(playerId))) continue;
+			if (runner.tournament !== null) continue; // listed by listTournaments (P11.6)
 			const config = runner.table.config;
 			if (seats !== null && config.seatCount !== seats) continue;
 			if (bigBlind !== null && config.bigBlind !== bigBlind) continue;
@@ -1289,6 +1487,7 @@ export class Tables {
 			const table = runner.table;
 			const config = table.config;
 			if (runner.practice !== null || (runner.private && !runner.isMember(playerId))) continue;
+			if (runner.tournament !== null) continue;
 			if (request.seats !== null && config.seatCount !== request.seats) continue;
 			if (request.big_blind !== null && config.bigBlind !== request.big_blind) continue;
 			const seat = table.seatOf(playerId);
@@ -1356,6 +1555,10 @@ export class Tables {
 		// A departing seat's chips are saved and paid before listeners hear of it, so a
 		// deleted guest who has now left their last table can go (P5D.11).
 		if (this.deleting.size && events.some((e) => e.kind === 'left')) this.eraseFreed();
+		if (runner.tournament?.status === 'finished') {
+			this.closeFinished(runner);
+			return;
+		}
 		if (
 			events.some((e) => e.kind === 'left' || e.kind === 'reservation_ended') &&
 			!runner.hasPeople()
@@ -1440,14 +1643,19 @@ export class Tables {
 		this.savers.delete(tableId);
 		const leftover =
 			saver === undefined || runner === null
-				? { finished: [], credits: [] }
+				? { finished: [], credits: [], results: [] }
 				: saver.leftover(runner);
 		const credits = [...leftover.credits, ...(runner === null ? [] : seatedChips(runner))];
 		if (this.store !== null) {
-			await this.closeStored(tableId, credits, leftover.finished);
+			await this.closeStored(tableId, credits, leftover.finished, leftover.results);
 		} else {
+			if (runner !== null) {
+				for (const result of runner.takeTournamentResults()) this.site.tournaments.add(result);
+				credits.push(...runner.takeTournamentCredits());
+			}
 			for (const credit of credits) {
-				await this.site.wallet.credit(credit.playerId, credit.amount, 'cash_out', tableId);
+				const kind = credit.kind === 'refund' ? 'cash_out' : credit.kind;
+				await this.site.wallet.credit(credit.playerId, credit.amount, kind, tableId);
 			}
 		}
 		for (const connection of [...this.connections]) {
@@ -1477,11 +1685,12 @@ export class Tables {
 	private async closeStored(
 		tableId: string,
 		credits: Credit[],
-		finished: FinishedHand[]
+		finished: FinishedHand[],
+		results: TournamentResult[] = []
 	): Promise<void> {
 		for (let attempt = 0; ; attempt++) {
 			try {
-				await this.store!.close(tableId, credits, finished);
+				await this.store!.close(tableId, credits, finished, results);
 				return;
 			} catch (error) {
 				this.log.error(`Could not mark table ${tableId} closed in the database`, error);
@@ -1626,6 +1835,7 @@ export class Tables {
 				break;
 			case 'sit':
 				if (runner.practice !== null) throw new RequestError('bad_request', PRACTICE_REFUSED);
+				if (runner.tournament !== null) throw new RequestError('bad_request', TOURNAMENT_SEATING);
 				await this.payIn(playerId, message.buy_in, 'buy_in', tableId);
 				try {
 					await runner.sit(message.seat, playerId, connection.name, message.buy_in);
@@ -1654,6 +1864,9 @@ export class Tables {
 					// A fresh practice stack, whatever amount was asked for; the wallet is not touched.
 					await runner.refill(playerId);
 					break;
+				}
+				if (runner.tournament !== null) {
+					throw new RequestError('bad_request', 'a tournament has no rebuys');
 				}
 				await this.payIn(playerId, message.amount, 'rebuy', tableId);
 				try {
@@ -1715,6 +1928,8 @@ function seatedChips(runner: TableRunner): Credit[] {
 	const table = runner.table;
 	const departures = table.drainDepartures();
 	if (runner.practice !== null) return [];
+	// Tournament chips are not wallet chips: a tournament cut short gives back its entries (P11.6).
+	if (runner.tournament !== null) return runner.tournamentRefunds();
 	const credits = creditsFor(runner.tableId, departures);
 	for (const [seat, player] of table.players()) {
 		// A hand cut short is never paid out, so what each person put into it goes back too.

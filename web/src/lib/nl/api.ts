@@ -43,7 +43,11 @@ import type {
 	WaitlistResponse,
 	ReloadKind,
 	ReloadRequest,
-	WalletResponse
+	WalletResponse,
+	NewTournamentRequest,
+	TournamentBoardResponse,
+	TournamentHistoryResponse,
+	TournamentListResponse
 } from '../protocol-v2.ts';
 import type { VoiceTokenResponse } from '../voice/signalling.ts';
 
@@ -681,4 +685,85 @@ export async function fetchVoiceToken(
 		throw new ApiError('The server did not give a voice token', 200);
 	}
 	return value as VoiceTokenResponse;
+}
+
+// Tournaments (P11.6)
+
+/** Make a Sit-and-Go; the session's player takes a seat in it. */
+export async function createTournament(
+	request: NewTournamentRequest,
+	fetcher: typeof fetch = fetch
+): Promise<NewTableResponse> {
+	const value = await post('/api/tournaments', request, fetcher);
+	if (!isRecord(value) || typeof value.table_id !== 'string') {
+		throw new ApiError('Unexpected /api/tournaments response', 201);
+	}
+	return value as unknown as NewTableResponse;
+}
+
+/** The tournaments to join or follow, and the player's own. */
+export async function listTournaments(fetcher: typeof fetch = fetch): Promise<TableSummary[]> {
+	const value = await body(await fetcher('/api/tournaments', { credentials: 'same-origin' }));
+	const list = isRecord(value) ? (value as Partial<TournamentListResponse>).tournaments : undefined;
+	if (!Array.isArray(list) || !list.every(isSummary)) {
+		throw new ApiError('Unexpected /api/tournaments response', 200);
+	}
+	return list;
+}
+
+/** Take a seat in a tournament that is registering, paying its buy-in. */
+export async function registerTournament(
+	tableId: string,
+	invite: string | null = null,
+	fetcher: typeof fetch = fetch
+): Promise<NewTableResponse> {
+	const path = `/api/tournaments/${encodeURIComponent(tableId)}/register`;
+	const value = await post(path, { invite }, fetcher);
+	if (!isRecord(value) || typeof value.seat !== 'number') {
+		throw new ApiError('Unexpected register response', 200);
+	}
+	return value as unknown as NewTableResponse;
+}
+
+/** Give up a seat in a tournament that has not started; the buy-in comes back. */
+export async function unregisterTournament(
+	tableId: string,
+	fetcher: typeof fetch = fetch
+): Promise<void> {
+	await post(`/api/tournaments/${encodeURIComponent(tableId)}/unregister`, {}, fetcher);
+}
+
+/** The host starts a tournament early. */
+export async function startTournament(
+	tableId: string,
+	fetcher: typeof fetch = fetch
+): Promise<void> {
+	await post(`/api/tournaments/${encodeURIComponent(tableId)}/start`, {}, fetcher);
+}
+
+/** The player's tournament finishes and record. */
+export async function fetchTournamentHistory(
+	fetcher: typeof fetch = fetch
+): Promise<TournamentHistoryResponse> {
+	const value = await body(
+		await fetcher('/api/tournaments/history', { credentials: 'same-origin' })
+	);
+	if (!isRecord(value) || !Array.isArray(value.results) || !isRecord(value.trophies)) {
+		throw new ApiError('Unexpected /api/tournaments/history response', 200);
+	}
+	return value as unknown as TournamentHistoryResponse;
+}
+
+/** The tournament leaderboard over a period. */
+export async function fetchTournamentBoard(
+	period: LeaderboardPeriod,
+	fetcher: typeof fetch = fetch
+): Promise<TournamentBoardResponse> {
+	const value = await body(
+		await fetcher(`/api/tournaments/leaderboard?period=${period}`, { credentials: 'same-origin' })
+	);
+	if (!isRecord(value) || !Array.isArray(value.entries)) {
+		throw new ApiError('Unexpected /api/tournaments/leaderboard response', 200);
+	}
+	return value as unknown as TournamentBoardResponse;
 }

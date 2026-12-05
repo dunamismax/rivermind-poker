@@ -31,6 +31,13 @@
 // them if that is free and folds otherwise. A player who is absent for a full
 // orbit is sat out. The table reads the time from the `clock` it is given.
 //
+// A tournament table (P11.6, `tournament`) plays the same hands with other seat
+// rules: everyone with chips is dealt in, a player sitting out included, whose
+// turns are checked or folded at once; there are no rebuys; a player who runs
+// out of chips is eliminated and leaves the seat when the hand ends, those
+// busted in one hand in order of the chips they started it with; and the
+// blinds go up between hands (`setStakes`). tournament.ts keeps the places.
+//
 // Seats can be held (rule 2.4). `reserve` holds a seat for a player for
 // `RESERVE_SECONDS` while they buy in: an empty seat, or a bot's seat, which
 // the bot gives up at once between hands or when the hand it is playing ends.
@@ -318,7 +325,10 @@ export function describeLegal(hand: HandState): string {
 
 /** One cash table. Every method either applies a whole change or throws `TableError`. */
 export class Table {
-	readonly config: TableConfig;
+	/** The stakes and size; a tournament's blinds change between hands (`setStakes`). */
+	config: TableConfig;
+	/** A tournament table (P11.6): see the rules at the top of this file. */
+	tournament = false;
 	readonly clock: () => number;
 	/** The clock of the player to act, while a hand is in progress. */
 	turn: Turn | null = null;
@@ -405,7 +415,10 @@ export class Table {
 	/** Seats that would be dealt into a hand started now (rule 2.1). */
 	dealtInNext(): number[] {
 		return this.players()
-			.filter(([, player]) => !player.sittingOut && !player.leaving && player.stack > 0)
+			.filter(
+				([, player]) =>
+					(this.tournament || !player.sittingOut) && !player.leaving && player.stack > 0
+			)
 			.map(([seat]) => seat);
 	}
 
@@ -484,6 +497,17 @@ export class Table {
 		return (
 			Number.isInteger(seat) && (seat as number) >= 0 && (seat as number) < this.config.seatCount
 		);
+	}
+
+	/**
+	 * A tournament's next level (P11.6): new blinds and ante from the next hand on. The
+	 * buy-in range is kept. Throws `RangeError` for stakes the engine refuses.
+	 */
+	setStakes(smallBlind: number, bigBlind: number, ante: number): void {
+		const c = this.config;
+		if (c.smallBlind === smallBlind && c.bigBlind === bigBlind && c.ante === ante) return;
+		this.config = tableConfig({ ...c, smallBlind, bigBlind, ante });
+		this.emit('level', { small_blind: smallBlind, big_blind: bigBlind, ante });
 	}
 
 	/** Seat a player with a buy-in. They are dealt in from the next hand. */
@@ -584,6 +608,7 @@ export class Table {
 	 */
 	rebuy(playerId: string, amount: number): void {
 		const [seat, player] = this.seated(playerId);
+		if (this.tournament) throw new TableError('bad_request', 'a tournament has no rebuys');
 		if (player.leaving) throw new TableError('bad_request', 'a player who is leaving cannot rebuy');
 		if (this.inHand(seat)) {
 			// The stack at the end of the hand is not known yet. Check against
@@ -1091,13 +1116,21 @@ export class Table {
 		this.turn = { seat, seq, started, deadline, final };
 	}
 
-	/** Fold for players who have left, whenever their turn comes (rule 2.3). */
+	/** Whether the player's turns are taken for them at once: leaving, or away from a tournament. */
+	private absent(player: Player): boolean {
+		return player.leaving || (this.tournament && (player.sittingOut || player.sitOutNext));
+	}
+
+	/**
+	 * Fold for players who have left, whenever their turn comes (rule 2.3), and at a
+	 * tournament for players sitting out (P11.6).
+	 */
 	private foldAbsent(): void {
 		while (this.handInProgress) {
 			const before = this.hand as HandState;
 			const seat = before.toAct as number;
 			const player = this.seats[seat];
-			if (player === null || !player.leaving) return;
+			if (player === null || !this.absent(player)) return;
 			// A player who is leaving never puts in more chips; checking costs nothing.
 			const action = legalActions(before).canCheck ? Action.check() : Action.fold();
 			this.turn = null;
@@ -1130,6 +1163,9 @@ export class Table {
 		if (isOver(after)) {
 			this.turn = null;
 			this.finishHand(after);
+		} else if (this.tournament && this.absent(this.seats[after.toAct as number] as Player)) {
+			this.turn = null;
+			this.foldAbsent();
 		} else if (this.turn === null || this.turn.seat !== after.toAct) {
 			this.startTurn();
 		}
@@ -1173,6 +1209,7 @@ export class Table {
 				? { handNo: this.handNo, state: final, seats }
 				: { handNo: this.handNo, state: final, seats, salts: this.deal.salts }
 		);
+		if (this.tournament) this.eliminate(final);
 		const orbit = final.dealtIn.filter(Boolean).length;
 		for (const [seat, player] of this.players()) {
 			if (!final.dealtIn[seat] || player.bot !== null) continue;
@@ -1231,6 +1268,27 @@ export class Table {
 				player.absentHands = 0;
 				this.emit('sat_out', { seat, reason: away ? 'away' : 'asked' });
 			}
+		}
+	}
+
+	/**
+	 * At a tournament (P11.6): the players leaving go, then those out of chips, fewest
+	 * chips at the start of the hand first (so they take the lower places), each with an
+	 * `eliminated` event before the seat empties.
+	 */
+	private eliminate(final: HandState): void {
+		for (const [seat, player] of this.players()) {
+			if (player.leaving) {
+				this.emit('eliminated', { seat, name: player.name, reason: 'left' });
+				this.remove(seat);
+			}
+		}
+		const busted = this.players()
+			.filter(([seat, player]) => final.dealtIn[seat] && player.stack === 0)
+			.sort(([a], [b]) => (final.startingStacks[a] ?? 0) - (final.startingStacks[b] ?? 0));
+		for (const [seat, player] of busted) {
+			this.emit('eliminated', { seat, name: player.name, reason: 'busted' });
+			this.remove(seat);
 		}
 	}
 

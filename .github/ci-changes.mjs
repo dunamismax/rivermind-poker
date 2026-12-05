@@ -82,7 +82,7 @@ const RULES = {
 	],
 	// SFrame, the voice service and its rooms in each browser.
 	voice_check: [
-		'^web/(src/lib/voice/|src/lib/server/voice/|src/lib/server/csp\\.ts$|voice/(?!prototype/|app/)' +
+		'^web/(src/lib/voice/|src/lib/server/voice/|src/lib/server/csp\\.ts$|voice/(?!prototype/)' +
 			'|patches/|package\\.json$|pnpm-lock\\.yaml$|pnpm-workspace\\.yaml$' +
 			'|playwright\\.voice-check\\.config\\.ts$|scripts/voice-check-linux\\.sh$)',
 		'\\.spec\\.ts$|\\.md$'
@@ -94,18 +94,18 @@ const RULES = {
 	],
 	// The app's package (P6A.13): RiverMindKit's tests with swift test, against the
 	// Node server built from web/: everything in web/ but the pages, the page-only
-	// components, unit tests, the browser tests, the voice checks and the app's
-	// voice page. ios/test.sh runs e2e/seeded-server.ts and restart-server.ts, so
-	// e2e/'s helpers count, and it reads the project's build number.
+	// components, unit tests, the browser tests and the voice checks. ios/test.sh
+	// runs e2e/seeded-server.ts and restart-server.ts, so e2e/'s helpers count,
+	// and it reads the project's build number.
 	ios_package: [
 		'^ios/(RiverMindKit/|RiverMind\\.xcodeproj/|test\\.sh$)|^web/',
 		'\\.md$|\\.spec\\.ts$|^web/src/routes/|^web/src/lib/nl/[^/]*\\.svelte$' +
-			'|^web/voice/(check|prototype|app)/|^web/e2e/([^/]*\\.(e2e|live)\\.ts$|visual/)|^web/playwright[^/]*$|' +
+			'|^web/voice/(check|prototype)/|^web/e2e/([^/]*\\.(e2e|live)\\.ts$|visual/)|^web/playwright[^/]*$|' +
 			TOOLS
 	],
 	// The app's UI tests in a simulator, about 30 minutes on CI's runner: only for
-	// a change to the app itself, the kit's sources, or the voice page it carries
-	// (D-27). A server change is the package's to catch.
+	// a change to the app itself, the kit's sources or its native voice (D-27). A
+	// server change is the package's to catch.
 	ios_ui: [
 		'^ios/(RiverMind/|RiverMindUITests/|Config/|RiverMind\\.xcodeproj/|test\\.sh$|simulator\\.mjs$' +
 			'|RiverMindKit/(Sources/|Package\\.(swift|resolved)$)' +

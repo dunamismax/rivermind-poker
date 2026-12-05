@@ -86,7 +86,6 @@ const CASES = [
 	['web/voice/server.ts', ['web', 'e2e', 'voice_check', 'ios_package', 'ios_voice']],
 	['web/voice/check/native-room.native.ts', ['web', 'voice_check', 'ios_voice']],
 	['web/voice/check/room.check.ts', ['web', 'voice_check']],
-	['web/voice/app/bridge.svelte.ts', ['web', 'e2e']],
 	['web/patches/ts-mls@1.6.4.patch', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package', 'ios_voice']],
 	['web/pnpm-lock.yaml', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package', 'ios_voice']],
 	// The app: Vitest reads its fixtures and its generated look and protocol.

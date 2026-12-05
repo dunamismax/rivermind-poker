@@ -1996,7 +1996,11 @@
 {"event":{"seq":1033,"kind":"rebuy_pending","seat":0,"amount":100},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":null},
 {"event":{"seq":1034,"kind":"cards_shown","seat":1,"cards":[{"rank":14,"suit":"spades"},{"rank":13,"suit":"diamonds"}]},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Bob shows A♠ K♦"},
 {"event":{"seq":1035,"kind":"cards_shown","seat":1},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Bob shows their cards"},
-{"event":{"seq":1036,"kind":"cards_mucked","seat":2},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Seat 3 mucks"}
+{"event":{"seq":1036,"kind":"cards_mucked","seat":2},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Seat 3 mucks"},
+{"event":{"seq":1037,"kind":"eliminated","seat":4,"name":"Dee","reason":"busted"},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Dee is out of the tournament"},
+{"event":{"seq":1038,"kind":"eliminated","seat":0,"name":"Ann","reason":"left"},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Ann leaves the tournament"},
+{"event":{"seq":1039,"kind":"level","amount":100,"added":50,"count":0},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Blinds go up to 50/100"},
+{"event":{"seq":1040,"kind":"level","amount":200,"added":100,"count":20},"names":["Ann","Bob",null,"RiverMind Easy 4","Dee","Émile","Calling bot 2",null,"Kai"],"text":"Blinds go up to 100/200 ante 20"}
 ],
 "pots":[
 {"result":{"pots":[{"amount":200,"eligible":[0,2],"winners":[2],"shares":[200]}],"uncalled":null,"showdown":true,"shown":[0,2],"mucked":[],"winnings":[0,0,200],"net":[-100,0,100]},"names":["Guest 8735",null,"Guest 4879"],"lines":["Guest 4879 wins 200"]},

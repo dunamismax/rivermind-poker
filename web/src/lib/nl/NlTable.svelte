@@ -72,6 +72,8 @@
 	} from './preaction.ts';
 	import { preferences } from './preferences.svelte.ts';
 	import SettingsPanel from './SettingsPanel.svelte';
+	import TournamentPanel from './TournamentPanel.svelte';
+	import { tournamentTag } from './tournament.ts';
 	import { play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
 	import { TableVoice } from './voice.svelte.ts';
@@ -144,6 +146,24 @@
 	function closeSettings() {
 		settingsOpen = false;
 		settingsOpener?.focus({ preventScroll: true });
+	}
+
+	// A tournament's level, clock, prizes and places (P11.6), opened from the bar, and by
+	// itself once the tournament is over.
+	let tournamentOpen = $state(false);
+	let resultsShown: string | null = null;
+	$effect(() => {
+		const t = view.tournament;
+		if (t?.status === 'finished' && resultsShown !== view.table_id) {
+			resultsShown = view.table_id;
+			tournamentOpen = true;
+		}
+	});
+	function toggleTournament() {
+		tournamentOpen = !tournamentOpen;
+		settingsOpen = false;
+		coachOpen = false;
+		sharing = false;
 	}
 
 	// Practice-only live strategy coach (P10.6): strictly unavailable on wallet / multi-human tables.
@@ -720,6 +740,17 @@
 				Invite
 			</button>
 		{/if}
+		{#if view.tournament}
+			<button
+				type="button"
+				class="ui-btn small blue tournament-open side:px-2"
+				aria-expanded={tournamentOpen}
+				aria-controls="table-tournament"
+				onclick={toggleTournament}
+			>
+				{tournamentTag(view.tournament)}
+			</button>
+		{/if}
 		<!-- A phone's bar has no room beside voice's buttons: there the hand log's heading has it. -->
 		<button
 			type="button"
@@ -814,6 +845,24 @@
 					<button type="button" class="ui-btn small" onclick={closeSettings}>Close</button>
 				</div>
 				<SettingsPanel {voice} />
+			</div>
+		{/if}
+		{#if view.tournament && tournamentOpen}
+			<div
+				id="table-tournament"
+				class="table-tournament ui-inset {popover} grid outline-none max-h-[min(640px,calc(100svh_-_120px))] w-[min(100%,560px)] gap-3 overflow-y-auto pocket:fixed pocket:top-[calc(max(4px,env(safe-area-inset-top))_+_48px)] pocket:max-h-[calc(100svh_-_64px)]"
+				role="dialog"
+				aria-label="Tournament"
+				tabindex="-1"
+			>
+				<TournamentPanel
+					info={view.tournament}
+					tableId={view.table_id}
+					serverTime={view.server_time}
+					seated={me !== null}
+					onclose={() => (tournamentOpen = false)}
+					onleft={() => void connection.refreshBalance()}
+				/>
 			</div>
 		{/if}
 		{#if view.practice && coachOpen}
@@ -1066,7 +1115,7 @@
 					<div class="held border-amber-dark text-amber {empty} {placeClass(seat, mine, count)}">
 						{EMPTY_SEAT_TEXT[emptyAt(view, seat)]}
 					</div>
-				{:else if emptyAt(view, seat) === 'open'}
+				{:else if emptyAt(view, seat) === 'open' && !view.tournament}
 					<button
 						type="button"
 						class="{openSeat} {placeClass(seat, mine, count)}"
@@ -1365,7 +1414,7 @@
 			<!-- React stands beside the first button, and the rebuy after them: where the row is
 			     too narrow for all three, the amount and its button wrap together. The rows a
 			     button opens come last, whatever opened them. -->
-			{#if rebuyRoom > 0 && !me.leaving && !view.practice}
+			{#if rebuyRoom > 0 && !me.leaving && !view.practice && !view.tournament}
 				<form
 					class="rebuy flex items-center gap-3"
 					onsubmit={(e) => {

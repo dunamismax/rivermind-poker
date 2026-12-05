@@ -17,7 +17,9 @@
 // transaction as the save that took them off the table, so a crash can never
 // pay them twice or lose them. A practice table (P6.0b) pays nothing: its
 // chips never came from a wallet. Its row is marked `practice`, so its hands
-// stay out of competitive stats.
+// stay out of competitive stats. So is a tournament table's (P11.6), whose chips
+// are tournament chips: its prizes and entries given back are paid, and each
+// person's finish stored in `tournament_results`, with the save that set them.
 
 import { and, asc, eq, isNotNull, notInArray, sql } from 'drizzle-orm';
 import { detailColumns, seatRecords, type HandSeatRecord } from '../api/hands.ts';
@@ -29,10 +31,17 @@ import {
 	type Executor
 } from '../api/wallet.ts';
 import type { Database } from '../db/index.ts';
-import { handHistories, handPlayers, hands, pokerTables, seats } from '../db/schema.ts';
+import {
+	handHistories,
+	handPlayers,
+	hands,
+	pokerTables,
+	seats,
+	tournamentResults
+} from '../db/schema.ts';
 import { FORMAT as HISTORY_FORMAT, handRecord, type JsonObject } from '../engine/history.ts';
 import { withDeal } from './deal.ts';
-import type { Log, TableRunner } from './runner.ts';
+import type { Log, TableRunner, TournamentResult } from './runner.ts';
 import { consoleLog } from './runner.ts';
 import { FORMAT as SNAPSHOT_FORMAT, READABLE, tableToDict } from './snapshot.ts';
 import type { HandReveal, Table } from './table.ts';
@@ -82,8 +91,10 @@ export interface Save {
 	finished?: readonly FinishedHand[];
 	/** Voluntary post-hand reveals since the last save (P8.1). */
 	reveals?: readonly HandReveal[];
-	/** Chips people took away since the last save. */
+	/** Chips people took away since the last save, and tournaments' prizes and refunds. */
 	credits?: readonly Credit[];
+	/** People's tournament finishes since the last save (P11.6). */
+	results?: readonly TournamentResult[];
 }
 
 /** What a runner's saver needs from a store; tests substitute their own. */
@@ -92,7 +103,8 @@ export interface TableStorage {
 	close(
 		tableId: string,
 		credits?: readonly Credit[],
-		finished?: readonly FinishedHand[]
+		finished?: readonly FinishedHand[],
+		results?: readonly TournamentResult[]
 	): Promise<void>;
 	loadOpen(): Promise<SavedTable[]>;
 }
@@ -127,7 +139,7 @@ export class TableStore implements TableStorage {
 					status: 'open',
 					state,
 					stateFormat: SNAPSHOT_FORMAT,
-					practice: typeof lobby.practice === 'string'
+					practice: typeof lobby.practice === 'string' || lobby.tournament !== undefined
 				})
 				.onConflictDoUpdate({
 					target: pokerTables.id,
@@ -171,6 +183,7 @@ export class TableStore implements TableStorage {
 					});
 			}
 			await this.storeHands(tx, tableId, save.finished ?? []);
+			await this.storeResults(tx, save.results ?? []);
 			for (const reveal of save.reveals ?? []) {
 				await tx.execute(sql`
 					UPDATE hand_histories AS hh
@@ -195,10 +208,12 @@ export class TableStore implements TableStorage {
 	async close(
 		tableId: string,
 		credits: readonly Credit[] = [],
-		finished: readonly FinishedHand[] = []
+		finished: readonly FinishedHand[] = [],
+		results: readonly TournamentResult[] = []
 	): Promise<void> {
 		await this.db.transaction(async (tx) => {
 			await this.pay(tx, credits);
+			await this.storeResults(tx, results);
 			// Hands that ended after the last save that succeeded (P6A.6).
 			await this.storeHands(tx, tableId, finished);
 			await tx
@@ -285,6 +300,25 @@ export class TableStore implements TableStorage {
 		}
 	}
 
+	/** Store people's tournament finishes (P11.6); a finish stored already is left as it is. */
+	private async storeResults(tx: Executor, results: readonly TournamentResult[]): Promise<void> {
+		if (!results.length) return;
+		await tx
+			.insert(tournamentResults)
+			.values(
+				results.map((r) => ({
+					tableId: r.tableId,
+					playerId: r.playerId,
+					place: r.place,
+					prize: r.prize,
+					entrants: r.entrants,
+					buyIn: r.buyIn,
+					finishedAt: sql`to_timestamp(${r.finishedAt})`
+				}))
+			)
+			.onConflictDoNothing({ target: [tournamentResults.tableId, tournamentResults.playerId] });
+	}
+
 	private async pay(tx: Executor, credits: readonly Credit[]): Promise<void> {
 		for (const credit of credits) {
 			try {
@@ -311,6 +345,8 @@ export class TableSaver {
 	pendingReveals: HandReveal[] = [];
 	/** Chips owed to wallets, kept until a save succeeds. */
 	credits: Credit[] = [];
+	/** Tournament finishes not yet stored, kept until a save succeeds (P11.6). */
+	results: TournamentResult[] = [];
 	failures = 0;
 	private readonly log: Log;
 
@@ -347,21 +383,36 @@ export class TableSaver {
 	 * pays them with the chips of those still seated; dropped, a failed save's departures
 	 * were never paid.
 	 */
-	leftover(runner: TableRunner): { finished: FinishedHand[]; credits: Credit[] } {
+	leftover(runner: TableRunner): {
+		finished: FinishedHand[];
+		credits: Credit[];
+		results: TournamentResult[];
+	} {
 		this.collect(runner.table);
-		return { finished: this.pending.splice(0), credits: this.credits.splice(0) };
+		this.credits.push(...runner.takeTournamentCredits());
+		this.results.push(...runner.takeTournamentResults());
+		return {
+			finished: this.pending.splice(0),
+			credits: this.credits.splice(0),
+			results: this.results.splice(0)
+		};
 	}
 
 	readonly hook = async (runner: TableRunner): Promise<void> => {
 		const table = runner.table;
 		this.collect(table);
 		const departures = table.drainDepartures();
-		if (runner.practice === null) this.credits.push(...creditsFor(runner.tableId, departures));
+		if (runner.practice === null && runner.tournament === null) {
+			this.credits.push(...creditsFor(runner.tableId, departures));
+		}
+		this.credits.push(...runner.takeTournamentCredits());
+		this.results.push(...runner.takeTournamentResults());
 		const state: Record<string, unknown> = tableToDict(table);
 		state.lobby = runner.lobbyState();
 		const finished = [...this.pending];
 		const reveals = [...this.pendingReveals];
 		const credits = [...this.credits];
+		const results = [...this.results];
 		try {
 			await this.store.save({
 				tableId: runner.tableId,
@@ -371,7 +422,8 @@ export class TableSaver {
 				current: table.hand === null ? null : { handNo: table.handNo, button: table.hand.button },
 				finished,
 				reveals,
-				credits
+				credits,
+				results
 			});
 		} catch (error) {
 			this.failures += 1;
@@ -381,5 +433,6 @@ export class TableSaver {
 		this.pending.splice(0, finished.length);
 		this.pendingReveals.splice(0, reveals.length);
 		this.credits.splice(0, credits.length);
+		this.results.splice(0, results.length);
 	};
 }

@@ -36,14 +36,19 @@
 			<ul class={list}>
 				<li>
 					Chips have no value. They can never be bought, sold, cashed out, traded or given for
-					anything of value, here or anywhere else, and nothing here is a prize. Offering or asking
-					to do any of that is against these terms.
+					anything of value, here or anywhere else, and nothing here is a prize of any value.
+					Offering or asking to do any of that is against these terms.
 				</li>
 				<li>
 					New guests are given chips, a guest who runs low is topped up once a day, and free reloads
 					(a daily bonus, and a reload when you run out, a few times a day) add more. They are free
 					play chips like the rest, counted apart from what you win or lose at the tables. The site
 					never asks for money and has nothing to sell, in the browser or in the app.
+				</li>
+				<li>
+					A Sit &amp; Go tournament’s buy-in and its prizes are play chips too, paid from and to
+					your wallet like any other: a free one plays for places alone. A place a bot takes pays
+					nothing, and a tournament cut short gives every entry back.
 				</li>
 				<li>
 					Playing poker for play chips is no guide to playing it for money. If gambling troubles you

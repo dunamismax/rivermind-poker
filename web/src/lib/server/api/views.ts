@@ -10,6 +10,7 @@ import type * as p from '../../protocol-v2.ts';
 import { formatText, replayRecord } from '../engine/history.ts';
 import { legalActions, potTotal, STREET_LABELS, type HandState } from '../engine/state.ts';
 import type { TableRunner } from '../table/runner.ts';
+import { LEVELS, nextLevelAt, prizeFor, remaining, standings } from '../table/tournament.ts';
 import type { Reservation, Table, TableEvent } from '../table/table.ts';
 import { publicRef } from './auth.ts';
 import { dealProof, recordSalts } from '../table/deal.ts';
@@ -175,7 +176,47 @@ export function tableSummary(
 		seated: table.seatOf(playerId) !== null,
 		hold: yourHold(table, playerId),
 		waitlist_position: table.waitlistPosition(playerId),
-		blocked: players.some(([, player]) => blocks.has(player.playerId))
+		blocked: players.some(([, player]) => blocks.has(player.playerId)),
+		...(runner.tournament !== null ? { tournament: tournamentInfo(runner, playerId) } : {})
+	};
+}
+
+/** A tournament table's tournament as `playerId` sees it (P11.6). */
+export function tournamentInfo(runner: TableRunner, playerId: string): p.TournamentInfo {
+	const state = runner.tournament!;
+	const table = runner.table;
+	const registering = state.status === 'registering';
+	const [small, big, ante] = LEVELS[state.level];
+	const next = state.level + 1 < LEVELS.length ? LEVELS[state.level + 1] : null;
+	const entrants = registering ? table.players().length : state.entrants.length;
+	const payouts = registering ? [] : state.payouts.map((_, i) => prizeFor(state, i + 1));
+	return {
+		status: state.status,
+		buy_in: state.buy_in,
+		start_stack: state.start_stack,
+		level_seconds: state.level_seconds,
+		level: state.level + 1,
+		small_blind: small,
+		big_blind: big,
+		ante,
+		next: next === null ? null : { small_blind: next[0], big_blind: next[1], ante: next[2] },
+		next_level_at: state.status === 'running' ? nextLevelAt(state) : null,
+		started_at: state.started_at,
+		finished_at: state.finished_at,
+		seats: table.config.seatCount,
+		entrants,
+		left: registering ? entrants : remaining(state).length,
+		pool: registering ? state.buy_in * entrants : state.pool,
+		payouts,
+		places: standings(state).map((place) => ({
+			place: place.place,
+			name: place.name,
+			bot: place.bot !== null,
+			prize: place.prize,
+			you: place.player_id === playerId
+		})),
+		host: state.host === playerId,
+		fill: state.fill
 	};
 }
 
@@ -338,7 +379,8 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 		holds: table.holds().map(([seat, hold]) => seatHold(seat, hold)),
 		waitlist: table.waitlist.length,
 		practice: runner.practice !== null,
-		...(runner.setup !== null ? { setup: runner.setup } : {})
+		...(runner.setup !== null ? { setup: runner.setup } : {}),
+		...(runner.tournament !== null ? { tournament: tournamentInfo(runner, playerId) } : {})
 	};
 }
 
@@ -387,6 +429,16 @@ export function tableEvents(events: readonly TableEvent[]): p.TableEvent[] {
 				break;
 			case 'reserved':
 				out.name = data.name;
+				break;
+			case 'eliminated':
+				out.name = data.name;
+				out.reason = data.reason;
+				break;
+			case 'level':
+				// A tournament's new blinds (P11.6): big blind, small blind, ante.
+				out.amount = data.big_blind;
+				out.added = data.small_blind;
+				out.count = data.ante;
 				break;
 			case 'waitlist':
 				out.count = data.count;
