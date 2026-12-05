@@ -3,8 +3,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkOutcome, randomPlay } from './random-play.testing.ts';
 import { checkLedgersOf } from './stores.testing.ts';
-import { TestServer } from './tables.testing.ts';
-import { STARTING_GRANT } from './wallet.ts';
+import type * as p from '../../protocol-v2.ts';
+import { Player, TestServer } from './tables.testing.ts';
+import { DAILY_BONUS, STARTING_GRANT } from './wallet.ts';
 
 const servers: TestServer[] = [];
 
@@ -22,6 +23,66 @@ afterEach(async () => {
 });
 
 describe('wallets at the tables', () => {
+	it('reload over HTTP, and count the chips at tables before a bust reload (P11.2)', async () => {
+		const server = await serve(0);
+		const alice = await Player.create(server);
+		const wallet = await alice.json<p.WalletResponse>('GET', '/api/wallet');
+		expect(wallet.bankroll).toEqual({
+			chips_in_play: 0,
+			starting_grant: STARTING_GRANT,
+			reload_count: 0,
+			reloaded: 0,
+			net: 0
+		});
+		expect(wallet.reloads).toEqual([
+			{
+				kind: 'daily',
+				available: true,
+				amount: DAILY_BONUS,
+				reason: null,
+				next_at: null,
+				left: null
+			},
+			{
+				kind: 'bust',
+				available: false,
+				amount: 0,
+				reason: 'A reload is for a player with less than 2,000 chips, at tables included.',
+				next_at: null,
+				left: 3
+			}
+		]);
+
+		const claimed = await alice.json<p.WalletResponse>('POST', '/api/wallet/reload', {
+			kind: 'daily'
+		});
+		expect(claimed.balance).toBe(STARTING_GRANT + DAILY_BONUS);
+		expect(claimed.entries[0]).toMatchObject({ kind: 'reload_daily', amount: DAILY_BONUS });
+		expect(claimed.bankroll).toMatchObject({ reload_count: 1, reloaded: DAILY_BONUS, net: 0 });
+		expect(claimed.reloads![0].available).toBe(false);
+		const due = server.site.clock() + 24 * 3600;
+		expect(Math.abs(claimed.reloads![0].next_at! - due)).toBeLessThan(2);
+		const again = await alice.request('POST', '/api/wallet/reload', { kind: 'daily' });
+		expect(again.status).toBe(409);
+		expect(await again.json()).toMatchObject({ detail: 'You have had today’s bonus.' });
+		expect((await alice.request('POST', '/api/wallet/reload', { kind: 'gift' })).status).toBe(400);
+
+		// Every chip on two tables: not bust, since the chips there still count.
+		const tables = [
+			await alice.newTable(2, 'calling_station', { big_blind: 200, buy_in: 20_000 }),
+			await alice.newTable(2, 'calling_station', { big_blind: 50, buy_in: DAILY_BONUS })
+		];
+		await server.settle();
+		const seated = await alice.json<p.WalletResponse>('GET', '/api/wallet');
+		expect(seated.balance).toBe(0);
+		expect(seated.bankroll!.chips_in_play).toBe(STARTING_GRANT + DAILY_BONUS);
+		expect(seated.bankroll!.net).toBe(0);
+		expect(seated.reloads![1].available).toBe(false);
+		expect((await alice.request('POST', '/api/wallet/reload', { kind: 'bust' })).status).toBe(409);
+		for (const tableId of tables) await server.tables.close(tableId, 'Closed for the test.');
+		await checkLedgersOf(server.site.wallet, [alice.playerId]);
+	});
+
 	it.each([0, 1, 2])('balance every ledger through random play (seed %i)', async (seed) => {
 		const server = await serve(seed);
 		const outcome = await randomPlay(server, seed, 600, (ids) =>

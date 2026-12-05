@@ -57,6 +57,9 @@ struct ProfileView: View {
                             : "You play as a guest, with no account and no sign-in. The site in a browser is a guest of its own."
                     )
                 }
+                if let bankroll = model.wallet?.bankroll {
+                    bankrollSection(bankroll)
+                }
                 if !account.signedIn, model.offered {
                     signInSection
                 }
@@ -74,6 +77,24 @@ struct ProfileView: View {
         .disabled(model.busy)
         .task { await model.load() }
         .accessibilityIdentifier("profile")
+    }
+
+    /// The bankroll (P11.2): what play won or lost, kept apart from the free chips.
+    private func bankrollSection(_ bankroll: Bankroll) -> some View {
+        Section {
+            Text(ReloadWords.net(bankroll))
+                .foregroundStyle(Palette.paper.color)
+                .accessibilityIdentifier("profile.net")
+            Text(ReloadWords.reloaded(bankroll))
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.haze.text)
+                .accessibilityIdentifier("profile.reloaded")
+            if bankroll.chipsInPlay > 0 {
+                LabeledContent("At tables now", value: "\(ConfigResponse.chips(bankroll.chipsInPlay)) chips")
+            }
+        } header: {
+            Text("Your bankroll")
+        }
     }
 
     private var signInSection: some View {

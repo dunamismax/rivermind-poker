@@ -26,6 +26,8 @@ public final class LobbyModel {
     public let server: Server
     /// Play chips in the wallet, once known.
     public private(set) var balance: Int?
+    /// The wallet as last read, with its bankroll and reloads (P11.2).
+    public private(set) var wallet: WalletResponse?
     /// The open tables that match `filters`, once read.
     public private(set) var tables: [TableSummary]?
     /// The table list's filters; setting them reads the list again.
@@ -53,6 +55,7 @@ public final class LobbyModel {
         case table(String)
         case newTable
         case invite
+        case reload(ReloadKind)
     }
 
     /// An invite code, and what the server said of it.
@@ -107,7 +110,18 @@ public final class LobbyModel {
     /// `GET /api/wallet`: the balance, for the buy-ins and the list's “Sit down”.
     public func refreshWallet() async {
         guard let wallet = try? await client.wallet() else { return }
+        self.wallet = wallet
         balance = wallet.balance
+    }
+
+    /// `POST /api/wallet/reload`: claims the daily bonus or a bust reload (P11.2).
+    public func claimReload(_ kind: ReloadKind) async {
+        guard busy == nil else { return }
+        await run(.reload(kind)) {
+            let wallet = try await self.client.reload(kind)
+            self.wallet = wallet
+            self.balance = wallet.balance
+        }
     }
 
     /// `GET /api/tables` with the filters. An answer to filters that have changed since is

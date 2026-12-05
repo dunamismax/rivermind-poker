@@ -17,7 +17,13 @@ import type { PlayerRecord } from './players.ts';
 import { checkLedgersOf } from './stores.testing.ts';
 import type { Connection } from './tables.ts';
 import { TestServer, tick } from './tables.testing.ts';
-import { InsufficientChips, MemoryWallet, STARTING_GRANT, type Wallet } from './wallet.ts';
+import {
+	InsufficientChips,
+	MemoryWallet,
+	type ReloadKind,
+	STARTING_GRANT,
+	type Wallet
+} from './wallet.ts';
 
 const isRefusal = (error: unknown): boolean =>
 	error instanceof TableError ||
@@ -44,6 +50,14 @@ class SlowWallet implements Wallet {
 
 	balance(playerId: string): Promise<number> {
 		return this.inner.balance(playerId);
+	}
+
+	reloads(playerId: string, now: number) {
+		return this.inner.reloads(playerId, now);
+	}
+
+	reload(playerId: string, kind: ReloadKind, chipsInPlay: number, now: number) {
+		return this.inner.reload(playerId, kind, chipsInPlay, now);
 	}
 
 	async debit(playerId: string, amount: number, kind: LedgerKind, tableId: string | null = null) {

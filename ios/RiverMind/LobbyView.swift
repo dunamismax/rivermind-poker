@@ -479,6 +479,27 @@ struct WalletSection: View {
             Text(LobbyWords.walletHint)
                 .kitFont(Metrics.textS)
                 .foregroundStyle(Palette.haze.text)
+            // Free reloads (P11.2): play money only, never bought (D-1).
+            if let offers = model.wallet?.reloads {
+                ForEach(offers.filter(\.available), id: \.kind) { offer in
+                    Button(ReloadWords.button(offer)) {
+                        Task { await model.claimReload(offer.kind) }
+                    }
+                    .disabled(model.busy != nil)
+                    .accessibilityIdentifier("lobby.reload.\(offer.kind.rawValue)")
+                }
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let now = context.date.timeIntervalSince1970
+                    ForEach(offers.compactMap { ReloadWords.wait($0, now: now) }, id: \.self) { line in
+                        Text(line)
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.haze.text)
+                    }
+                }
+                Text(ReloadWords.hint)
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.haze.text)
+            }
         } header: {
             Text("Your play chips")
         } footer: {

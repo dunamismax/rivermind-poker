@@ -32,6 +32,8 @@ import type {
 	UsernameRequest,
 	TableSummary,
 	WaitlistResponse,
+	ReloadKind,
+	ReloadRequest,
 	WalletResponse
 } from '../protocol-v2.ts';
 import type { VoiceTokenResponse } from '../voice/signalling.ts';
@@ -260,6 +262,26 @@ export async function fetchWallet(fetcher: typeof fetch = fetch): Promise<Wallet
 	const value = await body(await fetcher('/api/wallet', { credentials: 'same-origin' }));
 	if (!isRecord(value) || typeof value.balance !== 'number' || !Array.isArray(value.entries)) {
 		throw new ApiError('Unexpected /api/wallet response', 200);
+	}
+	return value as unknown as WalletResponse;
+}
+
+/** Claim the daily bonus or a bust reload (P11.2): free play chips, never bought. */
+export async function claimReload(
+	kind: ReloadKind,
+	fetcher: typeof fetch = fetch
+): Promise<WalletResponse> {
+	const request: ReloadRequest = { kind };
+	const value = await body(
+		await fetcher('/api/wallet/reload', {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(request)
+		})
+	);
+	if (!isRecord(value) || typeof value.balance !== 'number' || !Array.isArray(value.reloads)) {
+		throw new ApiError('Unexpected /api/wallet/reload response', 200);
 	}
 	return value as unknown as WalletResponse;
 }

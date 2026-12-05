@@ -13,15 +13,19 @@
 	import {
 		deleteGuest,
 		fetchAccount,
+		fetchWallet,
 		googleSignInHref,
 		setUsername,
 		signOut,
 		startSession
 	} from '#lib/nl/api.ts';
-	import type { AccountResponse, SessionResponse } from '#lib/protocol-v2.ts';
+	import type { AccountResponse, SessionResponse, WalletResponse } from '#lib/protocol-v2.ts';
+	import { netLine, reloadedLine } from '#lib/nl/reload.ts';
 
 	let guest = $state<SessionResponse | null>(null);
 	let account = $state<AccountResponse | null>(null);
+	/** The bankroll (P11.2): what play won or lost, apart from the free chips. */
+	let wallet = $state<WalletResponse | null>(null);
 	let error = $state<string | null>(null);
 	/** What came back from a sign-in, shown once. */
 	let notice = $state<string | null>(null);
@@ -73,6 +77,7 @@
 			guest = await startSession();
 			account = await fetchAccount();
 			chosen = account.username ?? '';
+			wallet = await fetchWallet().catch(() => null);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		}
@@ -187,6 +192,19 @@
 							an account since {date(account.since)}{/if}
 					</span>
 				</p>
+				{#if wallet?.bankroll}
+					{@const bankroll = wallet.bankroll}
+					<section class="bankroll mt-6" aria-labelledby="bankroll">
+						<h3 id="bankroll" class={heading}>Your bankroll</h3>
+						<p class="net text-paper">{netLine(bankroll)}</p>
+						<p class="reloaded mt-2 text-s text-haze">{reloadedLine(bankroll)}</p>
+						{#if bankroll.chips_in_play > 0}
+							<p class="mt-2 text-s text-haze">
+								{bankroll.chips_in_play.toLocaleString('en-US')} of your chips are at tables now.
+							</p>
+						{/if}
+					</section>
+				{/if}
 				<p class="mt-4">
 					<a class="text-gold-light" href={resolve('/hands')}>Your hands and stats</a>
 				</p>

@@ -341,6 +341,22 @@ export class Tables {
 		return this.eraseIfFree(playerId);
 	}
 
+	/**
+	 * A player's chips at wallet tables (P11.2): stacks, chips in a hand under way and
+	 * waiting rebuys. Practice chips never came from a wallet.
+	 */
+	chipsInPlay(playerId: string): number {
+		let chips = 0;
+		for (const runner of this.manager.tables.values()) {
+			if (runner.closed || runner.practice !== null) continue;
+			for (const [seat, player] of runner.table.players()) {
+				if (player.playerId !== playerId) continue;
+				chips += runner.table.stackOf(seat) + runner.table.inPotOf(seat) + player.pendingRebuy;
+			}
+		}
+		return chips;
+	}
+
 	/** Close a deleted guest's sockets and practice table, and take them out of every table. */
 	private async sweep(playerId: string): Promise<void> {
 		for (const connection of [...this.connections]) {

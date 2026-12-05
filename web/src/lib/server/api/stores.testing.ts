@@ -5,7 +5,17 @@ import { expect, it } from 'vitest';
 import { guestName, newPlayerId } from './auth.ts';
 import type { PlayerStore } from './players.ts';
 import type { SafetyStore } from './safety.ts';
-import { InsufficientChips, STARTING_GRANT, TOP_UP_FLOOR, type Wallet } from './wallet.ts';
+import {
+	BUST_BELOW,
+	BUST_RELOADS_PER_DAY,
+	DAILY_BONUS,
+	InsufficientChips,
+	netOf,
+	ReloadRefused,
+	STARTING_GRANT,
+	TOP_UP_FLOOR,
+	type Wallet
+} from './wallet.ts';
 
 export const DAY = 24 * 3600;
 
@@ -64,6 +74,72 @@ export function storeSuite(make: () => Promise<Stores>): void {
 		expect(entries.at(-1)).toMatchObject({ amount: STARTING_GRANT, tableId: null });
 		expect((await wallet.entries(player, 2)).length).toBe(2);
 		await checkLedgers([player]);
+	});
+
+	it('pays the daily bonus once a day and a bust reload a few times a day (P11.2)', async () => {
+		const { players, wallet, checkLedgers } = await make();
+		const player = (await players.create()).playerId;
+		const t0 = 1_800_000_000;
+		await wallet.visit(player, t0);
+		expect(await wallet.reloads(player, t0)).toEqual({
+			count: 0,
+			total: 0,
+			dailyAt: null,
+			bustLeft: BUST_RELOADS_PER_DAY,
+			bustAt: null
+		});
+
+		// The daily bonus, then not again for 24 hours.
+		expect(await wallet.reload(player, 'daily', 0, t0)).toBe(STARTING_GRANT + DAILY_BONUS);
+		const refused = await wallet.reload(player, 'daily', 0, t0 + DAY - 1).catch((e) => e);
+		expect(refused).toBeInstanceOf(ReloadRefused);
+		expect(refused.message).toBe('You have had today’s bonus.');
+		expect((await wallet.reloads(player, t0 + 60)).dailyAt).toBe(t0 + DAY);
+		expect(await wallet.reload(player, 'daily', 0, t0 + DAY)).toBe(
+			STARTING_GRANT + 2 * DAILY_BONUS
+		);
+
+		// Not bust while the wallet, or chips at a table, cover the smallest buy-in.
+		await expect(wallet.reload(player, 'bust', 0, t0 + DAY)).rejects.toThrow(ReloadRefused);
+		await wallet.debit(player, STARTING_GRANT + 2 * DAILY_BONUS - 100, 'buy_in', 't1');
+		await expect(wallet.reload(player, 'bust', BUST_BELOW - 100, t0 + DAY)).rejects.toThrow(
+			'less than 2,000 chips, at tables included'
+		);
+
+		// Bust: back to the starting grant, three times in 24 hours.
+		for (let i = 1; i <= BUST_RELOADS_PER_DAY; i++) {
+			expect(await wallet.reload(player, 'bust', 0, t0 + DAY + i)).toBe(STARTING_GRANT);
+			await wallet.debit(player, STARTING_GRANT - 100, 'buy_in', 't1');
+		}
+		const fourth = await wallet.reload(player, 'bust', 0, t0 + DAY + 10).catch((e) => e);
+		expect(fourth.message).toBe('You have had 3 reloads in the last 24 hours.');
+		const state = await wallet.reloads(player, t0 + DAY + 10);
+		expect(state).toMatchObject({ bustLeft: 0, bustAt: t0 + 2 * DAY + 1 });
+		expect(await wallet.reload(player, 'bust', 0, t0 + 2 * DAY + 1)).toBe(STARTING_GRANT);
+
+		// Every free chip is counted, so what play won or lost stays apart from them.
+		const reloaded = 2 * DAILY_BONUS + 4 * (STARTING_GRANT - 100);
+		expect(await wallet.reloads(player, t0 + 2 * DAY + 1)).toMatchObject({
+			count: 6,
+			total: reloaded
+		});
+		const kinds = (await wallet.entries(player, 3)).map((e) => e.kind);
+		expect(kinds).toEqual(['reload_bust', 'buy_in', 'reload_bust']);
+		// The wallet is back at the grant after every buy-in was lost: play lost every free chip.
+		expect(netOf(await wallet.balance(player), 0, reloaded)).toBe(-reloaded);
+		await checkLedgers([player]);
+	});
+
+	it('counts visit top-ups as reloads (P11.2)', async () => {
+		const { players, wallet } = await make();
+		const player = (await players.create()).playerId;
+		await wallet.visit(player, 0);
+		await wallet.debit(player, STARTING_GRANT - 1_500, 'buy_in', 't1');
+		await wallet.visit(player, DAY);
+		expect(await wallet.reloads(player, DAY)).toMatchObject({
+			count: 1,
+			total: TOP_UP_FLOOR - 1_500
+		});
 	});
 
 	it('stores players with unique handles and claims Phase 3 players once', async () => {

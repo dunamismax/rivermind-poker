@@ -876,7 +876,7 @@
 				"headers": {
 					"content-type": "application/json"
 				},
-				"body": "{\"balance\":20000,\"notice\":\"Play money only: chips can never be bought, sold or cashed out, and have no value.\",\"entries\":[{\"kind\":\"grant\",\"amount\":20000,\"balance_after\":20000,\"table_id\":null,\"at\":1795000000.25}]}"
+				"body": "{\"balance\":20000,\"notice\":\"Play money only: chips can never be bought, sold or cashed out, and have no value.\",\"entries\":[{\"kind\":\"grant\",\"amount\":20000,\"balance_after\":20000,\"table_id\":null,\"at\":1795000000.25}],\"bankroll\":{\"chips_in_play\":0,\"starting_grant\":20000,\"reload_count\":0,\"reloaded\":0,\"net\":0},\"reloads\":[{\"kind\":\"daily\",\"available\":true,\"amount\":2000,\"reason\":null,\"next_at\":null,\"left\":null},{\"kind\":\"bust\",\"available\":false,\"amount\":0,\"reason\":\"A reload is for a player with less than 2,000 chips, at tables included.\",\"next_at\":null,\"left\":3}]}"
 			}
 		},
 		{

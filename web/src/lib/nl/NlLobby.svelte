@@ -26,6 +26,7 @@
 		WALLET_HINT
 	} from './lobby.ts';
 	import LobbyTables from './LobbyTables.svelte';
+	import NlReloads from './NlReloads.svelte';
 
 	let {
 		connection,
@@ -460,6 +461,7 @@
 				</span>
 				<span class="hint text-s text-haze">{WALLET_HINT}</span>
 			</p>
+			<NlReloads {connection} />
 		{/if}
 		<nav class="links flex flex-wrap gap-4" aria-label="More">
 			<a class="ui-btn small" href={resolve('/learn')}>How to play</a>

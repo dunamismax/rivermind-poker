@@ -58,6 +58,7 @@ The app speaks exactly what a page speaks. Nothing on the server is for the app 
 | `GET /api/account`, `PUT /api/account/username`, `POST /api/account/sign-out` | the profile: guest or account, the username, signing out | P11.1 |
 | `GET /api/auth/google/start?app_challenge=…` (in the sign-in sheet), `POST /api/auth/app` | signing in with Google, and redeeming the sheet's hand-off code | P11.1 |
 | `GET /api/wallet` | the play-chip balance and top-up rules | P5D.6 |
+| `POST /api/wallet/reload` | the daily bonus and a bust reload; the wallet's bankroll on the profile | P11.2 |
 | `GET /api/tables`, `POST /api/tables` | the open tables, and a new one | P5D.6 |
 | `POST`, `DELETE /api/tables/{id}/seat`, `/waitlist` | sitting down and waiting, and giving either up | P5D.6 |
 | `POST /api/quick-seat`, `POST /api/practice` | quick seat and one-click practice | P5D.6 |

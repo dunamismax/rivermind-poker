@@ -32,7 +32,8 @@
 			<dl class="[&>dd]:mt-1 [&>dd]:ml-10 [&>dt]:mt-5 [&>dt]:text-paper">
 				<dt>I’m out of chips.</dt>
 				<dd>
-					{WALLET_HINT} Practice tables in the lobby play with chips of their own, at any balance.
+					{WALLET_HINT} The lobby also offers a free daily bonus, and a reload to 20,000 when you run
+					out (three times a day). Practice tables in the lobby play with chips of their own, at any balance.
 				</dd>
 				<dt>My chips and hands are gone.</dt>
 				<dd>

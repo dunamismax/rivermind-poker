@@ -113,6 +113,8 @@ extension APIClient {
 @Observable
 public final class AccountModel {
     public private(set) var account: AccountResponse?
+    /// The wallet, for the bankroll: what play won or lost, apart from the free chips (P11.2).
+    public private(set) var wallet: WalletResponse?
     public private(set) var busy = false
     public private(set) var error: String?
     /// What a finished action says, shown once.
@@ -140,6 +142,7 @@ public final class AccountModel {
             let account = try await client.account()
             self.account = account
             chosen = account.username ?? ""
+            wallet = try? await client.wallet()
         } catch is CancellationError {
             return
         } catch {

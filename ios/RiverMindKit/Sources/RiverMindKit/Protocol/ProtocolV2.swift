@@ -2150,6 +2150,8 @@ public struct LedgerItem: Codable, Sendable, Hashable {
     }
 }
 
+/// `reload_daily` and `reload_bust` are the free reloads of P11.2; a client keeps unknown kinds.
+///
 /// A value this build does not know decodes as itself.
 public struct LedgerKind: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
     public let rawValue: String
@@ -2173,6 +2175,8 @@ public struct LedgerKind: RawRepresentable, Codable, Sendable, Hashable, CustomS
     public static let rebuy = LedgerKind(rawValue: "rebuy")
     public static let cashOut = LedgerKind(rawValue: "cash_out")
     public static let refund = LedgerKind(rawValue: "refund")
+    public static let reloadDaily = LedgerKind(rawValue: "reload_daily")
+    public static let reloadBust = LedgerKind(rawValue: "reload_bust")
 
     /// The values this build knows, in the protocol's order.
     public static let known: [LedgerKind] = [
@@ -2182,6 +2186,8 @@ public struct LedgerKind: RawRepresentable, Codable, Sendable, Hashable, CustomS
         .rebuy,
         .cashOut,
         .refund,
+        .reloadDaily,
+        .reloadBust,
     ]
 
     /// Whether this build knows the value.
@@ -4820,21 +4826,31 @@ public struct WalletResponse: Codable, Sendable, Hashable {
     /// The play-money statement (D-1), to show with the chips.
     public var notice: String
     public var entries: [LedgerItem]
+    /// What play has won or lost, apart from the free chips (P11.2; absent before it).
+    public var bankroll: Bankroll?
+    /// The daily bonus and the bust reload, and whether each is available now (P11.2; absent before it).
+    public var reloads: [ReloadOffer]?
 
     public init(
         balance: Int,
         notice: String,
-        entries: [LedgerItem]
+        entries: [LedgerItem],
+        bankroll: Bankroll? = nil,
+        reloads: [ReloadOffer]? = nil
     ) {
         self.balance = balance
         self.notice = notice
         self.entries = entries
+        self.bankroll = bankroll
+        self.reloads = reloads
     }
 
     enum CodingKeys: String, CodingKey {
         case balance
         case notice
         case entries
+        case bankroll
+        case reloads
     }
 
     public init(from decoder: any Decoder) throws {
@@ -4842,6 +4858,8 @@ public struct WalletResponse: Codable, Sendable, Hashable {
         balance = try container.decode(Int.self, forKey: .balance)
         notice = try container.decode(String.self, forKey: .notice)
         entries = try container.decode([LedgerItem].self, forKey: .entries)
+        bankroll = try container.decodeIfPresent(Bankroll.self, forKey: .bankroll)
+        reloads = try container.decodeIfPresent([ReloadOffer].self, forKey: .reloads)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -4849,6 +4867,176 @@ public struct WalletResponse: Codable, Sendable, Hashable {
         try container.encode(balance, forKey: .balance)
         try container.encode(notice, forKey: .notice)
         try container.encode(entries, forKey: .entries)
+        try container.encodeIfPresent(bankroll, forKey: .bankroll)
+        try container.encodeIfPresent(reloads, forKey: .reloads)
+    }
+}
+
+/// A player's bankroll (P11.2): the free chips since the starting grant kept apart from
+/// what play won or lost.
+public struct Bankroll: Codable, Sendable, Hashable {
+    /// Chips at wallet tables now: stacks, chips in a hand under way and waiting rebuys.
+    public var chipsInPlay: Int
+    public var startingGrant: Int
+    /// Free chips since the starting grant: visit top-ups, daily bonuses and bust reloads.
+    public var reloadCount: Int
+    public var reloaded: Int
+    /// `balance + chips_in_play - starting_grant - reloaded`: what play has won or lost.
+    public var net: Int
+
+    public init(
+        chipsInPlay: Int,
+        startingGrant: Int,
+        reloadCount: Int,
+        reloaded: Int,
+        net: Int
+    ) {
+        self.chipsInPlay = chipsInPlay
+        self.startingGrant = startingGrant
+        self.reloadCount = reloadCount
+        self.reloaded = reloaded
+        self.net = net
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case chipsInPlay = "chips_in_play"
+        case startingGrant = "starting_grant"
+        case reloadCount = "reload_count"
+        case reloaded
+        case net
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        chipsInPlay = try container.decode(Int.self, forKey: .chipsInPlay)
+        startingGrant = try container.decode(Int.self, forKey: .startingGrant)
+        reloadCount = try container.decode(Int.self, forKey: .reloadCount)
+        reloaded = try container.decode(Int.self, forKey: .reloaded)
+        net = try container.decode(Int.self, forKey: .net)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(chipsInPlay, forKey: .chipsInPlay)
+        try container.encode(startingGrant, forKey: .startingGrant)
+        try container.encode(reloadCount, forKey: .reloadCount)
+        try container.encode(reloaded, forKey: .reloaded)
+        try container.encode(net, forKey: .net)
+    }
+}
+
+/// A value this build does not know decodes as itself.
+public struct ReloadKind: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let daily = ReloadKind(rawValue: "daily")
+    public static let bust = ReloadKind(rawValue: "bust")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [ReloadKind] = [
+        .daily,
+        .bust,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// A free reload of play chips (P11.2). Play money only (D-1): nothing is ever bought.
+public struct ReloadOffer: Codable, Sendable, Hashable {
+    public var kind: ReloadKind
+    /// Whether it can be claimed now.
+    public var available: Bool
+    /// The chips it pays now; 0 when not available.
+    public var amount: Int
+    /// Why it is not available, in words; null when it is.
+    public var reason: String?
+    /// When it is next due, in seconds since the epoch, when that is a time; otherwise null.
+    public var nextAt: Int?
+    /// Bust reloads left in the last 24 hours; null for the daily bonus.
+    public var left: Int?
+
+    public init(
+        kind: ReloadKind,
+        available: Bool,
+        amount: Int,
+        reason: String? = nil,
+        nextAt: Int? = nil,
+        left: Int? = nil
+    ) {
+        self.kind = kind
+        self.available = available
+        self.amount = amount
+        self.reason = reason
+        self.nextAt = nextAt
+        self.left = left
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case available
+        case amount
+        case reason
+        case nextAt = "next_at"
+        case left
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(ReloadKind.self, forKey: .kind)
+        available = try container.decode(Bool.self, forKey: .available)
+        amount = try container.decode(Int.self, forKey: .amount)
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        nextAt = try container.decodeIfPresent(Int.self, forKey: .nextAt)
+        left = try container.decodeIfPresent(Int.self, forKey: .left)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(available, forKey: .available)
+        try container.encode(amount, forKey: .amount)
+        if let reason { try container.encode(reason, forKey: .reason) } else { try container.encodeNil(forKey: .reason) }
+        if let nextAt { try container.encode(nextAt, forKey: .nextAt) } else { try container.encodeNil(forKey: .nextAt) }
+        if let left { try container.encode(left, forKey: .left) } else { try container.encodeNil(forKey: .left) }
+    }
+}
+
+/// `POST /api/wallet/reload`: claim a reload. Answers with the wallet (`WalletResponse`).
+public struct ReloadRequest: Codable, Sendable, Hashable {
+    public var kind: ReloadKind
+
+    public init(
+        kind: ReloadKind
+    ) {
+        self.kind = kind
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(ReloadKind.self, forKey: .kind)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
     }
 }
 

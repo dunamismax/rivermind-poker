@@ -416,7 +416,16 @@ export interface LedgerItem {
 	at: number;
 }
 
-export type LedgerKind = 'grant' | 'top_up' | 'buy_in' | 'rebuy' | 'cash_out' | 'refund';
+/** `reload_daily` and `reload_bust` are the free reloads of P11.2; a client keeps unknown kinds. */
+export type LedgerKind =
+	| 'grant'
+	| 'top_up'
+	| 'buy_in'
+	| 'rebuy'
+	| 'cash_out'
+	| 'refund'
+	| 'reload_daily'
+	| 'reload_bust';
 
 export interface LeftTableMessage {
 	type: 'left_table';
@@ -920,6 +929,47 @@ export interface WalletResponse {
 	/** The play-money statement (D-1), to show with the chips. */
 	notice: string;
 	entries: LedgerItem[];
+	/** What play has won or lost, apart from the free chips (P11.2; absent before it). */
+	bankroll?: Bankroll;
+	/** The daily bonus and the bust reload, and whether each is available now (P11.2; absent before it). */
+	reloads?: ReloadOffer[];
+}
+
+/**
+ * A player's bankroll (P11.2): the free chips since the starting grant kept apart from
+ * what play won or lost.
+ */
+export interface Bankroll {
+	/** Chips at wallet tables now: stacks, chips in a hand under way and waiting rebuys. */
+	chips_in_play: number;
+	starting_grant: number;
+	/** Free chips since the starting grant: visit top-ups, daily bonuses and bust reloads. */
+	reload_count: number;
+	reloaded: number;
+	/** `balance + chips_in_play - starting_grant - reloaded`: what play has won or lost. */
+	net: number;
+}
+
+export type ReloadKind = 'daily' | 'bust';
+
+/** A free reload of play chips (P11.2). Play money only (D-1): nothing is ever bought. */
+export interface ReloadOffer {
+	kind: ReloadKind;
+	/** Whether it can be claimed now. */
+	available: boolean;
+	/** The chips it pays now; 0 when not available. */
+	amount: number;
+	/** Why it is not available, in words; null when it is. */
+	reason: string | null;
+	/** When it is next due, in seconds since the epoch, when that is a time; otherwise null. */
+	next_at: number | null;
+	/** Bust reloads left in the last 24 hours; null for the daily bonus. */
+	left: number | null;
+}
+
+/** `POST /api/wallet/reload`: claim a reload. Answers with the wallet (`WalletResponse`). */
+export interface ReloadRequest {
+	kind: ReloadKind;
 }
 
 export interface WelcomeMessage {

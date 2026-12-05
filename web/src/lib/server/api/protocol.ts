@@ -42,6 +42,8 @@ export const UsernameRequest = object({ username: str({ maxLength: 64 }) });
 
 export const SignOutRequest = object({ everywhere: optional(bool(), false) });
 
+export const ReloadRequest = object({ kind: oneOf(['daily', 'bust'] as const) });
+
 export const AppSignInRequest = object({
 	code: str({ maxLength: 2000 }),
 	verifier: str({ maxLength: 128 })
@@ -137,6 +139,7 @@ export type Checks = [
 	Check<Same<Infer<typeof DeleteGuestRequest>, Filled<p.DeleteGuestRequest>>>,
 	Check<Same<Infer<typeof UsernameRequest>, Filled<p.UsernameRequest>>>,
 	Check<Same<Infer<typeof SignOutRequest>, Filled<p.SignOutRequest>>>,
+	Check<Same<Infer<typeof ReloadRequest>, Filled<p.ReloadRequest>>>,
 	Check<Same<Infer<typeof AppSignInRequest>, Filled<p.AppSignInRequest>>>,
 	Check<Same<Infer<typeof NewTableRequest>, Filled<p.NewTableRequest>>>,
 	Check<Same<Infer<typeof PracticeRequest>, Filled<p.PracticeRequest>>>,

@@ -40,7 +40,9 @@
 					to do any of that is against these terms.
 				</li>
 				<li>
-					New guests are given chips, and a guest who runs low is topped up once a day. The site
+					New guests are given chips, a guest who runs low is topped up once a day, and free reloads
+					(a daily bonus, and a reload when you run out, a few times a day) add more. They are free
+					play chips like the rest, counted apart from what you win or lose at the tables. The site
 					never asks for money and has nothing to sell, in the browser or in the app.
 				</li>
 				<li>

@@ -100,6 +100,12 @@ public struct APIClient: Sendable {
         try await send("GET", "/api/wallet")
     }
 
+    /// `POST /api/wallet/reload`: claim the daily bonus or a bust reload (P11.2), free play
+    /// chips that are never bought. Answers with the wallet.
+    public func reload(_ kind: ReloadKind) async throws -> WalletResponse {
+        try await send("POST", "/api/wallet/reload", body: ReloadRequest(kind: kind))
+    }
+
     /// `GET /api/tables`: the open tables, with the lobby's filters.
     public func tables(seats: Int? = nil, bigBlind: Int? = nil, open: Bool? = nil) async throws -> TableListResponse {
         var query: [URLQueryItem] = []

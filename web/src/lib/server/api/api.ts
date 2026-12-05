@@ -50,6 +50,7 @@ import {
 	PracticeSetupRequest,
 	QuickSeatRequest,
 	RelationRequest,
+	ReloadRequest,
 	ReportRequest,
 	SeatRequest,
 	SessionRequest,
@@ -65,7 +66,14 @@ import type { Tables } from './tables.ts';
 import { VOICE_PATH, type VoiceOffer, type VoiceTokenResponse } from '../../voice/signalling.ts';
 import { Invalid, parseJson, type Schema } from './validate.ts';
 import { handDetail, handSummary, tableSummary } from './views.ts';
-import { PLAY_MONEY_NOTICE } from './wallet.ts';
+import {
+	netOf,
+	PLAY_MONEY_NOTICE,
+	ReloadRefused,
+	reloadAmount,
+	STARTING_GRANT,
+	type ReloadKind
+} from './wallet.ts';
 import type { PlayerRecord } from './players.ts';
 
 export const NO_SESSION_MESSAGE = 'Your session has ended. Reload the page to start a new one.';
@@ -487,11 +495,29 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		);
 	}
 
-	const wallet: Route = async (request) => {
-		const player = await playerOf(request);
-		const balance = await site.wallet.balance(player.playerId);
-		const entries = await site.wallet.entries(player.playerId, 50);
-		const response: p.WalletResponse = {
+	/** A time a client shows, in whole seconds, rounded up so that it is never early. */
+	const wholeSecond = (at: number | null) => (at === null ? null : Math.ceil(at));
+
+	/** The wallet, its bankroll and its reloads (P11.2). */
+	async function walletResponse(playerId: string): Promise<p.WalletResponse> {
+		const now = site.clock();
+		const balance = await site.wallet.balance(playerId);
+		const entries = await site.wallet.entries(playerId, 50);
+		const state = await site.wallet.reloads(playerId, now);
+		const chipsInPlay = tables?.chipsInPlay(playerId) ?? 0;
+		const offer = (kind: ReloadKind): p.ReloadOffer => {
+			const amount = reloadAmount(kind, state, balance, chipsInPlay);
+			const available = typeof amount === 'number';
+			return {
+				kind,
+				available,
+				amount: available ? amount : 0,
+				reason: available ? null : amount,
+				next_at: wholeSecond(kind === 'daily' ? state.dailyAt : state.bustAt),
+				left: kind === 'bust' ? state.bustLeft : null
+			};
+		};
+		return {
 			balance,
 			notice: PLAY_MONEY_NOTICE,
 			entries: entries.map((e) => ({
@@ -500,9 +526,36 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 				balance_after: e.balanceAfter,
 				table_id: e.tableId,
 				at: e.at
-			}))
+			})),
+			bankroll: {
+				chips_in_play: chipsInPlay,
+				starting_grant: STARTING_GRANT,
+				reload_count: state.count,
+				reloaded: state.total,
+				net: netOf(balance, chipsInPlay, state.total)
+			},
+			reloads: [offer('daily'), offer('bust')]
 		};
-		return json(response);
+	}
+
+	const wallet: Route = async (request) => {
+		const player = await playerOf(request);
+		return json(await walletResponse(player.playerId));
+	};
+
+	/** Claim the daily bonus or a bust reload (P11.2): free play chips, never bought (D-1). */
+	const reload: Route = async (request) => {
+		const asked = await body(request, ReloadRequest);
+		const player = await playerOf(request);
+		const chipsInPlay = tables?.chipsInPlay(player.playerId) ?? 0;
+		try {
+			await site.wallet.reload(player.playerId, asked.kind, chipsInPlay, site.clock());
+		} catch (error) {
+			if (error instanceof ReloadRefused) throw new HttpError(409, error.message);
+			throw error;
+		}
+		site.counts.add('reloaded', clientKind(request.headers.get(CLIENT_HEADER)));
+		return json(await walletResponse(player.playerId));
 	};
 
 	/** The finished hands the player was dealt into, newest first (P4.6). */
@@ -623,6 +676,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/auth\/google\/callback$/, methods: { GET: googleCallback } },
 		{ pattern: /^\/api\/auth\/app$/, methods: { POST: appSignIn } },
 		{ pattern: /^\/api\/wallet$/, methods: { GET: wallet } },
+		{ pattern: /^\/api\/wallet\/reload$/, methods: { POST: reload } },
 		{ pattern: /^\/api\/hands$/, methods: { GET: handList } },
 		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },
 		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach } },
