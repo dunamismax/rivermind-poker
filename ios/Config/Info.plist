@@ -13,6 +13,11 @@
 	     France, so App Store Connect needs no documentation and asks nothing at upload. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- WebRTC.framework (native voice, P8.2) carries WebRTC's camera capturer, which App
+	     Store Connect finds and asks a purpose for (ITMS-90683, build 15). Voice is audio only:
+	     the app never starts the camera, and iOS would ask before it could. -->
+	<key>NSCameraUsageDescription</key>
+	<string>RiverMind never uses the camera. Table voice is audio only; the voice library it is built on can also do video, which the app never turns on.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Table voice is opt-in and end-to-end encrypted. The microphone is used only while you are in voice.</string>
 	<key>UIBackgroundModes</key>

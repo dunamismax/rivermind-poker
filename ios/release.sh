@@ -163,6 +163,9 @@ read_plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || tr
 [ "$(read_plist CFBundleVersion)" = "$build" ] || fail "CFBundleVersion is $(read_plist CFBundleVersion), not $build"
 version=$(read_plist CFBundleShortVersionString)
 [ -n "$(read_plist NSMicrophoneUsageDescription)" ] || fail "no microphone usage description"
+# WebRTC.framework carries a camera capturer the app never starts: App Store Connect refuses
+# a build without the camera's purpose string (ITMS-90683, build 15).
+[ -n "$(read_plist NSCameraUsageDescription)" ] || fail "no camera usage description (WebRTC references the camera)"
 # Only a debug build may speak plain HTTP to a local server (AGENTS.md).
 [ -z "$(read_plist NSAppTransportSecurity)" ] || fail "the release allows plain HTTP"
 # Export compliance is answered in the Info.plist (P5D.16, docs/ios.md).
