@@ -76,3 +76,24 @@ The sample files' hashes are in the table above and in the JSON. `net-256x256.js
 1. **Retarget on the v2 champions.** Regenerate samples from the promoted `hu-m2` champion (`hu-m2-s0-3500m` or later) with 5 to 10 times the data (80,000 to 160,000 deals), since §3 shows the network is data-bound. Consider 400-iteration targets, ranges carried from turn solves (true leaf PBSs) as well as perturbed blueprint ones, and the turn-start PBS for a flop-leaf network.
 2. **Close the gap to the bin floor.** Try wider input (per-hand blocker features, 64 bins) and a held-out per-hand error at or below 0.04 pots before the next match.
 3. **The gate.** A 10k-deal `search-match` and `blueprint evaluate --level turn-search` with net leaves against continuation leaves (95% CI > 0), LBR against the turn-search champion, Slumbot and the GTO Wizard Benchmark, and the `ubuntu-vm` serving latency (`p95 ≤ 2.0 s`). Only then wire it into `serve.rs`, the Node addon and the registry (a `Web/`-side change, coordinated with Track A), and promote live.
+
+## 7. Retarget on `hu-m2-s0-3500m` (2026-12-05, run 8)
+
+Item 1 of §6, on the live heads-up champion. Same method and settings as §1–§4; only the bundle and the amount of data change.
+
+**Data.** `pbs-value generate` on `artifacts/models/hu-m2-s0-3500m/bundle` at `ec31aed`, 3 threads, `nice -n 19`: 128,000 deals (seed 0) gave **75,902** training samples in 4,854 s (`hu-m2-train-s0.pbs`, 1.3 GB, SHA-256 `005aeeac…a9c000`), 8.75× §2's, and 6,000 deals (seed 1) gave 3,470 held-out samples (`hu-m2-valid-s1.pbs`, SHA-256 `4e677653…043001`). Both are kept in `artifacts/pbs/`.
+
+**Value accuracy** (`pbs-value eval` on the held-out file; 120 epochs each, one thread):
+
+| Network | Train / held-out loss | Per-hand error (pots) | Game-value error (pots) | Query |
+| --- | --- | --- | --- | --- |
+| Check down | | `0.164` | `0.069` | |
+| §3's `256×256` on `hu-m2-s0-1500m` (8,674 samples) | `0.006` / `0.022` | `0.077` | | `0.34 ms` |
+| `256×256` (`54e8837a…`, 392 s) | `0.0062` / `0.0111` | `0.058` | `0.022` | `0.36 ms` |
+| `512×512` (`c191a91a…`) | `0.0048` / `0.0106` | `0.057` | `0.022` | `0.50 ms` |
+| **`256×256×256`** | `0.0037` / **`0.0091`** | **`0.053`** | `0.022` | `0.59 ms` |
+| Bins' floor | | `0.011` | | |
+
+More data halved the held-out loss and narrowed the gap between training and held-out loss (it was data-bound, §3); a third layer helps more than doubling the width. The per-hand error is still above §6's `0.04` target, so the inputs (item 2) are the next lever.
+
+**In search** (`search-match --turn --control turn --control-carry both --value-net`, 100 bb, seed 0, 3 threads): with the `256×256` net, over 2,000 deals, net leaves against continuation leaves won **`+5.63` paired (`−22.26 to +33.51`)**, a draw as in §4, with turn search p50 `537 ms` / p95 `753 ms` / max `1,404 ms` and no time-outs (1,648 s). The 10,000-deal paired match with the `256×256×256` net, the gate's size, was started by run 8 and is recorded in BUILD.md (**Now → Background run**).
