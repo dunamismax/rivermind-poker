@@ -152,13 +152,13 @@ nice -n 19 crates/target/release/multiway-search-eval --six artifacts/models/6ma
 
 ## 9. Search on the native nine-seat `9max-s2-s0-6000m` against the nine-seat champion (2026-12-05, run 8)
 
-Native `9max-s2-s0-6000m` failed `P9.13`'s gate (`−9.47`, `−16.70 to −2.24`, against `9max-o1-e50-s0`, [audit](9max-s2-s0-6000m-audit.md)), losing in the blinds to the champion's early-table shoves. Multiway search solves pre-flop all-in responses, so it was measured on the same bundle as information for the owner's decision (`blueprint evaluate --level multiway-search`, 10,000 deals, seed 0; the report, `9max-s2-s0-6000m-mw-search`, is added when its last matchup finishes); it was not recorded, since `blueprint level` records a level only for the format's champion.
+Native `9max-s2-s0-6000m` failed `P9.13`'s gate (`−9.47`, `−16.70 to −2.24`, against `9max-o1-e50-s0`, [audit](9max-s2-s0-6000m-audit.md)), losing in the blinds to the champion's early-table shoves. Multiway search solves pre-flop all-in responses, so it was measured on the same bundle as information for the owner's decision (`blueprint evaluate --level multiway-search`, 10,000 deals, seed 0, 5,556 s, [report](9max-s2-s0-6000m-mw-search.md)); it was not recorded, since `blueprint level` records a level only for the format's champion.
 
 | 100 bb | `multiway-search` on `9max-s2-s0-6000m` |
 | --- | --- |
 | Champion `9max-o1-e50-s0` | **`−17.04` (`−28.60 to −5.48`)** |
 | Its own blueprint | `+7.84` (`−0.41 to +16.09`) |
 | RiverMind Easy | `+76.95` (`+60.32 to +93.59`) |
-| Calling station | still running at this writing |
+| Calling station | `+1,089.75` (`+1,005.86 to +1,173.63`) |
 
 Search does not rescue the nine-seat blueprint against the champion: the point estimate is worse than the blueprint's own `−9.47` (on half the deals, so the two overlap). The leak is not only in the pre-flop shove responses that search re-solves.
