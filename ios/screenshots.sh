@@ -54,7 +54,7 @@ shoot() {
 	done
 }
 
-(cd "$root/web" && pnpm voice:bundle) >"$logs/voice-bundle.log" 2>&1 || { cat "$logs/voice-bundle.log" >&2; exit 1; }
+"$here/voice/frameworks.sh" "$logs/voice-frameworks.log"
 rm -rf "$out"
 shoot "RiverMind Screenshots" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max "$out" "1320 2868"
 shoot "RiverMind Screenshots iPad" com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB "$out/ipad" "2064 2752"

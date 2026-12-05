@@ -21,6 +21,7 @@ jobs:
       ios_package: ${{ steps.diff.outputs.ios_package }}
       ios_ui: ${{ steps.diff.outputs.ios_ui }}
       ios_mls: ${{ steps.diff.outputs.ios_mls }}
+      ios_voice: ${{ steps.diff.outputs.ios_voice }}
       rust: ${{ steps.diff.outputs.rust }}
     steps:
       - uses: actions/checkout@v6
@@ -273,7 +274,7 @@ jobs:
 
   # ios-ui (about 30 minutes): the app's UI tests in a simulator, against the
   # Node server built from web/, only on a change to the app, the kit's sources
-  # or the voice page the app carries. A push while one runs waits for it, and a
+  # or the native voice the app links (P8.2), whose frameworks ios/test.sh builds. A push while one runs waits for it, and a
   # later push replaces a run still waiting, so a burst of pushes runs the app's
   # tests on its first and last commits alone.
   ios-ui:
@@ -328,6 +329,43 @@ jobs:
       - run: ios/mls/build-apple.sh
       - run: swift test -Xswiftc -warnings-as-errors
         working-directory: ios/mls/swift
+
+  # ios-voice (P8.2): the app's native voice in a simulator. The media against a
+  # mediasoup Router with the site's SFrame listening at it (ios/voice/test.sh),
+  # then the voice session in one table's voice room with a person in Chromium and
+  # one in Firefox on the voice service (ios/voice/test.sh room). Only on a change
+  # to the native voice, the MLS member, the kit's voice or the site's voice.
+  ios-voice:
+    needs: changes
+    if: needs.changes.outputs.ios_voice == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: xcodebuild -version && swift --version
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm exec playwright install chromium firefox
+        working-directory: web
+      - run: ios/voice/frameworks.sh
+      - run: ios/voice/test.sh
+      - run: ios/voice/test.sh room
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-voice-logs
+          path: ios/voice/.deps/logs/
+          retention-days: 7
 
   # The Rust core (P9.3): formatting, clippy and its tests (the hand-worked rule
   # hands of rule-hands.toml, through rules.json, and a fuzz of its invariants), then its engine's

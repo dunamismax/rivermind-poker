@@ -113,6 +113,9 @@ for f in bridge/*.mm; do sources+=("$here/$f"); done
 sed -e 's/@mediasoupclient_VERSION_MAJOR@/3/' -e 's/@mediasoupclient_VERSION_MINOR@/5/' \
 	-e 's/@mediasoupclient_VERSION_PATCH@/0/' "$lmsc/version.hpp.in" > "$lmsc/include/version.hpp"
 
+# An object is made again when any of the bridge's headers is newer than it.
+newest_header=$(ls -t bridge/include/*.h bridge/*.h | head -1)
+
 compile_platform() { # sdk target
 	local sdk=$1 target=$2 out="$build/$1"
 	local sysroot; sysroot=$(xcrun --sdk "$sdk" --show-sdk-path)
@@ -121,7 +124,7 @@ compile_platform() { # sdk target
 	for src in "${sources[@]}"; do
 		local obj="$out/obj/$(echo "$src" | sed -e "s|$here/||" -e 's|[/.]|_|g').o"
 		objects+=("$obj")
-		if [ "$obj" -nt "$src" ] && [ "$obj" -nt "$0" ] && [ "$obj" -nt bridge/include/RiverMindMedia.h ]; then continue; fi
+		if [ "$obj" -nt "$src" ] && [ "$obj" -nt "$0" ] && [ "$obj" -nt "$newest_header" ]; then continue; fi
 		local lang=c++; [[ $src == *.mm ]] && lang=objective-c++
 		nice -n "$nice" xcrun --sdk "$sdk" clang++ -x "$lang" -target "$target" -isysroot "$sysroot" \
 			"${common[@]}" -c "$src" -o "$obj" &

@@ -23,6 +23,10 @@
 #                                       Firefox's mute and volume, listen only and push to
 #                                       talk, and this script matches each with what Firefox
 #                                       showed of the app's seat and heard of it
+#   ios/voice-crossplay.sh background  (P8.2) the app talks with Firefox and Chromium, goes
+#                                       to the background for twenty seconds as when the
+#                                       screen locks, comes back and leaves voice: Firefox
+#                                       must hear it throughout, and nothing once it left
 #   ios/voice-crossplay.sh network      the audio goes through a relay on this Mac's LAN
 #                                       address (web/voice/check/relay.ts); once Firefox
 #                                       hears the app, the network goes for six seconds and
@@ -40,7 +44,7 @@
 set -euo pipefail
 
 mode=${1:-call}
-case "$mode" in call | unreachable | controls | network | full) ;; *) echo "usage: ios/voice-crossplay.sh [call|unreachable|controls|network|full]" >&2; exit 2 ;; esac
+case "$mode" in call | unreachable | controls | background | network | full) ;; *) echo "usage: ios/voice-crossplay.sh [call|unreachable|controls|background|network|full]" >&2; exit 2 ;; esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -111,8 +115,10 @@ if [ -z "$udid" ]; then
 fi
 echo "server: $server, voice: $voice_port (listener on $tap_port); simulator: $simulator ($udid)"
 
-# The app first, with its voice page, so it is ready by the time the browsers are in voice.
-(cd "$root/web" && pnpm voice:bundle) >"$logs/voice-crossplay-bundle.log" 2>&1
+# The app first, so it is ready by the time the browsers are in voice: its native voice
+# (P8.2) needs the media and MLS frameworks built.
+[ -d "$here/voice/swift/Frameworks/WebRTC.xcframework" ] || "$here/voice/build-apple.sh" >"$logs/voice-crossplay-media.log" 2>&1
+[ -d "$here/mls/swift/Frameworks/RiverMindMLS.xcframework" ] || "$here/mls/build-apple.sh" >"$logs/voice-crossplay-mls.log" 2>&1
 xcodebuild build-for-testing -project "$here/RiverMind.xcodeproj" -scheme RiverMind \
 	-destination "id=$udid" -derivedDataPath "$here/DerivedData" -quiet >"$logs/voice-crossplay-build.log" 2>&1
 
@@ -145,6 +151,10 @@ unreachable)
 controls)
 	test_flag=TEST_RUNNER_RIVERMIND_VOICE_CONTROLS=1
 	only=RiverMindUITests/VoiceCrossPlayUITests/testControlsReachTheBrowser
+	;;
+background)
+	test_flag=TEST_RUNNER_RIVERMIND_VOICE_BACKGROUND=1
+	only=RiverMindUITests/VoiceCrossPlayUITests/testKeepsTalkingInTheBackground
 	;;
 network)
 	test_flag=TEST_RUNNER_RIVERMIND_VOICE_NETWORK=1
@@ -213,6 +223,39 @@ const cut = log.filter((l) => l.startsWith('VOICE-RECONNECTING '));
 console.log(`voice cross-play (network): ${(web.gapMs / 1000).toFixed(0)} s without a network, then another; ` +
 	`Firefox heard the app again ${back.toFixed(1)} s after it came back, by ${rung}; the app showed ${JSON.stringify(codes)}` +
 	`${cut.length ? ' and said it was cut off' : ''}; relayed ${JSON.stringify(web.relayedAfter)}`);
+EOF2
+	exit 0
+fi
+
+if [ "$mode" = background ]; then
+	node - "$work/results.json" "$logs/voice-crossplay-app.log" <<'EOF2'
+const fs = require('node:fs');
+const fail = (message) => { console.error(message); process.exit(1); };
+const web = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const log = fs.readFileSync(process.argv[3], 'utf8').split(/\r?\n/);
+const words = (l) => l.trim().split(/\s+/);
+const steps = log.filter((l) => l.startsWith('VOICE-STEP ')).map((l) => [words(l)[1], Number(words(l)[2])]);
+// What Firefox must see of the app in each step, from two seconds after it began to its
+// end: whether it hears the app, the share of samples that must hear it, and the seat.
+// The moment of leaving, while the room closes, is not judged.
+const want = { talking: [true, 0.8, 'talking'], background: [true, 0.8, 'talking'], back: [true, 0.8, 'talking'], leaving: null, left: [false, 0, 'out'] };
+const problems = [];
+for (let i = 0; i + 1 < steps.length; i++) {
+	const [name, start] = steps[i];
+	const end = steps[i + 1][1];
+	const seen = web.timeline.filter((s) => start + 2000 <= s.t && s.t <= end);
+	if (want[name] === null) continue;
+	if (!seen.length) { problems.push(`${name}: Firefox recorded nothing`); continue; }
+	const [hears, share, state] = want[name];
+	const heard = seen.filter((s) => s.speaking).length;
+	const states = [...new Set(seen.map((s) => String(s.state ?? 'out')))].sort();
+	if (hears && heard < share * seen.length) problems.push(`${name}: Firefox heard the app in ${heard} of ${seen.length} samples`);
+	if (!hears && heard) problems.push(`${name}: Firefox heard the app in ${heard} of ${seen.length} samples`);
+	if (!(states.length === 1 && states[0] === state)) problems.push(`${name}: Firefox showed the app's seat as ${JSON.stringify(states)}`);
+	console.log(`  ${name.padEnd(11)} ${((end - start) / 1000).toFixed(1).padStart(5)} s: Firefox heard the app in ${String(heard).padStart(3)} of ${String(seen.length).padStart(3)} samples, seat ${states.join(', ')}`);
+}
+if (problems.length) fail('voice cross-play (background): ' + problems.join('; '));
+console.log('voice cross-play (background): Firefox heard the app in front, in the background and back again, on one code; nothing once it left voice');
 EOF2
 	exit 0
 fi

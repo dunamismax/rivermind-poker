@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The native voice's checks (P8.2), in a simulator of its own, since
 # WebRTC.xcframework has no Mac slice. Builds RiverMindMedia (build-apple.sh) and
-# the MLS member (../mls/build-apple.sh) if they are missing. Needs web/'s
+# the MLS member (../mls/build-apple.sh) first (frameworks.sh). Needs web/'s
 # packages installed (pnpm install).
 #
 #   ios/voice/test.sh        the media (RiverMindMediaTests): starts the check
@@ -16,6 +16,8 @@
 # RIVERMIND_MEDIA_PORT       the check server's port (4398)
 # RIVERMIND_NATIVE_ROOM_PORT the room check's port for the app (4390)
 # RIVERMIND_MEDIA_SIMULATOR  the simulator's name ("RiverMind Media Test"), made if missing
+# RIVERMIND_NATIVE_ROOM_AUDIO phone: the room check on the phone's own audio device (the
+#                            Simulator's speaker, a tone for the microphone), as the app has it
 set -euo pipefail
 
 mode=${1:-media}
@@ -29,12 +31,8 @@ simulator=${RIVERMIND_MEDIA_SIMULATOR:-RiverMind Media Test}
 logs="$here/.deps/logs"
 mkdir -p "$logs"
 
-if [ ! -d "$here/swift/Frameworks/RiverMindMedia.xcframework/ios-arm64/Headers/RiverMindMediaCore" ] || [ ! -d "$here/swift/Frameworks/WebRTC.xcframework" ]; then
-	"$here/build-apple.sh"
-fi
-if [ ! -d "$root/ios/mls/swift/Frameworks/RiverMindMLS.xcframework" ]; then
-	"$root/ios/mls/build-apple.sh"
-fi
+# Both builds are incremental: quick once made, and never stale after a change.
+"$here/frameworks.sh" "$logs/frameworks.log"
 
 udid=$(node "$root/ios/simulator.mjs" udid "$simulator")
 if [ -z "$udid" ]; then
@@ -63,7 +61,7 @@ if [ "$mode" = room ]; then
 		sleep 0.5
 	done
 	set +e
-	TEST_RUNNER_RIVERMIND_NATIVE_ROOM="http://127.0.0.1:$room_port" \
+	TEST_RUNNER_RIVERMIND_NATIVE_ROOM="http://127.0.0.1:$room_port" TEST_RUNNER_RIVERMIND_NATIVE_ROOM_AUDIO="${RIVERMIND_NATIVE_ROOM_AUDIO:-}" \
 		xcodebuild test-without-building -scheme RiverMindMedia-Package -destination "id=$udid" \
 		-derivedDataPath "$here/.deps/DerivedData" -collect-test-diagnostics never \
 		-only-testing:RiverMindVoiceTests/NativeRoomTests > "$logs/room-test.log" 2>&1

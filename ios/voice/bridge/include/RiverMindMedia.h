@@ -67,6 +67,15 @@ typedef NS_ENUM(NSInteger, RMMediaDirection) {
 // Frames the sealer sealed, and frames not sent because it returned nil.
 @property(nonatomic, readonly) uint64_t sealedFrames;
 @property(nonatomic, readonly) uint64_t refusedFrames;
+// WebRTC's statistics for what it sends (JSON, an array of RTCStats): the
+// media source's audio level among them.
+@property(nonatomic, readonly) NSString *stats;
+// Send the microphone again (a new source, with or without WebRTC's noise
+// suppression), or no microphone at all: with none, WebRTC stops recording and
+// the phone's microphone closes (listening only).
+- (BOOL)setInputOn:(BOOL)on noiseSuppression:(BOOL)noiseSuppression error:(NSError **)error;
+// No more than this many bits a second from now on.
+- (BOOL)setMaxBitrate:(NSInteger)maxBitrate error:(NSError **)error;
 - (void)pause;
 - (void)resume;
 - (void)close;
@@ -81,6 +90,9 @@ typedef NS_ENUM(NSInteger, RMMediaDirection) {
 // Frames the opener opened, and frames it refused (played as silence).
 @property(nonatomic, readonly) uint64_t openedFrames;
 @property(nonatomic, readonly) uint64_t refusedFrames;
+// WebRTC's statistics for this person (JSON, an array of RTCStats): the
+// inbound stream's audio energy among them.
+@property(nonatomic, readonly) NSString *stats;
 // The gain WebRTC applies to this person, 0 (silent) to 10; 1 as received.
 - (void)setGain:(double)gain;
 - (void)pause;
@@ -101,6 +113,7 @@ typedef NS_ENUM(NSInteger, RMMediaDirection) {
 // accepted the producer. Send transports only.
 - (nullable RMMediaProducer *)produceMicrophoneWithCodecOptions:(nullable NSString *)codecOptions
 	maxBitrate:(NSInteger)maxBitrate
+	noiseSuppression:(BOOL)noiseSuppression
 	sealer:(id<RMFrameSealer>)sealer
 	error:(NSError **)error;
 
@@ -114,6 +127,9 @@ typedef NS_ENUM(NSInteger, RMMediaDirection) {
 
 // ICE again under the service's new parameters (transport.restart).
 - (BOOL)restartICEWithParameters:(NSString *)iceParameters error:(NSError **)error;
+// WebRTC's statistics for the transport (JSON, an array of RTCStats): the
+// candidate pair's round trip and every stream's packets.
+@property(nonatomic, readonly) NSString *stats;
 - (void)close;
 - (instancetype)init NS_UNAVAILABLE;
 @end
@@ -131,16 +147,34 @@ typedef NS_ENUM(NSInteger, RMMediaDirection) {
 // It names no key: frames are sealed outside libmediasoupclient.
 + (void)setLogHandler:(void (^_Nullable)(NSString *line))handler verbose:(BOOL)verbose;
 
-// A device with its own PeerConnection factory and WebRTC's audio unit, which
-// sets the phone's audio session to play and record for voice chat while it
-// sends or plays.
+// A device with its own PeerConnection factory and the phone's audio
+// (RMPhoneAudioDevice.mm): the microphone only while a microphone is sent,
+// play-and-record for voice chat then, playback while only listening, and the
+// session given back when neither.
 - (instancetype)init;
+// The phone's speaker, with a steady tone at this pitch for its microphone:
+// for a debug build's checks only, never a release build's.
+- (instancetype)initWithPhoneSpeakerAndToneHertz:(double)hertz;
 // A device whose microphone is a steady tone at this pitch and whose speaker
 // plays into nothing, measured by playoutLevel: for a debug build's checks
 // only (the Simulator's microphone is silent), never a release build's.
 - (instancetype)initWithTestToneHertz:(double)hertz;
-// With a test tone: the RMS of what WebRTC played over the last second (full
-// scale 1), and of the tone's own pitch in it. 0 on a phone's own audio.
+// The level of what the microphone gives now, 0 to 1; 0 while it is closed.
+@property(nonatomic, readonly) double inputLevel;
+// A call or another app has the phone's audio.
+@property(nonatomic, readonly) BOOL audioInterrupted;
+// What happens to the phone's audio, on a queue of its own: "interrupted",
+// "resumed", "route", "stopped" or "failed: <why>". Not with a test tone.
+- (void)setAudioEventHandler:(void (^_Nullable)(NSString *event))handler;
+// Whether the microphone may open at all: NO while the person only listens,
+// whatever WebRTC asks for (it may go on recording a sender it muted). YES at first.
+- (void)setMicrophoneAllowed:(BOOL)allowed;
+// Try the phone's audio again after an interruption (the app is back in front).
+- (void)resumeAudio;
+// Stop playing and recording at once and give the audio back to other apps.
+- (void)stopAudio;
+// The RMS of what WebRTC played over the last second (full scale 1), and of
+// the tone's own pitch in it; 0 on the phone's audio without a tone.
 @property(nonatomic, readonly) double playoutLevel;
 @property(nonatomic, readonly) double playoutToneLevel;
 // The router's RTP capabilities from the service's welcome (JSON).

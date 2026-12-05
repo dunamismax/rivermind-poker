@@ -5,6 +5,7 @@
 // joins as the third seat with a test tone for its microphone, and at each step posts
 // what it sees and waits for the browsers' side to check what they see of it.
 
+import AVFAudio
 import Foundation
 import RiverMindKit
 import RiverMindMLS
@@ -121,7 +122,15 @@ struct NativeRoomTests {
         print("native room: joining \(join.table) at \(join.url) as seat \(join.seat)")
         let seated = join.seated.map { VoiceIdentity(player: $0.player, seat: $0.seat) }
         var options = NativeVoiceOptions(url: URL(string: join.url)!, table: join.table, microphone: true, seated: seated)
-        options.toneHertz = 733
+        // RIVERMIND_NATIVE_ROOM_AUDIO=phone: the phone's own audio device (AVAudioEngine, the
+        // Simulator's speaker) with a tone for its microphone, as the app's debug build has it;
+        // otherwise the test tone device, which touches no audio hardware.
+        let phone = ProcessInfo.processInfo.environment["RIVERMIND_NATIVE_ROOM_AUDIO"] == "phone"
+        if phone {
+            options.speakerToneHertz = 733
+        } else {
+            options.toneHertz = 733
+        }
         let fetch: @Sendable () async throws -> String = {
             struct Token: Decodable { let token: String }
             return try JSONDecoder().decode(Token.self, from: try await harnessCall("token")).token
@@ -187,6 +196,32 @@ struct NativeRoomTests {
         try await room.setStatus(VoicePeerStatus(muted: false, deafened: false))
         try await step("talking", try await current(room))
 
+        // On the phone's own audio: a call takes the sound (the system's interruption, as
+        // AVAudioSession posts it). The engine stops, nothing more is sealed, and the room
+        // says so; when the call ends the engine is built again and the tone goes out again.
+        if phone {
+            let audio = AudioEvents()
+            room.onAudio = { audio.events.append($0) }
+            let session = AVAudioSession.sharedInstance()
+            func interruption(_ type: AVAudioSession.InterruptionType) {
+                NotificationCenter.default.post(
+                    name: AVAudioSession.interruptionNotification, object: session,
+                    userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+            }
+            interruption(.began)
+            try await Task.sleep(for: .milliseconds(500))
+            let paused = try await current(room).sealed.frames
+            try await Task.sleep(for: .seconds(2))
+            let stillPaused = try await current(room).sealed.frames
+            interruption(.ended)
+            try await Task.sleep(for: .seconds(2))
+            let resumed = try await current(room).sealed.frames
+            print("native room: interrupted \(audio.events): sealed \(paused), \(stillPaused) two seconds later, \(resumed) after it ended")
+            #expect(audio.events.prefix(2) == ["interrupted", "resumed"])
+            #expect(stillPaused - paused < 5, "the call's sound was not let go")
+            #expect(resumed - stillPaused > 25, "the tone did not go out again after the call")
+        }
+
         // 6. The voice service restarts: the room comes back in a new group by itself.
         try await step("restart", try await current(room))
         let back = try await settled(room, unlike: joined.code)
@@ -194,6 +229,11 @@ struct NativeRoomTests {
         try await step("back", back)
         _ = try await harnessCall("native/done", post: Data("{}".utf8))
     }
+}
+
+/// What the phone's audio said, in order.
+@MainActor final class AudioEvents {
+    var events: [String] = []
 }
 
 /// The check of the group's members against the table's seats (`checkSeats` in group-keys.ts).

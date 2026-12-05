@@ -1,18 +1,14 @@
-// Table voice in the app (P5D.10, D-24): the site's own TableVoice runs in a web view the
-// person never sees (`web/voice/app/bridge.svelte.ts`), and this is the app's side of the
-// bridge to it. The app hands the page the table and the guest's relations as protocol v2
-// JSON and each tap as a command; the page sends back what the table shows of voice. So
-// voice decides nothing here: joining, the group, the keys, the voice code, who is heard
-// and how loud are the page's, as they are on the site.
-//
-// What the app adds is the phone's: voice ends when the app goes to the background or a
-// call takes the audio (Q-16 as D-24 changed it), and the table then says so and offers
-// voice again with one tap.
+// Table voice in the app (P5D.10, P8.2): what the table's screens draw from and send their
+// taps to. Since P8.2 voice is native: `NativeTableVoice` (the site's TableVoice ported to
+// Swift) over the native voice room, and this is the screens' handle on it. P5D.10 ran the
+// site's own voice code in a web view the person never saw, which ended voice whenever the
+// app went to the background (Q-16); the state and commands below are still that bridge's
+// shapes, which the native voice keeps, so the screens did not change.
 
 import Foundation
 import Observation
 
-/// What the page says of voice: TableVoice's own fields, and each seat's voice.
+/// What the table shows of voice: TableVoice's own fields, and each seat's voice.
 public struct VoiceState: Decodable, Sendable, Equatable {
     /// `idle` (not offered here), `offer` (the card is up), `joining`, `in`, `reconnecting`,
     /// `out` (offered, and the person is out of it) or `failed`.
@@ -65,7 +61,7 @@ public struct SeatVoiceState: Decodable, Sendable, Equatable {
     public var volume: Double
 }
 
-/// A tap, for the page's TableVoice.
+/// A tap, for TableVoice.
 public enum VoiceCommand: Equatable, Sendable {
     /// The voice card's buttons: `join`, `listen` or `not-now`.
     case choose(String)
@@ -78,61 +74,10 @@ public enum VoiceCommand: Equatable, Sendable {
     case setBitrate(Int)
     case setAsk(Bool)
     case setSpatial(Bool)
-    /// Run RFC 9605's vectors in the page (a debug build's UI tests).
-    case vectors
-    /// What the page hears of each stream (a debug build's UI tests).
-    case diagnostics
-
-    /// The command as the page reads it.
-    public var json: [String: any Sendable] {
-        switch self {
-        case let .choose(choice): ["name": "choose", "choice": choice]
-        case .offer: ["name": "offer"]
-        case .leave: ["name": "leave"]
-        case .speak: ["name": "speak"]
-        case .listenOnly: ["name": "listenOnly"]
-        case .resumeSound: ["name": "resumeSound"]
-        case .toggleSelfMute: ["name": "toggleSelfMute"]
-        case .toggleDeafen: ["name": "toggleDeafen"]
-        case .press: ["name": "press"]
-        case .release: ["name": "release"]
-        case let .toggleMute(ref): ["name": "toggleMute", "ref": ref]
-        case let .setVolume(ref, volume): ["name": "setVolume", "ref": ref, "volume": volume]
-        case let .setPushToTalk(value): ["name": "setPushToTalk", "value": value]
-        case let .setDenoise(value): ["name": "setDenoise", "value": value]
-        case let .setBitrate(value): ["name": "setBitrate", "value": value]
-        case let .setAsk(value): ["name": "setAsk", "value": value]
-        case let .setSpatial(value): ["name": "setSpatial", "value": value]
-        case .vectors: ["name": "vectors"]
-        case .diagnostics: ["name": "diagnostics"]
-        }
-    }
 }
 
-/// What the page's run of RFC 9605's vectors found (`sframe-vectors.ts`'s `VectorCheck`).
-public struct VectorCheck: Decodable, Sendable, Equatable {
-    public var headers: Int
-    public var frames: Int
-    public var otherSuites: Int
-    public var failures: [String]
-}
-
-public enum VectorResult: Sendable, Equatable {
-    case checked(VectorCheck)
-    case failed(String)
-
-    /// One line, for a debug build's panel.
-    public var text: String {
-        switch self {
-        case let .checked(check):
-            "SFrame vectors: \(check.headers) headers, \(check.frames) frames, \(check.failures.count) failures"
-        case let .failed(error): "SFrame vectors failed: \(error)"
-        }
-    }
-}
-
-/// One stream the page hears (`TableVoice.diagnostics()`'s `heard`): whose seat, the gain
-/// its person's volume gives it, and whether sound is arriving in it now.
+/// One stream voice hears (`TableVoice.diagnostics()`'s `heard`): whose seat, the gain its
+/// person's volume gives it, and whether sound is arriving in it now.
 public struct HeardVoice: Decodable, Sendable, Equatable {
     public var seat: Int?
     public var gain: Double?
@@ -145,143 +90,33 @@ public struct HeardVoice: Decodable, Sendable, Equatable {
     }
 }
 
-/// Why voice ended without the person leaving it.
-public enum VoiceEnding: String, Sendable, Equatable {
-    case background, interruption
-}
-
 @MainActor @Observable public final class AppVoice {
-    /// The page's newest word on voice; nil until it has said anything.
-    public private(set) var state: VoiceState?
-    /// The page has loaded and takes the table.
-    public private(set) var ready = false
-    /// The page's last error, for the panel and the logs.
-    public private(set) var problem: String?
-    /// Voice ended by itself, and the table says so until the person joins again or
-    /// dismisses it.
-    public private(set) var ended: VoiceEnding?
-    /// The microphone's level as the page measures what it sends, 0 to 1, while in voice
-    /// with the microphone; the panel's meter lights `VoiceWords.lit(level)` lamps.
-    public private(set) var level = 0.0
-    /// What RFC 9605's vectors gave in the page, once asked (`VoiceCommand.vectors`).
-    public private(set) var vectors: VectorResult?
-    /// What the page hears of each stream, once asked (`VoiceCommand.diagnostics`).
-    public private(set) var heard: [HeardVoice]?
-
-    /// Runs a script in the page; the web view's host sets it.
-    @ObservationIgnored public var run: (@MainActor (String) -> Void)?
-
-    @ObservationIgnored private var sent: String?
-    @ObservationIgnored private var waiting: String?
+    /// Table voice in the app's own code, once the table has one.
+    public private(set) var native: NativeTableVoice?
+    /// Show what voice hears of each stream (a debug build's checks).
+    public var diagnosing = false
 
     public init() {}
 
+    /// What the table shows of voice; nil until the table has a voice.
+    public var state: VoiceState? { native?.state }
+    /// The microphone's level, 0 to 1, while in voice with it: the panel's meter lights
+    /// `VoiceWords.lit(level)` lamps.
+    public var level: Double { native?.level ?? 0 }
+    /// What voice hears of each stream, while `diagnosing`.
+    public var heard: [HeardVoice]? { diagnosing ? native?.heard : nil }
+
+    public func use(_ voice: NativeTableVoice) {
+        native = voice
+    }
+
     /// The table changed: who is seated, and whether the guest may be in voice.
     public func update(view: TableView?, relations: [RelationItem]) {
-        guard let view, let script = try? Self.updateScript(view: view, relations: relations) else { return }
-        guard script != sent else { return }
-        if ready, let run {
-            sent = script
-            run(script)
-        } else {
-            waiting = script
-        }
+        guard let view else { return }
+        native?.update(view: view, relations: relations)
     }
 
     public func send(_ command: VoiceCommand) {
-        guard ready, let run, let script = Self.commandScript(command) else { return }
-        if case .choose = command { ended = nil }
-        run(script)
-    }
-
-    /// A message the page posted to the `voice` handler, as JSON.
-    public func receive(_ data: Data) {
-        guard let message = try? JSONDecoder().decode(Message.self, from: data) else { return }
-        switch message.kind {
-        case "ready":
-            ready = true
-            if let script = waiting, let run {
-                waiting = nil
-                sent = script
-                run(script)
-            }
-        case "state":
-            if let next = message.state { state = next }
-        case "vectors":
-            vectors = message.check.map { .checked($0) } ?? .failed(message.error ?? "no answer")
-        case "diagnostics":
-            heard = message.heard ?? []
-        case "level":
-            level = message.level ?? 0
-        case "interrupted":
-            end(.interruption)
-        case "error":
-            problem = message.message
-        default:
-            break
-        }
-    }
-
-    /// The page was loaded again (its process ended, or the app reloaded it): nothing it
-    /// was told before stands.
-    public func reloaded() {
-        ready = false
-        waiting = sent ?? waiting
-        sent = nil
-        state = nil
-        level = 0
-        heard = nil
-    }
-
-    /// The app went to the background, or a call took the audio: WebKit stops the page's
-    /// audio and ends its microphone, so leave voice cleanly, and say so on return.
-    public func end(_ why: VoiceEnding) {
-        guard let state, state.inVoice || state.phase == "joining" else { return }
-        guard ended == nil else { return }
-        send(.leave)
-        ended = why
-    }
-
-    /// “Join voice” after it ended by itself: back in as the person was, talking or not.
-    public func joinAgain(talking: Bool) {
-        ended = nil
-        send(.choose(talking ? "join" : "listen"))
-    }
-
-    public func dismissEnded() { ended = nil }
-
-    /// What the table says once voice ended by itself.
-    public static func endedText(_ why: VoiceEnding) -> String {
-        switch why {
-        case .background: "Voice ended when RiverMind went to the background."
-        case .interruption: "Voice ended for a call."
-        }
-    }
-
-    /// `rivermind.update(view, relations)`, with both as JSON.
-    public static func updateScript(view: TableView, relations: [RelationItem]) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let viewText = String(decoding: try encoder.encode(view), as: UTF8.self)
-        let relationsText = String(decoding: try encoder.encode(relations), as: UTF8.self)
-        return "window.rivermind.update(\(viewText), \(relationsText))"
-    }
-
-    /// `rivermind.command(command)`, as JSON.
-    public static func commandScript(_ command: VoiceCommand) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: command.json, options: [.sortedKeys]) else {
-            return nil
-        }
-        return "window.rivermind.command(\(String(decoding: data, as: UTF8.self)))"
-    }
-
-    private struct Message: Decodable {
-        var kind: String
-        var state: VoiceState?
-        var message: String?
-        var level: Double?
-        var check: VectorCheck?
-        var error: String?
-        var heard: [HeardVoice]?
+        native?.command(command)
     }
 }

@@ -56,6 +56,8 @@ public final class NativeVoiceRoom {
     /// The connection was lost and the room is coming back, or has.
     public var onReconnecting: ((Int) -> Void)?
     public var onReconnected: (() -> Void)?
+    /// What happened to the phone's audio (NativeVoiceSession.onAudio).
+    public var onAudio: ((String) -> Void)?
     public var log: (String) -> Void = { _ in }
 
     private init(options: NativeVoiceOptions, token: NativeVoiceToken) {
@@ -93,6 +95,7 @@ public final class NativeVoiceRoom {
         }
         made.onEpoch = { [weak self] epoch in self?.onEpoch?(epoch) }
         made.onChange = { [weak self] in self?.onChange?() }
+        made.onAudio = { [weak self] event in self?.onAudio?(event) }
         session = made
         tries = 0
         if let epoch = made.epoch { onEpoch?(epoch) }
@@ -200,6 +203,39 @@ public final class NativeVoiceRoom {
     public func setVolume(player: String, _ volume: Double) async throws {
         options.volumes[player] = volume
         try await session?.setVolume(player: player, volume).value
+    }
+
+    /// WebRTC's noise suppression on top of the phone's voice processing: kept across
+    /// reconnections.
+    public func setNoiseSuppression(_ on: Bool) async throws {
+        options.noiseSuppression = on
+        try await session?.setNoiseSuppression(on).value
+    }
+
+    /// The most the microphone sends, in bits a second: kept across reconnections.
+    public func setBitrate(_ bitrate: Int) async throws {
+        options.bitrate = bitrate
+        try await session?.setBitrate(bitrate).value
+    }
+
+    /// The microphone's level now, 0 to 1.
+    public func inputLevel() async -> Double {
+        await session?.inputLevel() ?? 0
+    }
+
+    /// Each person's audio energy so far, by peer.
+    public func energies() async -> [String: NativeEnergy] {
+        await session?.energies() ?? [:]
+    }
+
+    /// The connection's round trip and packets, for the quality mark.
+    public func connection() async -> NativeConnection? {
+        await session?.connection()
+    }
+
+    /// Try the phone's audio again (the app is back in front after an interruption).
+    public func resumeAudio() {
+        session?.resumeAudio()
     }
 
     /// The table's seats changed.

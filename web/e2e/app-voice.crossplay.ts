@@ -29,7 +29,7 @@ import {
 // kept must be ciphertext, with no audio level on any packet and no tone in it.
 // Everything found goes to CROSSPLAY_RESULTS.
 
-// Which run of the script this is: `call`, `unreachable`, `controls` or `full`.
+// Which run of the script this is: `call`, `unreachable`, `controls`, `background`, `network` or `full`.
 const MODE = process.env.CROSSPLAY_MODE ?? 'call';
 
 // Between the harmonics of the 50 Hz frame rate (decodeTone).
@@ -456,6 +456,69 @@ test('the app comes back when the media worker dies, and its controls reach a br
 		sampling = false;
 		await sampler;
 		results.timeline = timeline;
+		results.csp = [fox, chrome].flatMap((one) => one.violations);
+		save();
+		expect(results.csp).toEqual([]);
+	} finally {
+		sampling = false;
+		await sampler.catch(() => {});
+		results.timeline = timeline;
+		save();
+		await Promise.all([fox, chrome].map((one) => one.close()));
+	}
+});
+
+// `ios/voice-crossplay.sh background` (P8.2): once the app is in voice with Firefox and
+// Chromium and Firefox hears it, Firefox records what it shows of the app's seat and whether
+// it hears the app, every quarter second, while the app talks in front, goes to the
+// background and stays there, comes back, and leaves voice; the script matches that with
+// the app's VOICE-STEP lines.
+test('the app talks on in the background, and its microphone stops when it leaves', async ({
+	baseURL
+}, testInfo) => {
+	const tableFile = process.env.CROSSPLAY_TABLE_FILE;
+	const resultsFile = process.env.CROSSPLAY_RESULTS;
+	const doneFile = process.env.CROSSPLAY_DONE_FILE;
+	test.skip(
+		!tableFile || !resultsFile || !doneFile || MODE !== 'background',
+		'run by ios/voice-crossplay.sh background'
+	);
+	const results: Record<string, unknown> = {};
+	const save = () => writeFileSync(resultsFile!, JSON.stringify(results, null, 1));
+	const { fox, chrome, tableId, seats, before, names } = await twoInVoice(testInfo, baseURL!);
+	const timeline: Sample[] = [];
+	let sampling = true;
+	let sampler: Promise<void> = Promise.resolve();
+	try {
+		results.before = before;
+		writeFileSync(tableFile!, JSON.stringify({ tableId, names }));
+		const appSeat = async () =>
+			(await diagnostics(fox.page)).heard.find(
+				(one) => one.seat !== null && !seats.includes(one.seat)
+			) ?? null;
+		await expect.poll(appSeat, { timeout: 300_000, intervals: [500] }).not.toBeNull();
+		const seat = (await appSeat())!.seat!;
+		results.appSeat = seat;
+		results.withApp = await sharedCode([fox.page, chrome.page], before);
+		await expect
+			.poll(async () => (await appSeat())?.speaking ?? false, { timeout: 60_000 })
+			.toBe(true);
+		results.heardAt = Date.now();
+		save();
+		sampler = (async () => {
+			while (sampling) {
+				timeline.push(await sampleOf(fox.page, seat));
+				await fox.page.waitForTimeout(250);
+			}
+		})();
+		const started = Date.now();
+		while (!existsSync(doneFile!) && Date.now() - started < 540_000) {
+			await fox.page.waitForTimeout(1000);
+		}
+		sampling = false;
+		await sampler;
+		results.timeline = timeline;
+		results.after = await sharedCode([fox.page, chrome.page], results.withApp as string);
 		results.csp = [fox, chrome].flatMap((one) => one.violations);
 		save();
 		expect(results.csp).toEqual([]);

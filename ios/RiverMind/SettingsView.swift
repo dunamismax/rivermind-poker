@@ -6,8 +6,8 @@ import SwiftUI
 /// their mute. Opened from the
 /// lobby's toolbar and from the table's bar, as a sheet over either.
 ///
-/// Voice's settings are the voice page's own, kept in its storage as the site keeps them
-/// in a browser's, so they read and change through a voice page: the table's when the
+/// Voice's settings are table voice's own, kept on the phone as the site keeps them in a
+/// browser's storage, so they read and change through a table voice: the table's when the
 /// sheet is opened there, or one of the sheet's own from the lobby.
 struct SettingsView: View {
     @Bindable var preferences: Preferences
@@ -16,7 +16,6 @@ struct SettingsView: View {
     let client: APIClient
     @Environment(\.dismiss) private var dismiss
     @State private var own: AppVoice?
-    @State private var page: VoicePage?
 
     var body: some View {
         NavigationStack {
@@ -100,62 +99,51 @@ struct SettingsView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings")
         }
-        // The sheet's own voice page, from the lobby: a transparent point, where WebKit runs it.
-        .background(alignment: .topLeading) {
-            if let page { VoicePageView(page: page).frame(width: 1, height: 1).allowsHitTesting(false) }
-        }
         .onAppear {
             // “Play the turn sound” from the lobby: its player is made in the background.
             TableSounds.shared.prepare()
-            guard voice == nil, page == nil, VoicePage.bundled != nil else { return }
+            guard voice == nil, own == nil else { return }
             let mine = AppVoice()
+            mine.use(NativeVoice.make(client: client))
             own = mine
-            page = VoicePage(voice: mine, client: client)
         }
     }
 
     private var shown: AppVoice? { voice ?? own }
 
     @ViewBuilder private var voiceSection: some View {
-        if VoicePage.bundled != nil {
-            Section {
-                if let voice = shown, let state = voice.state {
-                    Toggle(
-                        "Ask each time (otherwise the app remembers your choice)",
-                        isOn: Binding(get: { state.ask }, set: { voice.send(.setAsk($0)) })
-                    )
-                    .accessibilityIdentifier("settings.voice.ask")
-                    Toggle(
-                        "Push to talk (hold the talk button)",
-                        isOn: Binding(get: { state.pushToTalk }, set: { voice.send(.setPushToTalk($0)) })
-                    )
-                    .accessibilityIdentifier("settings.voice.pushToTalk")
-                    Toggle(
-                        "Stronger noise suppression",
-                        isOn: Binding(get: { state.denoise }, set: { voice.send(.setDenoise($0)) })
-                    )
-                    .accessibilityIdentifier("settings.voice.denoise")
-                    Picker(
-                        "Quality",
-                        selection: Binding(get: { state.bitrate }, set: { voice.send(.setBitrate($0)) })
-                    ) {
-                        ForEach(VoiceWords.bitrates, id: \.rate) { Text($0.text).tag($0.rate) }
-                    }
-                    .accessibilityIdentifier("settings.voice.bitrate")
-                    Toggle(
-                        "Each voice from its seat's side of the table",
-                        isOn: Binding(get: { state.spatial }, set: { voice.send(.setSpatial($0)) })
-                    )
-                    .accessibilityIdentifier("settings.voice.spatial")
-                } else {
-                    ProgressView("Reading the voice settings")
-                        .accessibilityIdentifier("settings.voice.loading")
+        Section {
+            if let voice = shown, let state = voice.state {
+                Toggle(
+                    "Ask each time (otherwise the app remembers your choice)",
+                    isOn: Binding(get: { state.ask }, set: { voice.send(.setAsk($0)) })
+                )
+                .accessibilityIdentifier("settings.voice.ask")
+                Toggle(
+                    "Push to talk (hold the talk button)",
+                    isOn: Binding(get: { state.pushToTalk }, set: { voice.send(.setPushToTalk($0)) })
+                )
+                .accessibilityIdentifier("settings.voice.pushToTalk")
+                Toggle(
+                    "Stronger noise suppression",
+                    isOn: Binding(get: { state.denoise }, set: { voice.send(.setDenoise($0)) })
+                )
+                .accessibilityIdentifier("settings.voice.denoise")
+                Picker(
+                    "Quality",
+                    selection: Binding(get: { state.bitrate }, set: { voice.send(.setBitrate($0)) })
+                ) {
+                    ForEach(VoiceWords.bitrates, id: \.rate) { Text($0.text).tag($0.rate) }
                 }
-            } header: {
-                Text("Table voice")
-            } footer: {
-                Text("The same settings as the voice panel at a table. They stay on this phone.")
+                .accessibilityIdentifier("settings.voice.bitrate")
+            } else {
+                ProgressView("Reading the voice settings")
+                    .accessibilityIdentifier("settings.voice.loading")
             }
+        } header: {
+            Text("Table voice")
+        } footer: {
+            Text("The same settings as the voice panel at a table. They stay on this phone.")
         }
     }
 }

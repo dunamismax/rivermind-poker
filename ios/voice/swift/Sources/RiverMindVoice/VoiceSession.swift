@@ -52,6 +52,12 @@ public struct NativeVoiceOptions: Sendable {
     /// A debug build's checks only: the microphone is a steady tone at this pitch and
     /// the speaker plays into nothing (RMMediaDevice's test tone). Never a release build's.
     public var toneHertz: Double?
+    /// A debug build's checks only: the phone's own speaker and audio session, with a
+    /// steady tone at this pitch for its microphone. Never a release build's.
+    public var speakerToneHertz: Double?
+    /// WebRTC's noise suppression on top of the phone's voice processing (the setting
+    /// the site calls “Reduce background noise”).
+    public var noiseSuppression = true
 
     public init(url: URL, table: String, microphone: Bool, seated: [VoiceIdentity]) {
         self.url = url
@@ -235,6 +241,9 @@ public final class NativeVoiceSession {
     var onEpoch: ((NativeVoiceEpoch) -> Void)?
     var onChange: (() -> Void)?
     var onClose: ((Int, String) -> Void)?
+    /// What happened to the phone's audio: "interrupted", "resumed", "route", "stopped" or
+    /// "failed: <why>" (RMMediaDevice's audio events).
+    var onAudio: ((String) -> Void)?
     var log: (String) -> Void = { _ in }
 
     private init(options: NativeVoiceOptions, socket: VoiceSocket, welcome: VoiceHelloResponse) {
@@ -357,8 +366,16 @@ public final class NativeVoiceSession {
     /// its send transport the first time it is asked to send.
     func setMicrophone(_ on: Bool) -> Task<Void, any Error> {
         options.microphone = on
+        let device = device
         return later { [self] in
-            if producer != nil {
+            // The microphone opens only while the person sends at all: listening only, it
+            // stays closed whatever WebRTC asks of the device.
+            if let device { try await Self.media.run { device.value.setMicrophoneAllowed(on) } }
+            if let producer {
+                // No microphone track: WebRTC stops recording, and the phone's microphone
+                // closes (listening only), as the page's replaceTrack(null) does.
+                let noise = options.noiseSuppression
+                try await Self.media.run { try producer.value.setInputOn(on, noiseSuppression: noise) }
                 try await pause(!on || !options.sending)
                 return
             }
@@ -378,6 +395,24 @@ public final class NativeVoiceSession {
     func setStatus(_ status: VoicePeerStatus) -> Task<Void, any Error> {
         options.status = status
         return later { [self] in try await sendStatus() }
+    }
+
+    /// WebRTC's noise suppression on or off: the microphone's track is made again.
+    func setNoiseSuppression(_ on: Bool) -> Task<Void, any Error> {
+        options.noiseSuppression = on
+        return later { [self] in
+            guard let producer, options.microphone else { return }
+            try await Self.media.run { try producer.value.setInputOn(true, noiseSuppression: on) }
+        }
+    }
+
+    /// Send no more than this many bits a second from now on.
+    func setBitrate(_ bitrate: Int) -> Task<Void, any Error> {
+        options.bitrate = bitrate
+        return later { [self] in
+            guard let producer else { return }
+            try await Self.media.run { try producer.value.setMaxBitrate(bitrate) }
+        }
     }
 
     /// Hear nobody, or everyone again but those this person muted.
@@ -432,6 +467,57 @@ public final class NativeVoiceSession {
         socket.close()
     }
 
+    /// Try the phone's audio again after an interruption whose end never came.
+    func resumeAudio() {
+        guard let device else { return }
+        Task { try? await Self.media.run { device.value.resumeAudio() } }
+    }
+
+    /// The microphone's level now, 0 to 1.
+    func inputLevel() async -> Double {
+        guard let device else { return 0 }
+        return (try? await Self.media.run { device.value.inputLevel }) ?? 0
+    }
+
+    /// Each person's audio energy so far, by peer (inbound-rtp's totalAudioEnergy and
+    /// totalSamplesDuration), from which the table tells who is speaking.
+    func energies() async -> [String: NativeEnergy] {
+        var found: [String: NativeEnergy] = [:]
+        for one in heard.values {
+            let consumer = one.consumer
+            guard let text = try? await Self.media.run({ consumer.value.stats }) else { continue }
+            for stat in NativeStats.parse(text) where stat["type"] as? String == "inbound-rtp" {
+                if let energy = stat["totalAudioEnergy"] as? Double, let duration = stat["totalSamplesDuration"] as? Double {
+                    found[one.peer] = NativeEnergy(energy: energy, duration: duration)
+                }
+            }
+        }
+        return found
+    }
+
+    /// The connection's round trip and the audio packets received and lost so far, for
+    /// the table's quality mark.
+    func connection() async -> NativeConnection {
+        var reading = NativeConnection()
+        for transport in [recv, send].compactMap({ $0 }) {
+            let handle = transport.handle
+            guard let text = try? await Self.media.run({ handle.value.stats }) else { continue }
+            for stat in NativeStats.parse(text) {
+                let type = stat["type"] as? String
+                if type == "candidate-pair", stat["nominated"] as? Bool == true || stat["selected"] as? Bool == true,
+                   let rtt = stat["currentRoundTripTime"] as? Double
+                {
+                    reading.rtt = max(reading.rtt ?? 0, rtt)
+                }
+                if type == "inbound-rtp", stat["kind"] as? String == "audio" {
+                    reading.packets += (stat["packetsReceived"] as? Int) ?? 0
+                    reading.lost += (stat["packetsLost"] as? Int) ?? 0
+                }
+            }
+        }
+        return reading
+    }
+
     // MARK: Inside
 
     private func pause(_ paused: Bool) async throws {
@@ -468,9 +554,11 @@ public final class NativeVoiceSession {
         keys.close()
         let consumers = heard.values.map(\.consumer)
         heard = [:]
-        let (send, recv, producer) = (send?.handle, recv?.handle, producer)
+        let (send, recv, producer, device) = (send?.handle, recv?.handle, producer, device)
         Task {
             try? await Self.media.run {
+                // The microphone and the speaker stop now, not when WebRTC lets them go.
+                device?.value.stopAudio()
                 for consumer in consumers { consumer.value.close() }
                 producer?.value.close()
                 send?.value.close()
@@ -481,10 +569,21 @@ public final class NativeVoiceSession {
 
     private func start() async throws {
         let tone = options.toneHertz
+        let speakerTone = options.speakerToneHertz
         let device = try await Self.media.run {
-            MediaHandle(tone.map { RMMediaDevice(testToneHertz: $0) } ?? RMMediaDevice())
+            if let tone { return MediaHandle(RMMediaDevice(testToneHertz: tone)) }
+            if let speakerTone { return MediaHandle(RMMediaDevice(phoneSpeakerAndToneHertz: speakerTone)) }
+            return MediaHandle(RMMediaDevice())
         }
         self.device = device
+        let handler: @Sendable (String) -> Void = { [weak self] event in
+            Task { @MainActor in self?.audio(event) }
+        }
+        let microphone = options.microphone
+        try await Self.media.run {
+            device.value.setAudioEventHandler(handler)
+            device.value.setMicrophoneAllowed(microphone)
+        }
         let capabilities = try jsonText(welcome.routerRtpCapabilities)
         try await Self.media.run { try device.value.loadRouterRTPCapabilities(capabilities) }
         log("voice: in the room as \(welcome.peer) with \(welcome.peers.count) others")
@@ -621,6 +720,12 @@ public final class NativeVoiceSession {
         changed()
     }
 
+    private func audio(_ event: String) {
+        guard !closed else { return }
+        log("voice: audio \(event)")
+        onAudio?(event)
+    }
+
     private func produce() async throws {
         guard let send, options.microphone, producer == nil, silencedUntil == nil else { return }
         let frames = frames
@@ -634,6 +739,7 @@ public final class NativeVoiceSession {
             return sealed
         }
         let bitrate = options.bitrate
+        let noise = options.noiseSuppression
         // docs/voice.md: mono, in-band FEC, DTX, 64 kbps on average, 20 ms frames.
         let codec = try jsonText(
             .object([
@@ -642,7 +748,8 @@ public final class NativeVoiceSession {
             ]))
         let transport = send.handle
         producer = try await Self.media.run {
-            MediaHandle(try transport.value.produceMicrophone(withCodecOptions: codec, maxBitrate: bitrate, sealer: sealer))
+            MediaHandle(try transport.value.produceMicrophone(
+                withCodecOptions: codec, maxBitrate: bitrate, noiseSuppression: noise, sealer: sealer))
         }
         producerPaused = false
         if !options.sending { try await pause(true) }
@@ -850,4 +957,29 @@ public struct NativeVoiceReport: Codable, Sendable, Equatable {
     public var playoutToneLevel: Double
     public var iceRestarts: Int
     public var silencedUntil: Int?
+}
+
+/// One person's audio energy so far (inbound-rtp), as the page's Playback reads it.
+public struct NativeEnergy: Sendable, Equatable {
+    public var energy: Double
+    public var duration: Double
+}
+
+/// The connection's round trip in seconds, and the audio packets received and lost so far.
+public struct NativeConnection: Sendable, Equatable {
+    public var rtt: Double?
+    public var packets = 0
+    public var lost = 0
+}
+
+/// WebRTC's statistics as the bridge gives them: a JSON list of RTCStats objects.
+enum NativeStats {
+    static func parse(_ text: String) -> [[String: Any]] {
+        guard let data = text.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data)
+        else { return [] }
+        if let list = value as? [[String: Any]] { return list }
+        if let map = value as? [String: [String: Any]] { return Array(map.values) }
+        return []
+    }
 }

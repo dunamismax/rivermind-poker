@@ -107,6 +107,7 @@
 			name = RiverMind;
 			packageProductDependencies = (
 				0225D3EA3EC270FD52740D61 /* RiverMindKit */,
+				A1C0FFEE7E57B0A7D0000002 /* RiverMindVoice */,
 			);
 			productName = RiverMind;
 			productReference = 65D23449854673CC7B8100CB /* RiverMind.app */;
@@ -165,6 +166,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				68B08E9DDB4E6613D99CECC5 /* XCLocalSwiftPackageReference "RiverMindKit" */,
+				A1C0FFEE7E57B0A7D0000001 /* XCLocalSwiftPackageReference "voice/swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DF12B94B131075C62B709E35 /* Products */;
@@ -319,7 +321,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
@@ -390,7 +392,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
@@ -486,12 +488,21 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = RiverMindKit;
 		};
+		A1C0FFEE7E57B0A7D0000001 /* XCLocalSwiftPackageReference "voice/swift" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = voice/swift;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		0225D3EA3EC270FD52740D61 /* RiverMindKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RiverMindKit;
+		};
+		A1C0FFEE7E57B0A7D0000002 /* RiverMindVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1C0FFEE7E57B0A7D0000001 /* XCLocalSwiftPackageReference "voice/swift" */;
+			productName = RiverMindVoice;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -53,8 +53,9 @@ if [ -z "$udid" ]; then
 fi
 echo "server: $server; simulator: $simulator ($udid)"
 
-# The app first, so it is ready by the time the browsers have sat down, with its voice page.
-(cd "$root/web" && pnpm voice:bundle) >"$logs/crossplay-voice-bundle.log" 2>&1
+# The app first, so it is ready by the time the browsers have sat down, with the frameworks
+# its native voice links (P8.2).
+"$here/voice/frameworks.sh" "$logs/crossplay-voice-frameworks.log"
 xcodebuild build-for-testing -project "$here/RiverMind.xcodeproj" -scheme RiverMind \
 	-destination "id=$udid" -derivedDataPath "$here/DerivedData" -quiet >"$logs/crossplay-build.log" 2>&1
 

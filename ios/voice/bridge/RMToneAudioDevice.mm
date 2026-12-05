@@ -40,6 +40,7 @@ constexpr UInt32 kFrames = 480;  // 10 ms, as WebRTC's audio device moves audio
 		_running = false;
 		_playoutRMS = 0;
 		_playoutToneRMS = 0;
+		_microphoneAllowed = YES;
 	}
 	return self;
 }
@@ -133,7 +134,7 @@ constexpr UInt32 kFrames = 480;  // 10 ms, as WebRTC's audio device moves audio
 		@autoreleasepool {
 			id<RTCAudioDeviceDelegate> delegate = _delegate;
 			stamp.mHostTime = mach_absolute_time();
-			if (delegate && _recording.load()) {
+			if (delegate && _recording.load() && self.microphoneAllowed) {
 				for (UInt32 n = 0; n < kFrames; n++) {
 					input[n] = static_cast<int16_t>(0.3 * 32767 * std::sin(_phase));
 					_phase = std::fmod(_phase + step, 2 * M_PI);

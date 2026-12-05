@@ -170,7 +170,8 @@ struct NativeMediaTests {
         ])
         let producer = try await queue.run {
             MediaHandle(
-                try send.value.produceMicrophone(withCodecOptions: options, maxBitrate: 64000, sealer: sealer))
+                // Without WebRTC's noise suppression, which takes this steady tone for noise.
+                try send.value.produceMicrophone(withCodecOptions: options, maxBitrate: 64000, noiseSuppression: false, sealer: sealer))
         }
         let (producerId, sent) = try await queue.run { (producer.value.producerId, producer.value.rtpParameters) }
         #expect(sent.contains("audio/opus"))
@@ -221,6 +222,33 @@ struct NativeMediaTests {
         #expect(toneLevel > 0.1)
         #expect(toneLevel > 0.8 * level)
 
+        // WebRTC's statistics parse: the inbound stream's energy, the transport's pair.
+        let (consumerStats, transportStats) = try await queue.run { (consumer.value.stats, recv.value.stats) }
+        let inbound = try #require((try object(consumerStats) as? [[String: Any]])?.first { $0["type"] as? String == "inbound-rtp" })
+        #expect((inbound["totalAudioEnergy"] as? Double ?? 0) > 0)
+        #expect((try object(transportStats) as? [[String: Any]])?.contains { $0["type"] as? String == "candidate-pair" } == true)
+
+        // A live bitrate change, then the microphone given up (listening only): no frame is
+        // sealed while it is off, and frames come again when it is back.
+        try await queue.run { try producer.value.setMaxBitrate(32000) }
+        try await queue.run {
+            try producer.value.setInputOn(false, noiseSuppression: false)
+            device.value.setMicrophoneAllowed(false)
+        }
+        try await Task.sleep(for: .seconds(1))
+        let off = try await queue.run { producer.value.sealedFrames }
+        try await Task.sleep(for: .seconds(2))
+        let stillOff = try await queue.run { producer.value.sealedFrames }
+        try await queue.run {
+            device.value.setMicrophoneAllowed(true)
+            try producer.value.setInputOn(true, noiseSuppression: false)
+        }
+        try await Task.sleep(for: .seconds(2))
+        let back = try await queue.run { producer.value.sealedFrames }
+        print("native media: sealed \(off) with the microphone off, \(stillOff) two seconds later, \(back) once it was back")
+        #expect(stillOff - off < 5)
+        #expect(back - stillOff > 50)
+
         try await queue.run {
             consumer.value.close()
             producer.value.close()
@@ -241,7 +269,7 @@ struct NativeMediaTests {
         let refusing = FrameSealer { _ in nil }
         let producer = try await queue.run {
             MediaHandle(
-                try send.value.produceMicrophone(withCodecOptions: options, maxBitrate: 64000, sealer: refusing))
+                try send.value.produceMicrophone(withCodecOptions: options, maxBitrate: 64000, noiseSuppression: true, sealer: refusing))
         }
         let producerId = try await queue.run { producer.value.producerId }
         try await Task.sleep(for: .seconds(3))

@@ -89,9 +89,6 @@ struct VoiceSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if let state = voice.state {
                         if state.inVoice { panel(state) } else { card(state) }
-                    } else if let problem = voice.problem {
-                        Text(problem).kitFont(Metrics.textS).foregroundStyle(Palette.redLight.color)
-                            .accessibilityIdentifier("voice.failure")
                     } else {
                         ProgressView()
                     }
@@ -114,7 +111,7 @@ struct VoiceSheet: View {
     // MARK: The card
 
     @ViewBuilder private func card(_ state: VoiceState) -> some View {
-        if let failure = state.failure ?? voice.problem {
+        if let failure = state.failure {
             Text(failure).kitFont(Metrics.textS).foregroundStyle(Palette.redLight.color)
                 .accessibilityIdentifier("voice.failure")
         }
@@ -229,9 +226,6 @@ struct VoiceSheet: View {
         }
         people(state)
         #if DEBUG
-            if let vectors = voice.vectors {
-                line(vectors.text, Palette.paperShade).accessibilityIdentifier("voice.vectors")
-            }
             if let heard = voice.heard {
                 line("Heard: " + heard.map(\.text).joined(separator: "; "), Palette.paperShade)
                     .accessibilityIdentifier("voice.heard")
@@ -368,36 +362,6 @@ struct FlowRow: Layout {
             rows[rows.count - 1] = row
         }
         return rows
-    }
-}
-
-/// What the table says once voice ended by itself (Q-16): over the felt, with one tap to join.
-struct VoiceEndedBanner: View {
-    let voice: AppVoice
-
-    var body: some View {
-        if let ended = voice.ended {
-            HStack(spacing: 8) {
-                Text(AppVoice.endedText(ended))
-                    .font(.system(size: Metrics.textS))
-                    .foregroundStyle(Palette.paper.color)
-                Button("Join voice") { voice.joinAgain(talking: voice.state?.mode != "listen") }
-                    .buttonStyle(.kit(.amber, small: true))
-                    .accessibilityIdentifier("voice.joinAgain")
-                Button {
-                    voice.dismissEnded()
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.kit(small: true))
-                .accessibilityLabel("Dismiss")
-            }
-            .padding(8)
-            .background(Palette.deepSlate.color.opacity(0.95), in: .rect(cornerRadius: 8))
-            .padding(.top, 8)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("voice.ended")
-        }
     }
 }
 

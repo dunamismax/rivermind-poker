@@ -83,9 +83,10 @@ check_accounts() {
 rm -rf "$out"
 mkdir -p "$logs"
 
-# Table voice runs the site's voice code from the app's own files (P5D.10).
-echo "Building the voice page"
-(cd "$root/web" && pnpm voice:bundle >"$logs/voice-bundle.log" 2>&1) || { cat "$logs/voice-bundle.log" >&2; exit 1; }
+# Table voice is native (P8.2): the media (WebRTC M140, libmediasoupclient) and the MLS
+# member, built for an iPhone.
+echo "Building the voice frameworks"
+"$here/voice/frameworks.sh" "$logs/voice-frameworks.log"
 
 echo "Archiving build $build for team $team"
 xcodebuild archive \
@@ -166,8 +167,10 @@ version=$(read_plist CFBundleShortVersionString)
 [ -z "$(read_plist NSAppTransportSecurity)" ] || fail "the release allows plain HTTP"
 # Export compliance is answered in the Info.plist (P5D.16, docs/ios.md).
 [ "$(read_plist ITSAppUsesNonExemptEncryption)" = false ] || fail "ITSAppUsesNonExemptEncryption is not false"
-[ -d "$app/Voice.bundle" ] || fail "Voice.bundle is missing"
-[ -f "$app/Voice.bundle/index.html" ] || fail "Voice.bundle has no page"
+[ -d "$app/Frameworks/WebRTC.framework" ] || fail "WebRTC.framework is missing"
+[ -f "$app/third-party-notices.txt" ] || fail "the third-party notices are missing"
+cmp -s "$app/third-party-notices.txt" "$root/licenses/native-voice.txt" || fail "the app's notices are not licenses/native-voice.txt"
+[ "$(read_plist UIBackgroundModes)" != "" ] || fail "no background mode for voice"
 if strings "$app/RiverMind" | grep -q 'RIVERMIND_VOICE_TONE'; then fail "a debug-only switch is in the binary"; fi
 codesign --verify --deep --strict "$app" || fail "the signature does not verify"
 authority=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=\(Apple Distribution.*\)/\1/p' | head -1)

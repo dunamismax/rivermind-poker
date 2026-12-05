@@ -32,6 +32,7 @@ export const JOBS = [
 	'ios_package',
 	'ios_ui',
 	'ios_mls',
+	'ios_voice',
 	'rust'
 ];
 
@@ -107,12 +108,25 @@ const RULES = {
 	// (D-27). A server change is the package's to catch.
 	ios_ui: [
 		'^ios/(RiverMind/|RiverMindUITests/|Config/|RiverMind\\.xcodeproj/|test\\.sh$|simulator\\.mjs$' +
-			'|RiverMindKit/(Sources/|Package\\.(swift|resolved)$))|^web/voice/app/',
+			'|RiverMindKit/(Sources/|Package\\.(swift|resolved)$)' +
+			'|voice/(bridge/|swift/(Sources/|Package\\.swift$)|(build-apple|frameworks)\\.sh$)' +
+			'|mls/(src/|swift/(Sources/|Package\\.swift$)|include/|build-apple\\.sh$|Cargo\\.(toml|lock)$))',
 		'\\.md$'
 	],
 	// The app's MLS member built for Apple's platforms, and its Swift wrapper's
 	// tests: only when ios/mls/ changes (D-27).
 	ios_mls: ['^ios/mls/', '\\.md$'],
+	// The app's native voice (P8.2) in a simulator: its media against a mediasoup Router
+	// with the site's SFrame listening, and its voice session in one room with people in
+	// Chromium and Firefox. For a change to the native voice, the MLS member, the kit's
+	// voice, or the site's voice and voice service the room runs.
+	ios_voice: [
+		'^ios/voice/|^ios/mls/(src/|swift/|include/|build-apple\\.sh$|Cargo\\.(toml|lock)$)' +
+			'|^ios/RiverMindKit/(Sources/RiverMindKit/(Voice/|Protocol/VoiceSignalling)|Package\\.swift$)' +
+			'|^web/(src/lib/voice/|src/lib/server/voice/|voice/(server\\.ts$|check/(native-|browsers\\.ts$|people\\.ts$|vite\\.config\\.ts$))' +
+			'|playwright\\.voice-native\\.config\\.ts$|patches/|package\\.json$|pnpm-lock\\.yaml$)',
+		'\\.md$|\\.spec\\.ts$'
+	],
 	// The Rust core (P9.3, P5.8): its tests, which read the rule hands
 	// (rules.json, written from rule-hands.toml), and the model registry, its
 	// page, its reports and the site's extract, which the registry's tests

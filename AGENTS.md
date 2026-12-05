@@ -183,9 +183,9 @@ web/                             SvelteKit app (Node 26.13.1 from web/.node-vers
                                  the voice service with a keyless listener at the SFU (tap.check.ts, P4C.8);
                                  recovery.check.ts kills a media worker, breaks the network with relay.ts
                                  and fills a service (P4C.7); *.measure.ts are `pnpm voice:measure`
-  voice/app/                     the iPhone app's voice page (P5D.10): bridge.svelte.ts runs the site's
-                                 TableVoice for the app; `pnpm voice:bundle` builds it into
-                                 ios/RiverMind/Voice.bundle (ignored)
+  voice/app/                     the iPhone app's voice page of P5D.10 (bridge.svelte.ts ran the site's
+                                 TableVoice in a web view); the app's voice is native since P8.2 and no
+                                 longer carries it
   voice/prototype/               the voice prototype (P4C.1): a mediasoup service, a test page and its
                                  Playwright checks (`pnpm voice:proto`); not part of the site or its build
   e2e/                           Playwright tests against the Node table server; journey.e2e.ts against one
@@ -220,9 +220,10 @@ ios/                             the iPhone app (Phase 5D, docs/ios.md): RiverMi
                                  mls/ is the app's voice MLS member (P5D.9): a Rust crate on mls-rs with a
                                  C interface (src/ffi.rs, include/), the driver the interop check runs
                                  (src/bin/peer.rs), build-apple.sh, and swift/, the Swift package over it
-                                 voice/ is native voice media (P8.2): build-apple.sh (pinned WebRTC M140 and
-                                 libmediasoupclient), bridge/ (Objective-C++, SFrame frame hooks), swift/
-                                 (RiverMindMedia) and test.sh
+                                 voice/ is native voice (P8.2), the app's voice: build-apple.sh (pinned WebRTC
+                                 M140 and libmediasoupclient), bridge/ (Objective-C++, SFrame frame hooks, the
+                                 phone's AVAudioEngine audio device), swift/ (RiverMindMedia, and RiverMindVoice:
+                                 the voice session and room), frameworks.sh, notices.sh and test.sh
 deploy/                          systemd units (web, voice), Caddy site, setup-database.sh, update.sh
                                  (fix-forward deploy with release candidates), smoke.sh (the site's smoke check),
                                  ci-status.mjs (has CI passed a commit?; its tests are ci-status.test.mjs)
@@ -338,7 +339,7 @@ The journey tests (`journey.e2e.ts`) share one database-backed server and empty 
 
 `pnpm voice:app` (P5D.9) puts the iPhone app, running the site's voice code in a web view, and a person in Chromium in one voice room and measures it; it needs `VOICE_APP_DEVICE`, a booted simulator of your own with a debug build installed, and is run by hand, never in CI ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
 
-`pnpm voice:bundle` (P5D.10) builds the iPhone app's voice page from `voice/app/` into `ios/RiverMind/Voice.bundle`; a by-hand check of voice between the app and a browser is in [CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2).
+`pnpm voice:bundle` (P5D.10) builds the web-view voice page from `voice/app/` into `ios/RiverMind/Voice.bundle`, which the app no longer carries since its voice went native (P8.2); `ios/voice-crossplay.sh` checks the native app with the browsers ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
 
 `pnpm voice:mls` (P5D.9) builds the app's MLS member (`ios/mls`, with cargo) and puts mls-rs and ts-mls members in one group under the voice service's delivery rules, comparing every member's epoch, tree, pending removals, authenticator and SFrame base key at every step of scripted and seeded rooms (`-- --rooms 60 --steps 40 --seed N` for more). CI runs it; run it after a change to `group.ts`, `delivery.ts`, the ts-mls patch or `ios/mls/src`.
 
@@ -357,14 +358,17 @@ ios/test.sh            # RiverMindKit's tests, then the app's UI tests, against 
                        # and the seeded site on 4381; with RIVERMIND_TEST_DATABASE_URL also the restart check on 4382
 ios/test.sh package    # swift test alone, warnings as errors
 ios/test.sh app        # xcodebuild test alone, in the simulator "RiverMind Test" (made if missing)
-ios/voice-crossplay.sh # the app and Chromium, Firefox and WebKit in one table's voice, through the keyless listener (P5D.10);
+ios/voice-crossplay.sh # the app (native voice, P8.2) and Chromium, Firefox and WebKit in one table's voice, through the keyless listener;
+                       # with `background`, the app talks on in the background and its microphone stops when it leaves;
                        # with `unreachable`, a voice service no audio can reach (4504); with `controls`, the
                        # media worker killed and each control matched with what Firefox hears; with `network`,
                        # the audio cut at a relay and back from new addresses; with `full`, 4503
 ios/mls/build-apple.sh # the app's MLS member for an iPhone, the Simulator and the Mac (adds Rust's iOS targets)
 (cd ios/mls/swift && swift test -Xswiftc -warnings-as-errors)   # its Swift wrapper, through the C interface
 ios/voice/build-apple.sh # native voice media (P8.2): pinned prebuilt WebRTC M140 + libmediasoupclient + the SFrame bridge, no WebRTC compile
-ios/voice/test.sh      # its Swift package's tests in a simulator, against a mediasoup Router with the site's SFrame listening (quiet machine)
+ios/voice/test.sh      # its Swift package's tests in a simulator, against a mediasoup Router with the site's SFrame listening (quiet machine);
+                       # `room`: the voice session in one room with Chromium and Firefox (RIVERMIND_NATIVE_ROOM_AUDIO=phone: on the app's own audio device)
+ios/voice/frameworks.sh # both voice frameworks (media and MLS), incremental; every script that builds the app runs it first
 ios/screenshots.sh     # the App Store's screenshots, against a fresh seeded site, into ios/AppStore/screenshots (P5D.15)
 ios/release.sh         # a release archive signed with the owner's team, exported for App Store Connect and checked;
                        # `upload` uploads it (P5D.16); RIVERMIND_ASC_* names an App Store Connect API key instead of

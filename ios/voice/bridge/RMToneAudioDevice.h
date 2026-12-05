@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 // The RMS of what was played over the last second, all of it and the tone's part.
 @property(nonatomic, readonly) double playoutRMS;
 @property(nonatomic, readonly) double playoutToneRMS;
+// Whether the tone is recorded at all (the phone device's microphoneAllowed).
+@property(atomic) BOOL microphoneAllowed;
 @end
 
 NS_ASSUME_NONNULL_END

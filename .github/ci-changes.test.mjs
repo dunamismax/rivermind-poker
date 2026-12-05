@@ -81,13 +81,14 @@ const CASES = [
 	['web/e2e/seeded-server.ts', ['web', 'e2e', 'ios_package']],
 	['web/e2e/seeded-site.ts', ['web', 'e2e', 'ios_package']],
 	// Voice.
-	['web/src/lib/voice/group.ts', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package']],
-	['web/src/lib/server/voice/service.ts', ['web', 'e2e', 'voice_check', 'ios_package']],
-	['web/voice/server.ts', ['web', 'e2e', 'voice_check', 'ios_package']],
+	['web/src/lib/voice/group.ts', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package', 'ios_voice']],
+	['web/src/lib/server/voice/service.ts', ['web', 'e2e', 'voice_check', 'ios_package', 'ios_voice']],
+	['web/voice/server.ts', ['web', 'e2e', 'voice_check', 'ios_package', 'ios_voice']],
+	['web/voice/check/native-room.native.ts', ['web', 'voice_check', 'ios_voice']],
 	['web/voice/check/room.check.ts', ['web', 'voice_check']],
-	['web/voice/app/bridge.svelte.ts', ['web', 'e2e', 'ios_ui']],
-	['web/patches/ts-mls@1.6.4.patch', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package']],
-	['web/pnpm-lock.yaml', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package']],
+	['web/voice/app/bridge.svelte.ts', ['web', 'e2e']],
+	['web/patches/ts-mls@1.6.4.patch', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package', 'ios_voice']],
+	['web/pnpm-lock.yaml', ['web', 'e2e', 'voice_check', 'voice_mls', 'ios_package', 'ios_voice']],
 	// The app: Vitest reads its fixtures and its generated look and protocol.
 	// The screens and UI tests run the app's UI tests alone, the kit's sources
 	// both of the app's jobs, its fixtures the package alone (P6A.13).
@@ -105,7 +106,15 @@ const CASES = [
 	['ios/RiverMindKit/Sources/RiverMindKit/Look/Tokens.swift', ['web', 'ios_package', 'ios_ui']],
 	['ios/RiverMindKit/Sources/RiverMindKit/Protocol/ProtocolV2.swift', ['web', 'ios_package', 'ios_ui']],
 	['ios/RiverMind/Assets.xcassets/AppIcon.appiconset/Contents.json', ['web', 'ios_ui']],
-	['ios/mls/src/lib.rs', ['voice_mls', 'ios_mls']],
+	['ios/mls/src/lib.rs', ['voice_mls', 'ios_mls', 'ios_ui', 'ios_voice']],
+	['ios/mls/README.md', []],
+	// The app's native voice (P8.2): the app links it, and its own job checks it.
+	['ios/voice/bridge/RiverMindMedia.mm', ['ios_ui', 'ios_voice']],
+	['ios/voice/swift/Sources/RiverMindVoice/VoiceRoom.swift', ['ios_ui', 'ios_voice']],
+	['ios/voice/test.sh', ['ios_voice']],
+	['ios/voice/notices.sh', ['ios_voice']],
+	['ios/RiverMindKit/Sources/RiverMindKit/Voice/NativeTableVoice.swift', ['ios_package', 'ios_ui', 'ios_voice']],
+	['ios/RiverMindKit/Sources/RiverMindKit/Protocol/VoiceSignalling.swift', ['web', 'ios_package', 'ios_ui', 'ios_voice']],
 	['ios/release.sh', []],
 	['ios/AppStore/screenshots/1.png', []]
 ];
@@ -175,6 +184,7 @@ test("it reads git's diff and standard input", () => {
 		'ios_package=false',
 		'ios_ui=false',
 		'ios_mls=false',
+		'ios_voice=false',
 		'rust=false'
 	]);
 });

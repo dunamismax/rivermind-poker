@@ -19,7 +19,7 @@ final class VoiceCrossPlayUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = server
         app.launchEnvironment["RIVERMIND_JOIN_TABLE"] = id
-        app.launchEnvironment["RIVERMIND_VOICE_VECTORS"] = "1"
+        app.launchEnvironment["RIVERMIND_VOICE_DIAGNOSTICS"] = "1"
         app.launchEnvironment["RIVERMIND_VOICE_TONE"] = environment["RIVERMIND_VOICE_TONE"] ?? "733"
         app.launch()
         let any = app.descendants(matching: .any)
@@ -68,12 +68,9 @@ final class VoiceCrossPlayUITests: XCTestCase {
         for seat in people {
             XCTAssertTrue(app.buttons["voice.person.\(seat).mute"].exists)
         }
-        // RFC 9605's vectors pass in the app's own voice page, as on the voice checks' page.
-        let vectors = any["voice.vectors"]
-        XCTAssertTrue(vectors.waitForExistence(timeout: 30), "the vectors never answered")
-        XCTAssertTrue(vectors.label.hasSuffix(" 0 failures"), vectors.label)
-        XCTAssertTrue(vectors.label.hasPrefix("SFrame vectors: 289 headers"), vectors.label)
-        print("VOICE-VECTORS \(vectors.label)")
+        // RFC 9605's vectors: the app's SFrame is Swift (SFrame.swift), held to the same 289
+        // headers and frames by SFrameTests, and every frame it sends is opened by the
+        // site's sframe.ts at the voice checks' Router (ios/voice/test.sh).
 
         // Mute and unmute the microphone, then leave: the sheet closes and the table offers
         // voice again.
@@ -294,6 +291,77 @@ final class VoiceCrossPlayUITests: XCTestCase {
         app.buttons["voice.leave"].tap()
         XCTAssertTrue(any["voice.sheet"].waitForNonExistence(timeout: 20))
         sleep(3)
+        app.buttons["table.leave"].tap()
+    }
+
+    /// `ios/voice-crossplay.sh background` (P8.2): the app joins voice with Firefox and
+    /// Chromium, then goes to the background for twenty seconds, as when the screen locks,
+    /// comes back and leaves voice, saying when (`VOICE-STEP name ms`) while Firefox records
+    /// whether it hears the app; the script matches the two. Back in front, the app is in the
+    /// same group, on the same code, and still hears Firefox.
+    func testKeepsTalkingInTheBackground() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["RIVERMIND_VOICE_BACKGROUND"] == "1", let id = environment["RIVERMIND_JOIN_TABLE"],
+              let server = environment["RIVERMIND_SERVER"]
+        else { throw XCTSkip("run by ios/voice-crossplay.sh background") }
+        continueAfterFailure = false
+
+        let app = XCUIApplication()
+        app.launchEnvironment["RIVERMIND_SERVER"] = server
+        app.launchEnvironment["RIVERMIND_JOIN_TABLE"] = id
+        app.launchEnvironment["RIVERMIND_VOICE_DIAGNOSTICS"] = "1"
+        app.launchEnvironment["RIVERMIND_VOICE_TONE"] = environment["RIVERMIND_VOICE_TONE"] ?? "733"
+        app.launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["table.screen"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["voice.open"].waitForExistence(timeout: 30), "voice is not offered")
+        Self.openVoice(app)
+        let tapped = Date()
+        app.buttons["voice.join"].tap()
+        let code = any["voice.code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 60), "no voice code: \(any["voice.failure"].label)")
+        Self.joined(since: tapped)
+        let heard = any["voice.heard"]
+        XCTAssertTrue(heard.waitForExistence(timeout: 30), "the diagnostics never answered")
+        XCTAssertTrue(Self.hears(heard) { $0.contains { $0.speaking && $0.seat != nil } }, "the app hears nobody: \(heard.label)")
+        // Wait for the group to settle on the code the browsers share with the app in it.
+        var codes: [String] = []
+        var since = Date()
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline {
+            if code.exists, let words = Self.words(code.label), codes.last != words {
+                codes.append(words)
+                since = Date()
+            }
+            if !codes.isEmpty, Date().timeIntervalSince(since) > 6 { break }
+            usleep(200_000)
+        }
+        let before = try XCTUnwrap(codes.last)
+
+        let step = { (name: String) in print("VOICE-STEP \(name) \(Self.now())") }
+        step("talking")
+        usleep(8_000_000)
+        XCUIDevice.shared.press(.home)
+        step("background")
+        sleep(20)
+        app.activate()
+        step("back")
+        XCTAssertTrue(any["table.screen"].waitForExistence(timeout: 20))
+        if !any["voice.sheet"].exists { Self.openVoice(app) }
+        XCTAssertTrue(code.waitForExistence(timeout: 20), "out of voice after the background: \(any["voice.failure"].label)")
+        let after = try XCTUnwrap(Self.words(code.label))
+        print("VOICE-CODES " + Self.json([before, after]))
+        XCTAssertEqual(after, before, "voice was left and joined again in the background")
+        XCTAssertTrue(Self.hears(heard) { $0.contains { $0.speaking && $0.seat != nil } }, "back in front, the app hears nobody: \(heard.label)")
+        usleep(6_000_000)
+        Self.reveal(app.buttons["voice.leave"], in: app)
+        step("leaving")
+        app.buttons["voice.leave"].tap()
+        XCTAssertTrue(any["voice.sheet"].waitForNonExistence(timeout: 20))
+        usleep(1_000_000)
+        step("left")
+        usleep(10_000_000)
+        step("end")
         app.buttons["table.leave"].tap()
     }
 

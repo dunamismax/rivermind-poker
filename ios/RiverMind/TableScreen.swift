@@ -74,9 +74,10 @@ struct TableContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
-    // Table voice (P5D.10): the site's voice code in a page the person never sees.
+    // Table voice (P8.2): the site's voice ported to Swift, on the phone's own audio.
     @State private var voice = AppVoice()
-    @State private var voicePage: VoicePage?
+    /// Tells voice when the network moves, so it starts ICE again at once.
+    @State private var network: NetworkWatcher?
     @State private var showingVoice = false
     /// V held to talk on a hardware keyboard (P6A.10).
     @State private var talkKey = TalkKeyReader()
@@ -140,7 +141,7 @@ struct TableContent: View {
             value: table.view.map(model.runout.shown)?.hand?.board)
         .modifier(TableFeel(turnKey: turnKey, winKey: winKey, newest: table.log.last?.event.seq, react: react))
         .sheet(isPresented: $showingSettings) {
-            SettingsView(preferences: preferences, voice: voicePage == nil ? nil : voice, client: lobby.client)
+            SettingsView(preferences: preferences, voice: voice.native == nil ? nil : voice, client: lobby.client)
         }
         .sheet(isPresented: $showingCoach) {
             CoachSheet(model: model, table: table)
@@ -197,15 +198,12 @@ struct TableContent: View {
             }
         }
         .environment(\.seatVoices, Dictionary(voice.state?.seats.map { ($0.seat, $0) } ?? [], uniquingKeysWith: { $1 }))
-        // The voice page is a transparent point in the window, where WebKit runs it.
-        .background(alignment: .topLeading) {
-            if let voicePage { VoicePageView(page: voicePage).frame(width: 1, height: 1).allowsHitTesting(false) }
-        }
         .onAppear {
             #if DEBUG
                 FrameMeter.shared.tableAppeared()
             #endif
             TableSounds.shared.prepare()
+            watchNetwork()
             talkKey.start {
                 TalkKey.Context(
                     inVoice: voice.state?.inVoice == true, pushToTalk: voice.state?.pushToTalk == true,
@@ -214,19 +212,37 @@ struct TableContent: View {
         }
         .onDisappear {
             talkKey.stop()
+            network?.stop()
+            network = nil
+            // Leaving the table leaves voice, and the microphone closes at once.
             if voice.state?.inVoice == true || voice.state?.phase == "joining" {
                 voice.send(.leave)
             }
         }
-        // The voice page only where voice can be offered, never at a practice table (Q-10),
-        // and a second after the table appeared: a web view's start held the first second's
-        // frames (P6A.9). The settings make a page of their own when the table has none.
+        // Voice only where it can be offered, never at a practice table (Q-10). The settings
+        // make a voice of their own when the table has none.
         .task(id: table.view.map { $0.practice == true }) {
             // Nil until the table's first view, which says whether it is a practice table.
-            guard voicePage == nil, VoicePage.bundled != nil, let view = table.view, view.practice != true else { return }
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, voicePage == nil else { return }
-            voicePage = VoicePage(voice: voice, client: lobby.client)
+            guard voice.native == nil, let view = table.view, view.practice != true else { return }
+            let native = NativeVoice.make(client: lobby.client)
+            voice.use(native)
+            #if DEBUG
+                // `RIVERMIND_VOICE_DIAGNOSTICS=1`: what voice hears of each stream, in the panel,
+                // for the UI tests that check what deafen and a person's mute and volume do.
+                voice.diagnosing = ProcessInfo.processInfo.environment["RIVERMIND_VOICE_DIAGNOSTICS"] == "1"
+                // And the room's own report every five seconds, in the log.
+                if voice.diagnosing {
+                    Task { [weak native] in
+                        while !Task.isCancelled {
+                            try? await Task.sleep(for: .seconds(5))
+                            guard let native else { return }
+                            if let report = await native.describe() { NativeVoice.log("report \(report)") }
+                        }
+                    }
+                }
+            #endif
+            voice.update(view: view, relations: model.relations)
+            watchNetwork()
         }
         .onChange(of: table.view, initial: true) { _, view in
             model.runout.follow(view)
@@ -236,9 +252,15 @@ struct TableContent: View {
         }
         .onChange(of: model.relations) { _, relations in voice.update(view: table.view, relations: relations) }
         .onChange(of: voice.state?.inVoice) { _, inVoice in if inVoice == false && voice.state?.phase == "out" { showingVoice = false } }
+        // In voice, the table stays connected in the background too, so the seat voice
+        // checks stays the guest's while they talk with the screen locked (P8.2).
+        .onChange(of: voice.state?.inVoice == true, initial: true) { _, inVoice in
+            table.keepsConnectedInBackground = inVoice
+        }
         .onChange(of: scenePhase) { _, phase in
-            // Q-16: WebKit stops the page's audio in the background, so voice ends cleanly.
-            if phase == .background { voice.end(.background) }
+            // P8.2: voice goes on in the background and with the screen locked; a held
+            // push-to-talk ends, and sound a call took is tried again on return.
+            if phase == .active { voice.native?.foreground() } else { voice.native?.background() }
             // A hold ends when the app loses the keyboard: its release may never come.
             if phase != .active { talkKey.cancel() }
         }
@@ -247,6 +269,14 @@ struct TableContent: View {
             if let seat = menuSeat, table.view?.seats[safe: seat]??.kind != .human { menuSeat = nil }
             _ = refs
         }
+    }
+
+    /// Tells voice when the network moves, so it starts ICE again at once (P8.2).
+    private func watchNetwork() {
+        guard network == nil, let native = voice.native else { return }
+        let watcher = NetworkWatcher()
+        watcher.start { [weak native] in native?.networkChanged() }
+        network = watcher
     }
 
     /// The felt: the table, or a wait while it is joined.
@@ -265,10 +295,7 @@ struct TableContent: View {
                 }
             }
             .overlay(alignment: .top) {
-                VStack(spacing: 4) {
-                    NoticeBanner(notice: table.notice)
-                    VoiceEndedBanner(voice: voice)
-                }
+                NoticeBanner(notice: table.notice)
             }
         } else {
             ProgressView("Joining the table")

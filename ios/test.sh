@@ -125,9 +125,8 @@ if [ "$what" != package ]; then
 		echo "made simulator $simulator ($udid) on $runtime"
 	fi
 	echo "simulator: $simulator ($udid)"
-	# The app's voice page (P5D.10), built into ios/RiverMind/Voice.bundle from the site's
-	# own voice code; a build without it offers no voice.
-	(cd "$root/web" && pnpm voice:bundle) >"$logs/voice-bundle.log" 2>&1 || { cat "$logs/voice-bundle.log" >&2; exit 1; }
+	# The frameworks the app's native voice links (P8.2): the media and the MLS member.
+	"$here/voice/frameworks.sh" "$logs/voice-frameworks.log"
 	# A fresh seeded site of the app's own for the table's UI tests (TablePlayUITests.swift):
 	# its first table, the bust test's practice table, deals from seed 4, where a guest who
 	# checks or calls is out of chips in the fourth hand (e2e/practice.e2e.ts).

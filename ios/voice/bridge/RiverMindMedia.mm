@@ -2,6 +2,7 @@
 // See include/RiverMindMedia.h for what it promises and how to call it.
 
 #import "RiverMindMedia.h"
+#import "RMPhoneAudioDevice.h"
 #import "RMToneAudioDevice.h"
 
 #include <atomic>
@@ -20,6 +21,7 @@
 #include "Transport.hpp"
 #include "mediasoupclient.hpp"
 
+#include "api/audio_options.h"
 #include "api/crypto/crypto_options.h"
 #include "api/crypto/frame_decryptor_interface.h"
 #include "api/crypto/frame_encryptor_interface.h"
@@ -75,6 +77,26 @@ BOOL Attempt(NSError **error, Body &&body) {
 		if (error) *error = MakeError(RMMediaErrorFailed, @"unknown failure");
 	}
 	return NO;
+}
+
+// WebRTC's statistics as JSON, or an empty list if it has none to give.
+template <typename Body>
+NSString *StatsOf(Body &&body) {
+	try {
+		return ToString(body().dump());
+	} catch (...) {
+		return @"[]";
+	}
+}
+
+// A microphone track, with or without WebRTC's own noise suppression on top of
+// the phone's voice processing.
+webrtc::scoped_refptr<webrtc::AudioTrackInterface> MakeTrack(
+	webrtc::PeerConnectionFactoryInterface *factory, BOOL noiseSuppression) {
+	webrtc::AudioOptions options;
+	options.noise_suppression = static_cast<bool>(noiseSuppression);
+	auto source = factory->CreateAudioSource(options);
+	return factory->CreateAudioTrack(FromString([NSUUID UUID].UUIDString), source.get());
 }
 
 // Seals each encoded frame through the caller's sealer before WebRTC
@@ -251,7 +273,8 @@ LogForwarder &Forwarder() {
 }
 @property(nonatomic, strong) RTCPeerConnectionFactory *factory;
 @property(nonatomic, strong, nullable) RMToneAudioDevice *tone;
-- (instancetype)initWithAudioDevice:(nullable RMToneAudioDevice *)tone;
+@property(nonatomic, strong, nullable) RMPhoneAudioDevice *phone;
+- (instancetype)initWithAudioDevice:(id<RTCAudioDevice>)audio;
 @end
 
 @interface RMMediaTransport () {
@@ -291,7 +314,11 @@ LogForwarder &Forwarder() {
 }
 
 - (instancetype)init {
-	return [self initWithAudioDevice:nil];
+	return [self initWithAudioDevice:[[RMPhoneAudioDevice alloc] initWithToneHertz:0]];
+}
+
+- (instancetype)initWithPhoneSpeakerAndToneHertz:(double)hertz {
+	return [self initWithAudioDevice:[[RMPhoneAudioDevice alloc] initWithToneHertz:hertz]];
 }
 
 - (instancetype)initWithTestToneHertz:(double)hertz {
@@ -299,17 +326,43 @@ LogForwarder &Forwarder() {
 }
 
 - (double)playoutLevel {
-	return _tone.playoutRMS;
+	return _tone ? _tone.playoutRMS : _phone.playoutRMS;
 }
 
 - (double)playoutToneLevel {
-	return _tone.playoutToneRMS;
+	return _tone ? _tone.playoutToneRMS : _phone.playoutToneRMS;
 }
 
-- (instancetype)initWithAudioDevice:(RMToneAudioDevice *)tone {
+- (double)inputLevel {
+	return _phone.inputLevel;
+}
+
+- (BOOL)audioInterrupted {
+	return _phone.interrupted;
+}
+
+- (void)setAudioEventHandler:(void (^)(NSString *))handler {
+	_phone.onEvent = handler;
+}
+
+- (void)setMicrophoneAllowed:(BOOL)allowed {
+	_phone.microphoneAllowed = allowed;
+	_tone.microphoneAllowed = allowed;
+}
+
+- (void)resumeAudio {
+	[_phone resume];
+}
+
+- (void)stopAudio {
+	[_phone stop];
+}
+
+- (instancetype)initWithAudioDevice:(id<RTCAudioDevice>)audio {
 	self = [super init];
 	if (self) {
-		_tone = tone;
+		if ([audio isKindOfClass:RMToneAudioDevice.class]) _tone = (RMToneAudioDevice *)audio;
+		if ([audio isKindOfClass:RMPhoneAudioDevice.class]) _phone = (RMPhoneAudioDevice *)audio;
 		static dispatch_once_t once;
 		dispatch_once(&once, ^{
 			mediasoupclient::Initialize();
@@ -320,7 +373,7 @@ LogForwarder &Forwarder() {
 		_factory = [[RTCPeerConnectionFactory alloc]
 			initWithEncoderFactory:[[RTCDefaultVideoEncoderFactory alloc] init]
 			decoderFactory:[[RTCDefaultVideoDecoderFactory alloc] init]
-			audioDevice:tone];
+			audioDevice:audio];
 		_device = std::make_unique<mediasoupclient::Device>();
 		_options = std::make_unique<mediasoupclient::PeerConnection::Options>();
 		_options->factory = _factory.nativeFactory.get();
@@ -381,7 +434,8 @@ LogForwarder &Forwarder() {
 	producer:(mediasoupclient::Producer *)producer
 	listener:(std::unique_ptr<ProducerListener>)listener
 	encryptor:(webrtc::scoped_refptr<Encryptor>)encryptor
-	track:(RTCAudioTrack *)track;
+	track:(webrtc::scoped_refptr<webrtc::AudioTrackInterface>)track
+	noiseSuppression:(BOOL)noiseSuppression;
 @end
 
 @interface RMMediaConsumer ()
@@ -501,6 +555,7 @@ LogForwarder &Forwarder() {
 
 - (RMMediaProducer *)produceMicrophoneWithCodecOptions:(NSString *)codecOptions
 	maxBitrate:(NSInteger)maxBitrate
+	noiseSuppression:(BOOL)noiseSuppression
 	sealer:(id<RMFrameSealer>)sealer
 	error:(NSError **)error {
 	if (_send == nullptr) {
@@ -511,9 +566,7 @@ LogForwarder &Forwarder() {
 		if (error) *error = MakeError(RMMediaErrorClosed, @"the transport is closed");
 		return nil;
 	}
-	RTCPeerConnectionFactory *factory = self.factory;
-	RTCAudioSource *source = [factory audioSourceWithConstraints:nil];
-	RTCAudioTrack *track = [factory audioTrackWithSource:source trackId:[NSUUID UUID].UUIDString];
+	auto track = MakeTrack(self.factory.nativeFactory.get(), noiseSuppression);
 	auto listener = std::make_unique<ProducerListener>();
 	auto encryptor = webrtc::make_ref_counted<Encryptor>(sealer);
 	mediasoupclient::Producer *producer = nullptr;
@@ -521,7 +574,7 @@ LogForwarder &Forwarder() {
 		std::vector<webrtc::RtpEncodingParameters> encodings(1);
 		if (maxBitrate > 0) encodings[0].max_bitrate_bps = static_cast<int>(maxBitrate);
 		nlohmann::json options = codecOptions ? ParseJSON(codecOptions) : nlohmann::json::object();
-		producer = self->_send->Produce(listener.get(), track.nativeTrack.get(), &encodings, &options, nullptr);
+		producer = self->_send->Produce(listener.get(), track.get(), &encodings, &options, nullptr);
 		// Until this is set, WebRTC sends nothing (require_frame_encryption).
 		producer->GetRtpSender()->SetFrameEncryptor(encryptor);
 	});
@@ -536,7 +589,8 @@ LogForwarder &Forwarder() {
 		producer:producer
 		listener:std::move(listener)
 		encryptor:encryptor
-		track:track];
+		track:track
+		noiseSuppression:noiseSuppression];
 }
 
 - (RMMediaConsumer *)consumeWithId:(NSString *)consumerId
@@ -579,6 +633,11 @@ LogForwarder &Forwarder() {
 	return Attempt(error, [&] { self.transport->RestartIce(ParseJSON(iceParameters)); });
 }
 
+- (NSString *)stats {
+	if (self.transport->IsClosed()) return @"[]";
+	return StatsOf([&] { return self.transport->GetStats(); });
+}
+
 - (void)close {
 	if (!self.transport->IsClosed()) self.transport->Close();
 }
@@ -592,14 +651,17 @@ LogForwarder &Forwarder() {
 	mediasoupclient::Producer *_producer;
 	std::unique_ptr<ProducerListener> _listener;
 	webrtc::scoped_refptr<Encryptor> _encryptor;
-	RTCAudioTrack *_track;
+	webrtc::scoped_refptr<webrtc::AudioTrackInterface> _track;
+	BOOL _noiseSuppression;
+	BOOL _inputOn;
 }
 
 - (instancetype)initWithTransport:(RMMediaTransport *)transport
 	producer:(mediasoupclient::Producer *)producer
 	listener:(std::unique_ptr<ProducerListener>)listener
 	encryptor:(webrtc::scoped_refptr<Encryptor>)encryptor
-	track:(RTCAudioTrack *)track {
+	track:(webrtc::scoped_refptr<webrtc::AudioTrackInterface>)track
+	noiseSuppression:(BOOL)noiseSuppression {
 	self = [super init];
 	if (self) {
 		_transport = transport;
@@ -607,8 +669,61 @@ LogForwarder &Forwarder() {
 		_listener = std::move(listener);
 		_encryptor = encryptor;
 		_track = track;
+		_noiseSuppression = noiseSuppression;
+		_inputOn = YES;
 	}
 	return self;
+}
+
+- (NSString *)stats {
+	if (_producer->IsClosed()) return @"[]";
+	return StatsOf([&] { return self->_producer->GetStats(); });
+}
+
+- (BOOL)setInputOn:(BOOL)on noiseSuppression:(BOOL)noiseSuppression error:(NSError **)error {
+	if (_producer->IsClosed()) {
+		if (error) *error = MakeError(RMMediaErrorClosed, @"the producer is closed");
+		return NO;
+	}
+	return Attempt(error, [&] {
+		if (!on) {
+			// No track: WebRTC stops this stream, and with it the recording.
+			if (self->_inputOn) self->_producer->GetRtpSender()->SetTrack(nullptr);
+			self->_inputOn = NO;
+			return;
+		}
+		if (noiseSuppression != self->_noiseSuppression) {
+			auto track = MakeTrack(self->_transport.factory.nativeFactory.get(), noiseSuppression);
+			// libmediasoupclient keeps its own pointer to the track: change it there.
+			self->_producer->ReplaceTrack(track.get());
+			self->_track = track;
+			self->_noiseSuppression = noiseSuppression;
+		} else if (!self->_inputOn) {
+			self->_producer->GetRtpSender()->SetTrack(self->_track.get());
+			self->_track->set_enabled(!self->_producer->IsPaused());
+		}
+		self->_inputOn = YES;
+	});
+}
+
+- (BOOL)setMaxBitrate:(NSInteger)maxBitrate error:(NSError **)error {
+	if (_producer->IsClosed()) {
+		if (error) *error = MakeError(RMMediaErrorClosed, @"the producer is closed");
+		return NO;
+	}
+	auto *sender = _producer->GetRtpSender();
+	auto parameters = sender->GetParameters();
+	if (parameters.encodings.empty()) {
+		if (error) *error = MakeError(RMMediaErrorFailed, @"the sender has no encoding");
+		return NO;
+	}
+	parameters.encodings[0].max_bitrate_bps = static_cast<int>(maxBitrate);
+	auto result = sender->SetParameters(parameters);
+	if (!result.ok()) {
+		if (error) *error = MakeError(RMMediaErrorFailed, ToString(std::string(result.message())));
+		return NO;
+	}
+	return YES;
 }
 
 - (void)dealloc {
@@ -696,6 +811,11 @@ LogForwarder &Forwarder() {
 
 - (BOOL)closed {
 	return _consumer->IsClosed();
+}
+
+- (NSString *)stats {
+	if (_consumer->IsClosed()) return @"[]";
+	return StatsOf([&] { return self->_consumer->GetStats(); });
 }
 
 - (uint64_t)openedFrames {
