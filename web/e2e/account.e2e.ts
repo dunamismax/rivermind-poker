@@ -1,4 +1,5 @@
 import type { Server } from 'node:http';
+import type { Page } from '@playwright/test';
 import { FakeProvider } from '../src/lib/server/api/oidc.testing.ts';
 import { TableServer } from './server.ts';
 import { expect, noOverflow, withCsp } from './fixtures.ts';
@@ -26,6 +27,20 @@ const test = withCsp.extend<object, { site: { server: TableServer; provider: Ser
 	baseURL: async ({ site }, use) => use(site.server.url)
 });
 
+/**
+ * Opens a page and waits for its own `POST /api/session`: without a cookie yet, a
+ * request the test made beside it would make a second guest, and whichever cookie
+ * landed last would win.
+ */
+async function visit(page: Page, path: string): Promise<void> {
+	const own = page.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === '/api/session' && response.request().method() === 'POST'
+	);
+	await page.goto(path);
+	await own;
+}
+
 interface Session {
 	player_id: string;
 	name: string;
@@ -40,7 +55,7 @@ test('a guest signs in with Google, keeps their player and plays as it on anothe
 	cspViolations
 }) => {
 	test.setTimeout(60_000);
-	await page.goto('/');
+	await visit(page, '/');
 	const guest = (await (await page.request.post('/api/session')).json()) as Session;
 	expect(guest.signed_in).toBe(false);
 
@@ -71,7 +86,7 @@ test('a guest signs in with Google, keeps their player and plays as it on anothe
 	// Another browser signs in as the same Google account: the same player.
 	const other = await browser.newContext({ baseURL });
 	const phone = await other.newPage();
-	await phone.goto('/profile');
+	await visit(phone, '/profile');
 	const phoneGuest = (await (await phone.request.post('/api/session')).json()) as Session;
 	expect(phoneGuest.player_id).not.toBe(guest.player_id);
 	await phone.getByRole('link', { name: 'Sign in with Google' }).click();

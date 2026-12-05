@@ -131,7 +131,7 @@ compile_platform() { # sdk target
 		pids+=($!)
 		if [ ${#pids[@]} -ge "$jobs" ]; then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
 	done
-	for pid in "${pids[@]}"; do wait "$pid"; done
+	for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
 	rm -f "$out/libRiverMindMedia.a"
 	xcrun --sdk "$sdk" libtool -static -o "$out/libRiverMindMedia.a" "${objects[@]}" 2>/dev/null
 }
