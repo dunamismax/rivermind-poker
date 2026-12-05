@@ -132,3 +132,31 @@ nice -n 19 crates/target/release/multiway-search-eval --six artifacts/models/6ma
   --deals 2000 --lbr-deals 500 --shover-deals 400 --bench-hands 150 --threads 3 --seed 20261204 \
   --out docs/evaluations/p9-14-multiway-search-6max-s2-preview.json
 ```
+
+---
+
+## 8. The gate on the six-seat champion `6max-s2-s0-6000m` (2026-12-05, run 8)
+
+`6max-s2-s0-6000m` is the six-seat champion since D-38, so its search level was put to the raised gate with `blueprint evaluate --level multiway-search` (10,000 duplicate deals a matchup, seed 0, 3 threads, `nice -n 19`, 467 s) and `blueprint lbr --level multiway-search` (5,000 deals, 984 s), then recorded with `blueprint level`. Settings are the evaluation's (no time limit): `multiway_iterations 1600`, `preflop_shove_iterations 2000`, `hu_river_iterations 150`, `preflop_unequal`, `turn = false`. Both ran from `crates/` at `4d67ce7` (the reports say `dirty` because another session's uncommitted `web/` files were in the shared checkout).
+
+| Gate check (100 bb) | Blueprint alone ([served](6max-s2-s0-6000m-served.md), 20,000 deals) | `multiway-search` ([report](6max-s2-s0-6000m-mw-search.md), 10,000 deals) | Outcome |
+| --- | --- | --- | --- |
+| RiverMind Easy | `+73.96` (`+62.36 to +85.55`) | **`+106.97` (`+89.65 to +124.28`)** | passed |
+| Calling station | `+644.89` (`+585.14 to +704.64`) | **`+754.25` (`+670.49 to +838.00`)** | passed |
+| **Its own blueprint** | — | **`+2.21` (`−4.64 to +9.06`)** | **inconclusive** |
+| LBR-from-HU | `+67.16` (`+63.99 to +70.33`, 100,000 deals) | `+58.95` (`+44.51 to +73.39`, 5,000 deals, [report](6max-s2-s0-6000m-mw-search-lbr.md)) | passed |
+
+**Recorded inconclusive** (`docs/models.md`); `champions.json` is unchanged, so 3–6 seat Hard keeps playing the blueprint alone. Against its blueprint the search acted at `6,306` of `85,309` decisions (`5,191` heads-up rivers, `857` multiway rivers, `258` pre-flop all-ins); by position it won on the button (`+35.07`) and cutoff (`+32.61`) and lost in the blinds (`−37.48`, `−27.99`). As at 2,000 deals (section 7, `+3.04`), the edge over the blueprint at equal stacks is small: 10,000 deals bound it below about `+9`, and a gain of `+2` would need several hundred thousand deals to show without a variance-reduction method for multiway play (AIVAT is heads-up only here). Search's clear gains are elsewhere: `+33` against Easy and `+109` against the calling station over the blueprint alone, a lower LBR point estimate (`−8.2`), and the unequal-stack `150 bb vs 35 bb shover` (`−12.34 → +81.74`, section 7). The `ubuntu-vm` multi-table latency check waits on the owner's decision, since nothing searching is served until a level passes or is accepted.
+
+## 9. Search on the native nine-seat `9max-s2-s0-6000m` against the nine-seat champion (2026-12-05, run 8)
+
+Native `9max-s2-s0-6000m` failed `P9.13`'s gate (`−9.47`, `−16.70 to −2.24`, against `9max-o1-e50-s0`, [audit](9max-s2-s0-6000m-audit.md)), losing in the blinds to the champion's early-table shoves. Multiway search solves pre-flop all-in responses, so it was measured on the same bundle as information for the owner's decision (`blueprint evaluate --level multiway-search`, 10,000 deals, seed 0; the report, `9max-s2-s0-6000m-mw-search`, is added when its last matchup finishes); it was not recorded, since `blueprint level` records a level only for the format's champion.
+
+| 100 bb | `multiway-search` on `9max-s2-s0-6000m` |
+| --- | --- |
+| Champion `9max-o1-e50-s0` | **`−17.04` (`−28.60 to −5.48`)** |
+| Its own blueprint | `+7.84` (`−0.41 to +16.09`) |
+| RiverMind Easy | `+76.95` (`+60.32 to +93.59`) |
+| Calling station | still running at this writing |
+
+Search does not rescue the nine-seat blueprint against the champion: the point estimate is worse than the blueprint's own `−9.47` (on half the deals, so the two overlap). The leak is not only in the pre-flop shove responses that search re-solves.

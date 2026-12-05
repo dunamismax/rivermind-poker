@@ -8,7 +8,11 @@
 //!
 //!   cargo run --release --bin bet-audit -- static
 //!   cargo run --release --bin bet-audit -- q8
-//!   cargo run --release --bin bet-audit -- measure [--deals 2000] [--seed 0]
+//!   cargo run --release --bin bet-audit -- measure [--deals 2000] [--seed 0] [--seats 2,6,9]
+//!
+//! `--nine` takes either a nine-seat model built on the six-seat bundle (an
+//! `early.u8` table, `9max-o1`) or a native nine-seat bundle (`9max-s2`,
+//! P9.13), which then plays every seat at seven to nine players.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -79,6 +83,117 @@ fn hand_group(h: [Card; 2]) -> &'static str {
 const GROUPS: [&str; 12] =
     ["AA", "KK", "QQ", "JJ", "TT", "66-99", "22-55", "AK", "AQ-AJ", "KQ-JT/AT", "other_s", "other_o"];
 
+/// The nine-seat Hard model: the six-seat bundle with an early table
+/// (`9max-o1`), or a native nine-seat bundle (`9max-s2`, P9.13).
+enum NineModel {
+    Early(EarlyTable),
+    Native(Box<ServingBundle>),
+}
+
+fn open_nine(nine_path: &Path, six_path: &Path) -> Result<NineModel, String> {
+    if nine_path.join("early.u8").exists() {
+        Ok(NineModel::Early(load_nine(nine_path, Some(six_path))?.1))
+    } else {
+        Ok(NineModel::Native(Box::new(ServingBundle::open(nine_path, false).map_err(|e| e.to_string())?)))
+    }
+}
+
+fn nine_policy<'a>(six: &'a ServingBundle, nine: &'a NineModel) -> MultiwayPolicy<'a> {
+    match nine {
+        NineModel::Early(early) => MultiwayPolicy::new(six, Some(early.clone())).unwrap(),
+        NineModel::Native(bundle) => MultiwayPolicy::new(bundle, None).unwrap(),
+    }
+}
+
+/// Preflop position names in acting order (UTG first, the big blind last).
+fn position_names(seats: usize) -> Vec<&'static str> {
+    let all = ["UTG", "UTG1", "UTG2", "LJ", "HJ", "CO", "BTN", "SB", "BB"];
+    match seats {
+        2 => vec!["BTN", "BB"],
+        3 => vec!["BTN", "SB", "BB"],
+        6 => vec!["UTG", "HJ", "CO", "BTN", "SB", "BB"],
+        n => all[9 - n..].to_vec(),
+    }
+}
+
+/// A multiway bundle's root (first to act) strategy and every open-shove's
+/// call frequencies, combo-weighted over the 1,326 holdings.
+fn print_multiway_static(label: &str, bundle: &ServingBundle) {
+    let reps = all_169_representatives();
+    let call_of = |d: usize, v: usize, idx: usize, pair: [Card; 2]| -> Option<f64> {
+        let b = bundle.tables.bucket(pair, &[]).unwrap() as usize;
+        match served(bundle, d, v, b) {
+            Served::Trained(p) | Served::Borrowed(p) => Some(p[idx]),
+            Served::Untrained => None,
+        }
+    };
+    for (d, tree) in bundle.trees.iter().enumerate() {
+        let seats = tree.player.iter().copied().max().unwrap_or(1) as usize + 1;
+        let names = position_names(seats);
+        println!("  --- {label}: depth {}bb, {seats} seats ---", tree.depth);
+        let toks = tree.actions(0);
+        let mut sums = vec![0.0f64; toks.len()];
+        for (_, pair, combos) in &reps {
+            let b = bundle.tables.bucket(*pair, &[]).unwrap() as usize;
+            if let Served::Trained(p) | Served::Borrowed(p) = served(bundle, d, 0, b) {
+                for (j, v) in p.iter().enumerate() {
+                    sums[j] += v * (*combos as f64);
+                }
+            }
+        }
+        print!("    {} root:", names[0]);
+        for (j, t) in toks.iter().enumerate() {
+            print!(" {t}={:.3}%", 100.0 * sums[j] / 1326.0);
+        }
+        println!();
+        let mut open_node = 0usize;
+        for opener in 0..seats - 1 {
+            if let Some(Some(shove_node)) = tree.child(open_node, "a").map(Some) {
+                let mut cur = shove_node;
+                let mut resp = opener + 1;
+                while let Some(v) = cur {
+                    if tree.street[v] != 0 || resp >= seats {
+                        break;
+                    }
+                    let toks = tree.actions(v);
+                    if let Some(c_idx) = toks.iter().position(|t| t == "c")
+                        && (resp == opener + 1 || resp == seats - 1)
+                    {
+                        let mut total = 0.0;
+                        let mut untrained = 0usize;
+                        for (_, pair, combos) in &reps {
+                            total += match call_of(d, v, c_idx, *pair) {
+                                Some(p) => p,
+                                None => {
+                                    untrained += 1;
+                                    1.0
+                                }
+                            } * (*combos as f64);
+                        }
+                        print!(
+                            "    {} shove -> {} (node {v}, untr={untrained}): all={:.2}% |",
+                            names[opener],
+                            names[resp],
+                            100.0 * total / 1326.0
+                        );
+                        for lbl in &["AA", "KK", "QQ", "JJ", "TT", "99", "AKs", "AKo", "AQs", "96s", "32o"] {
+                            let p = call_of(d, v, c_idx, find_hand(lbl)).unwrap_or(1.0);
+                            print!(" {lbl}:{:.0}%", 100.0 * p);
+                        }
+                        println!();
+                    }
+                    cur = tree.child(v, "f").flatten();
+                    resp += 1;
+                }
+            }
+            match tree.child(open_node, "f").flatten() {
+                Some(next) => open_node = next,
+                None => break,
+            }
+        }
+    }
+}
+
 /// Every 1,326 two-card holding grouped by canonical label and combo count.
 fn all_169_representatives() -> Vec<(String, [Card; 2], usize)> {
     let mut by_label: BTreeMap<String, ([Card; 2], usize)> = BTreeMap::new();
@@ -107,8 +222,11 @@ fn find_hand(label: &str) -> [Card; 2] {
 fn run_static(hu_path: &Path, six_path: &Path, nine_path: &Path, nine_old_path: &Path) -> Result<(), String> {
     let hu = ServingBundle::open(hu_path, false).map_err(|e| e.to_string())?;
     let six = ServingBundle::open(six_path, false).map_err(|e| e.to_string())?;
-    let (_, nine_early) = load_nine(nine_path, Some(six_path))?;
-    let nine_old_early = if nine_old_path.exists() { Some(load_nine(nine_old_path, Some(six_path))?.1) } else { None };
+    let nine = open_nine(nine_path, six_path)?;
+    let nine_old_early = match &nine {
+        NineModel::Early(_) if nine_old_path.exists() => Some(load_nine(nine_old_path, Some(six_path))?.1),
+        _ => None,
+    };
 
     let reps = all_169_representatives();
     let sample_hands =
@@ -251,6 +369,17 @@ fn run_static(hu_path: &Path, six_path: &Path, nine_path: &Path, nine_old_path: 
         }
     }
 
+    println!("\n=== 3b. Six-seat root strategy and open-shove calls, every seat ===");
+    print_multiway_static(&six_path.display().to_string(), &six);
+
+    let nine_early = match &nine {
+        NineModel::Early(early) => early,
+        NineModel::Native(bundle) => {
+            println!("\n=== 4. Native nine-seat bundle: root strategy and open-shove calls ===");
+            print_multiway_static(&nine_path.display().to_string(), bundle);
+            return Ok(());
+        }
+    };
     println!("\n=== 4. Nine-seat early tables (combo-weighted action frequencies) ===");
     let print_early = |label: &str, early: &EarlyTable| {
         println!("  --- {label} ---");
@@ -300,7 +429,7 @@ fn run_static(hu_path: &Path, six_path: &Path, nine_path: &Path, nine_old_path: 
             println!();
         }
     };
-    print_early("9max-o1-e50-s0 (champion)", &nine_early);
+    print_early("9max-o1-e50-s0 (champion)", nine_early);
     if let Some(old) = &nine_old_early {
         print_early("9max-o1-s0 (previous)", old);
     }
@@ -578,6 +707,14 @@ struct BetMetrics {
     open_shove_opp: u64,
     open_shove_call: u64,
     open_shove_by_group: BTreeMap<&'static str, (u64, u64)>, // (opp, call)
+    // First to act before the flop (UTG at a full table)
+    utg_open_opp: u64,
+    utg_open_shove: u64,
+    // Non-all-in opens by limpers in front (0, 1, 2+): count and summed size in big blinds
+    open_by_limpers: [(u64, f64); 3],
+    // River decisions facing a bet with the bundle's top river bucket: (faced, folded)
+    river_top_facing: u64,
+    river_top_fold: u64,
     // Postflop
     post_bet_opp: u64,
     post_bet_size: u64,
@@ -688,7 +825,20 @@ impl<'a> AnyBot<'a> {
     }
 
     fn is_nine_early(&self, view: &SeatView) -> bool {
-        matches!(self, AnyBot::NineHard(_) | AnyBot::NineMedium(_)) && is_early_first(view)
+        match self {
+            AnyBot::NineHard(b) => b.nine.is_some() && is_early_first(view),
+            AnyBot::NineMedium(_) => is_early_first(view),
+            _ => false,
+        }
+    }
+
+    /// The serving bundle a Hard blueprint plays from (for its card buckets).
+    fn hard_bundle(&self) -> Option<&ServingBundle> {
+        match self {
+            AnyBot::HuHard(b) => Some(b.bundle),
+            AnyBot::SixHard(b) | AnyBot::NineHard(b) => Some(b.bundle),
+            _ => None,
+        }
     }
 }
 
@@ -697,7 +847,7 @@ fn make_bot<'a>(
     seats: usize,
     hu: &'a ServingBundle,
     six: &'a ServingBundle,
-    nine: &'a EarlyTable,
+    nine: &'a NineModel,
 ) -> AnyBot<'a> {
     match level {
         "easy" => AnyBot::Easy(Heuristic::new()),
@@ -706,12 +856,12 @@ fn make_bot<'a>(
         "hard" => match seats {
             2 => AnyBot::HuHard(BlueprintPolicy::new(hu).unwrap()),
             3..=6 => AnyBot::SixHard(MultiwayPolicy::new(six, None).unwrap()),
-            _ => AnyBot::NineHard(MultiwayPolicy::new(six, Some(nine.clone())).unwrap()),
+            _ => AnyBot::NineHard(nine_policy(six, nine)),
         },
         "medium" => match seats {
             2 => AnyBot::HuMedium(medium(Box::new(BlueprintPolicy::new(hu).unwrap()))),
             3..=6 => AnyBot::SixMedium(medium(Box::new(MultiwayPolicy::new(six, None).unwrap()))),
-            _ => AnyBot::NineMedium(medium(Box::new(MultiwayPolicy::new(six, Some(nine.clone())).unwrap()))),
+            _ => AnyBot::NineMedium(medium(Box::new(nine_policy(six, nine)))),
         },
         "search" => AnyBot::HuSearch(Box::new(SearchPolicy::new(hu, evaluation_settings(false)).unwrap())),
         other => panic!("unknown level {other}"),
@@ -743,7 +893,30 @@ fn record_decision(m: &mut BetMetrics, view: &SeatView, action: Action, bot: &An
         }
     }
 
+    if view.street == Street::River
+        && raises >= 1
+        && let (Some(bundle), Some(hole)) = (bot.hard_bundle(), view.hole_cards)
+        && let Ok(bucket) = bundle.tables.bucket(hole, &view.board)
+        && bucket as usize + 1 == bundle.buckets[3]
+    {
+        m.river_top_facing += 1;
+        if action.kind == ActionKind::Fold {
+            m.river_top_fold += 1;
+        }
+    }
+
     if view.street == Street::Preflop {
+        if street_acts.is_empty() {
+            m.utg_open_opp += 1;
+            if is_shove {
+                m.utg_open_shove += 1;
+            }
+        }
+        if !facing_allin && raises == 0 && is_non_allin_raise {
+            let limpers = street_acts.iter().filter(|a| a.kind == ActionKind::Call).count().min(2);
+            m.open_by_limpers[limpers].0 += 1;
+            m.open_by_limpers[limpers].1 += action.amount.unwrap_or(0) as f64 / bb as f64;
+        }
         if facing_allin {
             m.pre_vs_shove_opp += 1;
             if is_call {
@@ -760,6 +933,19 @@ fn record_decision(m: &mut BetMetrics, view: &SeatView, action: Action, bot: &An
                     e.0 += 1;
                     if is_call {
                         e.1 += 1;
+                    }
+                    // The playtest's trash calls (`#43546`), tracked on their own too.
+                    let label = match hand_label(hole).as_str() {
+                        "96s" => Some("96s"),
+                        "32o" => Some("32o"),
+                        _ => None,
+                    };
+                    if let Some(label) = label {
+                        let e = m.open_shove_by_group.entry(label).or_insert((0, 0));
+                        e.0 += 1;
+                        if is_call {
+                            e.1 += 1;
+                        }
                     }
                 }
             }
@@ -840,7 +1026,7 @@ fn measure_cell(
     seed: u64,
     hu: &ServingBundle,
     six: &ServingBundle,
-    nine: &EarlyTable,
+    nine: &NineModel,
 ) -> BetMetrics {
     let bb = 100i64;
     let cfg = HandConfig::new(50, bb, 0).unwrap();
@@ -935,16 +1121,25 @@ fn pct(num: u64, den: u64) -> String {
     if den == 0 { "-".into() } else { format!("{:.1}%", 100.0 * num as f64 / den as f64) }
 }
 
+fn mean_open((n, sum): (u64, f64)) -> String {
+    if n == 0 { "-".into() } else { format!("{:.2}bb({n})", sum / n as f64) }
+}
+
 fn print_row(tag: &str, m: &BetMetrics) {
     let bb100 = if m.hands > 0 { m.net_chips as f64 / m.hands as f64 } else { 0.0 };
     let mean_shove = if m.shoves_total > 0 { m.shoves_sum_bb / m.shoves_total as f64 } else { 0.0 };
     println!(
-        "{:<24} | bb100={:+7.1} | PRE open:{} shv:{} limp:{} | 3b:{} shv:{} | 4b:{} shv:{} | 5bshv:{} | vsShv:{} | POST b:{} bshv:{} r:{} rshv:{} rr:{} rrshv:{} vsShv:{} | SHV tot={} (onlyA={} stratA={} early={} avg={:.0}bb) | off={} low={} cap={} re={} lost={} untr={}",
+        "{:<24} | bb100={:+7.1} | PRE open:{} shv:{} limp:{} utgShv:{}/{} openBB(0L/1L/2L+):{}/{}/{} | 3b:{} shv:{} | 4b:{} shv:{} | 5bshv:{} | vsShv:{} | POST b:{} bshv:{} r:{} rshv:{} rr:{} rrshv:{} vsShv:{} rTopFold:{}/{} | SHV tot={} (onlyA={} stratA={} early={} avg={:.0}bb) | off={} low={} cap={} re={} lost={} untr={}",
         tag,
         bb100,
         pct(m.open_raise, m.open_opp),
         pct(m.open_shove, m.open_opp),
         pct(m.limp, m.open_opp),
+        m.utg_open_shove,
+        m.utg_open_opp,
+        mean_open(m.open_by_limpers[0]),
+        mean_open(m.open_by_limpers[1]),
+        mean_open(m.open_by_limpers[2]),
         pct(m.threebet_raise, m.threebet_opp),
         pct(m.threebet_shove, m.threebet_opp),
         pct(m.fourbet_raise, m.fourbet_opp),
@@ -958,6 +1153,8 @@ fn print_row(tag: &str, m: &BetMetrics) {
         pct(m.post_reraise_size, m.post_reraise_opp),
         pct(m.post_reraise_shove, m.post_reraise_opp),
         pct(m.post_vs_shove_call, m.post_vs_shove_opp),
+        m.river_top_fold,
+        m.river_top_facing,
         m.shoves_total,
         m.shoves_tree_only_allin,
         m.shoves_strategy_chose_a,
@@ -983,7 +1180,7 @@ fn print_shove_row(tag: &str, m: &BetMetrics) {
         pct(m.open_shove_call, m.open_shove_opp),
         pct(m.pre_vs_shove_call, m.pre_vs_shove_opp),
     );
-    for g in GROUPS {
+    for g in GROUPS.iter().chain(&["96s", "32o"]) {
         if let Some(&(opp, call)) = m.open_shove_by_group.get(g)
             && opp > 0
         {
@@ -1000,13 +1197,14 @@ fn run_measure(
     deals: u64,
     search_deals: u64,
     seed: u64,
+    tables: &[usize],
 ) -> Result<(), String> {
     let hu = ServingBundle::open(hu_path, false).map_err(|e| e.to_string())?;
     let six = ServingBundle::open(six_path, false).map_err(|e| e.to_string())?;
-    let (_, nine) = load_nine(nine_path, Some(six_path))?;
+    let nine = open_nine(nine_path, six_path)?;
 
     println!("=== PART A: Raising, Re-raising & Shoving in Self-Play ({deals} deals/cell, seed={seed}) ===");
-    for seats in [2usize, 6, 9] {
+    for &seats in tables {
         for level in ["easy", "medium", "hard"] {
             for stack in [40i64, 100, 200] {
                 let m = measure_cell(level, "self", seats, stack, None, deals, seed, &hu, &six, &nine);
@@ -1020,7 +1218,7 @@ fn run_measure(
     }
 
     println!("\n=== PART B: Against Simple Bots (Easy & Calling Station, 100bb, {deals} deals/cell) ===");
-    for seats in [2usize, 6, 9] {
+    for &seats in tables {
         for level in ["easy", "medium", "hard"] {
             for opp in ["easy", "calling"] {
                 if level == "easy" && opp == "easy" {
@@ -1033,7 +1231,7 @@ fn run_measure(
     }
 
     println!("\n=== PART C: Calling and Folding to Shoves (`shover` probe, {deals} deals/cell) ===");
-    for seats in [2usize, 6, 9] {
+    for &seats in tables {
         for level in ["easy", "medium", "hard"] {
             for stack in [40i64, 100, 200] {
                 let m = measure_cell(level, "shover", seats, stack, None, deals, seed, &hu, &six, &nine);
@@ -1042,12 +1240,17 @@ fn run_measure(
         }
     }
     // Reproduce the playtester's 9-seat short-stack shove streak: 35bb shover vs 150bb Hard bots!
-    let m_short = measure_cell("hard", "shover", 9, 150, Some(35), deals, seed, &hu, &six, &nine);
-    print_shove_row("9p hard 150bb vs 35bbShv", &m_short);
-    let m_short6 = measure_cell("hard", "shover", 6, 150, Some(35), deals, seed, &hu, &six, &nine);
-    print_shove_row("6p hard 150bb vs 35bbShv", &m_short6);
+    if tables.contains(&9) {
+        let m_short = measure_cell("hard", "shover", 9, 150, Some(35), deals, seed, &hu, &six, &nine);
+        print_shove_row("9p hard 150bb vs 35bbShv", &m_short);
+        print_row("9p hard 150bb vs 35bbShv", &m_short);
+    }
+    if tables.contains(&6) {
+        let m_short6 = measure_cell("hard", "shover", 6, 150, Some(35), deals, seed, &hu, &six, &nine);
+        print_shove_row("6p hard 150bb vs 35bbShv", &m_short6);
+    }
 
-    if search_deals > 0 {
+    if search_deals > 0 && tables.contains(&2) {
         println!("\n=== PART D: Heads-Up River Search ({search_deals} deals, 100bb) ===");
         let ms = measure_cell("search", "self", 2, 100, None, search_deals, seed, &hu, &six, &nine);
         print_row("2p search 100bb self", &ms);
@@ -1062,7 +1265,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let Some(cmd) = args.next() else {
         eprintln!(
-            "usage: bet-audit static|q8|measure [--hu PATH] [--six PATH] [--nine PATH] [--deals N] [--search-deals N] [--seed N]"
+            "usage: bet-audit static|q8|measure [--hu PATH] [--six PATH] [--nine PATH] [--deals N] [--search-deals N] [--seed N] [--seats 2,6,9]"
         );
         return ExitCode::from(2);
     };
@@ -1073,6 +1276,7 @@ fn main() -> ExitCode {
     let mut deals = 2_000u64;
     let mut search_deals = 300u64;
     let mut seed = 0u64;
+    let mut tables = vec![2usize, 6, 9];
     while let Some(arg) = args.next() {
         let val = args.next().unwrap_or_default();
         match arg.as_str() {
@@ -1083,6 +1287,7 @@ fn main() -> ExitCode {
             "--deals" => deals = val.parse().expect("--deals"),
             "--search-deals" => search_deals = val.parse().expect("--search-deals"),
             "--seed" => seed = val.parse().expect("--seed"),
+            "--seats" => tables = val.split(',').map(|t| t.parse().expect("--seats")).collect(),
             other => {
                 eprintln!("unknown option {other}");
                 return ExitCode::from(2);
@@ -1092,7 +1297,7 @@ fn main() -> ExitCode {
     let res = match cmd.as_str() {
         "static" => run_static(&hu, &six, &nine, &nine_old),
         "q8" => run_q8(&hu),
-        "measure" => run_measure(&hu, &six, &nine, deals, search_deals, seed),
+        "measure" => run_measure(&hu, &six, &nine, deals, search_deals, seed, &tables),
         other => Err(format!("unknown subcommand {other}")),
     };
     match res {

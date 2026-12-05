@@ -394,32 +394,39 @@ try {
 	);
 	report.multiway_medium = mediumReport;
 
-	// 7. A nine-seat model on the multiway bundle, and Medium made from it.
-	let ninePath = values['nine-model'];
-	if (ninePath === undefined) {
-		ninePath = join(multiwayScratch ?? mkdtempSync(join(tmpdir(), 'rivermind-nine-')), 'nine');
-		const { exited } = reference(['synthetic-nine', ninePath, multiwayPath, '--seed', seed]);
-		await exited;
+	// 7. A nine-seat model on the multiway bundle, and Medium made from it. A
+	// native nine-seat bundle (9max-s2, P9.13) is itself the multiway bundle of
+	// steps 5 and 6, with no early table to build on it.
+	if (bundle.seats !== 6) {
+		if (values['nine-model'] !== undefined) fail('--nine-model needs a six-seat --multiway-bundle');
+		report.nine_model = { path: 'none: the multiway bundle seats ' + bundle.seats };
+	} else {
+		let ninePath = values['nine-model'];
+		if (ninePath === undefined) {
+			ninePath = join(multiwayScratch ?? mkdtempSync(join(tmpdir(), 'rivermind-nine-')), 'nine');
+			const { exited } = reference(['synthetic-nine', ninePath, multiwayPath, '--seed', seed]);
+			await exited;
+		}
+		ninePath = resolve(ninePath);
+		const nine = loadNineBundle(ninePath, bundle);
+		report.nine_model = {
+			path: values['nine-model'] ?? 'synthetic',
+			iteration: nine.manifest.checkpoint.iteration
+		};
+		report.nine_hands = await checkBlueprint(
+			'nine',
+			['nine', ninePath, '--decisions', values['nine-decisions'], '--seed', seed],
+			new NineSeatPolicy(bundle, nine)
+		);
+		report.nine = blueprintReport;
+		report.nine_medium_hands = await checkMedium(
+			'nine medium',
+			['nine', ninePath, '--medium', '--decisions', values['nine-decisions'], '--seed', seed],
+			new NineSeatPolicy(bundle, nine),
+			new NineSeatPolicy(bundle, nine)
+		);
+		report.nine_medium = mediumReport;
 	}
-	ninePath = resolve(ninePath);
-	const nine = loadNineBundle(ninePath, bundle);
-	report.nine_model = {
-		path: values['nine-model'] ?? 'synthetic',
-		iteration: nine.manifest.checkpoint.iteration
-	};
-	report.nine_hands = await checkBlueprint(
-		'nine',
-		['nine', ninePath, '--decisions', values['nine-decisions'], '--seed', seed],
-		new NineSeatPolicy(bundle, nine)
-	);
-	report.nine = blueprintReport;
-	report.nine_medium_hands = await checkMedium(
-		'nine medium',
-		['nine', ninePath, '--medium', '--decisions', values['nine-decisions'], '--seed', seed],
-		new NineSeatPolicy(bundle, nine),
-		new NineSeatPolicy(bundle, nine)
-	);
-	report.nine_medium = mediumReport;
 } finally {
 	if (multiwayScratch) rmSync(multiwayScratch, { recursive: true, force: true });
 }
