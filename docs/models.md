@@ -18,8 +18,6 @@ The registry of RiverMind’s trained bots: which evaluated blueprint is the **c
 | 6-max | `6max-s2-s0-6000m` | `6max-s2` | 6,000,000,000 | 2026-12-04 | [checkpoint](evaluations/6max-s2-s0-6000m.md), [served bundle](evaluations/6max-s2-s0-6000m-served.md) |
 | 9-max | `9max-o1-e50-s0` | `9max-o1` | 30,000,000 | 2026-12-01 | [checkpoint](evaluations/9max-o1-e50-s0.md), [served bundle](evaluations/9max-o1-e50-s0-served.md) |
 
-**Served on the site instead:** the heads-up tables play `hu-m1-s0-1024m`, not the champion `hu-m2-s0-3500m`, by the owner's decision (D-38) of 2026-12-05. The owner splits the D-38 deploy: heads-up tables keep hu-m1-s0-1024m with its recorded river search and P9.15 session reads until hu-m2-s0-3500m's own search level passes the raised gate (its 50,000-deal search beat its blueprint by +6.09, -0.13 to +12.30, plain). 6-max serves 6max-s2-s0-6000m now.
-
 ### Heads-up: `hu-m2-s0-3500m`
 
 Promoted on 2026-12-04, replacing `hu-m1-s0-1024m`, by the owner's decision (D-38): the gate found it inconclusive against `hu-m1-s0-1024m` on 2026-12-04 and passed it against everything else. The owner promotes it over an inconclusive 100 bb head-to-head with hu-m1-s0-1024m (+1.09, -5.30 to +7.48 served): it passes every other gate check and the LBR rule (+107.11 against +126.52), plays 200 bb (+16.37 against hu-m1 at 200 bb) and passes bet-audit (D-38).
@@ -33,6 +31,7 @@ Promoted on 2026-12-04, replacing `hu-m1-s0-1024m`, by the owner's decision (D-3
 - **Serving bundle:** `strategy.u8` `14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f`, probabilities in multiples of 1/255. `models.json` has all 12 files.
 - **Kept in:** `artifacts/models/hu-m2-s0-3500m/` (`checkpoint/` and `bundle/`).
 - **Exploitability (LBR, served bundle):** at least +107.11 (+88.00 to +126.21) big blinds per 100 hands, over 20,000 deals, seed 0 ([report](evaluations/hu-m2-s0-3500m-lbr.md); recorded 2026-12-04).
+- **RiverMind Hard with real-time search (its river):** +78.52 (+68.15 to +88.89) against RiverMind Easy; +247.54 (+235.70 to +259.37) against the calling station; +6.09 (-0.13 to +12.30) against the blueprint alone with plain intervals; the gate read AIVAT's, by the owner's decision (D-38): +80.91 (+72.10 to +89.73) against RiverMind Easy; +247.31 (+236.41 to +258.20) against the calling station; +7.05 (+1.78 to +12.32) against the blueprint alone at 100 big blinds, over 50,000 duplicate deals each, seed 0; LBR +69.01 (+50.66 to +87.37) against `hu-m2-s0-3500m`'s +107.11 (+88.00 to +126.21): passed ([report](evaluations/hu-m2-s0-3500m-search-lbr.md)); passed the gate; the site plays it as RiverMind Hard ([evaluation](evaluations/hu-m2-s0-3500m-search-50k.md); recorded 2026-12-05).
 
 ### 6-max: `6max-s2-s0-6000m`
 

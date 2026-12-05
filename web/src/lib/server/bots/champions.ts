@@ -138,6 +138,16 @@ export interface ChampionSearch {
 		blueprint_lbr_bb_per_100: number;
 		blueprint_ci95: [number, number];
 	};
+	/**
+	 * Set when the owner's settled decision put this level to the gate on its
+	 * AIVAT intervals instead of the plain ones (`blueprint level --aivat`, D-38),
+	 * with those intervals; `evaluation` keeps the plain ones.
+	 */
+	gate?: {
+		interval: 'aivat';
+		by: string;
+		results: { opponent: string; bb_per_100: number; ci95: [number, number] }[];
+	};
 }
 
 export interface RecordedSearchSettings {

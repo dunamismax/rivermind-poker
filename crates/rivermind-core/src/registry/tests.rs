@@ -91,7 +91,13 @@ fn the_published_registry_follows_from_its_reports() {
             let report = report_at(&path, entry["report"].str(), false);
             let found = if search {
                 let lbr = report_at(&path, entry["lbr"]["report"].str(), true);
-                let level = SearchLevel { date: entry["date"].str(), report: &report, lbr: Some(&lbr), docs: &docs };
+                let level = SearchLevel {
+                    date: entry["date"].str(),
+                    report: &report,
+                    lbr: Some(&lbr),
+                    docs: &docs,
+                    aivat_by: entry["gate"]["by"].as_str(),
+                };
                 record_search_level(replayed, &level)
             } else {
                 record_level(replayed, entry["date"].str(), &report)
@@ -475,6 +481,57 @@ fn a_replacement_must_also_beat_the_champion() {
         rows,
         [("heuristic", Py::Null, true), ("calling_station", Py::Null, true), ("champion", "first".into(), true)]
     );
+}
+
+#[test]
+fn the_owner_may_put_a_search_level_to_the_gate_on_aivat() {
+    let mut site = Site::new();
+    let first = Run::new("first");
+    site.promote(&first, &good(), Some(&good()), None).unwrap();
+    let champion_lbr = site.lbr(first.bundle_spec(), 120.0, 5.0, &[]);
+    record_lbr(&mut site.reg, "2026-12-01", &champion_lbr).unwrap();
+    let candidate = dict![
+        ("spec", "search"),
+        ("settings", dict![("iterations", 400), ("floor", Py::Float(0.002))]),
+        ("blueprint", first.bundle_spec())
+    ];
+    let lbr = site.lbr(candidate.clone(), 100.0, 5.0, &[]);
+    let docs = site.docs();
+    // Even with the blueprint on its plain interval, ahead of it on AIVAT's.
+    let even = with(good(), (first.bundle_spec(), (-0.13, 12.3)));
+    let plain_only = site.report(candidate.clone(), &even, 2);
+    let mut report = plain_only.report.clone();
+    let aivat = [(80.9, 72.1, 89.7), (247.3, 236.4, 258.2), (7.05, 1.78, 12.32)];
+    let mut rows = report["results"].list().to_vec();
+    for (row, (v, lo, hi)) in rows.iter_mut().zip(aivat) {
+        row.set("aivat_bb_per_100", Py::Float(v));
+        row.set("aivat_ci95_bb_per_100", Py::List(vec![Py::Float(lo), Py::Float(hi)]));
+    }
+    report.set("results", Py::List(rows));
+    site.count += 1;
+    let with_aivat = site.write("search", report);
+    let level = |report, by| SearchLevel { date: "2026-12-05", report, lbr: Some(&lbr), docs: &docs, aivat_by: by };
+    // Only by a settled decision, and only on a report that has AIVAT's intervals.
+    let e = record_search_level(&mut site.reg, &level(&with_aivat, Some("the owner"))).unwrap_err();
+    assert!(e.contains("settled decision"), "{e}");
+    let e = record_search_level(&mut site.reg, &level(&plain_only, Some("D-38"))).unwrap_err();
+    assert!(e.contains("no AIVAT result"), "{e}");
+    let entry = record_search_level(&mut site.reg, &level(&with_aivat, Some("D-38"))).unwrap();
+    assert_eq!(entry["outcome"].str(), "passed");
+    assert_eq!((entry["gate"]["interval"].str(), entry["gate"]["by"].str()), ("aivat", "D-38"));
+    let blueprint = &entry["results"][2];
+    assert_eq!(blueprint["ci95_bb_per_100"], Py::List(vec![Py::Float(-0.13), Py::Float(12.3)]));
+    assert_eq!(blueprint["aivat_ci95_bb_per_100"], Py::List(vec![Py::Float(1.78), Py::Float(12.32)]));
+    assert_eq!(served_search(&site.reg, "first").map(|e| &e["sha256"]), Some(&entry["sha256"]));
+    // The page and the site's extract say which interval the gate read, and by whose decision.
+    let page = render(&site.reg);
+    assert!(page.contains("(-0.13 to +12.30) against the blueprint alone with plain intervals; the gate read AIVAT's, by the owner's decision (D-38): "), "{page}");
+    assert!(page.contains("+7.05 (+1.78 to +12.32) against the blueprint alone"));
+    let extract = site_data(&site.reg, &site.docs()).unwrap();
+    let gate = &extract["champions"][0]["levels"]["search"]["gate"];
+    assert_eq!((gate["interval"].str(), gate["by"].str()), ("aivat", "D-38"));
+    assert_eq!(gate["results"][2]["opponent"].str(), "blueprint");
+    assert_eq!(gate["results"][2]["ci95"], Py::List(vec![Py::Float(1.78), Py::Float(12.32)]));
 }
 
 #[test]
@@ -921,7 +978,7 @@ fn a_search_level_is_put_to_the_raised_gate() {
     let against = |blueprint: (f64, f64)| with(good(), (first.bundle_spec(), blueprint));
     let report = site.report(search_of(&first, "search", 400), &against((2.0, 12.0)), 2);
     let lbr = site.lbr(search_of(&first, "search", 400), 100.0, 5.0, &[]);
-    let level = |report, lbr| SearchLevel { date: "2026-12-02", report, lbr, docs: &docs };
+    let level = |report, lbr| SearchLevel { date: "2026-12-02", report, lbr, docs: &docs, aivat_by: None };
     let e = record_search_level(&mut site.reg, &level(&report, Some(&lbr))).unwrap_err();
     assert!(e.contains("no champion"), "{e}");
     site.promote(&first, &good(), Some(&good()), None).unwrap();

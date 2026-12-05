@@ -60,7 +60,9 @@
 //!     to the raised gate: it must beat RiverMind Easy, the calling station and
 //!     the blueprint alone, and be no more exploitable than the champion. A
 //!     search level that passed is what the site plays as RiverMind Hard
-//!     (P5.8). Exits 1 when a search level did not pass.
+//!     (P5.8). Exits 1 when a search level did not pass. With `--aivat D-n`,
+//!     by that settled decision of the owner (D-38), each check reads the
+//!     report's AIVAT interval instead of its plain one; both are recorded.
 //!   blueprint record-lbr <report.json> [--date D] [--registry R] [--page P]
 //!     Record an LBR report against the registered model it measured (P9.1).
 //!   blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR
@@ -681,9 +683,10 @@ fn promote_command(args: &[String]) -> Result<bool, String> {
 }
 
 fn level_command(args: &[String]) -> Result<bool, String> {
-    let o = Options::parse(args, &["--registry", "--page", "--site", "--date", "--lbr"], &[])?;
-    let report_path =
-        PathBuf::from(o.one("blueprint level REPORT [--lbr LBR] [--registry R] [--page P] [--site S] [--date D]")?);
+    let o = Options::parse(args, &["--registry", "--page", "--site", "--date", "--lbr", "--aivat"], &[])?;
+    let report_path = PathBuf::from(
+        o.one("blueprint level REPORT [--lbr LBR] [--aivat D-n] [--registry R] [--page P] [--site S] [--date D]")?,
+    );
     let registry_path = o.path("--registry", registry::REGISTRY);
     let report = Published::evaluation(&report_path, &registry_path)?;
     let mut reg = registry::load(&registry_path)?;
@@ -692,17 +695,23 @@ fn level_command(args: &[String]) -> Result<bool, String> {
     let search = registry::SEARCH_LEVELS.contains(&report.report["candidate"]["spec"].str());
     let entry = if search {
         let lbr = o.get("--lbr").map(|p| Published::lbr(Path::new(p), &registry_path)).transpose()?;
-        let level = registry::SearchLevel { date: &date, report: &report, lbr: lbr.as_ref(), docs: &docs };
+        let level = registry::SearchLevel {
+            date: &date,
+            report: &report,
+            lbr: lbr.as_ref(),
+            docs: &docs,
+            aivat_by: o.get("--aivat"),
+        };
         registry::record_search_level(&mut reg, &level)?
     } else {
-        if o.get("--lbr").is_some() {
-            return Err("--lbr is for a search level; a Medium is not measured by LBR".into());
+        if o.get("--lbr").is_some() || o.get("--aivat").is_some() {
+            return Err("--lbr and --aivat are for a search level; a Medium is not measured by LBR".into());
         }
         registry::record_level(&mut reg, &date, &report)?
     };
     registry::write(&reg, &registry_path, &o.path("--page", registry::PAGE), o.site().as_deref())?;
     let mut shown = Py::Dict(vec![]);
-    for key in ["format", "level", "champion", "share", "settings", "report", "results", "lbr", "outcome"] {
+    for key in ["format", "level", "champion", "share", "settings", "report", "results", "lbr", "outcome", "gate"] {
         if entry.contains(key) {
             shown.set(key, entry[key].clone());
         }

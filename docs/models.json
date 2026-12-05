@@ -2974,6 +2974,94 @@
         "incumbent_report": "evaluations/hu-m1-s0-1024m-lbr.json"
       },
       "outcome": "passed"
+    },
+    {
+      "date": "2026-12-05",
+      "format": "heads-up",
+      "level": "search",
+      "champion": "hu-m2-s0-3500m",
+      "settings": {
+        "floor": 0.002,
+        "iterations": 400,
+        "river_sizes": "search-river"
+      },
+      "report": "evaluations/hu-m2-s0-3500m-search-50k.json",
+      "sha256": "3b4e593634d716fc56caf46b6839895c59c880a6ad82340141b7169e81982c48",
+      "deals": 50000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": 78.52,
+          "ci95_bb_per_100": [
+            68.15,
+            88.89
+          ],
+          "aivat_bb_per_100": 80.91,
+          "aivat_ci95_bb_per_100": [
+            72.1,
+            89.73
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 247.54,
+          "ci95_bb_per_100": [
+            235.7,
+            259.37
+          ],
+          "aivat_bb_per_100": 247.31,
+          "aivat_ci95_bb_per_100": [
+            236.41,
+            258.2
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": 6.09,
+          "ci95_bb_per_100": [
+            -0.13,
+            12.3
+          ],
+          "aivat_bb_per_100": 7.05,
+          "aivat_ci95_bb_per_100": [
+            1.78,
+            12.32
+          ],
+          "passed": true,
+          "outcome": "passed"
+        }
+      ],
+      "lbr": {
+        "report": "evaluations/hu-m2-s0-3500m-search-lbr.json",
+        "sha256": "179f806912dc145203c760ab6ea39be6cac4166beab8ac1fb406f3e9b81e687d",
+        "lbr_bb_per_100": 69.01,
+        "ci95_bb_per_100": [
+          50.66,
+          87.37
+        ],
+        "incumbent_lbr_bb_per_100": 107.11,
+        "incumbent_ci95_bb_per_100": [
+          88.0,
+          126.21
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "hu-m2-s0-3500m",
+        "incumbent_report": "evaluations/hu-m2-s0-3500m-lbr.json"
+      },
+      "outcome": "passed",
+      "gate": {
+        "interval": "aivat",
+        "by": "D-38"
+      }
     }
   ],
   "lbr": [
@@ -3112,6 +3200,14 @@
       "by": "D-38",
       "date": "2026-12-05",
       "note": "The owner splits the D-38 deploy: heads-up tables keep hu-m1-s0-1024m with its recorded river search and P9.15 session reads until hu-m2-s0-3500m's own search level passes the raised gate (its 50,000-deal search beat its blueprint by +6.09, -0.13 to +12.30, plain). 6-max serves 6max-s2-s0-6000m now."
+    },
+    {
+      "format": "heads-up",
+      "model": null,
+      "champion": "hu-m2-s0-3500m",
+      "by": "D-38",
+      "date": "2026-12-05",
+      "note": "The owner accepted hu-m2-s0-3500m's river search level on its AIVAT intervals (D-38), so heads-up tables serve the champion, hu-m2-s0-3500m, with river search and P9.15 session reads."
     }
   ]
 }

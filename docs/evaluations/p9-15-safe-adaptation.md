@@ -91,3 +91,30 @@ nice -n 19 crates/target/release/adaptive-eval \
   --bench-hands 40 --threads 3 --seed 20261204 \
   --out docs/evaluations/p9-15-safe-adaptation.json
 ```
+
+---
+
+## Re-measured on the D-38 champions (2026-12-05)
+
+Heads-up Hard has served `hu-m2-s0-3500m` with river search since D-38, and six-seat Hard `6max-s2-s0-6000m`, so the same evaluation ran again on them with the settings above (seed `20261204`, `threads = 4`, 288 s). Raw JSON: [`p9-15-safe-adaptation-v2.json`](p9-15-safe-adaptation-v2.json).
+
+```sh
+nice -n 10 crates/target/release/adaptive-eval --hu-bundle artifacts/models/hu-m2-s0-3500m/bundle \
+  --six-bundle artifacts/models/6max-s2-s0-6000m/bundle \
+  --hu-sessions 160 --hu-river-sessions 24 --hu-iters 80 \
+  --mw-sessions 36 --mw-river-sessions 12 --mw-hu-river-iters 60 --mw-iters 800 \
+  --bench-hands 40 --threads 4 --seed 20261204 --out docs/evaluations/p9-15-safe-adaptation-v2.json
+```
+
+| Probe (100 bb unless stated) | Heads-up `hu-m2-s0-3500m` + search: static → adaptive (gain, 95%) | 6-max `6max-s2-s0-6000m`: static → adaptive (gain, 95%) |
+| --- | --- | --- |
+| Shover, 40 bb | `+54.19 → +148.86` (`+94.67`, `+70.30 to +119.04`) | `+121.13 → +128.70` (`+7.57`, `−10.56 to +25.70`) |
+| Shover | `+136.71 → +445.22` (`+308.52`, `+242.40 to +374.64`) | `+274.04 → +311.05` (`+37.01`, `−14.45 to +88.47`) |
+| Shover, 200 bb | `+216.43 → +751.32` (`+534.90`, `+413.17 to +656.62`) | `+378.50 → +441.87` (`+63.37`, `−17.09 to +143.83`) |
+| Calling station | `+314.89 → +1,145.33` (`+830.44`, `+642.62 to +1,018.27`) | `+1,663.75 → +2,263.89` (`+600.14`, `−66.19 to +1,266.47`) |
+| Nit | `+38.05 → +58.02` (`+19.97`, `+13.77 to +26.17`) | `+37.06 → +38.00` (`+0.94`, `−26.34 to +28.21`) |
+| Trap-switcher, whole session | `+64.96 → +135.47` (`+70.51`, `+39.24 to +101.78`) | `+40.02 → +32.46` (`−7.56`, `−26.77 to +11.66`) |
+| Trap-switcher, phase 2 (`QQ+/AK` only) | `+53.84 → +53.92` (`+0.08`, `−3.96 to +4.13`) | `−7.51 → −9.40` (`−1.89`, `−10.18 to +6.40`) |
+| Balanced blueprint | `+0.00` drift | `+0.00` drift |
+
+Heads-up the adaptation behaves as it did on `hu-m1-s0-1024m`: large gains against every leak probe, no loss to the trap-switcher once it turns tight, and no drift against balanced play. At six seats the gains are smaller and their intervals include zero over these 36 sessions, as on `6max-s1`. Served latency (`ServedSearch`, 40 hands, `2 s` limit): searched p50 `259 ms`, p95 `334 ms`, max `385 ms`, no timeouts.

@@ -56,6 +56,12 @@
 			ci95: number[];
 			blueprint_lbr_bb_per_100: number;
 		};
+		/** The owner's decision that the gate read AIVAT's intervals (D-38), and those intervals. */
+		gate?: {
+			interval: string;
+			by: string;
+			results: { opponent: string; bb_per_100: number; ci95: number[] }[];
+		};
 	}
 	/** Published P10.2 Coherent Medium 100 bb results (`docs/evaluations/easy-medium-v2.md`, D-7). */
 	const COHERENT_MEDIUM_V2: Record<string, { deals: number; results: Row[] }> = {
@@ -567,8 +573,18 @@
 						</table>
 					</div>
 					<p class="mt-3 text-s text-haze">
-						<span class="text-gold-light">*</span> Search is served only if each of these intervals
-						is above zero, and if it is no easier to exploit than the model alone: a best response
+						<span class="text-gold-light">*</span>
+						{#if search.gate}
+							{@const ahead = search.gate.results.find((r) => r.opponent === 'blueprint')}
+							Search is served because, by the owner’s decision ({search.gate.by}), the gate read
+							these matches’ AIVAT intervals, which take the luck of the cards out of the same
+							hands, and each is above zero{ahead
+								? ` (against the model alone ${winRate(ahead.bb_per_100)}, ${winRate(ahead.ci95[0])} to ${winRate(ahead.ci95[1])}); the plain intervals above are not all above zero`
+								: ''}. It must also be no easier to exploit than the model alone: a best response
+						{:else}
+							Search is served only if each of these intervals is above zero, and if it is no easier
+							to exploit than the model alone: a best response
+						{/if}
 						that looks one decision ahead won at least {search.lbr.lbr_bb_per_100.toFixed(2)} big blinds
 						per 100 hands against it ({search.lbr.ci95[0].toFixed(2)} to {search.lbr.ci95[1].toFixed(
 							2
@@ -595,9 +611,10 @@
 					<h4 class="mt-8 mb-3 text-paper">With safe session adaptation</h4>
 					<p>{HARD_ADAPTATION_ABOUT}</p>
 					<p class="mt-3 text-s text-haze">
-						Measured against extreme leak probes (+94.3 to +488.6 bb/100 vs the Shove probe at
-						40/100/200 bb, +871.2 vs the Calling bot), adversarial trap-switchers (zero Phase-2
-						counter-exploitation loss), and balanced blueprints (+0.00 bb/100 drift).
+						Measured heads-up on hu-m2-s0-3500m with search against extreme leak probes (+94.7 to
+						+534.9 bb/100 gained vs the Shove probe at 40/100/200 bb, +830.4 vs the Calling bot),
+						adversarial trap-switchers (no counter-exploitation loss once they turn tight: +0.08,
+						−3.96 to +4.13), and balanced blueprints (+0.00 bb/100 drift).
 						<a
 							class="text-gold-light"
 							href="{SOURCE}/{HARD_ADAPTATION_REPORT_PATH}"

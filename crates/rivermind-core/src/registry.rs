@@ -1075,6 +1075,9 @@ pub struct SearchLevel<'a> {
     pub report: &'a Published,
     pub lbr: Option<&'a Published>,
     pub docs: &'a Path,
+    /// The owner's settled decision (`D-n`) to put the level to the gate on
+    /// each match's AIVAT interval instead of its plain one (`--aivat`, D-38).
+    pub aivat_by: Option<&'a str>,
 }
 
 /// The newest search level of the model named `name` that passed its gate:
@@ -1136,8 +1139,29 @@ pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
         return Err("this report has already been recorded".into());
     }
     let mut results = level_rows(report, current)?;
+    if let Some(by) = s.aivat_by {
+        if !settled(by) {
+            return Err(format!("the gate reads AIVAT by the owner's settled decision, D-n in BUILD.md, not '{by}'"));
+        }
+        let hard = hard_spec(report, current);
+        for r in &mut results {
+            let spec = match r["opponent"].str() {
+                "hard" => hard.clone().unwrap_or_default(),
+                other => other.to_string(),
+            };
+            let row = report["results"]
+                .list()
+                .iter()
+                .find(|x| x["opponent"].str() == spec && x["stack_bb"].as_i64() == Some(GATE_STACK_BB))
+                .filter(|x| x["aivat_ci95_bb_per_100"].truthy())
+                .ok_or_else(|| format!("the report has no AIVAT result against {spec}: evaluate with --aivat"))?;
+            r.set("aivat_bb_per_100", row["aivat_bb_per_100"].clone());
+            r.set("aivat_ci95_bb_per_100", row["aivat_ci95_bb_per_100"].clone());
+        }
+    }
+    let gate_key = if s.aivat_by.is_some() { "aivat_ci95_bb_per_100" } else { "ci95_bb_per_100" };
     for r in &mut results {
-        let outcome = outcome_of(&r["ci95_bb_per_100"]);
+        let outcome = outcome_of(&r[gate_key]);
         r.set("passed", outcome == "passed");
         r.set("outcome", outcome);
     }
@@ -1185,6 +1209,10 @@ pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
         ("lbr", lbr_check),
         ("outcome", outcome),
     ];
+    let mut entry = entry;
+    if let Some(by) = s.aivat_by {
+        entry.set("gate", dict![("interval", "aivat"), ("by", by)]);
+    }
     push(registry, "levels", entry.clone());
     Ok(entry)
 }
@@ -1337,6 +1365,29 @@ fn search_line(entry: &Py) -> String {
             format!("{} ({lo} to {hi}) against {against}", bb(&r["bb_per_100"]))
         })
         .collect();
+    let aivat = entry["gate"]["interval"].str() == "aivat";
+    let results: Vec<String> = if aivat {
+        let read: Vec<String> = entry["results"]
+            .list()
+            .iter()
+            .map(|r| {
+                let (lo, hi) = interval(r, "aivat_ci95_bb_per_100");
+                let against = match r["opponent"].str() {
+                    "hard" => "the blueprint alone",
+                    other => opponent_name(other),
+                };
+                format!("{} ({lo} to {hi}) against {against}", bb(&r["aivat_bb_per_100"]))
+            })
+            .collect();
+        vec![format!(
+            "{} with plain intervals; the gate read AIVAT's, by the owner's decision ({}): {}",
+            results.join("; "),
+            entry["gate"]["by"].str(),
+            read.join("; ")
+        )]
+    } else {
+        results
+    };
     let served = match entry["outcome"].str() {
         "passed" => "passed the gate; the site plays it as RiverMind Hard",
         "failed" => "failed the gate",
@@ -1700,25 +1751,54 @@ pub fn site_data(registry: &Py, docs: &Path) -> Result<Py> {
             });
             let lbr = &search["lbr"];
             let lbr_report = lbr["report"].str();
-            site_levels.set(
-                "search",
-                dict![
-                    ("level", search["level"].clone()),
-                    ("settings", search["settings"].clone()),
-                    ("recorded", search["date"].clone()),
-                    ("evaluation", site_evaluation(search["level"].clone(), search["report"].str(), &report, rows)),
-                    (
-                        "lbr",
-                        dict![
-                            ("report", lbr_report.strip_suffix(".json").unwrap_or(lbr_report)),
-                            ("lbr_bb_per_100", lbr["lbr_bb_per_100"].clone()),
-                            ("ci95", lbr["ci95_bb_per_100"].clone()),
-                            ("blueprint_lbr_bb_per_100", lbr["incumbent_lbr_bb_per_100"].clone()),
-                            ("blueprint_ci95", lbr["incumbent_ci95_bb_per_100"].clone()),
-                        ]
-                    ),
-                ],
-            );
+            let mut level = dict![
+                ("level", search["level"].clone()),
+                ("settings", search["settings"].clone()),
+                ("recorded", search["date"].clone()),
+                ("evaluation", site_evaluation(search["level"].clone(), search["report"].str(), &report, rows)),
+                (
+                    "lbr",
+                    dict![
+                        ("report", lbr_report.strip_suffix(".json").unwrap_or(lbr_report)),
+                        ("lbr_bb_per_100", lbr["lbr_bb_per_100"].clone()),
+                        ("ci95", lbr["ci95_bb_per_100"].clone()),
+                        ("blueprint_lbr_bb_per_100", lbr["incumbent_lbr_bb_per_100"].clone()),
+                        ("blueprint_ci95", lbr["incumbent_ci95_bb_per_100"].clone()),
+                    ]
+                ),
+            ];
+            if search["gate"].truthy() {
+                // The owner's decision that the gate read AIVAT's intervals (D-38), and those intervals.
+                level.set(
+                    "gate",
+                    dict![
+                        ("interval", search["gate"]["interval"].clone()),
+                        ("by", search["gate"]["by"].clone()),
+                        (
+                            "results",
+                            Py::List(
+                                search["results"]
+                                    .list()
+                                    .iter()
+                                    .map(|r| dict![
+                                        (
+                                            "opponent",
+                                            if r["opponent"].str() == "hard" {
+                                                "blueprint"
+                                            } else {
+                                                r["opponent"].str()
+                                            }
+                                        ),
+                                        ("bb_per_100", r["aivat_bb_per_100"].clone()),
+                                        ("ci95", r["aivat_ci95_bb_per_100"].clone()),
+                                    ])
+                                    .collect()
+                            )
+                        ),
+                    ],
+                );
+            }
+            site_levels.set("search", level);
         }
         let mut entry = dict![
             ("format", fmt),
