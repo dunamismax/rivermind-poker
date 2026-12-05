@@ -43,6 +43,20 @@
       "when": 1796431106339,
       "tag": "0005_reloads",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796488347681,
+      "tag": "0006_analytics",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796488887192,
+      "tag": "0007_friends",
+      "breakpoints": true
     }
   ]
 }

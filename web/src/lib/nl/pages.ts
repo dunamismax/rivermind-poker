@@ -107,7 +107,17 @@ export function fullTitle(page: PublicPage): string {
  * guest's page, their settings (P6.5) and the design reference. They answer with `noindex`, as does a
  * private table's invite (`/?invite=…`), and none is in the sitemap.
  */
-export const PRIVATE_PATHS = ['/hands', '/guest', '/profile', '/settings', '/style'] as const;
+export const PRIVATE_PATHS = [
+	'/hands',
+	'/guest',
+	'/profile',
+	'/settings',
+	'/style',
+	'/stats',
+	'/leaderboard',
+	'/player',
+	'/friends'
+] as const;
 
 /** The sitemap: every public page, by its canonical address. */
 export function sitemap(): string {

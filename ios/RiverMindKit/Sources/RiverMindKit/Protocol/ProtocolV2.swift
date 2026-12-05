@@ -1746,6 +1746,1129 @@ public struct StatsResponse: Codable, Sendable, Hashable {
     }
 }
 
+/// Where a seat sat for a hand (P11.3): early, middle, the cutoff, the button and the blinds.
+///
+/// A value this build does not know decodes as itself.
+public struct Position: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let ep = Position(rawValue: "EP")
+    public static let mp = Position(rawValue: "MP")
+    public static let co = Position(rawValue: "CO")
+    public static let btn = Position(rawValue: "BTN")
+    public static let sb = Position(rawValue: "SB")
+    public static let bb = Position(rawValue: "BB")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [Position] = [
+        .ep,
+        .mp,
+        .co,
+        .btn,
+        .sb,
+        .bb,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// `GET /api/analytics` (P11.3): the guest's deeper figures, from the same wallet hands as
+/// `GET /api/stats`, newest {@link StatsResponse} window first. Rates are percentages to
+/// one decimal place, or null when nothing could count towards them yet.
+public struct AnalyticsResponse: Codable, Sendable, Hashable {
+    /// The figures `GET /api/stats` gives, over the same hands.
+    public var stats: StatsResponse
+    /// Big blinds won, each hand at its own big blind, to one decimal place.
+    public var bbWon: Double
+    /// Raised a single raise by someone else before the flop, of the chances to.
+    public var threeBet: Double?
+    /// Saw the flop, of the hands dealt into.
+    public var sawFlop: Double?
+    /// Went to showdown, of the hands that saw the flop.
+    public var wtsd: Double?
+    /// Won chips at showdown, of the showdowns.
+    public var wsd: Double?
+    /// Bets and raises for each call after the flop, to two decimal places; null with no calls.
+    public var af: Double?
+    /// The same figures by position, in the order early, middle, cutoff, button, small and big blind.
+    public var positions: [PositionStats]
+    /// The flop, the turn and the river.
+    public var streets: [StreetStats]
+    /// The largest pots won, largest first (at most five).
+    public var biggestPots: [BigPot]
+    public var streaks: Streaks
+    /// Every milestone, earned or not, in a fixed order.
+    public var badges: [Badge]
+    /// Cumulative results, oldest hand first, starting at zero: at most a few hundred points.
+    public var graph: [GraphPoint]
+
+    public init(
+        stats: StatsResponse,
+        bbWon: Double,
+        threeBet: Double? = nil,
+        sawFlop: Double? = nil,
+        wtsd: Double? = nil,
+        wsd: Double? = nil,
+        af: Double? = nil,
+        positions: [PositionStats],
+        streets: [StreetStats],
+        biggestPots: [BigPot],
+        streaks: Streaks,
+        badges: [Badge],
+        graph: [GraphPoint]
+    ) {
+        self.stats = stats
+        self.bbWon = bbWon
+        self.threeBet = threeBet
+        self.sawFlop = sawFlop
+        self.wtsd = wtsd
+        self.wsd = wsd
+        self.af = af
+        self.positions = positions
+        self.streets = streets
+        self.biggestPots = biggestPots
+        self.streaks = streaks
+        self.badges = badges
+        self.graph = graph
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case stats
+        case bbWon = "bb_won"
+        case threeBet = "three_bet"
+        case sawFlop = "saw_flop"
+        case wtsd
+        case wsd
+        case af
+        case positions
+        case streets
+        case biggestPots = "biggest_pots"
+        case streaks
+        case badges
+        case graph
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        stats = try container.decode(StatsResponse.self, forKey: .stats)
+        bbWon = try container.decode(Double.self, forKey: .bbWon)
+        threeBet = try container.decodeIfPresent(Double.self, forKey: .threeBet)
+        sawFlop = try container.decodeIfPresent(Double.self, forKey: .sawFlop)
+        wtsd = try container.decodeIfPresent(Double.self, forKey: .wtsd)
+        wsd = try container.decodeIfPresent(Double.self, forKey: .wsd)
+        af = try container.decodeIfPresent(Double.self, forKey: .af)
+        positions = try container.decode([PositionStats].self, forKey: .positions)
+        streets = try container.decode([StreetStats].self, forKey: .streets)
+        biggestPots = try container.decode([BigPot].self, forKey: .biggestPots)
+        streaks = try container.decode(Streaks.self, forKey: .streaks)
+        badges = try container.decode([Badge].self, forKey: .badges)
+        graph = try container.decode([GraphPoint].self, forKey: .graph)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(stats, forKey: .stats)
+        try container.encode(bbWon, forKey: .bbWon)
+        if let threeBet { try container.encode(threeBet, forKey: .threeBet) } else { try container.encodeNil(forKey: .threeBet) }
+        if let sawFlop { try container.encode(sawFlop, forKey: .sawFlop) } else { try container.encodeNil(forKey: .sawFlop) }
+        if let wtsd { try container.encode(wtsd, forKey: .wtsd) } else { try container.encodeNil(forKey: .wtsd) }
+        if let wsd { try container.encode(wsd, forKey: .wsd) } else { try container.encodeNil(forKey: .wsd) }
+        if let af { try container.encode(af, forKey: .af) } else { try container.encodeNil(forKey: .af) }
+        try container.encode(positions, forKey: .positions)
+        try container.encode(streets, forKey: .streets)
+        try container.encode(biggestPots, forKey: .biggestPots)
+        try container.encode(streaks, forKey: .streaks)
+        try container.encode(badges, forKey: .badges)
+        try container.encode(graph, forKey: .graph)
+    }
+}
+
+public struct PositionStats: Codable, Sendable, Hashable {
+    public var position: Position
+    public var hands: Int
+    public var vpip: Double?
+    public var pfr: Double?
+    /// Chips won less chips lost from this position.
+    public var net: Int
+    public var bbPer100: Double?
+
+    public init(
+        position: Position,
+        hands: Int,
+        vpip: Double? = nil,
+        pfr: Double? = nil,
+        net: Int,
+        bbPer100: Double? = nil
+    ) {
+        self.position = position
+        self.hands = hands
+        self.vpip = vpip
+        self.pfr = pfr
+        self.net = net
+        self.bbPer100 = bbPer100
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case position
+        case hands
+        case vpip
+        case pfr
+        case net
+        case bbPer100 = "bb_per_100"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        position = try container.decode(Position.self, forKey: .position)
+        hands = try container.decode(Int.self, forKey: .hands)
+        vpip = try container.decodeIfPresent(Double.self, forKey: .vpip)
+        pfr = try container.decodeIfPresent(Double.self, forKey: .pfr)
+        net = try container.decode(Int.self, forKey: .net)
+        bbPer100 = try container.decodeIfPresent(Double.self, forKey: .bbPer100)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(position, forKey: .position)
+        try container.encode(hands, forKey: .hands)
+        if let vpip { try container.encode(vpip, forKey: .vpip) } else { try container.encodeNil(forKey: .vpip) }
+        if let pfr { try container.encode(pfr, forKey: .pfr) } else { try container.encodeNil(forKey: .pfr) }
+        try container.encode(net, forKey: .net)
+        if let bbPer100 { try container.encode(bbPer100, forKey: .bbPer100) } else { try container.encodeNil(forKey: .bbPer100) }
+    }
+}
+
+/// A value this build does not know decodes as itself.
+public struct StatsStreet: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let flop = StatsStreet(rawValue: "flop")
+    public static let turn = StatsStreet(rawValue: "turn")
+    public static let river = StatsStreet(rawValue: "river")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [StatsStreet] = [
+        .flop,
+        .turn,
+        .river,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+public struct StreetStats: Codable, Sendable, Hashable {
+    public var street: StatsStreet
+    /// Hands that saw the street without folding before it.
+    public var seen: Int
+    public var bets: Int
+    public var calls: Int
+    /// Bets and raises for each call on the street, to two decimal places; null with no calls.
+    public var af: Double?
+
+    public init(
+        street: StatsStreet,
+        seen: Int,
+        bets: Int,
+        calls: Int,
+        af: Double? = nil
+    ) {
+        self.street = street
+        self.seen = seen
+        self.bets = bets
+        self.calls = calls
+        self.af = af
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case street
+        case seen
+        case bets
+        case calls
+        case af
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        street = try container.decode(StatsStreet.self, forKey: .street)
+        seen = try container.decode(Int.self, forKey: .seen)
+        bets = try container.decode(Int.self, forKey: .bets)
+        calls = try container.decode(Int.self, forKey: .calls)
+        af = try container.decodeIfPresent(Double.self, forKey: .af)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(street, forKey: .street)
+        try container.encode(seen, forKey: .seen)
+        try container.encode(bets, forKey: .bets)
+        try container.encode(calls, forKey: .calls)
+        if let af { try container.encode(af, forKey: .af) } else { try container.encodeNil(forKey: .af) }
+    }
+}
+
+public struct BigPot: Codable, Sendable, Hashable {
+    /// The hand, for `GET /api/hands/{hand_id}`.
+    public var handID: String
+    /// Every chip in its pots.
+    public var pot: Int
+    /// What the guest won in it.
+    public var net: Int
+    public var bigBlind: Int
+    /// When it ended, in seconds since the epoch.
+    public var at: Double
+
+    public init(
+        handID: String,
+        pot: Int,
+        net: Int,
+        bigBlind: Int,
+        at: Double
+    ) {
+        self.handID = handID
+        self.pot = pot
+        self.net = net
+        self.bigBlind = bigBlind
+        self.at = at
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case handID = "hand_id"
+        case pot
+        case net
+        case bigBlind = "big_blind"
+        case at
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        handID = try container.decode(String.self, forKey: .handID)
+        pot = try container.decode(Int.self, forKey: .pot)
+        net = try container.decode(Int.self, forKey: .net)
+        bigBlind = try container.decode(Int.self, forKey: .bigBlind)
+        at = try container.decode(Double.self, forKey: .at)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(handID, forKey: .handID)
+        try container.encode(pot, forKey: .pot)
+        try container.encode(net, forKey: .net)
+        try container.encode(bigBlind, forKey: .bigBlind)
+        try container.encode(at, forKey: .at)
+    }
+}
+
+public struct Streaks: Codable, Sendable, Hashable {
+    /// The most hands won in a row, and lost in a row (a hand broken even ends neither).
+    public var longestWon: Int
+    public var longestLost: Int
+    /// The run the newest hands are on: won (positive) or lost (negative), 0 after an even hand.
+    public var current: Int
+
+    public init(
+        longestWon: Int,
+        longestLost: Int,
+        current: Int
+    ) {
+        self.longestWon = longestWon
+        self.longestLost = longestLost
+        self.current = current
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case longestWon = "longest_won"
+        case longestLost = "longest_lost"
+        case current
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        longestWon = try container.decode(Int.self, forKey: .longestWon)
+        longestLost = try container.decode(Int.self, forKey: .longestLost)
+        current = try container.decode(Int.self, forKey: .current)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(longestWon, forKey: .longestWon)
+        try container.encode(longestLost, forKey: .longestLost)
+        try container.encode(current, forKey: .current)
+    }
+}
+
+/// A play-money milestone (P11.3): fun to reach, worth nothing (D-1).
+public struct Badge: Codable, Sendable, Hashable {
+    public var key: String
+    public var title: String
+    /// What earns it.
+    public var about: String
+    public var earned: Bool
+
+    public init(
+        key: String,
+        title: String,
+        about: String,
+        earned: Bool
+    ) {
+        self.key = key
+        self.title = title
+        self.about = about
+        self.earned = earned
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case title
+        case about
+        case earned
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = try container.decode(String.self, forKey: .key)
+        title = try container.decode(String.self, forKey: .title)
+        about = try container.decode(String.self, forKey: .about)
+        earned = try container.decode(Bool.self, forKey: .earned)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(key, forKey: .key)
+        try container.encode(title, forKey: .title)
+        try container.encode(about, forKey: .about)
+        try container.encode(earned, forKey: .earned)
+    }
+}
+
+public struct GraphPoint: Codable, Sendable, Hashable {
+    /// Hands played so far.
+    public var hand: Int
+    /// Chips won less chips lost so far.
+    public var net: Int
+    /// Big blinds won so far, to one decimal place.
+    public var bb: Double
+
+    public init(
+        hand: Int,
+        net: Int,
+        bb: Double
+    ) {
+        self.hand = hand
+        self.net = net
+        self.bb = bb
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case hand
+        case net
+        case bb
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hand = try container.decode(Int.self, forKey: .hand)
+        net = try container.decode(Int.self, forKey: .net)
+        bb = try container.decode(Double.self, forKey: .bb)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(hand, forKey: .hand)
+        try container.encode(net, forKey: .net)
+        try container.encode(bb, forKey: .bb)
+    }
+}
+
+/// A value this build does not know decodes as itself.
+public struct LeaderboardPeriod: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let day = LeaderboardPeriod(rawValue: "day")
+    public static let week = LeaderboardPeriod(rawValue: "week")
+    public static let all = LeaderboardPeriod(rawValue: "all")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [LeaderboardPeriod] = [
+        .day,
+        .week,
+        .all,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// A value this build does not know decodes as itself.
+public struct LeaderboardRank: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let net = LeaderboardRank(rawValue: "net")
+    public static let bb = LeaderboardRank(rawValue: "bb")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [LeaderboardRank] = [
+        .net,
+        .bb,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// `GET /api/leaderboard?period=day|week|all&rank=net|bb&page=N` (P11.3): accounts ranked by
+/// what play won them at wallet tables, over the last 24 hours, the last 7 days or all
+/// time. Free chips never count (P11.2), nor practice hands; bots and guests are never
+/// listed, nor an account that hid itself. A player needs `min_hands` in the period.
+public struct LeaderboardResponse: Codable, Sendable, Hashable {
+    public var period: LeaderboardPeriod
+    public var rank: LeaderboardRank
+    public var minHands: Int
+    /// From 1.
+    public var page: Int
+    public var pages: Int
+    /// Players listed in all.
+    public var total: Int
+    public var entries: [LeaderboardEntry]
+    /// The asking player in the same period, listed or not.
+    public var you: LeaderboardYou
+
+    public init(
+        period: LeaderboardPeriod,
+        rank: LeaderboardRank,
+        minHands: Int,
+        page: Int,
+        pages: Int,
+        total: Int,
+        entries: [LeaderboardEntry],
+        you: LeaderboardYou
+    ) {
+        self.period = period
+        self.rank = rank
+        self.minHands = minHands
+        self.page = page
+        self.pages = pages
+        self.total = total
+        self.entries = entries
+        self.you = you
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case period
+        case rank
+        case minHands = "min_hands"
+        case page
+        case pages
+        case total
+        case entries
+        case you
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        period = try container.decode(LeaderboardPeriod.self, forKey: .period)
+        rank = try container.decode(LeaderboardRank.self, forKey: .rank)
+        minHands = try container.decode(Int.self, forKey: .minHands)
+        page = try container.decode(Int.self, forKey: .page)
+        pages = try container.decode(Int.self, forKey: .pages)
+        total = try container.decode(Int.self, forKey: .total)
+        entries = try container.decode([LeaderboardEntry].self, forKey: .entries)
+        you = try container.decode(LeaderboardYou.self, forKey: .you)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(period, forKey: .period)
+        try container.encode(rank, forKey: .rank)
+        try container.encode(minHands, forKey: .minHands)
+        try container.encode(page, forKey: .page)
+        try container.encode(pages, forKey: .pages)
+        try container.encode(total, forKey: .total)
+        try container.encode(entries, forKey: .entries)
+        try container.encode(you, forKey: .you)
+    }
+}
+
+public struct LeaderboardEntry: Codable, Sendable, Hashable {
+    public var place: Int
+    public var name: String
+    public var hands: Int
+    public var net: Int
+    public var bbPer100: Double?
+    /// This is the asking player.
+    public var you: Bool
+
+    public init(
+        place: Int,
+        name: String,
+        hands: Int,
+        net: Int,
+        bbPer100: Double? = nil,
+        you: Bool
+    ) {
+        self.place = place
+        self.name = name
+        self.hands = hands
+        self.net = net
+        self.bbPer100 = bbPer100
+        self.you = you
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case place
+        case name
+        case hands
+        case net
+        case bbPer100 = "bb_per_100"
+        case you
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        place = try container.decode(Int.self, forKey: .place)
+        name = try container.decode(String.self, forKey: .name)
+        hands = try container.decode(Int.self, forKey: .hands)
+        net = try container.decode(Int.self, forKey: .net)
+        bbPer100 = try container.decodeIfPresent(Double.self, forKey: .bbPer100)
+        you = try container.decode(Bool.self, forKey: .you)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(place, forKey: .place)
+        try container.encode(name, forKey: .name)
+        try container.encode(hands, forKey: .hands)
+        try container.encode(net, forKey: .net)
+        if let bbPer100 { try container.encode(bbPer100, forKey: .bbPer100) } else { try container.encodeNil(forKey: .bbPer100) }
+        try container.encode(you, forKey: .you)
+    }
+}
+
+public struct LeaderboardYou: Codable, Sendable, Hashable {
+    /// The place when listed, otherwise null.
+    public var place: Int?
+    public var hands: Int
+    public var net: Int
+    public var bbPer100: Double?
+    /// Why the player is not listed, in words, or null when they are: a guest, no username,
+    /// hidden, or too few hands.
+    public var unlisted: String?
+
+    public init(
+        place: Int? = nil,
+        hands: Int,
+        net: Int,
+        bbPer100: Double? = nil,
+        unlisted: String? = nil
+    ) {
+        self.place = place
+        self.hands = hands
+        self.net = net
+        self.bbPer100 = bbPer100
+        self.unlisted = unlisted
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case place
+        case hands
+        case net
+        case bbPer100 = "bb_per_100"
+        case unlisted
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        place = try container.decodeIfPresent(Int.self, forKey: .place)
+        hands = try container.decode(Int.self, forKey: .hands)
+        net = try container.decode(Int.self, forKey: .net)
+        bbPer100 = try container.decodeIfPresent(Double.self, forKey: .bbPer100)
+        unlisted = try container.decodeIfPresent(String.self, forKey: .unlisted)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let place { try container.encode(place, forKey: .place) } else { try container.encodeNil(forKey: .place) }
+        try container.encode(hands, forKey: .hands)
+        try container.encode(net, forKey: .net)
+        if let bbPer100 { try container.encode(bbPer100, forKey: .bbPer100) } else { try container.encodeNil(forKey: .bbPer100) }
+        if let unlisted { try container.encode(unlisted, forKey: .unlisted) } else { try container.encodeNil(forKey: .unlisted) }
+    }
+}
+
+/// `PUT /api/account/listed`: show or hide an account on leaderboards and its profile (P11.3).
+public struct ListedRequest: Codable, Sendable, Hashable {
+    public var listed: Bool
+
+    public init(
+        listed: Bool
+    ) {
+        self.listed = listed
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case listed
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        listed = try container.decode(Bool.self, forKey: .listed)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(listed, forKey: .listed)
+    }
+}
+
+/// Where a friend is (P11.4): away, on the site, or seated at a table.
+///
+/// A value this build does not know decodes as itself.
+public struct Presence: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let offline = Presence(rawValue: "offline")
+    public static let online = Presence(rawValue: "online")
+    public static let playing = Presence(rawValue: "playing")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [Presence] = [
+        .offline,
+        .online,
+        .playing,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// How two players stand (P11.4): from the asking player's side.
+///
+/// A value this build does not know decodes as itself.
+public struct FriendStatus: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let friends = FriendStatus(rawValue: "friends")
+    public static let incoming = FriendStatus(rawValue: "incoming")
+    public static let outgoing = FriendStatus(rawValue: "outgoing")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [FriendStatus] = [
+        .friends,
+        .incoming,
+        .outgoing,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// One of the asking player's friends or requests (P11.4).
+public struct Friend: Codable, Sendable, Hashable {
+    /// Their public reference, for `/api/friends/{ref}`.
+    public var ref: String
+    public var name: String
+    public var status: FriendStatus
+    /// When they became friends, or the request was made, in seconds since the epoch.
+    public var since: Double
+    /// Where they are; null except for friends.
+    public var presence: Presence?
+    /// The table they play at, when it is not private; otherwise null.
+    public var tableName: String?
+
+    public init(
+        ref: String,
+        name: String,
+        status: FriendStatus,
+        since: Double,
+        presence: Presence? = nil,
+        tableName: String? = nil
+    ) {
+        self.ref = ref
+        self.name = name
+        self.status = status
+        self.since = since
+        self.presence = presence
+        self.tableName = tableName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ref
+        case name
+        case status
+        case since
+        case presence
+        case tableName = "table_name"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ref = try container.decode(String.self, forKey: .ref)
+        name = try container.decode(String.self, forKey: .name)
+        status = try container.decode(FriendStatus.self, forKey: .status)
+        since = try container.decode(Double.self, forKey: .since)
+        presence = try container.decodeIfPresent(Presence.self, forKey: .presence)
+        tableName = try container.decodeIfPresent(String.self, forKey: .tableName)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(ref, forKey: .ref)
+        try container.encode(name, forKey: .name)
+        try container.encode(status, forKey: .status)
+        try container.encode(since, forKey: .since)
+        if let presence { try container.encode(presence, forKey: .presence) } else { try container.encodeNil(forKey: .presence) }
+        if let tableName { try container.encode(tableName, forKey: .tableName) } else { try container.encodeNil(forKey: .tableName) }
+    }
+}
+
+/// A friend's invite to their table (P11.4), for `/?invite={code}` and `GET /api/invites/{code}`.
+public struct FriendInvite: Codable, Sendable, Hashable {
+    public var code: String
+    /// The friend who sent it.
+    public var from: String
+    public var table: TableSummary
+    /// When it was sent and when it lapses, in seconds since the epoch.
+    public var at: Double
+    public var expiresAt: Double
+
+    public init(
+        code: String,
+        from: String,
+        table: TableSummary,
+        at: Double,
+        expiresAt: Double
+    ) {
+        self.code = code
+        self.from = from
+        self.table = table
+        self.at = at
+        self.expiresAt = expiresAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case from
+        case table
+        case at
+        case expiresAt = "expires_at"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = try container.decode(String.self, forKey: .code)
+        from = try container.decode(String.self, forKey: .from)
+        table = try container.decode(TableSummary.self, forKey: .table)
+        at = try container.decode(Double.self, forKey: .at)
+        expiresAt = try container.decode(Double.self, forKey: .expiresAt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(code, forKey: .code)
+        try container.encode(from, forKey: .from)
+        try container.encode(table, forKey: .table)
+        try container.encode(at, forKey: .at)
+        try container.encode(expiresAt, forKey: .expiresAt)
+    }
+}
+
+/// `GET /api/friends` (P11.4): friends and requests, newest first, and invites to tables.
+/// Only accounts with a username have friends; `unable` says why another cannot.
+public struct FriendsResponse: Codable, Sendable, Hashable {
+    public var friends: [Friend]
+    public var invites: [FriendInvite]
+    /// Why this player cannot have friends yet, in words, or null when they can.
+    public var unable: String?
+
+    public init(
+        friends: [Friend],
+        invites: [FriendInvite],
+        unable: String? = nil
+    ) {
+        self.friends = friends
+        self.invites = invites
+        self.unable = unable
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case friends
+        case invites
+        case unable
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        friends = try container.decode([Friend].self, forKey: .friends)
+        invites = try container.decode([FriendInvite].self, forKey: .invites)
+        unable = try container.decodeIfPresent(String.self, forKey: .unable)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(friends, forKey: .friends)
+        try container.encode(invites, forKey: .invites)
+        if let unable { try container.encode(unable, forKey: .unable) } else { try container.encodeNil(forKey: .unable) }
+    }
+}
+
+/// `POST /api/friends`: ask someone to be friends by their username, or accept their request.
+public struct FriendRequest: Codable, Sendable, Hashable {
+    public var username: String
+
+    public init(
+        username: String
+    ) {
+        self.username = username
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case username
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        username = try container.decode(String.self, forKey: .username)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(username, forKey: .username)
+    }
+}
+
+/// `POST /api/friends/{ref}/invite`: invite a friend to a table the player is at.
+public struct FriendInviteRequest: Codable, Sendable, Hashable {
+    public var tableID: String
+
+    public init(
+        tableID: String
+    ) {
+        self.tableID = tableID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tableID = "table_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tableID, forKey: .tableID)
+    }
+}
+
+/// The figures a profile shows (P11.4): from the same wallet hands as `GET /api/stats`.
+public struct ProfileStats: Codable, Sendable, Hashable {
+    public var hands: Int
+    public var vpip: Double?
+    public var pfr: Double?
+    public var bbPer100: Double?
+
+    public init(
+        hands: Int,
+        vpip: Double? = nil,
+        pfr: Double? = nil,
+        bbPer100: Double? = nil
+    ) {
+        self.hands = hands
+        self.vpip = vpip
+        self.pfr = pfr
+        self.bbPer100 = bbPer100
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case hands
+        case vpip
+        case pfr
+        case bbPer100 = "bb_per_100"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hands = try container.decode(Int.self, forKey: .hands)
+        vpip = try container.decodeIfPresent(Double.self, forKey: .vpip)
+        pfr = try container.decodeIfPresent(Double.self, forKey: .pfr)
+        bbPer100 = try container.decodeIfPresent(Double.self, forKey: .bbPer100)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(hands, forKey: .hands)
+        if let vpip { try container.encode(vpip, forKey: .vpip) } else { try container.encodeNil(forKey: .vpip) }
+        if let pfr { try container.encode(pfr, forKey: .pfr) } else { try container.encodeNil(forKey: .pfr) }
+        if let bbPer100 { try container.encode(bbPer100, forKey: .bbPer100) } else { try container.encodeNil(forKey: .bbPer100) }
+    }
+}
+
+/// `GET /api/players/{username}` (P11.4): a player's public profile. An account that hid
+/// itself shows only its name to anyone but its friends and itself.
+public struct PublicProfile: Codable, Sendable, Hashable {
+    public var name: String
+    /// Their public reference, for `/api/friends/{ref}`.
+    public var ref: String
+    /// When the account was made, in seconds since the epoch; null when hidden.
+    public var since: Double?
+    public var listed: Bool
+    public var stats: ProfileStats?
+    /// The milestones they have earned.
+    public var badges: [Badge]
+    /// How the asking player stands with them; null for the player themself.
+    public var relation: FriendStatus?
+    /// Whether this is the asking player.
+    public var you: Bool
+    /// Wallet hands both were dealt into, and tables those were at; zero for the player themself.
+    public var mutualHands: Int
+    public var mutualTables: Int
+
+    public init(
+        name: String,
+        ref: String,
+        since: Double? = nil,
+        listed: Bool,
+        stats: ProfileStats? = nil,
+        badges: [Badge],
+        relation: FriendStatus? = nil,
+        you: Bool,
+        mutualHands: Int,
+        mutualTables: Int
+    ) {
+        self.name = name
+        self.ref = ref
+        self.since = since
+        self.listed = listed
+        self.stats = stats
+        self.badges = badges
+        self.relation = relation
+        self.you = you
+        self.mutualHands = mutualHands
+        self.mutualTables = mutualTables
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case ref
+        case since
+        case listed
+        case stats
+        case badges
+        case relation
+        case you
+        case mutualHands = "mutual_hands"
+        case mutualTables = "mutual_tables"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        ref = try container.decode(String.self, forKey: .ref)
+        since = try container.decodeIfPresent(Double.self, forKey: .since)
+        listed = try container.decode(Bool.self, forKey: .listed)
+        stats = try container.decodeIfPresent(ProfileStats.self, forKey: .stats)
+        badges = try container.decode([Badge].self, forKey: .badges)
+        relation = try container.decodeIfPresent(FriendStatus.self, forKey: .relation)
+        you = try container.decode(Bool.self, forKey: .you)
+        mutualHands = try container.decode(Int.self, forKey: .mutualHands)
+        mutualTables = try container.decode(Int.self, forKey: .mutualTables)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(ref, forKey: .ref)
+        if let since { try container.encode(since, forKey: .since) } else { try container.encodeNil(forKey: .since) }
+        try container.encode(listed, forKey: .listed)
+        if let stats { try container.encode(stats, forKey: .stats) } else { try container.encodeNil(forKey: .stats) }
+        try container.encode(badges, forKey: .badges)
+        if let relation { try container.encode(relation, forKey: .relation) } else { try container.encodeNil(forKey: .relation) }
+        try container.encode(you, forKey: .you)
+        try container.encode(mutualHands, forKey: .mutualHands)
+        try container.encode(mutualTables, forKey: .mutualTables)
+    }
+}
+
 public struct HandResult: Codable, Sendable, Hashable {
     public var pots: [PotResult]
     /// An uncalled bet returned before the pots were formed.
@@ -3770,6 +4893,9 @@ public struct AccountResponse: Codable, Sendable, Hashable {
     public var usernameChangeAt: Double?
     /// The sign-in providers this server offers.
     public var signIn: [SignInProvider]
+    /// Whether the account shows on the leaderboards and its profile to others (P11.3);
+    /// absent before P11.3. A guest is never listed.
+    public var listed: Bool?
 
     public init(
         name: String,
@@ -3778,7 +4904,8 @@ public struct AccountResponse: Codable, Sendable, Hashable {
         since: Double? = nil,
         username: String? = nil,
         usernameChangeAt: Double? = nil,
-        signIn: [SignInProvider]
+        signIn: [SignInProvider],
+        listed: Bool? = nil
     ) {
         self.name = name
         self.signedIn = signedIn
@@ -3787,6 +4914,7 @@ public struct AccountResponse: Codable, Sendable, Hashable {
         self.username = username
         self.usernameChangeAt = usernameChangeAt
         self.signIn = signIn
+        self.listed = listed
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3797,6 +4925,7 @@ public struct AccountResponse: Codable, Sendable, Hashable {
         case username
         case usernameChangeAt = "username_change_at"
         case signIn = "sign_in"
+        case listed
     }
 
     public init(from decoder: any Decoder) throws {
@@ -3808,6 +4937,7 @@ public struct AccountResponse: Codable, Sendable, Hashable {
         username = try container.decodeIfPresent(String.self, forKey: .username)
         usernameChangeAt = try container.decodeIfPresent(Double.self, forKey: .usernameChangeAt)
         signIn = try container.decode([SignInProvider].self, forKey: .signIn)
+        listed = try container.decodeIfPresent(Bool.self, forKey: .listed)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -3819,6 +4949,7 @@ public struct AccountResponse: Codable, Sendable, Hashable {
         if let username { try container.encode(username, forKey: .username) } else { try container.encodeNil(forKey: .username) }
         if let usernameChangeAt { try container.encode(usernameChangeAt, forKey: .usernameChangeAt) } else { try container.encodeNil(forKey: .usernameChangeAt) }
         try container.encode(signIn, forKey: .signIn)
+        try container.encodeIfPresent(listed, forKey: .listed)
     }
 }
 

@@ -146,6 +146,10 @@
 			<p class="mt-4 text-s text-haze">
 				{practice ? `${STATS_NOTE} ${practice}` : STATS_NOTE}
 			</p>
+			<p class="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-s">
+				<a class="more-stats text-gold-light" href={resolve('/stats')}>More stats and your graph</a>
+				<a class="text-gold-light" href={resolve('/leaderboard')}>Leaderboards</a>
+			</p>
 		</section>
 	{/if}
 

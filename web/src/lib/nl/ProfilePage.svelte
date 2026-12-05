@@ -15,6 +15,7 @@
 		fetchAccount,
 		fetchWallet,
 		googleSignInHref,
+		setListed,
 		setUsername,
 		signOut,
 		startSession
@@ -39,6 +40,21 @@
 	let usernameError = $state<string | null>(null);
 	let usernameSaved = $state(false);
 	let signingOut = $state(false);
+	let listing = $state(false);
+
+	/** Show or hide the account on the leaderboards and its profile (P11.3). */
+	async function toggleListed() {
+		if (!account) return;
+		listing = true;
+		error = null;
+		try {
+			account = await setListed(!(account.listed ?? true));
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			listing = false;
+		}
+	}
 
 	const heading = 'mt-8 mb-3 text-m text-gold-light';
 	const list = 'list-disc pl-10 [&>li+li]:mt-2';
@@ -205,8 +221,10 @@
 						{/if}
 					</section>
 				{/if}
-				<p class="mt-4">
-					<a class="text-gold-light" href={resolve('/hands')}>Your hands and stats</a>
+				<p class="mt-4 flex flex-wrap gap-x-6 gap-y-2">
+					<a class="text-gold-light" href={resolve('/hands')}>Your hands</a>
+					<a class="text-gold-light" href={resolve('/stats')}>Your stats and graph</a>
+					<a class="text-gold-light" href={resolve('/leaderboard')}>Leaderboards</a>
 				</p>
 			{:else if !error}
 				<p class="mt-6" role="status">Loading your profile…</p>
@@ -272,6 +290,32 @@
 							You can choose another username from {date(account.username_change_at)}.
 						</p>
 					{/if}
+				</section>
+
+				<section aria-labelledby="listed">
+					<h3 id="listed" class={heading}>Leaderboards</h3>
+					<p>
+						With a username, you are listed on the leaderboards once you have played enough hands,
+						and others can see your profile: your username, a few stats and your milestones. You can
+						hide both; you keep your own stats either way.
+					</p>
+					<p class="listed-state mt-4 text-paper">
+						{account.listed === false
+							? 'You are hidden from the leaderboards and from others.'
+							: account.username
+								? 'You are shown on the leaderboards and to others.'
+								: 'Choose a username to be listed.'}
+					</p>
+					<p class="mt-4">
+						<button
+							type="button"
+							class="ui-btn listed-toggle"
+							disabled={listing}
+							onclick={toggleListed}
+						>
+							{account.listed === false ? 'Show me' : 'Hide me'}
+						</button>
+					</p>
 				</section>
 
 				<section aria-labelledby="sign-out">

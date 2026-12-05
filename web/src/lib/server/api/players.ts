@@ -49,6 +49,8 @@ export interface PlayerRecord {
 	readonly usernameChangedAt?: number | null;
 	/** Sessions issued before this, in whole seconds since the epoch, are refused (P11.1). */
 	readonly sessionsAfter?: number | null;
+	/** False when the account hid itself from leaderboards and others (P11.3); absent when shown. */
+	readonly listed?: boolean;
 }
 
 /** What {@link PlayerStore.setUsername} did. */
@@ -77,6 +79,10 @@ export interface PlayerStore {
 	 * everywhere (P11.1). A session issued afterwards is issued no earlier than the next second.
 	 */
 	endSessions(playerId: string, now: number): Promise<void>;
+	/** Show or hide the player on leaderboards and their profile to others (P11.3). */
+	setListed(playerId: string, listed: boolean): Promise<PlayerRecord>;
+	/** The player whose username is `username`, whatever its case (P11.4), or null. */
+	byUsername(username: string): Promise<PlayerRecord | null>;
 	/**
 	 * Mark a guest as asking to be deleted (P5D.11): from now on `get` does not find
 	 * them, so no session opens as them, until `erase` removes them.
@@ -177,6 +183,25 @@ export class MemoryPlayers implements PlayerStore {
 		if (old) this.byId.set(playerId, { ...old, sessionsAfter: Math.floor(now) + 1 });
 	}
 
+	async setListed(playerId: string, listed: boolean): Promise<PlayerRecord> {
+		const old = this.byId.get(playerId);
+		if (!old) throw new Error(`unknown player ${playerId}`);
+		const record: PlayerRecord = { ...old, listed: false };
+		if (listed) delete (record as { listed?: boolean }).listed;
+		this.byId.set(playerId, record);
+		return record;
+	}
+
+	async byUsername(username: string): Promise<PlayerRecord | null> {
+		const lower = username.toLowerCase();
+		for (const record of this.byId.values()) {
+			if (record.username?.toLowerCase() === lower && !this.deleted.has(record.playerId)) {
+				return record;
+			}
+		}
+		return null;
+	}
+
 	async rename(playerId: string): Promise<PlayerRecord> {
 		const old = this.byId.get(playerId);
 		if (!old) throw new Error(`unknown player ${playerId}`);
@@ -244,7 +269,8 @@ export class DatabasePlayers implements PlayerStore {
 				handle: players.handle,
 				username: players.username,
 				usernameChangedAt: epochOf(players.usernameChangedAt),
-				sessionsAfter: epochOf(players.sessionsAfter)
+				sessionsAfter: epochOf(players.sessionsAfter),
+				listed: players.listed
 			})
 			.from(players)
 			.where(and(eq(players.id, playerId), isNull(players.deletedAt)));
@@ -256,8 +282,24 @@ export class DatabasePlayers implements PlayerStore {
 			handle: row.handle,
 			...(row.username !== null && { username: row.username }),
 			...(row.usernameChangedAt !== null && { usernameChangedAt: row.usernameChangedAt }),
-			...(row.sessionsAfter !== null && { sessionsAfter: Math.floor(row.sessionsAfter) })
+			...(row.sessionsAfter !== null && { sessionsAfter: Math.floor(row.sessionsAfter) }),
+			...(!row.listed && { listed: false })
 		};
+	}
+
+	async setListed(playerId: string, listed: boolean): Promise<PlayerRecord> {
+		await this.db.update(players).set({ listed }).where(eq(players.id, playerId));
+		const record = await this.get(playerId);
+		if (!record) throw new Error(`unknown player ${playerId}`);
+		return record;
+	}
+
+	async byUsername(username: string): Promise<PlayerRecord | null> {
+		const rows = await this.db
+			.select({ id: players.id })
+			.from(players)
+			.where(and(sql`lower(${players.username}) = lower(${username})`, isNull(players.deletedAt)));
+		return rows.length ? this.get(rows[0].id) : null;
 	}
 
 	async setUsername(playerId: string, username: string, now: number): Promise<UsernameResult> {

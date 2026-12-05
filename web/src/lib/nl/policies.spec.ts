@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SESSION_SECONDS } from '../server/api/auth.ts';
 import { USERNAME_COOLDOWN_DAYS as COOLDOWN } from '../server/api/accounts.ts';
-import { ACCESS_LOG_DAYS, SESSION_DAYS, USERNAME_COOLDOWN_DAYS } from './policies.ts';
+import { FRIEND_INVITE_SECONDS } from '../server/api/tables.ts';
+import {
+	ACCESS_LOG_DAYS,
+	FRIEND_INVITE_MINUTES,
+	SESSION_DAYS,
+	USERNAME_COOLDOWN_DAYS
+} from './policies.ts';
 
 // What the privacy policy and the terms state must be what the code does (P5D.15).
 describe('the facts the policies state', () => {
@@ -12,6 +18,7 @@ describe('the facts the policies state', () => {
 
 	it('gives the username cooldown as accounts.ts sets it', () => {
 		expect(USERNAME_COOLDOWN_DAYS).toBe(COOLDOWN);
+		expect(FRIEND_INVITE_MINUTES * 60).toBe(FRIEND_INVITE_SECONDS);
 	});
 
 	it('gives the access log’s life as the Caddy site keeps it', () => {

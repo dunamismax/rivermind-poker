@@ -219,6 +219,53 @@ struct DisplayFixture: Decodable {
     let settings: SettingsCases
     let voice: VoiceCases
     let coach: CoachCases
+    let social: SocialCases
+
+    struct SocialCases: Decodable {
+        struct AnalyticsCases: Decodable {
+            struct Case: Decodable {
+                let analytics: AnalyticsResponse
+                let lines: [AnalyticsWords.Line]
+                let positions: [AnalyticsWords.PositionRow]
+                let streets: [AnalyticsWords.StreetRow]
+                let streaks: [String]
+                let pots: [String]
+            }
+            let title, note, graphTitle, graphChips, graphBb, positionsTitle, streetsTitle: String
+            let potsTitle, noPots, badgesTitle, badgesNote: String
+            let cases: [Case]
+        }
+        struct LeaderboardCases: Decodable {
+            struct Period: Decodable { let period: LeaderboardPeriod; let label: String }
+            struct Rank: Decodable { let rank: LeaderboardRank; let label: String }
+            struct Case: Decodable {
+                let you: LeaderboardYou
+                let rank: LeaderboardRank
+                let value: String
+                let line: String
+            }
+            let title, note, none: String
+            let periods: [Period]
+            let ranks: [Rank]
+            let cases: [Case]
+        }
+        struct FriendCases: Decodable {
+            struct FriendCase: Decodable { let friend: Friend; let line: String }
+            struct InviteCase: Decodable { let invite: FriendInvite; let text: String }
+            struct ProfileCase: Decodable {
+                let profile: PublicProfile
+                let mutual: String?
+                let action: FriendWords.Action?
+            }
+            let title, note, none, invitesTitle, hidden: String
+            let friends: [FriendCase]
+            let invites: [InviteCase]
+            let profiles: [ProfileCase]
+        }
+        let analytics: AnalyticsCases
+        let leaderboard: LeaderboardCases
+        let friends: FriendCases
+    }
 
     struct CoachCases: Decodable {
         struct RatingCase: Decodable {
@@ -840,6 +887,56 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
         for case_ in stats.cases {
             #expect(StatsWords.lines(case_.stats) == case_.lines, "\(case_.stats)")
             #expect(StatsWords.practiceLine(case_.stats) == case_.practice, "\(case_.stats)")
+        }
+    }
+
+    @Test func theAnalyticsWordsMatchThePage() {
+        let a = fixture.social.analytics
+        #expect(AnalyticsWords.title == a.title)
+        #expect(AnalyticsWords.note == a.note)
+        #expect(AnalyticsWords.graphTitle == a.graphTitle)
+        #expect(AnalyticsWords.graphChips == a.graphChips)
+        #expect(AnalyticsWords.graphBB == a.graphBb)
+        #expect(AnalyticsWords.positionsTitle == a.positionsTitle)
+        #expect(AnalyticsWords.streetsTitle == a.streetsTitle)
+        #expect(AnalyticsWords.potsTitle == a.potsTitle)
+        #expect(AnalyticsWords.noPots == a.noPots)
+        #expect(AnalyticsWords.badgesTitle == a.badgesTitle)
+        #expect(AnalyticsWords.badgesNote == a.badgesNote)
+        #expect(a.cases.count >= 10)
+        for case_ in a.cases {
+            let x = case_.analytics
+            #expect(AnalyticsWords.lines(x) == case_.lines)
+            #expect(AnalyticsWords.positionRows(x) == case_.positions)
+            #expect(AnalyticsWords.streetRows(x) == case_.streets)
+            #expect(AnalyticsWords.streakLines(x.streaks) == case_.streaks)
+            #expect(x.biggestPots.map { AnalyticsWords.potLine(pot: $0.pot, net: $0.net, bigBlind: $0.bigBlind) } == case_.pots)
+        }
+        let board = fixture.social.leaderboard
+        #expect(AnalyticsWords.leaderboardTitle == board.title)
+        #expect(AnalyticsWords.leaderboardNote == board.note)
+        #expect(AnalyticsWords.noEntries == board.none)
+        for period in board.periods { #expect(AnalyticsWords.periodLabel(period.period) == period.label) }
+        for rank in board.ranks { #expect(AnalyticsWords.rankLabel(rank.rank) == rank.label) }
+        for case_ in board.cases {
+            let you = case_.you
+            #expect(AnalyticsWords.entryValue(net: you.net, bbPer100: you.bbPer100, rank: case_.rank) == case_.value)
+            #expect(AnalyticsWords.youLine(you, rank: case_.rank) == case_.line)
+        }
+    }
+
+    @Test func theFriendWordsMatchThePage() {
+        let f = fixture.social.friends
+        #expect(FriendWords.title == f.title)
+        #expect(FriendWords.note == f.note)
+        #expect(FriendWords.none == f.none)
+        #expect(FriendWords.invitesTitle == f.invitesTitle)
+        #expect(FriendWords.hidden == f.hidden)
+        for case_ in f.friends { #expect(FriendWords.friendLine(case_.friend) == case_.line) }
+        for case_ in f.invites { #expect(FriendWords.inviteText(case_.invite) == case_.text) }
+        for case_ in f.profiles {
+            #expect(FriendWords.mutualLine(case_.profile) == case_.mutual)
+            #expect(FriendWords.relationAction(case_.profile) == case_.action)
         }
     }
 

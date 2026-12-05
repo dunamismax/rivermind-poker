@@ -466,6 +466,9 @@
 		<nav class="links flex flex-wrap gap-4" aria-label="More">
 			<a class="ui-btn small" href={resolve('/learn')}>How to play</a>
 			<a class="ui-btn small" href={resolve('/hands')}>Your hands</a>
+			<a class="ui-btn small" href={resolve('/stats')}>Your stats</a>
+			<a class="ui-btn small" href={resolve('/leaderboard')}>Leaderboards</a>
+			<a class="ui-btn small" href={resolve('/friends')}>Friends</a>
 			<a class="ui-btn small" href={resolve('/rules')}>Rules</a>
 			<a class="ui-btn small" href={resolve('/fairness')}>Fair dealing</a>
 			<a class="ui-btn small" href={resolve('/bots')}>The bots</a>

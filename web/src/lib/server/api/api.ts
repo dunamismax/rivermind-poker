@@ -50,6 +50,9 @@ import {
 	PracticeSetupRequest,
 	QuickSeatRequest,
 	RelationRequest,
+	FriendInviteRequest,
+	FriendRequest,
+	ListedRequest,
 	ReloadRequest,
 	ReportRequest,
 	SeatRequest,
@@ -58,6 +61,7 @@ import {
 	UsernameRequest,
 	WaitlistRequest
 } from './protocol.ts';
+import { PERIODS, RANKS } from './leaderboard.ts';
 import { addressTag, clientAddress, REACTIONS, suspendIfDue } from './safety.ts';
 import { networkOf } from '../network.ts';
 import { OLDEST_APP_BUILD, STAKES, type Site } from './site.ts';
@@ -80,6 +84,11 @@ export const NO_SESSION_MESSAGE = 'Your session has ended. Reload the page to st
 const OTHER_SITE = 'Requests from other sites are not allowed.';
 const TOO_MANY = 'Too many requests: wait a moment and try again.';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** Why a player cannot have friends (P11.4). */
+export const FRIENDLESS = {
+	guest: 'Sign in to add friends: guests have none.',
+	username: 'Choose a username on your profile to add friends.'
+};
 const HAND_PAGE = { default: 20, min: 1, max: 50 };
 
 /** What the server knows about a request besides the request itself. */
@@ -343,7 +352,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			since: account?.since ?? null,
 			username: player.username ?? null,
 			username_change_at: usernameChangeAt(player.usernameChangedAt, site.clock()),
-			sign_in: site.signInProviders()
+			sign_in: site.signInProviders(),
+			listed: account !== null && player.listed !== false
 		};
 	}
 
@@ -365,6 +375,17 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			throw new HttpError(result.reason === 'cooldown' ? 429 : 400, result.message);
 		}
 		return json(await accountResponse(result.record), 200, { 'cache-control': 'no-store' });
+	};
+
+	/** Show or hide the account on the leaderboards and its profile to others (P11.3). */
+	const setListed: Route = async (request) => {
+		const asked = await body(request, ListedRequest);
+		const player = await playerOf(request);
+		if (!(await site.accounts.of(player.playerId))) {
+			throw new HttpError(403, 'Sign in to be listed: guests never are.');
+		}
+		const record = await site.setListed(player, asked.listed);
+		return json(await accountResponse(record), 200, { 'cache-control': 'no-store' });
 	};
 
 	/** Sign this device out, and with `everywhere` every other device too; the account keeps everything. */
@@ -580,6 +601,175 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return json(await site.hands.stats(player.playerId));
 	};
 
+	/** The player's deeper figures, from the same hands as their stats (P11.3). */
+	const analytics: Route = async (request) => {
+		const player = await readerOf(request);
+		return json(await site.hands.analytics(player.playerId));
+	};
+
+	/** A page of a leaderboard, and where the player stands on it (P11.3). */
+	const leaderboard: Route = async (request) => {
+		const params = new URL(request.url).searchParams;
+		const period = params.get('period') ?? 'week';
+		const rank = params.get('rank') ?? 'net';
+		if (!(PERIODS as readonly string[]).includes(period)) {
+			throw new HttpError(400, 'The period is day, week or all.');
+		}
+		if (!(RANKS as readonly string[]).includes(rank)) {
+			throw new HttpError(400, 'The rank is net or bb.');
+		}
+		const page = queryInt(params, 'page', 1);
+		const player = await readerOf(request);
+		return json(
+			await site.leaderboard(player, period as p.LeaderboardPeriod, rank as p.LeaderboardRank, page)
+		);
+	};
+
+	/** Why a player cannot have friends yet (P11.4), in words, or null when they can. */
+	async function friendlessBecause(player: PlayerRecord): Promise<string | null> {
+		if (!(await site.accounts.of(player.playerId))) return FRIENDLESS.guest;
+		if (!player.username) return FRIENDLESS.username;
+		return null;
+	}
+
+	/** Everyone the player muted, by id. */
+	async function mutedBy(playerId: string): Promise<Set<string>> {
+		const mine = await site.relationsOf(playerId);
+		return new Set([...mine.values()].filter((r) => r.kind === 'mute').map((r) => r.targetId));
+	}
+
+	async function friendsResponse(player: PlayerRecord): Promise<p.FriendsResponse> {
+		const blocks = await site.safety.blocksInvolving(player.playerId);
+		const friends: p.Friend[] = [];
+		for (const link of await site.friends.links(player.playerId)) {
+			if (blocks.has(link.otherId)) continue;
+			const other = await site.player(link.otherId);
+			if (!other) continue;
+			const where =
+				link.status === 'friends'
+					? (tables?.presence(link.otherId) ?? { presence: 'offline' as const, tableName: null })
+					: null;
+			friends.push({
+				ref: publicRef(link.otherId),
+				name: other.handle,
+				status: link.status,
+				since: link.since,
+				presence: where?.presence ?? null,
+				table_name: where?.tableName ?? null
+			});
+		}
+		const invites =
+			tables?.friendInvitesFor(
+				player.playerId,
+				site.clock(),
+				blocks,
+				await mutedBy(player.playerId)
+			) ?? [];
+		return { friends, invites, unable: await friendlessBecause(player) };
+	}
+
+	/** The friend or request with public reference `ref`, or a 404. */
+	async function linkedTo(player: PlayerRecord, ref: string) {
+		const link = (await site.friends.links(player.playerId)).find(
+			(l) => publicRef(l.otherId) === ref
+		);
+		if (!link) throw new HttpError(404, 'They are not your friend, and no request is waiting.');
+		return link;
+	}
+
+	const friendList: Route = async (request) => {
+		const player = await playerOf(request);
+		return json(await friendsResponse(player), 200, { 'cache-control': 'no-store' });
+	};
+
+	/** Ask someone to be friends by their username, or accept their request (P11.4). */
+	const askFriend: Route = async (request) => {
+		const asked = await body(request, FriendRequest);
+		const player = await playerOf(request);
+		const unable = await friendlessBecause(player);
+		if (unable) throw new HttpError(403, unable);
+		const other = await site.players.byUsername(asked.username.trim());
+		const blocks = await site.safety.blocksInvolving(player.playerId);
+		if (!other || blocks.has(other.playerId)) {
+			throw new HttpError(404, 'No player has that username.');
+		}
+		if (other.playerId === player.playerId) {
+			throw new HttpError(400, 'You cannot be your own friend.');
+		}
+		const outcome = await site.friends.request(player.playerId, other.playerId, site.clock());
+		if (outcome === 'full') {
+			throw new HttpError(409, 'One of you has too many friends or requests waiting.');
+		}
+		return json(await friendsResponse(player), outcome === 'sent' ? 201 : 200);
+	};
+
+	const acceptFriend: Route = async (request, [ref]) => {
+		const player = await playerOf(request);
+		const link = await linkedTo(player, ref);
+		if (link.status !== 'incoming')
+			throw new HttpError(409, 'There is no request of theirs to accept.');
+		await site.friends.accept(player.playerId, link.otherId, site.clock());
+		return json(await friendsResponse(player));
+	};
+
+	/** Decline a request, cancel one, or stop being friends (P11.4). */
+	const removeFriend: Route = async (request, [ref]) => {
+		const player = await playerOf(request);
+		const link = await linkedTo(player, ref);
+		await site.friends.remove(player.playerId, link.otherId);
+		tables?.dropFriendInvites(player.playerId, link.otherId);
+		return json(await friendsResponse(player));
+	};
+
+	const dismissInvite: Route = async (request, [code]) => {
+		const player = await playerOf(request);
+		tables?.dismissFriendInvite(code, player.playerId);
+		return json(await friendsResponse(player));
+	};
+
+	/**
+	 * A player's public profile (P11.4): their name, a few stats, their milestones, and
+	 * the hands the asking player shared with them. An account that hid itself shows only
+	 * its name to anyone but its friends and itself; someone either side blocked is not found.
+	 */
+	const profile: Route = async (request, [name]) => {
+		const player = await readerOf(request);
+		const target = await site.players.byUsername(decodeURIComponent(name));
+		const blocks = await site.safety.blocksInvolving(player.playerId);
+		if (!target || blocks.has(target.playerId)) {
+			throw new HttpError(404, 'No player has that username.');
+		}
+		const you = target.playerId === player.playerId;
+		const relation = you ? null : await site.friends.between(player.playerId, target.playerId);
+		const listed = target.listed !== false;
+		const visible = you || listed || relation === 'friends';
+		const account = await site.accounts.of(target.playerId);
+		let stats: p.ProfileStats | null = null;
+		let badges: p.Badge[] = [];
+		if (visible) {
+			const analytics = await site.hands.analytics(target.playerId);
+			const { hands, vpip, pfr, bb_per_100 } = analytics.stats;
+			stats = { hands, vpip, pfr, bb_per_100 };
+			badges = analytics.badges.filter((b) => b.earned);
+		}
+		const mutual = you
+			? { hands: 0, tables: 0 }
+			: await site.hands.mutual(player.playerId, target.playerId);
+		const response: p.PublicProfile = {
+			name: target.handle,
+			ref: publicRef(target.playerId),
+			since: visible ? (account?.since ?? null) : null,
+			listed,
+			stats,
+			badges,
+			relation,
+			you,
+			mutual_hands: mutual.hands,
+			mutual_tables: mutual.tables
+		};
+		return json(response, 200, { 'cache-control': 'no-store' });
+	};
+
 	/** A hand the player was dealt into, with every card they may see. */
 	const hand: Route = async (request, [handId]) => {
 		const player = await readerOf(request);
@@ -672,6 +862,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/account$/, methods: { GET: account } },
 		{ pattern: /^\/api\/account\/username$/, methods: { PUT: setUsername } },
 		{ pattern: /^\/api\/account\/sign-out$/, methods: { POST: signOut } },
+		{ pattern: /^\/api\/account\/listed$/, methods: { PUT: setListed } },
 		{ pattern: /^\/api\/auth\/google\/start$/, methods: { GET: googleStart } },
 		{ pattern: /^\/api\/auth\/google\/callback$/, methods: { GET: googleCallback } },
 		{ pattern: /^\/api\/auth\/app$/, methods: { POST: appSignIn } },
@@ -679,9 +870,16 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/wallet\/reload$/, methods: { POST: reload } },
 		{ pattern: /^\/api\/hands$/, methods: { GET: handList } },
 		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },
+		{ pattern: /^\/api\/analytics$/, methods: { GET: analytics } },
+		{ pattern: /^\/api\/leaderboard$/, methods: { GET: leaderboard } },
 		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach } },
 		{ pattern: /^\/api\/hands\/([^/]+)$/, methods: { GET: hand } },
 		{ pattern: /^\/api\/relations$/, methods: { GET: relations } },
+		{ pattern: /^\/api\/friends$/, methods: { GET: friendList, POST: askFriend } },
+		{ pattern: /^\/api\/friends\/invites\/([^/]+)$/, methods: { DELETE: dismissInvite } },
+		{ pattern: /^\/api\/friends\/([^/]+)\/accept$/, methods: { POST: acceptFriend } },
+		{ pattern: /^\/api\/friends\/([^/]+)$/, methods: { DELETE: removeFriend } },
+		{ pattern: /^\/api\/players\/([^/]+)$/, methods: { GET: profile } },
 		{ pattern: /^\/api\/relations\/([^/]+)$/, methods: { DELETE: removeRelation } }
 	];
 	if (tables !== null) addTableRoutes(tables);
@@ -715,7 +913,9 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 
 		const invite: Route = async (request, [code]) => {
 			const player = await playerOf(request);
-			const runner = tables.findInvite(code);
+			// A private table's code, or a friend's invite to any table (P11.4).
+			const runner =
+				tables.findInvite(code) ?? tables.friendInviteRunner(code, player.playerId, site.clock());
 			if (runner === null) {
 				throw new HttpError(404, 'That invite has expired: its table has closed.');
 			}
@@ -820,6 +1020,33 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			return json(response, 201);
 		};
 
+		/**
+		 * Invite a friend to a table the player is at (P11.4). Friends only, and never
+		 * between two people either of whom blocked the other; a friend who muted the
+		 * player is not shown it, and the player is not told (P4.5).
+		 */
+		const inviteFriend: Route = async (request, [ref]) => {
+			const asked = await body(request, FriendInviteRequest);
+			const player = await playerOf(request);
+			const link = await linkedTo(player, ref);
+			const blocks = await site.safety.blocksInvolving(player.playerId);
+			if (link.status !== 'friends' || blocks.has(link.otherId)) {
+				throw new HttpError(403, 'You can invite only your friends.');
+			}
+			tables.lobbyRunner(asked.table_id, player.playerId);
+			if ((await mutedBy(link.otherId)).has(player.playerId)) {
+				return new Response(null, { status: 204 });
+			}
+			tables.inviteFriend(
+				player.playerId,
+				player.handle,
+				link.otherId,
+				asked.table_id,
+				site.clock()
+			);
+			return new Response(null, { status: 204 });
+		};
+
 		/** Mute or block the person in a seat. */
 		const setRelation: Route = async (request) => {
 			const asked = await body(request, RelationRequest);
@@ -827,8 +1054,12 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const runner = tables.lobbyRunner(asked.table_id, player.playerId);
 			const target = tables.personAt(runner, asked.seat, player.playerId);
 			await site.setRelation(player.playerId, target, asked.kind);
-			// A block stops the two hearing each other in voice at once (P4C.5).
-			if (asked.kind === 'block') await tables.voiceRefresh(player.playerId);
+			// A block stops the two hearing each other in voice at once (P4C.5), and ends
+			// their friendship and its invites (P11.4).
+			if (asked.kind === 'block') {
+				await tables.voiceRefresh(player.playerId);
+				tables.dropFriendInvites(player.playerId, target.playerId);
+			}
 			return relationsResponse(player.playerId);
 		};
 
@@ -868,6 +1099,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		routes.push(
 			{ pattern: /^\/api\/tables$/, methods: { POST: newTable, GET: listTables } },
 			{ pattern: /^\/api\/invites\/([^/]+)$/, methods: { GET: invite } },
+			{ pattern: /^\/api\/friends\/([^/]+)\/invite$/, methods: { POST: inviteFriend } },
 			{
 				pattern: /^\/api\/tables\/([^/]+)\/seat$/,
 				methods: { POST: takeSeat, DELETE: giveUpSeat }

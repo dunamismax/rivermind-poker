@@ -615,6 +615,8 @@ struct TableZone: View {
     let voice: AppVoice
     @Binding var showingVoice: Bool
     @Environment(Preferences.self) private var preferences
+    /// The sheet of friends to invite to this table (P11.4).
+    @State private var invitingFriends = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -625,9 +627,12 @@ struct TableZone: View {
                 VStack(spacing: TableMetrics.gap) {
                     SeatTools(
                         model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
-                        showingVoice: $showingVoice
+                        showingVoice: $showingVoice, invitingFriends: $invitingFriends
                     )
                     .frame(height: ButtonPalette.smallHeight)
+                    .sheet(isPresented: $invitingFriends) {
+                        FriendInviteSheet(lobby: lobby, tableID: view.tableID)
+                    }
                     DockLine(model: model, table: table, view: view)
                     Spacer(minLength: 0)
                 }
@@ -760,6 +765,7 @@ struct SeatTools: View {
     @Binding var rebuying: Bool
     let voice: AppVoice
     @Binding var showingVoice: Bool
+    @Binding var invitingFriends: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -790,6 +796,12 @@ struct SeatTools: View {
                 }
                 .buttonStyle(.kit(small: true))
                 .accessibilityIdentifier("table.opponent")
+            }
+            if view.practice != true {
+                // Friends to invite here (P11.4): a sheet over the table, as the seat tools' rule asks.
+                Button("Invite") { invitingFriends = true }
+                    .buttonStyle(.kit(small: true))
+                    .accessibilityIdentifier("table.inviteFriends")
             }
             Menu {
                 ForEach(Safety.reactions, id: \.kind) { option in

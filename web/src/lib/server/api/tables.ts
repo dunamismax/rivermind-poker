@@ -253,6 +253,8 @@ export class Tables {
 	/** Deleted guests still being taken out of their tables, not to be erased till that is done. */
 	private readonly sweeping = new Set<string>();
 	private readonly inviteCodes: () => string;
+	/** Invites from friends to their tables (P11.4), by code; they last {@link FRIEND_INVITE_SECONDS}. */
+	private readonly friendInvites = new Map<string, FriendInviteRecord>();
 	private readonly onTable: ((runner: TableRunner) => void) | null;
 	readonly voice: Voice | null;
 	private readonly log: Log;
@@ -1066,7 +1068,12 @@ export class Tables {
 	lobbyRunner(tableId: string, playerId: string, invite: string | null = null): TableRunner {
 		const runner = this.manager.get(tableId);
 		if (runner === null || this.closing.has(tableId)) throw new HttpError(404, GONE);
-		if (runner.private && !runner.isMember(playerId) && !inviteMatches(runner, invite)) {
+		if (
+			runner.private &&
+			!runner.isMember(playerId) &&
+			!inviteMatches(runner, invite) &&
+			!this.friendInviteFits(invite, runner.tableId, playerId)
+		) {
 			throw new HttpError(404, GONE);
 		}
 		this.used(runner);
@@ -1111,6 +1118,122 @@ export class Tables {
 
 	findInvite(code: string): TableRunner | null {
 		return this.openTables().find((r) => r.private && inviteMatches(r, code)) ?? null;
+	}
+
+	/**
+	 * Where a person is, for their friends (P11.4): at a wallet table, with its name unless
+	 * it is private; on the site, with a socket open; or away.
+	 */
+	presence(playerId: string): { presence: p.Presence; tableName: string | null } {
+		for (const runner of this.openTables()) {
+			if (runner.practice !== null) continue;
+			for (const [, player] of runner.table.players()) {
+				if (player.playerId === playerId) {
+					return { presence: 'playing', tableName: runner.private ? null : runner.name };
+				}
+			}
+		}
+		for (const connection of this.connections) {
+			if (connection.playerId === playerId) return { presence: 'online', tableName: null };
+		}
+		return { presence: 'offline', tableName: null };
+	}
+
+	/**
+	 * Invite a friend to a table `fromId` is at (P11.4). The caller checks that they are
+	 * friends and that neither blocks the other. Returns the invite's code; a second invite
+	 * to the same friend and table replaces the first.
+	 */
+	inviteFriend(
+		fromId: string,
+		fromName: string,
+		toId: string,
+		tableId: string,
+		now: number
+	): string {
+		const runner = this.manager.get(tableId);
+		if (runner === null || this.closing.has(tableId) || !runner.isMember(fromId)) {
+			throw new HttpError(404, 'You are not at that table.');
+		}
+		if (runner.practice !== null) throw new HttpError(400, 'A practice table is yours alone.');
+		this.expireFriendInvites(now);
+		let waiting = 0;
+		for (const [code, invite] of this.friendInvites) {
+			if (invite.toId !== toId) continue;
+			if (invite.fromId === fromId && invite.tableId === tableId) this.friendInvites.delete(code);
+			else waiting += 1;
+		}
+		if (waiting >= MAX_FRIEND_INVITES) {
+			throw new HttpError(429, 'They have too many invites waiting. Try again later.');
+		}
+		const code = `f${randomBytes(12).toString('base64url')}`;
+		this.friendInvites.set(code, { fromId, fromName, toId, tableId, at: now });
+		return code;
+	}
+
+	/** The invites waiting for a player (P11.4), newest first, with their tables as they stand. */
+	friendInvitesFor(
+		playerId: string,
+		now: number,
+		blocks: ReadonlySet<string>,
+		muted: ReadonlySet<string> = new Set()
+	): p.FriendInvite[] {
+		this.expireFriendInvites(now);
+		const found: p.FriendInvite[] = [];
+		for (const [code, invite] of this.friendInvites) {
+			if (invite.toId !== playerId || blocks.has(invite.fromId) || muted.has(invite.fromId))
+				continue;
+			const runner = this.manager.get(invite.tableId);
+			if (runner === null || this.closing.has(invite.tableId)) continue;
+			found.push({
+				code,
+				from: invite.fromName,
+				table: tableSummary(runner, playerId, blocks),
+				at: invite.at,
+				expires_at: invite.at + FRIEND_INVITE_SECONDS
+			});
+		}
+		return found.sort((a, b) => b.at - a.at);
+	}
+
+	/** The table a friend's invite `code` brings `playerId` to, or null (P11.4). */
+	friendInviteRunner(code: string, playerId: string, now: number): TableRunner | null {
+		this.expireFriendInvites(now);
+		const invite = this.friendInvites.get(code);
+		if (!invite || invite.toId !== playerId || this.closing.has(invite.tableId)) return null;
+		return this.manager.get(invite.tableId);
+	}
+
+	/** Forget an invite for the player it was sent to; false when there was none. */
+	dismissFriendInvite(code: string, playerId: string): boolean {
+		const invite = this.friendInvites.get(code);
+		if (!invite || invite.toId !== playerId) return false;
+		this.friendInvites.delete(code);
+		return true;
+	}
+
+	/** Forget every invite between two people, as a block or an unfriend does (P11.4). */
+	dropFriendInvites(a: string, b: string): void {
+		for (const [code, invite] of this.friendInvites) {
+			if (
+				(invite.fromId === a && invite.toId === b) ||
+				(invite.fromId === b && invite.toId === a)
+			) {
+				this.friendInvites.delete(code);
+			}
+		}
+	}
+
+	private friendInviteFits(code: string | null, tableId: string, playerId: string): boolean {
+		if (code === null) return false;
+		const invite = this.friendInvites.get(code);
+		return !!invite && invite.toId === playerId && invite.tableId === tableId;
+	}
+
+	private expireFriendInvites(now: number): void {
+		for (const [code, invite] of this.friendInvites) {
+			if (now - invite.at >= FRIEND_INVITE_SECONDS) this.friendInvites.delete(code);
+		}
 	}
 
 	/** Hold a seat and, unless `holdOnly`, buy in and sit in it if it is free now. */
@@ -1561,6 +1684,20 @@ export class Tables {
 		for (const tableId of [...connection.tables.keys()]) await this.unfollow(connection, tableId);
 	}
 }
+
+/** A friend's invite to a table (P11.4). */
+interface FriendInviteRecord {
+	fromId: string;
+	fromName: string;
+	toId: string;
+	tableId: string;
+	/** When it was sent, in seconds since the epoch. */
+	at: number;
+}
+
+/** How long a friend's invite lasts, and how many may wait for one person (P11.4). */
+export const FRIEND_INVITE_SECONDS = 15 * 60;
+export const MAX_FRIEND_INVITES = 20;
 
 function inviteMatches(runner: TableRunner, invite: string | null): boolean {
 	return runner.invite !== null && invite !== null && sameText(runner.invite, invite);

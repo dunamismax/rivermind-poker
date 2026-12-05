@@ -7,6 +7,16 @@
  * With a database every store is in PostgreSQL through Drizzle; without one
  * they live in memory for as long as the process, as `serve-nl` does.
  */
+import {
+	boardPage,
+	MIN_HANDS,
+	PERIOD_SECONDS,
+	ranked,
+	standings,
+	UNLISTED,
+	type Standing
+} from './leaderboard.ts';
+import type { LeaderboardPeriod, LeaderboardRank, LeaderboardResponse } from '../../protocol-v2.ts';
 import type { Database } from '../db/index.ts';
 import type * as p from '../../protocol-v2.ts';
 import { BOT_LABELS } from '../table/runner.ts';
@@ -20,6 +30,7 @@ import {
 import { publicRef, readSession, type Secret } from './auth.ts';
 import type { GoogleConfig } from './google.ts';
 import { ClientCounts } from './clients.ts';
+import { DatabaseFriends, MemoryFriends, type FriendStore } from './friends.ts';
 import { DatabaseHands, MemoryHands, type HandArchive } from './hands.ts';
 import {
 	DatabasePlayers,
@@ -79,6 +90,9 @@ export const PRACTICE_BLINDS = [50, 100] as const;
  */
 export const OLDEST_APP_BUILD = 12;
 
+/** How long a leaderboard's standings are kept before they are worked out again (P11.3), in seconds. */
+export const BOARD_SECONDS = 60;
+
 export interface SiteOptions {
 	/** Signs session cookies. Keep it private and stable: changing it signs everyone out. */
 	secret: Secret;
@@ -92,6 +106,8 @@ export interface SiteOptions {
 	wallet?: Wallet;
 	safety?: SafetyStore;
 	hands?: HandArchive;
+	/** Friendships between accounts (P11.4). */
+	friends?: FriendStore;
 	/** The app's rate limits; {@link DEFAULT_LIMITS} unless tests turn them off with `UNLIMITED`. */
 	limits?: Readonly<Limits>;
 	/** The bot kinds offered, in order; the simple bots, then the trained ones, by default. */
@@ -113,6 +129,7 @@ export class Site {
 	readonly wallet: Wallet;
 	readonly safety: SafetyStore;
 	readonly hands: HandArchive;
+	readonly friends: FriendStore;
 	/** The in-memory archive, when there is no database: tables add their hands to it. */
 	readonly memoryHands: MemoryHands | null;
 	readonly limiters: Limiters;
@@ -129,6 +146,8 @@ export class Site {
 	private readonly related = new Map<string, Map<string, Relation>>();
 	/** Handles never change except by moderation, so player records are cached. */
 	private readonly known = new Map<string, PlayerRecord>();
+	/** Each leaderboard period's standings, and when they were worked out (P11.3). */
+	private readonly boards = new Map<LeaderboardPeriod, { at: number; found: Standing[] }>();
 
 	constructor(options: SiteOptions) {
 		const practiceStack = options.practiceStack ?? PRACTICE_STACK;
@@ -152,6 +171,7 @@ export class Site {
 				: new MemorySafety((id) => this.known.get(id)?.handle ?? memoryPlayers?.handleOf(id)));
 		this.memoryHands = options.hands || db ? null : new MemoryHands();
 		this.hands = options.hands ?? (db ? new DatabaseHands(db) : this.memoryHands!);
+		this.friends = options.friends ?? (db ? new DatabaseFriends(db) : new MemoryFriends());
 		this.limiters = new Limiters(options.limits ?? DEFAULT_LIMITS);
 		this.trained = options.trained ?? {};
 		this.bots = options.bots ?? [...SIMPLE_BOTS, ...Object.keys(this.trained)];
@@ -235,8 +255,71 @@ export class Site {
 			username,
 			caseOnly ? (player.usernameChangedAt ?? now) : now
 		);
-		if (result.ok) this.known.set(player.playerId, result.record);
+		if (result.ok) {
+			this.known.set(player.playerId, result.record);
+			this.boards.clear();
+		}
 		return result;
+	}
+
+	/** Show or hide an account on the leaderboards and its profile to others (P11.3). */
+	async setListed(player: PlayerRecord, listed: boolean): Promise<PlayerRecord> {
+		const record = await this.players.setListed(player.playerId, listed);
+		this.known.set(player.playerId, record);
+		this.boards.clear();
+		return record;
+	}
+
+	/** Why a player could never be listed, whatever they played (P11.3), or null. */
+	async unlistedBecause(player: PlayerRecord): Promise<string | null> {
+		if (!(await this.accounts.of(player.playerId))) return UNLISTED.guest;
+		if (!player.username) return UNLISTED.username;
+		if (player.listed === false) return UNLISTED.hidden;
+		return null;
+	}
+
+	/**
+	 * A page of a leaderboard (P11.3), and where `viewer` stands on it. A board is worked
+	 * out at most once every {@link BOARD_SECONDS} for everyone; the viewer's own figures are fresh.
+	 */
+	async leaderboard(
+		viewer: PlayerRecord,
+		period: LeaderboardPeriod,
+		rank: LeaderboardRank,
+		page: number
+	): Promise<LeaderboardResponse> {
+		const now = this.clock();
+		const seconds = PERIOD_SECONDS[period];
+		const since = seconds === null ? null : now - seconds;
+		let cached = this.boards.get(period);
+		if (!cached || now - cached.at >= BOARD_SECONDS) {
+			const groups = await this.hands.totals(since);
+			const names = new Map<string, string>();
+			for (const group of groups) {
+				if (names.has(group.playerId)) continue;
+				if (group.name !== null) {
+					names.set(group.playerId, group.name);
+					continue;
+				}
+				const record = await this.player(group.playerId);
+				if (record?.username && record.listed !== false) names.set(group.playerId, record.username);
+			}
+			cached = { at: now, found: standings(groups, names) };
+			this.boards.set(period, cached);
+		}
+		const board = ranked(cached.found, rank, MIN_HANDS[period]);
+		const [mine] = standings(
+			await this.hands.totals(since, viewer.playerId),
+			new Map([[viewer.playerId, viewer.handle]])
+		);
+		return boardPage(board, {
+			period,
+			rank,
+			page,
+			viewer: viewer.playerId,
+			mine: mine ?? null,
+			barred: await this.unlistedBecause(viewer)
+		});
 	}
 
 	/** End every session of a player, on every device (P11.1). */
@@ -265,9 +348,11 @@ export class Site {
 	async erase(playerId: string): Promise<void> {
 		await this.hands.anonymize(playerId);
 		await this.safety.erase(playerId);
+		await this.friends.erase(playerId);
 		await this.wallet.erase(playerId);
 		await this.players.erase(playerId);
 		this.known.delete(playerId);
+		this.boards.clear();
 		this.addresses.delete(playerId);
 		this.related.delete(playerId);
 		for (const mine of this.related.values()) mine.delete(playerId);
@@ -296,6 +381,8 @@ export class Site {
 
 	async setRelation(playerId: string, target: PlayerRecord, kind: RelationKind): Promise<void> {
 		await this.safety.setRelation(playerId, target.playerId, kind);
+		// A block ends a friendship, and any request either way (P11.4).
+		if (kind === 'block') await this.friends.remove(playerId, target.playerId);
 		const mine = await this.relationsOf(playerId);
 		// A changed relation keeps its place, as a dict entry does.
 		mine.set(target.playerId, { targetId: target.playerId, handle: target.handle, kind });

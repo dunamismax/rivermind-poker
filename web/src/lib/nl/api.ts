@@ -4,6 +4,15 @@
 
 import type {
 	AccountResponse,
+	AnalyticsResponse,
+	FriendInviteRequest,
+	FriendRequest,
+	FriendsResponse,
+	PublicProfile,
+	LeaderboardPeriod,
+	LeaderboardRank,
+	LeaderboardResponse,
+	ListedRequest,
 	CoachAdvice,
 	ConfigResponse,
 	DeleteGuestRequest,
@@ -466,6 +475,139 @@ export async function fetchStats(fetcher: typeof fetch = fetch): Promise<StatsRe
 		throw new ApiError('Unexpected /api/stats response', 200);
 	}
 	return value as unknown as StatsResponse;
+}
+
+/** The deeper figures (P11.3), from the same hands as the stats. */
+export async function fetchAnalytics(fetcher: typeof fetch = fetch): Promise<AnalyticsResponse> {
+	const value = await body(await fetcher('/api/analytics', { credentials: 'same-origin' }));
+	if (!isRecord(value) || !isRecord(value.stats) || !Array.isArray(value.graph)) {
+		throw new ApiError('Unexpected /api/analytics response', 200);
+	}
+	return value as unknown as AnalyticsResponse;
+}
+
+/** A page of a leaderboard (P11.3). */
+export async function fetchLeaderboard(
+	period: LeaderboardPeriod,
+	rank: LeaderboardRank,
+	page = 1,
+	fetcher: typeof fetch = fetch
+): Promise<LeaderboardResponse> {
+	const query = new URLSearchParams({ period, rank, page: String(page) });
+	const value = await body(
+		await fetcher(`/api/leaderboard?${query}`, { credentials: 'same-origin' })
+	);
+	if (!isRecord(value) || !Array.isArray(value.entries) || !isRecord(value.you)) {
+		throw new ApiError('Unexpected /api/leaderboard response', 200);
+	}
+	return value as unknown as LeaderboardResponse;
+}
+
+/** Show or hide the account on the leaderboards and its profile (P11.3). */
+export async function setListed(
+	listed: boolean,
+	fetcher: typeof fetch = fetch
+): Promise<AccountResponse> {
+	const request: ListedRequest = { listed };
+	const value = await body(
+		await fetcher('/api/account/listed', {
+			method: 'PUT',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(request)
+		})
+	);
+	if (!isAccount(value)) throw new ApiError('Unexpected /api/account/listed response', 200);
+	return value;
+}
+
+function isFriends(value: unknown): value is FriendsResponse {
+	return isRecord(value) && Array.isArray(value.friends) && Array.isArray(value.invites);
+}
+
+async function friendsCall(
+	path: string,
+	method: string,
+	request?: unknown,
+	fetcher: typeof fetch = fetch
+): Promise<FriendsResponse> {
+	const value = await body(
+		await fetcher(path, {
+			method,
+			credentials: 'same-origin',
+			...(request !== undefined && {
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(request)
+			})
+		})
+	);
+	if (!isFriends(value)) throw new ApiError(`Unexpected ${path} response`, 200);
+	return value;
+}
+
+/** Friends, requests and invites to tables (P11.4). */
+export function fetchFriends(fetcher: typeof fetch = fetch): Promise<FriendsResponse> {
+	return friendsCall('/api/friends', 'GET', undefined, fetcher);
+}
+
+/** Ask someone to be friends by their username, or accept their request. */
+export function askFriend(
+	username: string,
+	fetcher: typeof fetch = fetch
+): Promise<FriendsResponse> {
+	const request: FriendRequest = { username };
+	return friendsCall('/api/friends', 'POST', request, fetcher);
+}
+
+export function acceptFriend(ref: string, fetcher: typeof fetch = fetch): Promise<FriendsResponse> {
+	return friendsCall(`/api/friends/${encodeURIComponent(ref)}/accept`, 'POST', undefined, fetcher);
+}
+
+/** Decline a request, cancel one, or stop being friends. */
+export function removeFriend(ref: string, fetcher: typeof fetch = fetch): Promise<FriendsResponse> {
+	return friendsCall(`/api/friends/${encodeURIComponent(ref)}`, 'DELETE', undefined, fetcher);
+}
+
+export function dismissFriendInvite(
+	code: string,
+	fetcher: typeof fetch = fetch
+): Promise<FriendsResponse> {
+	return friendsCall(
+		`/api/friends/invites/${encodeURIComponent(code)}`,
+		'DELETE',
+		undefined,
+		fetcher
+	);
+}
+
+/** Invite a friend to a table the player is at. */
+export async function inviteFriend(
+	ref: string,
+	tableId: string,
+	fetcher: typeof fetch = fetch
+): Promise<void> {
+	const request: FriendInviteRequest = { table_id: tableId };
+	const response = await fetcher(`/api/friends/${encodeURIComponent(ref)}/invite`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(request)
+	});
+	if (!response.ok) await body(response);
+}
+
+/** A player's public profile (P11.4). */
+export async function fetchProfile(
+	username: string,
+	fetcher: typeof fetch = fetch
+): Promise<PublicProfile> {
+	const value = await body(
+		await fetcher(`/api/players/${encodeURIComponent(username)}`, { credentials: 'same-origin' })
+	);
+	if (!isRecord(value) || typeof value.name !== 'string') {
+		throw new ApiError('Unexpected /api/players response', 200);
+	}
+	return value as unknown as PublicProfile;
 }
 
 export async function fetchHands(

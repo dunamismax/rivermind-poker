@@ -30,6 +30,7 @@
 	import type { NlConnection } from './connection.svelte.ts';
 	import { chipFor } from './faces.ts';
 	import { inviteLink as inviteLinkFor } from './lobby.ts';
+	import FriendInviteList from './FriendInviteList.svelte';
 	import HandReplay from './HandReplay.svelte';
 	import { betClass, clockLeft, placeClass, sideClass } from './layout.ts';
 	import {
@@ -703,10 +704,12 @@
 				<span aria-hidden="true">←</span> Lobby
 			</button>
 		{/if}
-		{#if inviteLink}
+		{#if inviteLink || (me && !view.practice)}
+			<!-- A private table's link, and friends to invite (P11.4). At a public table it is
+			     friends alone, and a phone's crowded bar leaves it to the friends page. -->
 			<button
 				type="button"
-				class="ui-btn small"
+				class={['ui-btn small invite-open', !inviteLink && 'pocket:hidden side:hidden']}
 				aria-expanded={sharing}
 				onclick={() => {
 					sharing = !sharing;
@@ -773,26 +776,29 @@
 		<span class="lamp hidden pocket:inline-flex side:ml-auto side:inline-flex">
 			<ConnectionStatus status={connection.status} />
 		</span>
-		{#if sharing && inviteLink}
+		{#if sharing && (inviteLink || me)}
 			<div
 				class="share ui-inset {popover} flex w-[min(100%,560px)] flex-wrap items-center gap-4"
 				role="group"
-				aria-label="Invite link"
+				aria-label={inviteLink ? 'Invite link' : 'Invite friends'}
 			>
-				<label class="min-w-0 flex-[1_1_260px]">
-					<span class="sr-only">Invite link</span>
-					<input
-						class="ui-field w-full"
-						type="text"
-						readonly
-						value={inviteLink}
-						onfocus={(e) => e.currentTarget.select()}
-					/>
-				</label>
-				<button type="button" class="ui-btn small amber" onclick={copyInvite}>
-					{copied ? 'Copied' : 'Copy'}
-				</button>
-				<span class={note}>This private table is not listed: anyone with the link can join.</span>
+				{#if inviteLink}
+					<label class="min-w-0 flex-[1_1_260px]">
+						<span class="sr-only">Invite link</span>
+						<input
+							class="ui-field w-full"
+							type="text"
+							readonly
+							value={inviteLink}
+							onfocus={(e) => e.currentTarget.select()}
+						/>
+					</label>
+					<button type="button" class="ui-btn small amber" onclick={copyInvite}>
+						{copied ? 'Copied' : 'Copy'}
+					</button>
+					<span class={note}>This private table is not listed: anyone with the link can join.</span>
+				{/if}
+				{#if me && !view.practice}<FriendInviteList tableId={view.table_id} />{/if}
 			</div>
 		{/if}
 		{#if settingsOpen}

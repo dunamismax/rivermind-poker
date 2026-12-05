@@ -65,6 +65,7 @@ struct ProfileView: View {
                 }
                 if account.signedIn {
                     usernameSection(account)
+                    listedSection(account)
                     signOutSection
                 }
             } else if model.error == nil {
@@ -150,6 +151,26 @@ struct ProfileView: View {
                     "Others see it at the table and in their hands. 3 to 20 letters, digits and underscores, starting with a letter, and yours alone whatever its capitals. After a change you can change it again in 30 days."
                 )
             }
+        }
+    }
+
+    /// Show or hide the account on the leaderboards and its profile (P11.3).
+    private func listedSection(_ account: AccountResponse) -> some View {
+        Section {
+            Text(
+                account.listed == false
+                    ? "You are hidden from the leaderboards and from others."
+                    : account.username == nil ? "Choose a username to be listed." : "You are shown on the leaderboards and to others."
+            )
+            .accessibilityIdentifier("profile.listedState")
+            Button(account.listed == false ? "Show me" : "Hide me") { Task { await model.toggleListed() } }
+                .accessibilityIdentifier("profile.listed")
+        } header: {
+            Text("Leaderboards")
+        } footer: {
+            Text(
+                "With a username, you are listed on the leaderboards once you have played enough hands, and others can see your profile: your username, a few stats and your milestones. You can hide both; you keep your own stats either way."
+            )
         }
     }
 

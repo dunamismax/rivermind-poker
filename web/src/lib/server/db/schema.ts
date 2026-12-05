@@ -104,7 +104,12 @@ export const players = pgTable(
 		reloadCount: integer('reload_count').default(0).notNull(),
 		reloaded: chips('reloaded')
 			.default(sql`'0'`)
-			.notNull()
+			.notNull(),
+		/**
+		 * Whether an account with a username shows on the leaderboards and to others on its
+		 * profile (P11.3, P11.4). Guests never show; an account may hide itself.
+		 */
+		listed: boolean('listed').default(true).notNull()
 	},
 	(t) => [
 		primaryKey({ name: 'pk_players', columns: [t.id] }),
@@ -369,6 +374,8 @@ export const hands = pgTable(
 			foreignColumns: [pokerTables.id]
 		}).onDelete('cascade'),
 		index('ix_hands_table_id').on(t.tableId),
+		// The leaderboards' windows (P11.3): the hands that ended since a time.
+		index('ix_hands_ended_at').on(t.endedAt),
 		unique('uq_hands_table_id_hand_no').on(t.tableId, t.handNo),
 		check('ck_hands_hand_no', sql`hand_no >= 1`),
 		check('ck_hands_button', sql`button BETWEEN 0 AND 8`),
@@ -398,7 +405,27 @@ export const handPlayers = pgTable(
 		 */
 		bigBlind: chips('big_blind'),
 		vpip: boolean('vpip'),
-		pfr: boolean('pfr')
+		pfr: boolean('pfr'),
+		/**
+		 * The rest of what the analytics read (P11.3), written with the hand as the three
+		 * above are (`seatStats`): the seat's position, its chance at a 3-bet and whether it
+		 * took it, the last street it saw, its showdown and whether it won chips there, the
+		 * hand's whole pot, and its bets and raises, and calls, on each street after the
+		 * flop. Null only on a row stored before P11.3 until `fillSeatStats` reaches it.
+		 */
+		position: varchar('position', { length: 3 }),
+		threeBetChance: boolean('three_bet_chance'),
+		threeBet: boolean('three_bet'),
+		streetSeen: smallint('street_seen'),
+		showdown: boolean('showdown'),
+		showdownWon: boolean('showdown_won'),
+		pot: chips('pot'),
+		flopBets: smallint('flop_bets'),
+		flopCalls: smallint('flop_calls'),
+		turnBets: smallint('turn_bets'),
+		turnCalls: smallint('turn_calls'),
+		riverBets: smallint('river_bets'),
+		riverCalls: smallint('river_calls')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_hand_players', columns: [t.handId, t.seatNo] }),
@@ -413,8 +440,16 @@ export const handPlayers = pgTable(
 		index('ix_hand_players_unfilled')
 			.on(t.handId)
 			.where(sql`big_blind IS NULL`),
+		// A person's rows stored before P11.3, for `fillSeatStats`; empty once it has run.
+		index('ix_hand_players_detail_unfilled')
+			.on(t.handId)
+			.where(sql`street_seen IS NULL AND player_id IS NOT NULL`),
 		check('ck_hand_players_seat_no', sql`seat_no BETWEEN 0 AND 8`),
-		check('ck_hand_players_bot_kind', sql`(player_id IS NULL) = (bot_kind IS NOT NULL)`)
+		check('ck_hand_players_bot_kind', sql`(player_id IS NULL) = (bot_kind IS NOT NULL)`),
+		check(
+			'ck_hand_players_position',
+			sql`position IS NULL OR position IN ('EP', 'MP', 'CO', 'BTN', 'SB', 'BB')`
+		)
 	]
 );
 
@@ -435,5 +470,42 @@ export const handHistories = pgTable(
 			foreignColumns: [hands.id]
 		}).onDelete('cascade'),
 		check('ck_hand_histories_format', sql`format >= 1`)
+	]
+);
+
+/**
+ * A friendship between two accounts (P11.4): asked by `requesterId`, pending until the
+ * other accepts. One row per pair whichever asked, removed by a decline, a cancel, an
+ * unfriend or a block. Both sides go with either player.
+ */
+export const friendships = pgTable(
+	'friendships',
+	{
+		requesterId: varchar('requester_id', { length: 64 }).notNull(),
+		addresseeId: varchar('addressee_id', { length: 64 }).notNull(),
+		status: varchar('status', { length: 16 }).$type<'pending' | 'accepted'>().notNull(),
+		createdAt: now('created_at'),
+		acceptedAt: stamp('accepted_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_friendships', columns: [t.requesterId, t.addresseeId] }),
+		foreignKey({
+			name: 'fk_friendships_requester_id_players',
+			columns: [t.requesterId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		foreignKey({
+			name: 'fk_friendships_addressee_id_players',
+			columns: [t.addresseeId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		index('ix_friendships_addressee_id').on(t.addresseeId),
+		uniqueIndex('uq_friendships_pair').on(
+			sql`least(${t.requesterId}, ${t.addresseeId})`,
+			sql`greatest(${t.requesterId}, ${t.addresseeId})`
+		),
+		check('ck_friendships_status', sql`status IN ('pending', 'accepted')`),
+		check('ck_friendships_not_self', sql`requester_id <> addressee_id`),
+		check('ck_friendships_accepted_at', sql`(status = 'accepted') = (accepted_at IS NOT NULL)`)
 	]
 );

@@ -20,7 +20,7 @@
 // stay out of competitive stats.
 
 import { and, asc, eq, isNotNull, notInArray, sql } from 'drizzle-orm';
-import { seatRecords, type HandSeatRecord } from '../api/hands.ts';
+import { detailColumns, seatRecords, type HandSeatRecord } from '../api/hands.ts';
 import {
 	applyEntry,
 	creditsFor,
@@ -276,7 +276,8 @@ export class TableStore implements TableStorage {
 							net: seat.net,
 							bigBlind: seat.stats?.bigBlind ?? null,
 							vpip: seat.stats?.vpip ?? null,
-							pfr: seat.stats?.pfr ?? null
+							pfr: seat.stats?.pfr ?? null,
+							...detailColumns(seat.stats)
 						}))
 					)
 					.onConflictDoNothing({ target: [handPlayers.handId, handPlayers.seatNo] });

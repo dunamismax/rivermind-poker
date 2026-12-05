@@ -12,7 +12,8 @@
 		POLICIES_UPDATED,
 		SESSION_DAYS,
 		SOURCE,
-		USERNAME_COOLDOWN_DAYS
+		USERNAME_COOLDOWN_DAYS,
+		FRIEND_INVITE_MINUTES
 	} from '#lib/nl/policies.ts';
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
@@ -103,6 +104,36 @@
 			</p>
 		</section>
 
+		<section aria-labelledby="social">
+			<h3 id="social" class={heading}>Leaderboards, profiles and friends (accounts only)</h3>
+			<ul class={list}>
+				<li>
+					Guests are never on a leaderboard and have no profile others can open. An account with a
+					username is listed once it has played enough hands at wallet tables in a period, by its
+					username, its hands and what play won it (never its free chips). Bots are never listed.
+				</li>
+				<li>
+					Others can open an account’s profile by its username: the username, the month it was made,
+					its hands, VPIP, PFR and big blinds per 100 hands, the milestones it has earned, and how
+					many hands the two of them have played together.
+				</li>
+				<li>
+					An account can hide itself on its profile page: it then leaves the leaderboards, and only
+					its friends see more of its profile than its username. Its own stats are kept either way.
+				</li>
+				<li>
+					Friends are by username, and only when both agree. The site keeps who asked whom and when,
+					until either removes the friendship. Friends see whether the other is away, on the site or
+					at a table, with that table’s name unless it is private.
+				</li>
+				<li>
+					A friend’s invite to a table is kept in the server’s memory alone, for
+					{FRIEND_INVITE_MINUTES} minutes. Blocking someone ends a friendship and its invites, and a friend
+					who muted you is never shown your invites.
+				</li>
+			</ul>
+		</section>
+
 		<section aria-labelledby="voice">
 			<h3 id="voice" class={heading}>Table voice</h3>
 			<ul class={list}>
@@ -180,10 +211,10 @@
 				Your guest or account and what it has are kept until you delete it.
 				<a class="text-gold-light" href={resolve('/profile')}>Your profile</a> (in the app, “Delete this
 				guest” or “Delete this account” in the lobby) deletes it and everything it has, for good: its
-				name and username, chips and their history, its hands, mutes, blocks and reports, and its link
-				to your Google account. In the hands of the others who played with it, its seat shows as “Former
-				guest”, so they can still replay their own hands. Signing in with the same Google account afterwards
-				makes a new, empty account.
+				name and username, chips and their history, its hands, mutes, blocks and reports, its friends,
+				and its link to your Google account. In the hands of the others who played with it, its seat shows
+				as “Former guest”, so they can still replay their own hands. Signing in with the same Google account
+				afterwards makes a new, empty account.
 			</p>
 		</section>
 

@@ -65,6 +65,16 @@ class FixedPlayers implements PlayerStore {
 
 	async endSessions(): Promise<void> {}
 
+	async setListed(playerId: string): Promise<PlayerRecord> {
+		const record = this.byId.get(playerId);
+		if (!record) throw new Error(`unknown player ${playerId}`);
+		return record;
+	}
+
+	async byUsername(): Promise<PlayerRecord | null> {
+		return null;
+	}
+
 	async pendingDeletions(): Promise<string[]> {
 		return [];
 	}

@@ -329,6 +329,236 @@ export interface StatsResponse {
 	practice_hands: number;
 }
 
+/** Where a seat sat for a hand (P11.3): early, middle, the cutoff, the button and the blinds. */
+export type Position = 'EP' | 'MP' | 'CO' | 'BTN' | 'SB' | 'BB';
+
+/**
+ * `GET /api/analytics` (P11.3): the guest's deeper figures, from the same wallet hands as
+ * `GET /api/stats`, newest {@link StatsResponse} window first. Rates are percentages to
+ * one decimal place, or null when nothing could count towards them yet.
+ */
+export interface AnalyticsResponse {
+	/** The figures `GET /api/stats` gives, over the same hands. */
+	stats: StatsResponse;
+	/** Big blinds won, each hand at its own big blind, to one decimal place. */
+	bb_won: number;
+	/** Raised a single raise by someone else before the flop, of the chances to. */
+	three_bet: number | null;
+	/** Saw the flop, of the hands dealt into. */
+	saw_flop: number | null;
+	/** Went to showdown, of the hands that saw the flop. */
+	wtsd: number | null;
+	/** Won chips at showdown, of the showdowns. */
+	wsd: number | null;
+	/** Bets and raises for each call after the flop, to two decimal places; null with no calls. */
+	af: number | null;
+	/** The same figures by position, in the order early, middle, cutoff, button, small and big blind. */
+	positions: PositionStats[];
+	/** The flop, the turn and the river. */
+	streets: StreetStats[];
+	/** The largest pots won, largest first (at most five). */
+	biggest_pots: BigPot[];
+	streaks: Streaks;
+	/** Every milestone, earned or not, in a fixed order. */
+	badges: Badge[];
+	/** Cumulative results, oldest hand first, starting at zero: at most a few hundred points. */
+	graph: GraphPoint[];
+}
+
+export interface PositionStats {
+	position: Position;
+	hands: number;
+	vpip: number | null;
+	pfr: number | null;
+	/** Chips won less chips lost from this position. */
+	net: number;
+	bb_per_100: number | null;
+}
+
+export type StatsStreet = 'flop' | 'turn' | 'river';
+
+export interface StreetStats {
+	street: StatsStreet;
+	/** Hands that saw the street without folding before it. */
+	seen: number;
+	bets: number;
+	calls: number;
+	/** Bets and raises for each call on the street, to two decimal places; null with no calls. */
+	af: number | null;
+}
+
+export interface BigPot {
+	/** The hand, for `GET /api/hands/{hand_id}`. */
+	hand_id: string;
+	/** Every chip in its pots. */
+	pot: number;
+	/** What the guest won in it. */
+	net: number;
+	big_blind: number;
+	/** When it ended, in seconds since the epoch. */
+	at: number;
+}
+
+export interface Streaks {
+	/** The most hands won in a row, and lost in a row (a hand broken even ends neither). */
+	longest_won: number;
+	longest_lost: number;
+	/** The run the newest hands are on: won (positive) or lost (negative), 0 after an even hand. */
+	current: number;
+}
+
+/** A play-money milestone (P11.3): fun to reach, worth nothing (D-1). */
+export interface Badge {
+	key: string;
+	title: string;
+	/** What earns it. */
+	about: string;
+	earned: boolean;
+}
+
+export interface GraphPoint {
+	/** Hands played so far. */
+	hand: number;
+	/** Chips won less chips lost so far. */
+	net: number;
+	/** Big blinds won so far, to one decimal place. */
+	bb: number;
+}
+
+export type LeaderboardPeriod = 'day' | 'week' | 'all';
+export type LeaderboardRank = 'net' | 'bb';
+
+/**
+ * `GET /api/leaderboard?period=day|week|all&rank=net|bb&page=N` (P11.3): accounts ranked by
+ * what play won them at wallet tables, over the last 24 hours, the last 7 days or all
+ * time. Free chips never count (P11.2), nor practice hands; bots and guests are never
+ * listed, nor an account that hid itself. A player needs `min_hands` in the period.
+ */
+export interface LeaderboardResponse {
+	period: LeaderboardPeriod;
+	rank: LeaderboardRank;
+	min_hands: number;
+	/** From 1. */
+	page: number;
+	pages: number;
+	/** Players listed in all. */
+	total: number;
+	entries: LeaderboardEntry[];
+	/** The asking player in the same period, listed or not. */
+	you: LeaderboardYou;
+}
+
+export interface LeaderboardEntry {
+	place: number;
+	name: string;
+	hands: number;
+	net: number;
+	bb_per_100: number | null;
+	/** This is the asking player. */
+	you: boolean;
+}
+
+export interface LeaderboardYou {
+	/** The place when listed, otherwise null. */
+	place: number | null;
+	hands: number;
+	net: number;
+	bb_per_100: number | null;
+	/**
+	 * Why the player is not listed, in words, or null when they are: a guest, no username,
+	 * hidden, or too few hands.
+	 */
+	unlisted: string | null;
+}
+
+/** `PUT /api/account/listed`: show or hide an account on leaderboards and its profile (P11.3). */
+export interface ListedRequest {
+	listed: boolean;
+}
+
+/** Where a friend is (P11.4): away, on the site, or seated at a table. */
+export type Presence = 'offline' | 'online' | 'playing';
+
+/** How two players stand (P11.4): from the asking player's side. */
+export type FriendStatus = 'friends' | 'incoming' | 'outgoing';
+
+/** One of the asking player's friends or requests (P11.4). */
+export interface Friend {
+	/** Their public reference, for `/api/friends/{ref}`. */
+	ref: string;
+	name: string;
+	status: FriendStatus;
+	/** When they became friends, or the request was made, in seconds since the epoch. */
+	since: number;
+	/** Where they are; null except for friends. */
+	presence: Presence | null;
+	/** The table they play at, when it is not private; otherwise null. */
+	table_name: string | null;
+}
+
+/** A friend's invite to their table (P11.4), for `/?invite={code}` and `GET /api/invites/{code}`. */
+export interface FriendInvite {
+	code: string;
+	/** The friend who sent it. */
+	from: string;
+	table: TableSummary;
+	/** When it was sent and when it lapses, in seconds since the epoch. */
+	at: number;
+	expires_at: number;
+}
+
+/**
+ * `GET /api/friends` (P11.4): friends and requests, newest first, and invites to tables.
+ * Only accounts with a username have friends; `unable` says why another cannot.
+ */
+export interface FriendsResponse {
+	friends: Friend[];
+	invites: FriendInvite[];
+	/** Why this player cannot have friends yet, in words, or null when they can. */
+	unable: string | null;
+}
+
+/** `POST /api/friends`: ask someone to be friends by their username, or accept their request. */
+export interface FriendRequest {
+	username: string;
+}
+
+/** `POST /api/friends/{ref}/invite`: invite a friend to a table the player is at. */
+export interface FriendInviteRequest {
+	table_id: string;
+}
+
+/** The figures a profile shows (P11.4): from the same wallet hands as `GET /api/stats`. */
+export interface ProfileStats {
+	hands: number;
+	vpip: number | null;
+	pfr: number | null;
+	bb_per_100: number | null;
+}
+
+/**
+ * `GET /api/players/{username}` (P11.4): a player's public profile. An account that hid
+ * itself shows only its name to anyone but its friends and itself.
+ */
+export interface PublicProfile {
+	name: string;
+	/** Their public reference, for `/api/friends/{ref}`. */
+	ref: string;
+	/** When the account was made, in seconds since the epoch; null when hidden. */
+	since: number | null;
+	listed: boolean;
+	stats: ProfileStats | null;
+	/** The milestones they have earned. */
+	badges: Badge[];
+	/** How the asking player stands with them; null for the player themself. */
+	relation: FriendStatus | null;
+	/** Whether this is the asking player. */
+	you: boolean;
+	/** Wallet hands both were dealt into, and tables those were at; zero for the player themself. */
+	mutual_hands: number;
+	mutual_tables: number;
+}
+
 export interface HandResult {
 	pots: PotResult[];
 	/** An uncalled bet returned before the pots were formed. */
@@ -729,6 +959,11 @@ export interface AccountResponse {
 	username_change_at: number | null;
 	/** The sign-in providers this server offers. */
 	sign_in: SignInProvider[];
+	/**
+	 * Whether the account shows on the leaderboards and its profile to others (P11.3);
+	 * absent before P11.3. A guest is never listed.
+	 */
+	listed?: boolean;
 }
 
 /** `PUT /api/account/username`: choose or change the username (P11.1). Only for an account. */

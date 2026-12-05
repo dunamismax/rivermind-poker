@@ -103,6 +103,10 @@ import {
 	recordCoachRating
 } from '../../nl/coach.ts';
 import { NO_STATS, practiceLine, STATS_NOTE, STATS_TITLE, statLines } from '../../nl/stats.ts';
+import * as analyticsWords from '../../nl/analytics.ts';
+import * as friendWords from '../../nl/friends.ts';
+import { analyticsOf, type AnalyticsHand } from './analytics.ts';
+import { POSITIONS, statsFromGroups } from './stats.ts';
 import {
 	PRE_ACTIONS,
 	PRE_ACTION_HINT,
@@ -639,6 +643,170 @@ function statsCases(rng: Random) {
 			lines: statLines(stats),
 			practice: practiceLine(stats)
 		}))
+	};
+}
+
+/** The words of the analytics, the leaderboards and friends (P11.3, P11.4), over made-up figures. */
+function socialCases(rng: Random) {
+	const pick = <T>(items: readonly T[]) => items[randint(rng, 0, items.length - 1)];
+	const analytics: p.AnalyticsResponse[] = [];
+	for (let n = 0; n < 12; n++) {
+		const rows: AnalyticsHand[] = [];
+		const size = n === 0 ? 0 : randint(rng, 1, n * 40);
+		for (let i = 0; i < size; i++) {
+			const bigBlind = pick([2, 50, 100, 400]);
+			const streetSeen = randint(rng, 0, 3);
+			const showdown = streetSeen === 3 && uniform(rng) < 0.5;
+			const chance = uniform(rng) < 0.2;
+			rows.push({
+				handId: String(size - i),
+				at: 1_796_000_000 + i * 60,
+				net: randint(rng, -40, 40) * bigBlind,
+				stats: {
+					bigBlind,
+					vpip: uniform(rng) < 0.3,
+					pfr: uniform(rng) < 0.2,
+					position: pick(POSITIONS),
+					threeBetChance: chance,
+					threeBet: chance && uniform(rng) < 0.3,
+					streetSeen,
+					showdown,
+					showdownWon: showdown && uniform(rng) < 0.5,
+					pot: randint(rng, 1, 400) * bigBlind,
+					bets: [randint(rng, 0, 2), randint(rng, 0, 1), randint(rng, 0, 1)],
+					calls: [randint(rng, 0, 2), randint(rng, 0, 1), randint(rng, 0, 1)]
+				}
+			});
+		}
+		analytics.push(analyticsOf(rows, statsFromGroups([], 0)));
+	}
+	const you = (place: number | null, hands: number, unlisted: string | null): p.LeaderboardYou => ({
+		place,
+		hands,
+		net: randint(rng, -90_000, 90_000),
+		bb_per_100: uniform(rng) < 0.2 ? null : Math.round((uniform(rng) * 400 - 200) * 10) / 10,
+		unlisted
+	});
+	const yous = [
+		you(1, 120, null),
+		you(1234, 5_000, null),
+		you(null, 0, 'Guests are not listed. Sign in and choose a username to appear.'),
+		you(null, 7, 'Play 13 hands in this period to be listed.'),
+		{ ...you(null, 1, null), net: 0, bb_per_100: null }
+	];
+	const presences: (p.Presence | null)[] = ['offline', 'online', 'playing', 'playing', null];
+	const friends: p.Friend[] = [
+		...presences.map((presence, i) => ({
+			ref: `r${i}`,
+			name: `Friend_${i}`,
+			status: 'friends' as const,
+			since: 1_796_000_000,
+			presence: presence ?? 'offline',
+			table_name: presence === 'playing' && i === 2 ? 'Table 7' : null
+		})),
+		{ ref: 'in', name: 'Asker', status: 'incoming', since: 1, presence: null, table_name: null },
+		{ ref: 'out', name: 'Asked', status: 'outgoing', since: 1, presence: null, table_name: null }
+	];
+	const table = (name: string, seats: number, small: number, big: number): p.TableSummary => ({
+		table_id: 't1',
+		name,
+		seat_count: seats,
+		small_blind: small,
+		big_blind: big,
+		min_buy_in: big * 40,
+		max_buy_in: big * 100,
+		private: false,
+		people: 1,
+		bots: 0,
+		free_seats: seats - 1,
+		bot_seats: 0,
+		holds: 0,
+		waitlist: 0,
+		hand_no: 3,
+		seated: false,
+		hold: null,
+		waitlist_position: null,
+		blocked: false
+	});
+	const invites: p.FriendInvite[] = [
+		{ code: 'a', from: 'Ann_A', table: table('Table 1', 6, 25, 50), at: 1, expires_at: 901 },
+		{ code: 'b', from: 'Bo', table: table('High rollers', 9, 1000, 2000), at: 1, expires_at: 901 }
+	];
+	const profile = (over: Partial<p.PublicProfile>): p.PublicProfile => ({
+		name: 'Cy_C',
+		ref: 'r',
+		since: 1_796_000_000,
+		listed: true,
+		stats: { hands: 10, vpip: 20, pfr: 10, bb_per_100: 5.5 },
+		badges: [],
+		relation: null,
+		you: false,
+		mutual_hands: 0,
+		mutual_tables: 0,
+		...over
+	});
+	const profiles = [
+		profile({ you: true }),
+		profile({}),
+		profile({ relation: 'friends', mutual_hands: 1, mutual_tables: 1 }),
+		profile({ relation: 'incoming', mutual_hands: 1234, mutual_tables: 5 }),
+		profile({ relation: 'outgoing', mutual_hands: 2, mutual_tables: 1 })
+	];
+	const a = analyticsWords;
+	return {
+		analytics: {
+			title: a.ANALYTICS_TITLE,
+			note: a.ANALYTICS_NOTE,
+			graphTitle: a.GRAPH_TITLE,
+			graphChips: a.GRAPH_CHIPS,
+			graphBb: a.GRAPH_BB,
+			positionsTitle: a.POSITIONS_TITLE,
+			streetsTitle: a.STREETS_TITLE,
+			potsTitle: a.POTS_TITLE,
+			noPots: a.NO_POTS,
+			badgesTitle: a.BADGES_TITLE,
+			badgesNote: a.BADGES_NOTE,
+			cases: analytics.map((x) => ({
+				analytics: x,
+				lines: a.analyticsLines(x),
+				positions: a.positionRows(x),
+				streets: a.streetRows(x),
+				streaks: a.streakLines(x.streaks),
+				pots: x.biggest_pots.map((pot) => a.potLine(pot.pot, pot.net, pot.big_blind))
+			}))
+		},
+		leaderboard: {
+			title: a.LEADERBOARD_TITLE,
+			note: a.LEADERBOARD_NOTE,
+			none: a.NO_ENTRIES,
+			periods: (['day', 'week', 'all'] as const).map((period) => ({
+				period,
+				label: a.PERIOD_LABELS[period]
+			})),
+			ranks: (['net', 'bb'] as const).map((rank) => ({ rank, label: a.RANK_LABELS[rank] })),
+			cases: yous.flatMap((y) =>
+				(['net', 'bb'] as const).map((rank) => ({
+					you: y,
+					rank,
+					value: a.entryValue(y, rank),
+					line: a.youLine(y, rank)
+				}))
+			)
+		},
+		friends: {
+			title: friendWords.FRIENDS_TITLE,
+			note: friendWords.FRIENDS_NOTE,
+			none: friendWords.NO_FRIENDS,
+			invitesTitle: friendWords.INVITES_TITLE,
+			hidden: friendWords.HIDDEN_PROFILE,
+			friends: friends.map((friend) => ({ friend, line: friendWords.friendLine(friend) })),
+			invites: invites.map((invite) => ({ invite, text: friendWords.inviteText(invite) })),
+			profiles: profiles.map((x) => ({
+				profile: x,
+				mutual: friendWords.mutualLine(x),
+				action: friendWords.relationAction(x)
+			}))
+		}
 	};
 }
 
@@ -1258,7 +1426,8 @@ describe('the iPhone app display fixture', () => {
 						'unusual'
 					)
 				].map((s) => ({ ...s, line: coachStatsLine(s) }))
-			}
+			},
+			social: socialCases(seededRandom(113))
 		};
 		const list = (items: readonly unknown[]) =>
 			items.length ? `[\n${items.map((i) => JSON.stringify(i)).join(',\n')}\n]` : '[]';

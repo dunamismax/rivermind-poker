@@ -184,6 +184,22 @@ public final class AccountModel {
         return false
     }
 
+    /// Show or hide the account on the leaderboards and its profile to others (P11.3).
+    public func toggleListed() async {
+        guard let account else { return }
+        busy = true
+        error = nil
+        notice = nil
+        defer { busy = false }
+        do {
+            self.account = try await client.setListed(!(account.listed ?? true))
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     /// Choose or change the username.
     public func saveUsername() async {
         busy = true

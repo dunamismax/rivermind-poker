@@ -63,8 +63,8 @@ const BASELINE_TABLES = [
 	'safety_signals',
 	'seats'
 ];
-// Added since the baseline: voice suspensions (0001, P4C.8) and accounts (0004, P11.1).
-const TABLES = [...BASELINE_TABLES, 'voice_suspensions', 'player_accounts'].sort();
+// Added since the baseline: voice suspensions (0001, P4C.8), accounts (0004, P11.1) and friendships (0007, P11.4).
+const TABLES = [...BASELINE_TABLES, 'voice_suspensions', 'player_accounts', 'friendships'].sort();
 
 describe.skipIf(!url)('migrations against PostgreSQL', () => {
 	const database = url as string;

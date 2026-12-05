@@ -236,6 +236,24 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.hands")
                 NavigationLink {
+                    AnalyticsView(lobby: model)
+                } label: {
+                    Label("Your stats", systemImage: "chart.xyaxis.line")
+                }
+                .accessibilityIdentifier("lobby.analytics")
+                NavigationLink {
+                    LeaderboardView(lobby: model)
+                } label: {
+                    Label("Leaderboards", systemImage: "trophy")
+                }
+                .accessibilityIdentifier("lobby.leaderboard")
+                NavigationLink {
+                    FriendsView(lobby: model, table: table)
+                } label: {
+                    Label("Friends", systemImage: "person.2")
+                }
+                .accessibilityIdentifier("lobby.friends")
+                NavigationLink {
                     BotsView(config: config, server: model.server)
                 } label: {
                     Label("The bots", systemImage: "cpu")
@@ -248,7 +266,7 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.fairness")
             } footer: {
-                Text("Sign in or choose a username, step through any hand you played, see how each bot was measured, and how the cards are dealt.")
+                Text("Sign in or choose a username, step through any hand you played, see your stats, the leaderboards and your friends, how each bot was measured, and how the cards are dealt.")
             }
             Section {
                 Text(model.server.origin.host() ?? model.server.origin.absoluteString)
