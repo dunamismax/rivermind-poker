@@ -1,0 +1,236 @@
+{
+  "candidate": {
+    "blueprint": {
+      "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+      "cards": {
+        "flop.npy": "7de79411cf737916947770b02046bc59c9b48f65436fafef9f9030bd4f0c3447",
+        "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+        "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+        "flop_centroids.npy": "b0d21c64f02fb676b2a06aa82c2fd307ff06c175f673dab218b0ef249548ddd1",
+        "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+        "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+        "river.npy": "756d746b6c09c612c7eaad9600dd8c6e04b054ed24d5cc54b58b9d4584eb34ae",
+        "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+        "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+        "river_centroids.npy": "c7d93abc0efd3bc8f40f3818aea30a379a9d0c7b80846193a3f5ffea455d3dc4",
+        "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+        "turn.npy": "b175f8fb8e545e7609376509078be1f384029c24a5c4e043f35fc575fe941e80",
+        "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+        "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+        "turn_centroids.npy": "2f4e1d8b8bc30005eceeea99b46f0339ae0588d6a6cc0821cbe75139601fd43e",
+        "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+      },
+      "exported_by": null,
+      "exported_from": {
+        "manifest_sha256": "36fe998056296c6546f2bdda8c86458b5cc512fd347b510640a099e83372add9",
+        "strategy_sha256": "554389529098387939f80de17c2d2dec106f8841a28028807e7edc2acc28654a"
+      },
+      "files": {
+        "flop.u16": "e52465ee975f8466bf96adb9e0db21a32ae22bda0d26d23bbba20c36f4e7b41f",
+        "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+        "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+        "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+        "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
+        "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+        "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+        "strategy.u8": "14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f",
+        "trees.json": "b24044d928e5c7600919ebf07d4d4202ff0fa0b4b3dc0f83d7cf5e07e98deccb",
+        "turn.u16": "60ecc72b536f4f5e838d2e7d04dd839200e19201e7a0bd201e2ec895d6ce1948",
+        "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+        "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+      },
+      "iteration": 3500032000,
+      "levels": 255,
+      "spec": "bundle",
+      "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+      "trees": [
+        "470fe7c595e6b55e09a9fa6c089c9c5dd9c9f8af39770438197fc23f3b943b0e",
+        "366f7acb565c4c547f18653c12e14bd20e5f9b0b74435b5d269942a7d721592c",
+        "dabde51ce9bf87669e8273c3cd207d2f7b17ad467df474bebc6950bc74b894a7"
+      ]
+    },
+    "settings": {
+      "floor": 0.002,
+      "iterations": 400,
+      "river_sizes": "search-river"
+    },
+    "sources_sha256": {
+      "crates/rivermind-core/src/search.rs": "4646472e44eee351433d672b101c0fa79e6a41120cbbfe9dfa266c95eb5af771",
+      "crates/rivermind-core/src/turn.rs": "c9bf9b0b0cbd37736366ebc408b35fff3cc92a52b9e069ad2c467259a60d6408"
+    },
+    "spec": "search"
+  },
+  "command": "crates/target/release/blueprint evaluate artifacts/models/hu-m2-s0-3500m/bundle --name hu-m2-s0-3500m-search-50k --out docs/evaluations --deals 50000 --seed 0 --against heuristic@100 --against calling_station@100 --against bundle:artifacts/models/hu-m2-s0-3500m/bundle@100 --level search --aivat",
+  "deals_per_matchup": 50000,
+  "engine": {
+    "package": "rivermind-core 0.1.0",
+    "source_sha256": "1ad0077937a194fd22e6ffa2fff1b268a3e1deec3ae5d95b45c840a448f2d71c"
+  },
+  "format": 1,
+  "game": {
+    "aivat": "AIVAT (Burch et al., 2018) beside the plain result: chance corrections for the board cards, valued by both hands' check-down equity (crates/rivermind-core/src/aivat.rs)",
+    "blinds": [
+      50,
+      100
+    ],
+    "format": "duplicate: each deal played twice with the seats swapped, fresh stacks each hand",
+    "interval": "95%, normal approximation over deals, both rotations of a deal together",
+    "rules": "no-limit Texas hold'em, 52-card deck, heads-up, no ante (docs/rules.md)",
+    "seats": 2
+  },
+  "kind": "rivermind-evaluation",
+  "opponents": {
+    "bundle:artifacts/models/hu-m2-s0-3500m/bundle": {
+      "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+      "cards": {
+        "flop.npy": "7de79411cf737916947770b02046bc59c9b48f65436fafef9f9030bd4f0c3447",
+        "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+        "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+        "flop_centroids.npy": "b0d21c64f02fb676b2a06aa82c2fd307ff06c175f673dab218b0ef249548ddd1",
+        "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+        "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+        "river.npy": "756d746b6c09c612c7eaad9600dd8c6e04b054ed24d5cc54b58b9d4584eb34ae",
+        "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+        "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+        "river_centroids.npy": "c7d93abc0efd3bc8f40f3818aea30a379a9d0c7b80846193a3f5ffea455d3dc4",
+        "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+        "turn.npy": "b175f8fb8e545e7609376509078be1f384029c24a5c4e043f35fc575fe941e80",
+        "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+        "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+        "turn_centroids.npy": "2f4e1d8b8bc30005eceeea99b46f0339ae0588d6a6cc0821cbe75139601fd43e",
+        "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+      },
+      "exported_by": null,
+      "exported_from": {
+        "manifest_sha256": "36fe998056296c6546f2bdda8c86458b5cc512fd347b510640a099e83372add9",
+        "strategy_sha256": "554389529098387939f80de17c2d2dec106f8841a28028807e7edc2acc28654a"
+      },
+      "files": {
+        "flop.u16": "e52465ee975f8466bf96adb9e0db21a32ae22bda0d26d23bbba20c36f4e7b41f",
+        "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+        "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+        "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+        "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
+        "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+        "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+        "strategy.u8": "14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f",
+        "trees.json": "b24044d928e5c7600919ebf07d4d4202ff0fa0b4b3dc0f83d7cf5e07e98deccb",
+        "turn.u16": "60ecc72b536f4f5e838d2e7d04dd839200e19201e7a0bd201e2ec895d6ce1948",
+        "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+        "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+      },
+      "iteration": 3500032000,
+      "levels": 255,
+      "spec": "bundle",
+      "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+      "trees": [
+        "470fe7c595e6b55e09a9fa6c089c9c5dd9c9f8af39770438197fc23f3b943b0e",
+        "366f7acb565c4c547f18653c12e14bd20e5f9b0b74435b5d269942a7d721592c",
+        "dabde51ce9bf87669e8273c3cd207d2f7b17ad467df474bebc6950bc74b894a7"
+      ]
+    },
+    "calling_station": {
+      "source": "crates/rivermind-core/src/simple.rs",
+      "source_sha256": "35df88962e3eb411d4978733a004e2fddb4d331d735f22929876343e76bb5a1b",
+      "spec": "calling_station"
+    },
+    "heuristic": {
+      "source": "crates/rivermind-core/src/simple.rs",
+      "source_sha256": "35df88962e3eb411d4978733a004e2fddb4d331d735f22929876343e76bb5a1b",
+      "spec": "heuristic"
+    }
+  },
+  "results": [
+    {
+      "aivat_bb_per_100": 80.91,
+      "aivat_ci95_bb_per_100": [
+        72.1,
+        89.73
+      ],
+      "aivat_variance_ratio": 0.7226,
+      "bb_per_100": 78.52,
+      "big_blind_bb_per_100": 51.18,
+      "button_bb_per_100": 105.86,
+      "candidate_decisions": {
+        "below_smallest": 2610,
+        "decisions": 214372,
+        "off_tree": 42248,
+        "reentries": 119,
+        "resized": 47,
+        "searched": 46018,
+        "trained": 214372
+      },
+      "ci95_bb_per_100": [
+        68.15,
+        88.89
+      ],
+      "deals": 50000,
+      "hands": 100000,
+      "opponent": "heuristic",
+      "showdown_share": 0.3636,
+      "stack_bb": 100,
+      "trained_share": 1.0
+    },
+    {
+      "aivat_bb_per_100": 247.31,
+      "aivat_ci95_bb_per_100": [
+        236.41,
+        258.2
+      ],
+      "aivat_variance_ratio": 0.8477,
+      "bb_per_100": 247.54,
+      "big_blind_bb_per_100": 216.83,
+      "button_bb_per_100": 278.24,
+      "candidate_decisions": {
+        "decisions": 294090,
+        "searched": 96974,
+        "trained": 294090
+      },
+      "ci95_bb_per_100": [
+        235.7,
+        259.37
+      ],
+      "deals": 50000,
+      "hands": 100000,
+      "opponent": "calling_station",
+      "showdown_share": 0.9705,
+      "stack_bb": 100,
+      "trained_share": 1.0
+    },
+    {
+      "aivat_bb_per_100": 7.05,
+      "aivat_ci95_bb_per_100": [
+        1.78,
+        12.32
+      ],
+      "aivat_variance_ratio": 0.7177,
+      "bb_per_100": 6.09,
+      "big_blind_bb_per_100": -10.38,
+      "button_bb_per_100": 22.56,
+      "candidate_decisions": {
+        "below_smallest": 460,
+        "decisions": 237041,
+        "off_tree": 352,
+        "reentries": 3,
+        "searched": 36791,
+        "trained": 237041
+      },
+      "ci95_bb_per_100": [
+        -0.13,
+        12.3
+      ],
+      "deals": 50000,
+      "hands": 100000,
+      "opponent": "bundle:artifacts/models/hu-m2-s0-3500m/bundle",
+      "showdown_share": 0.1944,
+      "stack_bb": 100,
+      "trained_share": 1.0
+    }
+  ],
+  "seed": 0,
+  "software": {
+    "commit": "82dc755fd175cc95960aee7f1d63729c5bccb40f",
+    "dirty": false,
+    "program": "rivermind-core 0.1.0"
+  }
+}
