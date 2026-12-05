@@ -1288,14 +1288,14 @@ fn measure_opener_and_nit_reads(
         let mut tracker = SessionTracker::for_table(2);
         let mut opener = RelentlessOpener;
         let mut nit = TightNit;
-        let mut rng_h = PythonRandom::new(seed + 10);
-        let mut rng_o = PythonRandom::new(seed + 20);
         let mut hits = 0u64;
         let mut opps = 0u64;
 
         for h in 0..300usize {
             let deck = deck_for(seed + 900, h as u64);
             let mut st = start_hand(cfg, &stacks, 0, &deck).unwrap(); // Seat 0 (opp) acts first on BTN!
+            let mut rng_h = PythonRandom::new(seed_int("probe-h", &[seed, h as u64]));
+            let mut rng_o = PythonRandom::new(seed_int("probe-o", &[seed, h as u64]));
             hero.new_hand();
             while !st.is_over() {
                 let s = st.to_act.unwrap();
@@ -1376,6 +1376,8 @@ fn run() -> Result<(), String> {
     let mut lbr_deals_hu: usize = 600;
     let mut lbr_deals_six: usize = 300;
     let mut op_tau: f64 = RECOMMENDED_TAU;
+    let mut diagnose = false;
+    let mut lbr_only = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -1445,6 +1447,12 @@ fn run() -> Result<(), String> {
                 i += 1;
                 op_tau = args.get(i).ok_or("missing --tau")?.parse().map_err(|_| "bad --tau")?;
             }
+            "--diagnose" => {
+                diagnose = true;
+            }
+            "--lbr-only" => {
+                lbr_only = true;
+            }
             flag => return Err(format!("unknown flag: {flag}")),
         }
         i += 1;
@@ -1457,6 +1465,49 @@ fn run() -> Result<(), String> {
     let six = ServingBundle::open(&six_path, false).map_err(|e| e.to_string())?;
     let nine = NineModel::open(&nine_path, &six_path)?;
 
+    if lbr_only {
+        let t0 = Instant::now();
+        let cfg = PiklConfig::with_tau(op_tau);
+        let hu_lbr = if lbr_deals_hu > 0 {
+            Some(run_pikl_lbr(2, 100, lbr_deals_hu, seed + 1, threads, &hu, &six, &prior, cfg.clone()))
+        } else {
+            None
+        };
+        let six_lbr = if lbr_deals_six > 0 {
+            Some(run_pikl_lbr(6, 100, lbr_deals_six, seed + 2, threads, &hu, &six, &prior, cfg))
+        } else {
+            None
+        };
+        #[derive(Serialize)]
+        struct LbrOnlyReport {
+            tau: f64,
+            seed: u64,
+            hu_bundle: String,
+            six_bundle: String,
+            hu_lbr: Option<CiStats>,
+            six_lbr: Option<CiStats>,
+            seconds: f64,
+        }
+        let rep = LbrOnlyReport {
+            tau: op_tau,
+            seed,
+            hu_bundle: hu_path.display().to_string(),
+            six_bundle: six_path.display().to_string(),
+            hu_lbr,
+            six_lbr,
+            seconds: round2(t0.elapsed().as_secs_f64()),
+        };
+        let json = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize: {e}"))?;
+        if let Some(out) = out_path {
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
+            }
+            fs::write(&out, &json).map_err(|e| format!("write {}: {e}", out.display()))?;
+        }
+        println!("{json}");
+        return Ok(());
+    }
+
     eprintln!("Loading held-out PHH decisions from {}...", phh_path.display());
     let (phh_decisions, phh_players) = load_held_out_phh(&phh_path)?;
     eprintln!(
@@ -1465,6 +1516,162 @@ fn run() -> Result<(), String> {
         phh_players.len(),
         phh_players
     );
+
+    if diagnose {
+        let (op_st, op_ad, nit_st, nit_ad) = measure_opener_and_nit_reads(&hu, &prior, op_tau, seed + 4020);
+        eprintln!(
+            "Sampled probe: opener 3B% {:.2}% -> {:.2}% | nit fold% {:.2}% -> {:.2}%",
+            op_st, op_ad, nit_st, nit_ad
+        );
+        // Exact analytical 3-bet probability on RelentlessOpener hands (h >= 30) using identical views.
+        let cfg = HandConfig::new(50, 100, 0).unwrap();
+        let stack = 100 * cfg.big_blind;
+        let stacks = [Some(stack), Some(stack)];
+        let mut tracker = SessionTracker::for_table(2);
+        let mut opener = RelentlessOpener;
+        let mut rng_o = PythonRandom::new(seed + 4020 + 20);
+        let mut rng_s = PythonRandom::new(seed + 4020 + 10);
+        let mut pcfg_st = PiklConfig::with_tau(op_tau);
+        pcfg_st.use_session_reads = false;
+        let mut pcfg_ad = PiklConfig::with_tau(op_tau);
+        pcfg_ad.use_session_reads = true;
+        let mut hero_st = LifelikePolicy::from_bundle(&hu, None, &prior, pcfg_st).unwrap();
+        let mut hero_ad = LifelikePolicy::from_bundle(&hu, None, &prior, pcfg_ad).unwrap();
+        let mut opps = 0u64;
+        let mut agg_flagged = 0u64;
+        let mut chen7_opps = 0u64;
+        let mut sum_st = 0.0;
+        let mut sum_ad = 0.0;
+        let mut sum_bp = 0.0;
+        let mut sum_st_c7 = 0.0;
+        let mut sum_ad_c7 = 0.0;
+        let mut last_read = None;
+        for h in 0..300usize {
+            let deck = deck_for(seed + 4020 + 900, h as u64);
+            let mut st = start_hand(cfg, &stacks, 0, &deck).unwrap();
+            hero_st.new_hand();
+            hero_ad.new_hand();
+            while !st.is_over() {
+                let s = st.to_act.unwrap();
+                let v = seat_view(&st, s);
+                let action = if s == 1 {
+                    let facing_open = v.street == Street::Preflop
+                        && v.actions
+                            .iter()
+                            .filter(|a| {
+                                a.street == Street::Preflop && matches!(a.kind, ActionKind::Bet | ActionKind::Raise)
+                            })
+                            .count()
+                            == 1;
+                    if h >= 30 && facing_open {
+                        let snap = tracker.snapshot(Some(&v));
+                        let r0 = snap.read_for(0).unwrap().clone();
+                        let is_agg = r0.is_aggressive_opener(rivermind_core::pikl::FormatPriors::for_seats(2));
+                        if is_agg {
+                            agg_flagged += 1;
+                        }
+                        last_read = Some(r0);
+                        hero_ad.set_session(Some(snap));
+                        let mut r1 = rng_s.clone();
+                        let mut r2 = rng_s.clone();
+                        let d_st = hero_st.decide(&v, &mut r1).unwrap();
+                        let d_ad = hero_ad.decide(&v, &mut r2).unwrap();
+                        let p3_st: f64 = d_st.class_probs[2..=6].iter().sum();
+                        let p3_ad: f64 = d_ad.class_probs[2..=6].iter().sum();
+                        let p3_bp: f64 = d_st.blueprint_probs[2..=6].iter().sum();
+                        opps += 1;
+                        sum_st += p3_st;
+                        sum_ad += p3_ad;
+                        sum_bp += p3_bp;
+                        if let Some(hole) = v.hole_cards
+                            && chen_score(hole) >= 7
+                        {
+                            chen7_opps += 1;
+                            sum_st_c7 += p3_st;
+                            sum_ad_c7 += p3_ad;
+                        }
+                    }
+                    hero_st.act(&v, &mut rng_s).unwrap()
+                } else {
+                    opener.act(&v, &mut rng_o).unwrap()
+                };
+                st = apply(&st, action).unwrap();
+            }
+            tracker.observe_finished_hand(&st);
+        }
+        eprintln!(
+            "Analytical opener (opps={opps}, agg_flagged={agg_flagged}, chen>=7={chen7_opps}): bp={:.2}% st={:.2}% -> ad={:.2}% (chen>=7: st={:.2}% -> ad={:.2}%)",
+            100.0 * sum_bp / opps.max(1) as f64,
+            100.0 * sum_st / opps.max(1) as f64,
+            100.0 * sum_ad / opps.max(1) as f64,
+            100.0 * sum_st_c7 / chen7_opps.max(1) as f64,
+            100.0 * sum_ad_c7 / chen7_opps.max(1) as f64,
+        );
+        if let Some(r) = last_read {
+            eprintln!(
+                "  last seat0 read: hands={} vpip={:.3} pfr={:.3} (conf={:.3})",
+                r.hands_observed, r.vpip, r.pfr, r.pfr_confidence
+            );
+        }
+
+        // Held-out PHH 7-class true vs predicted distribution at tau=0 and tau=op_tau.
+        for tau in [0.0, op_tau] {
+            let mut pol_hu = make_lifelike(2, &hu, &six, None, &prior, PiklConfig::with_tau(tau));
+            let mut pol_6 = make_lifelike(6, &hu, &six, None, &prior, PiklConfig::with_tau(tau));
+            let mut pol_9 = make_lifelike(9, &hu, &six, Some(&nine), &prior, PiklConfig::with_tau(tau));
+            let mut rng = PythonRandom::new(77_000);
+            let mut pred_hist = [0.0f64; NUM_ACTIONS];
+            let mut true_hist = [0.0f64; NUM_ACTIONS];
+            let mut rows = Vec::with_capacity(phh_decisions.len());
+            for d in &phh_decisions {
+                let k = d.view.seat_order.len();
+                let probs = if k <= 2 {
+                    pol_hu.new_hand();
+                    pol_hu.evaluate_class_probs(&d.view, &mut rng).unwrap()
+                } else if k <= 6 {
+                    pol_6.new_hand();
+                    pol_6.evaluate_class_probs(&d.view, &mut rng).unwrap()
+                } else {
+                    pol_9.new_hand();
+                    pol_9.evaluate_class_probs(&d.view, &mut rng).unwrap()
+                };
+                let truth = classify_action(&d.view, d.action) as usize;
+                true_hist[truth] += 1.0;
+                for c in 0..NUM_ACTIONS {
+                    pred_hist[c] += probs[c];
+                }
+                rows.push((probs, truth, d.view.street == Street::Preflop));
+            }
+            let m = score_predictions("diag", &rows);
+            let n = phh_decisions.len() as f64;
+            eprintln!(
+                "PHH tau={:.2}: NLL={:.4} Top1={:.2}% ActJSD={:.5} SizJSD={:.5}",
+                tau, m.mean_nll, m.top1_accuracy_pct, m.action_js_divergence, m.sizing_js_divergence
+            );
+            let names = ["Fold", "ChkCl", "BtSm", "BtMd", "BtLg", "BtOv", "AllIn"];
+            let t_sum_s: f64 = true_hist[2..=6].iter().sum();
+            let p_sum_s: f64 = pred_hist[2..=6].iter().sum();
+            for c in 0..NUM_ACTIONS {
+                let extra = if c >= 2 {
+                    format!(
+                        " | sizing true={:5.2}% pred={:5.2}%",
+                        100.0 * true_hist[c] / t_sum_s,
+                        100.0 * pred_hist[c] / p_sum_s
+                    )
+                } else {
+                    String::new()
+                };
+                eprintln!(
+                    "  {:5}: true={:5.2}% pred={:5.2}%{}",
+                    names[c],
+                    100.0 * true_hist[c] / n,
+                    100.0 * pred_hist[c] / n,
+                    extra
+                );
+            }
+        }
+        return Ok(());
+    }
 
     // 1. Pareto sweep across `tau`.
     eprintln!("\n=== [1/5] Sweeping tau Pareto frontier ({} values) ===", TAUS.len());

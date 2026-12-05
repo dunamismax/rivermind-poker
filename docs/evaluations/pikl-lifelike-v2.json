@@ -105,84 +105,84 @@
     {
       "tau_label": "0.15",
       "tau": 0.15,
-      "phh_nll": 0.8454,
-      "phh_perplexity": 2.329,
-      "phh_top1_pct": 79.31,
-      "phh_coarse3_pct": 82.88,
-      "phh_preflop_nll": 0.5047,
-      "phh_action_jsd": 0.0106,
-      "phh_sizing_jsd": 0.05235,
+      "phh_nll": 0.8241,
+      "phh_perplexity": 2.2799,
+      "phh_top1_pct": 79.43,
+      "phh_coarse3_pct": 82.86,
+      "phh_preflop_nll": 0.4929,
+      "phh_action_jsd": 0.00831,
+      "phh_sizing_jsd": 0.04039,
       "hu_lbr": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": -18.54,
-        "ci_low": -129.97,
-        "ci_high": 92.89,
-        "se": 56.85
+        "bb_per_100": -5.38,
+        "ci_low": -117.7,
+        "ci_high": 106.95,
+        "se": 57.31
       },
       "six_lbr": {
         "deals": 300,
         "hands": 1800,
-        "bb_per_100": -27.1,
-        "ci_low": -109.56,
-        "ci_high": 55.37,
-        "se": 42.07
+        "bb_per_100": -31.9,
+        "ci_low": -115.56,
+        "ci_high": 51.75,
+        "se": 42.68
       },
       "hu_vs_easy": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 86.05,
-        "ci_low": -23.06,
-        "ci_high": 195.16,
-        "se": 55.67
+        "bb_per_100": 75.11,
+        "ci_low": -37.52,
+        "ci_high": 187.74,
+        "se": 57.46
       },
       "hu_vs_medium": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 53.56,
-        "ci_low": -36.53,
-        "ci_high": 143.66,
-        "se": 45.97
+        "bb_per_100": 60.98,
+        "ci_low": -31.71,
+        "ci_high": 153.67,
+        "se": 47.29
       },
       "hu_vs_hard": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 62.38,
-        "ci_low": -6.28,
-        "ci_high": 131.03,
-        "se": 35.03
+        "bb_per_100": 70.94,
+        "ci_low": 2.92,
+        "ci_high": 138.96,
+        "se": 34.71
       },
       "hu_vs_calling": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 179.18,
-        "ci_low": 69.66,
-        "ci_high": 288.69,
-        "se": 55.88
+        "bb_per_100": 197.25,
+        "ci_low": 94.75,
+        "ci_high": 299.75,
+        "se": 52.29
       },
       "hu_vs_shover": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 42.45,
-        "ci_low": -91.36,
-        "ci_high": 176.26,
-        "se": 68.27
+        "bb_per_100": 39.67,
+        "ci_low": -93.4,
+        "ci_high": 172.75,
+        "se": 67.89
       },
       "six_vs_easy": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 83.16,
-        "ci_low": 9.19,
-        "ci_high": 157.12,
-        "se": 37.74
+        "bb_per_100": 81.88,
+        "ci_low": 7.06,
+        "ci_high": 156.7,
+        "se": 38.17
       },
       "six_vs_hard": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 1.22,
-        "ci_low": -25.63,
-        "ci_high": 28.07,
-        "se": 13.7
+        "bb_per_100": -2.95,
+        "ci_low": -29.23,
+        "ci_high": 23.34,
+        "se": 13.41
       },
       "six_vs_shover": {
         "deals": 500,
@@ -196,84 +196,84 @@
     {
       "tau_label": "0.30",
       "tau": 0.3,
-      "phh_nll": 0.7425,
-      "phh_perplexity": 2.1012,
-      "phh_top1_pct": 80.6,
-      "phh_coarse3_pct": 83.83,
-      "phh_preflop_nll": 0.4413,
-      "phh_action_jsd": 0.00628,
-      "phh_sizing_jsd": 0.03016,
+      "phh_nll": 0.729,
+      "phh_perplexity": 2.0729,
+      "phh_top1_pct": 80.96,
+      "phh_coarse3_pct": 83.85,
+      "phh_preflop_nll": 0.4328,
+      "phh_action_jsd": 0.00446,
+      "phh_sizing_jsd": 0.02091,
       "hu_lbr": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 49.73,
-        "ci_low": -55.09,
-        "ci_high": 154.55,
-        "se": 53.48
+        "bb_per_100": 49.79,
+        "ci_low": -54.14,
+        "ci_high": 153.73,
+        "se": 53.03
       },
       "six_lbr": {
         "deals": 300,
         "hands": 1800,
-        "bb_per_100": 17.63,
-        "ci_low": -55.9,
-        "ci_high": 91.15,
-        "se": 37.51
+        "bb_per_100": 27.21,
+        "ci_low": -45.8,
+        "ci_high": 100.22,
+        "se": 37.25
       },
       "hu_vs_easy": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 70.7,
-        "ci_low": -40.56,
-        "ci_high": 181.96,
-        "se": 56.77
+        "bb_per_100": 51.78,
+        "ci_low": -59.75,
+        "ci_high": 163.3,
+        "se": 56.9
       },
       "hu_vs_medium": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 51.63,
-        "ci_low": -36.54,
-        "ci_high": 139.8,
-        "se": 44.98
+        "bb_per_100": 30.14,
+        "ci_low": -57.95,
+        "ci_high": 118.23,
+        "se": 44.94
       },
       "hu_vs_hard": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 63.03,
-        "ci_low": -5.82,
-        "ci_high": 131.88,
-        "se": 35.13
+        "bb_per_100": 44.01,
+        "ci_low": -20.79,
+        "ci_high": 108.81,
+        "se": 33.06
       },
       "hu_vs_calling": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 181.25,
-        "ci_low": 81.24,
-        "ci_high": 281.26,
-        "se": 51.03
+        "bb_per_100": 191.34,
+        "ci_low": 96.17,
+        "ci_high": 286.5,
+        "se": 48.55
       },
       "hu_vs_shover": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 31.62,
-        "ci_low": -101.14,
-        "ci_high": 164.39,
-        "se": 67.74
+        "bb_per_100": 32.35,
+        "ci_low": -100.06,
+        "ci_high": 164.76,
+        "se": 67.56
       },
       "six_vs_easy": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 82.63,
-        "ci_low": 16.48,
-        "ci_high": 148.78,
-        "se": 33.75
+        "bb_per_100": 74.58,
+        "ci_low": 9.22,
+        "ci_high": 139.94,
+        "se": 33.35
       },
       "six_vs_hard": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": -5.4,
-        "ci_low": -29.1,
-        "ci_high": 18.3,
-        "se": 12.09
+        "bb_per_100": -7.9,
+        "ci_low": -30.66,
+        "ci_high": 14.86,
+        "se": 11.61
       },
       "six_vs_shover": {
         "deals": 500,
@@ -287,84 +287,84 @@
     {
       "tau_label": "0.50",
       "tau": 0.5,
-      "phh_nll": 0.6613,
-      "phh_perplexity": 1.9373,
-      "phh_top1_pct": 81.73,
-      "phh_coarse3_pct": 84.58,
-      "phh_preflop_nll": 0.3905,
-      "phh_action_jsd": 0.00391,
-      "phh_sizing_jsd": 0.01824,
+      "phh_nll": 0.6528,
+      "phh_perplexity": 1.9209,
+      "phh_top1_pct": 82.0,
+      "phh_coarse3_pct": 84.62,
+      "phh_preflop_nll": 0.3845,
+      "phh_action_jsd": 0.00267,
+      "phh_sizing_jsd": 0.01208,
       "hu_lbr": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 53.19,
-        "ci_low": -47.47,
-        "ci_high": 153.84,
-        "se": 51.35
+        "bb_per_100": 10.25,
+        "ci_low": -91.98,
+        "ci_high": 112.48,
+        "se": 52.16
       },
       "six_lbr": {
         "deals": 300,
         "hands": 1800,
-        "bb_per_100": 33.6,
-        "ci_low": -39.89,
-        "ci_high": 107.09,
-        "se": 37.5
+        "bb_per_100": 25.35,
+        "ci_low": -51.82,
+        "ci_high": 102.52,
+        "se": 39.37
       },
       "hu_vs_easy": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 49.71,
-        "ci_low": -55.04,
-        "ci_high": 154.47,
-        "se": 53.45
+        "bb_per_100": 65.19,
+        "ci_low": -41.22,
+        "ci_high": 171.6,
+        "se": 54.29
       },
       "hu_vs_medium": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 42.86,
-        "ci_low": -43.95,
-        "ci_high": 129.67,
-        "se": 44.29
+        "bb_per_100": 42.92,
+        "ci_low": -40.84,
+        "ci_high": 126.68,
+        "se": 42.73
       },
       "hu_vs_hard": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 39.74,
-        "ci_low": -25.55,
-        "ci_high": 105.04,
-        "se": 33.31
+        "bb_per_100": 28.06,
+        "ci_low": -36.11,
+        "ci_high": 92.22,
+        "se": 32.74
       },
       "hu_vs_calling": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 169.85,
-        "ci_low": 78.61,
-        "ci_high": 261.09,
-        "se": 46.55
+        "bb_per_100": 181.56,
+        "ci_low": 85.58,
+        "ci_high": 277.54,
+        "se": 48.97
       },
       "hu_vs_shover": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 14.73,
-        "ci_low": -114.46,
-        "ci_high": 143.91,
-        "se": 65.91
+        "bb_per_100": 15.1,
+        "ci_low": -115.95,
+        "ci_high": 146.15,
+        "se": 66.86
       },
       "six_vs_easy": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 93.11,
-        "ci_low": 31.32,
-        "ci_high": 154.89,
-        "se": 31.52
+        "bb_per_100": 98.2,
+        "ci_low": 32.7,
+        "ci_high": 163.69,
+        "se": 33.42
       },
       "six_vs_hard": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": -3.35,
-        "ci_low": -27.82,
-        "ci_high": 21.13,
-        "se": 12.49
+        "bb_per_100": -4.91,
+        "ci_low": -29.36,
+        "ci_high": 19.54,
+        "se": 12.47
       },
       "six_vs_shover": {
         "deals": 500,
@@ -378,84 +378,84 @@
     {
       "tau_label": "0.75",
       "tau": 0.75,
-      "phh_nll": 0.5982,
-      "phh_perplexity": 1.8188,
-      "phh_top1_pct": 82.23,
-      "phh_coarse3_pct": 85.02,
-      "phh_preflop_nll": 0.3515,
-      "phh_action_jsd": 0.00268,
-      "phh_sizing_jsd": 0.01214,
+      "phh_nll": 0.5927,
+      "phh_perplexity": 1.8088,
+      "phh_top1_pct": 82.48,
+      "phh_coarse3_pct": 85.03,
+      "phh_preflop_nll": 0.3472,
+      "phh_action_jsd": 0.00184,
+      "phh_sizing_jsd": 0.00804,
       "hu_lbr": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 31.77,
-        "ci_low": -71.19,
-        "ci_high": 134.73,
-        "se": 52.53
+        "bb_per_100": 24.85,
+        "ci_low": -79.76,
+        "ci_high": 129.46,
+        "se": 53.37
       },
       "six_lbr": {
         "deals": 300,
         "hands": 1800,
-        "bb_per_100": 9.78,
-        "ci_low": -73.46,
-        "ci_high": 93.02,
-        "se": 42.47
+        "bb_per_100": 10.85,
+        "ci_low": -72.84,
+        "ci_high": 94.53,
+        "se": 42.7
       },
       "hu_vs_easy": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 63.71,
-        "ci_low": -37.32,
-        "ci_high": 164.75,
-        "se": 51.55
+        "bb_per_100": 93.38,
+        "ci_low": -8.98,
+        "ci_high": 195.73,
+        "se": 52.22
       },
       "hu_vs_medium": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 52.58,
-        "ci_low": -31.32,
-        "ci_high": 136.47,
-        "se": 42.8
+        "bb_per_100": 46.83,
+        "ci_low": -34.71,
+        "ci_high": 128.36,
+        "se": 41.6
       },
       "hu_vs_hard": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 15.38,
-        "ci_low": -48.2,
-        "ci_high": 78.95,
-        "se": 32.44
+        "bb_per_100": 14.23,
+        "ci_low": -52.19,
+        "ci_high": 80.65,
+        "se": 33.89
       },
       "hu_vs_calling": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 158.28,
-        "ci_low": 67.26,
-        "ci_high": 249.29,
-        "se": 46.44
+        "bb_per_100": 173.2,
+        "ci_low": 76.82,
+        "ci_high": 269.58,
+        "se": 49.17
       },
       "hu_vs_shover": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 4.2,
-        "ci_low": -123.93,
-        "ci_high": 132.33,
-        "se": 65.37
+        "bb_per_100": 0.05,
+        "ci_low": -130.34,
+        "ci_high": 130.44,
+        "se": 66.52
       },
       "six_vs_easy": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 87.36,
-        "ci_low": 27.93,
-        "ci_high": 146.78,
-        "se": 30.32
+        "bb_per_100": 83.01,
+        "ci_low": 21.17,
+        "ci_high": 144.84,
+        "se": 31.55
       },
       "six_vs_hard": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": -9.53,
-        "ci_low": -36.91,
-        "ci_high": 17.86,
-        "se": 13.97
+        "bb_per_100": -9.98,
+        "ci_low": -37.33,
+        "ci_high": 17.36,
+        "se": 13.95
       },
       "six_vs_shover": {
         "deals": 500,
@@ -469,84 +469,84 @@
     {
       "tau_label": "1.20",
       "tau": 1.2,
-      "phh_nll": 0.5324,
-      "phh_perplexity": 1.703,
-      "phh_top1_pct": 82.72,
-      "phh_coarse3_pct": 85.58,
-      "phh_preflop_nll": 0.3116,
-      "phh_action_jsd": 0.00179,
-      "phh_sizing_jsd": 0.00781,
+      "phh_nll": 0.5293,
+      "phh_perplexity": 1.6978,
+      "phh_top1_pct": 82.86,
+      "phh_coarse3_pct": 85.59,
+      "phh_preflop_nll": 0.3087,
+      "phh_action_jsd": 0.00128,
+      "phh_sizing_jsd": 0.00538,
       "hu_lbr": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": -6.42,
-        "ci_low": -102.68,
-        "ci_high": 89.84,
-        "se": 49.11
+        "bb_per_100": -4.52,
+        "ci_low": -105.83,
+        "ci_high": 96.79,
+        "se": 51.69
       },
       "six_lbr": {
         "deals": 300,
         "hands": 1800,
-        "bb_per_100": -28.57,
-        "ci_low": -109.19,
-        "ci_high": 52.05,
-        "se": 41.13
+        "bb_per_100": -28.44,
+        "ci_low": -108.86,
+        "ci_high": 51.97,
+        "se": 41.03
       },
       "hu_vs_easy": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 95.78,
-        "ci_low": -5.48,
-        "ci_high": 197.03,
-        "se": 51.66
+        "bb_per_100": 88.09,
+        "ci_low": -13.26,
+        "ci_high": 189.44,
+        "se": 51.71
       },
       "hu_vs_medium": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 52.52,
-        "ci_low": -28.43,
-        "ci_high": 133.47,
-        "se": 41.3
+        "bb_per_100": 55.27,
+        "ci_low": -24.54,
+        "ci_high": 135.09,
+        "se": 40.72
       },
       "hu_vs_hard": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 10.47,
-        "ci_low": -53.39,
-        "ci_high": 74.33,
-        "se": 32.58
+        "bb_per_100": 4.12,
+        "ci_low": -63.83,
+        "ci_high": 72.08,
+        "se": 34.67
       },
       "hu_vs_calling": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 169.28,
-        "ci_low": 82.01,
-        "ci_high": 256.54,
-        "se": 44.53
+        "bb_per_100": 162.27,
+        "ci_low": 67.7,
+        "ci_high": 256.85,
+        "se": 48.25
       },
       "hu_vs_shover": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 19.4,
-        "ci_low": -104.24,
-        "ci_high": 143.04,
-        "se": 63.08
+        "bb_per_100": 14.55,
+        "ci_low": -109.13,
+        "ci_high": 138.23,
+        "se": 63.1
       },
       "six_vs_easy": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 88.68,
-        "ci_low": 36.69,
-        "ci_high": 140.66,
-        "se": 26.53
+        "bb_per_100": 85.77,
+        "ci_low": 34.05,
+        "ci_high": 137.49,
+        "se": 26.39
       },
       "six_vs_hard": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": -8.28,
-        "ci_low": -34.28,
-        "ci_high": 17.72,
-        "se": 13.26
+        "bb_per_100": -6.86,
+        "ci_low": -32.7,
+        "ci_high": 18.98,
+        "se": 13.18
       },
       "six_vs_shover": {
         "deals": 500,
@@ -560,91 +560,91 @@
     {
       "tau_label": "2.50",
       "tau": 2.5,
-      "phh_nll": 0.4595,
-      "phh_perplexity": 1.5833,
-      "phh_top1_pct": 83.69,
-      "phh_coarse3_pct": 86.34,
-      "phh_preflop_nll": 0.2677,
-      "phh_action_jsd": 0.00103,
-      "phh_sizing_jsd": 0.00434,
+      "phh_nll": 0.4583,
+      "phh_perplexity": 1.5814,
+      "phh_top1_pct": 83.79,
+      "phh_coarse3_pct": 86.37,
+      "phh_preflop_nll": 0.2663,
+      "phh_action_jsd": 0.0008,
+      "phh_sizing_jsd": 0.0033,
       "hu_lbr": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 77.33,
-        "ci_low": -18.24,
-        "ci_high": 172.9,
-        "se": 48.76
+        "bb_per_100": 103.06,
+        "ci_low": 8.15,
+        "ci_high": 197.97,
+        "se": 48.42
       },
       "six_lbr": {
         "deals": 300,
         "hands": 1800,
-        "bb_per_100": -19.24,
-        "ci_low": -90.85,
-        "ci_high": 52.38,
-        "se": 36.54
+        "bb_per_100": -16.31,
+        "ci_low": -88.32,
+        "ci_high": 55.71,
+        "se": 36.74
       },
       "hu_vs_easy": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 82.13,
-        "ci_low": -13.09,
-        "ci_high": 177.34,
-        "se": 48.58
+        "bb_per_100": 74.01,
+        "ci_low": -24.56,
+        "ci_high": 172.58,
+        "se": 50.29
       },
       "hu_vs_medium": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 60.75,
-        "ci_low": -13.89,
-        "ci_high": 135.38,
-        "se": 38.08
+        "bb_per_100": 51.4,
+        "ci_low": -16.52,
+        "ci_high": 119.33,
+        "se": 34.66
       },
       "hu_vs_hard": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 1.12,
-        "ci_low": -66.16,
-        "ci_high": 68.41,
-        "se": 34.33
+        "bb_per_100": -1.19,
+        "ci_low": -66.69,
+        "ci_high": 64.31,
+        "se": 33.42
       },
       "hu_vs_calling": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": 145.8,
-        "ci_low": 58.5,
-        "ci_high": 233.1,
-        "se": 44.54
+        "bb_per_100": 143.6,
+        "ci_low": 53.38,
+        "ci_high": 233.82,
+        "se": 46.03
       },
       "hu_vs_shover": {
         "deals": 1000,
         "hands": 2000,
-        "bb_per_100": -7.3,
-        "ci_low": -124.05,
-        "ci_high": 109.45,
-        "se": 59.57
+        "bb_per_100": -11.15,
+        "ci_low": -127.95,
+        "ci_high": 105.65,
+        "se": 59.59
       },
       "six_vs_easy": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 87.53,
-        "ci_low": 35.83,
-        "ci_high": 139.23,
-        "se": 26.38
+        "bb_per_100": 86.0,
+        "ci_low": 34.34,
+        "ci_high": 137.65,
+        "se": 26.35
       },
       "six_vs_hard": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 8.01,
-        "ci_low": -18.11,
-        "ci_high": 34.12,
+        "bb_per_100": 7.38,
+        "ci_low": -18.72,
+        "ci_high": 33.49,
         "se": 13.32
       },
       "six_vs_shover": {
         "deals": 500,
         "hands": 3000,
-        "bb_per_100": 480.76,
-        "ci_low": 260.27,
-        "ci_high": 701.25,
+        "bb_per_100": 480.73,
+        "ci_low": 260.23,
+        "ci_high": 701.22,
         "se": 112.5
       }
     },
@@ -749,10 +749,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 41.17,
-        "ci_low": -16.87,
-        "ci_high": 99.2,
-        "se": 29.61
+        "bb_per_100": 28.35,
+        "ci_low": -29.41,
+        "ci_high": 86.11,
+        "se": 29.47
       }
     },
     {
@@ -763,10 +763,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 22.23,
-        "ci_low": -28.3,
-        "ci_high": 72.77,
-        "se": 25.78
+        "bb_per_100": 26.97,
+        "ci_low": -24.01,
+        "ci_high": 77.96,
+        "se": 26.01
       }
     },
     {
@@ -777,10 +777,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": -5.87,
-        "ci_low": -47.7,
-        "ci_high": 35.97,
-        "se": 21.35
+        "bb_per_100": 3.43,
+        "ci_low": -38.04,
+        "ci_high": 44.91,
+        "se": 21.16
       }
     },
     {
@@ -791,10 +791,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 139.16,
-        "ci_low": 74.21,
-        "ci_high": 204.1,
-        "se": 33.14
+        "bb_per_100": 120.92,
+        "ci_low": 57.05,
+        "ci_high": 184.78,
+        "se": 32.58
       }
     },
     {
@@ -805,10 +805,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": -24.78,
-        "ci_low": -84.37,
-        "ci_high": 34.8,
-        "se": 30.4
+        "bb_per_100": -30.07,
+        "ci_low": -90.08,
+        "ci_high": 29.95,
+        "se": 30.62
       }
     },
     {
@@ -819,10 +819,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 96.34,
-        "ci_low": 5.58,
-        "ci_high": 187.1,
-        "se": 46.3
+        "bb_per_100": 76.0,
+        "ci_low": -14.46,
+        "ci_high": 166.46,
+        "se": 46.16
       }
     },
     {
@@ -833,10 +833,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 42.68,
-        "ci_low": -30.9,
-        "ci_high": 116.25,
-        "se": 37.54
+        "bb_per_100": 24.59,
+        "ci_low": -51.73,
+        "ci_high": 100.91,
+        "se": 38.94
       }
     },
     {
@@ -847,10 +847,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": -10.4,
-        "ci_low": -65.1,
-        "ci_high": 44.3,
-        "se": 27.91
+        "bb_per_100": -16.89,
+        "ci_low": -72.25,
+        "ci_high": 38.46,
+        "se": 28.24
       }
     },
     {
@@ -861,10 +861,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 168.41,
-        "ci_low": 87.48,
-        "ci_high": 249.34,
-        "se": 41.29
+        "bb_per_100": 159.26,
+        "ci_low": 78.07,
+        "ci_high": 240.44,
+        "se": 41.42
       }
     },
     {
@@ -875,10 +875,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 99.92,
-        "ci_low": -23.87,
-        "ci_high": 223.7,
-        "se": 63.15
+        "bb_per_100": 88.55,
+        "ci_low": -36.65,
+        "ci_high": 213.75,
+        "se": 63.88
       }
     },
     {
@@ -889,10 +889,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 2.1,
-        "ci_low": -96.78,
-        "ci_high": 100.98,
-        "se": 50.45
+        "bb_per_100": 7.14,
+        "ci_low": -92.18,
+        "ci_high": 106.46,
+        "se": 50.67
       }
     },
     {
@@ -903,10 +903,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 62.52,
-        "ci_low": -34.23,
-        "ci_high": 159.27,
-        "se": 49.36
+        "bb_per_100": 58.23,
+        "ci_low": -42.33,
+        "ci_high": 158.78,
+        "se": 51.3
       }
     },
     {
@@ -917,10 +917,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": -9.27,
-        "ci_low": -81.72,
-        "ci_high": 63.18,
-        "se": 36.96
+        "bb_per_100": -1.87,
+        "ci_low": -76.88,
+        "ci_high": 73.15,
+        "se": 38.27
       }
     },
     {
@@ -931,10 +931,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 135.01,
-        "ci_low": 53.22,
-        "ci_high": 216.8,
-        "se": 41.73
+        "bb_per_100": 180.18,
+        "ci_low": 93.03,
+        "ci_high": 267.32,
+        "se": 44.46
       }
     },
     {
@@ -945,10 +945,10 @@
       "result": {
         "deals": 1500,
         "hands": 3000,
-        "bb_per_100": 190.23,
-        "ci_low": 3.08,
-        "ci_high": 377.38,
-        "se": 95.48
+        "bb_per_100": 184.95,
+        "ci_low": -4.96,
+        "ci_high": 374.86,
+        "se": 96.89
       }
     },
     {
@@ -959,10 +959,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 36.87,
-        "ci_low": 5.83,
-        "ci_high": 67.91,
-        "se": 15.84
+        "bb_per_100": 31.2,
+        "ci_low": 0.43,
+        "ci_high": 61.97,
+        "se": 15.7
       }
     },
     {
@@ -973,10 +973,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 20.06,
-        "ci_low": -4.51,
-        "ci_high": 44.63,
-        "se": 12.54
+        "bb_per_100": 21.8,
+        "ci_low": -2.61,
+        "ci_high": 46.21,
+        "se": 12.45
       }
     },
     {
@@ -987,10 +987,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 1.25,
-        "ci_low": -15.26,
-        "ci_high": 17.75,
-        "se": 8.42
+        "bb_per_100": 2.29,
+        "ci_low": -13.79,
+        "ci_high": 18.38,
+        "se": 8.21
       }
     },
     {
@@ -1001,10 +1001,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 345.17,
-        "ci_low": 224.64,
-        "ci_high": 465.71,
-        "se": 61.5
+        "bb_per_100": 341.15,
+        "ci_low": 220.35,
+        "ci_high": 461.94,
+        "se": 61.63
       }
     },
     {
@@ -1029,10 +1029,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 81.21,
-        "ci_low": 16.06,
-        "ci_high": 146.35,
-        "se": 33.24
+        "bb_per_100": 79.19,
+        "ci_low": 13.58,
+        "ci_high": 144.79,
+        "se": 33.47
       }
     },
     {
@@ -1043,10 +1043,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 4.81,
-        "ci_low": -35.63,
-        "ci_high": 45.25,
-        "se": 20.63
+        "bb_per_100": 4.23,
+        "ci_low": -35.93,
+        "ci_high": 44.39,
+        "se": 20.49
       }
     },
     {
@@ -1057,10 +1057,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 12.06,
-        "ci_low": -10.75,
-        "ci_high": 34.87,
-        "se": 11.64
+        "bb_per_100": 16.01,
+        "ci_low": -8.05,
+        "ci_high": 40.06,
+        "se": 12.27
       }
     },
     {
@@ -1071,10 +1071,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 491.94,
-        "ci_low": 253.35,
-        "ci_high": 730.53,
-        "se": 121.73
+        "bb_per_100": 499.95,
+        "ci_low": 260.5,
+        "ci_high": 739.41,
+        "se": 122.17
       }
     },
     {
@@ -1099,10 +1099,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 116.4,
-        "ci_low": 31.87,
-        "ci_high": 200.92,
-        "se": 43.12
+        "bb_per_100": 118.88,
+        "ci_low": 34.16,
+        "ci_high": 203.59,
+        "se": 43.22
       }
     },
     {
@@ -1113,10 +1113,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 30.35,
-        "ci_low": -27.61,
-        "ci_high": 88.32,
-        "se": 29.57
+        "bb_per_100": 46.85,
+        "ci_low": -14.79,
+        "ci_high": 108.5,
+        "se": 31.45
       }
     },
     {
@@ -1127,10 +1127,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 24.9,
-        "ci_low": -13.79,
-        "ci_high": 63.59,
-        "se": 19.74
+        "bb_per_100": 23.43,
+        "ci_low": -15.07,
+        "ci_high": 61.94,
+        "se": 19.65
       }
     },
     {
@@ -1141,10 +1141,10 @@
       "result": {
         "deals": 600,
         "hands": 3600,
-        "bb_per_100": 1199.45,
-        "ci_low": 762.76,
-        "ci_high": 1636.14,
-        "se": 222.8
+        "bb_per_100": 1191.8,
+        "ci_low": 754.8,
+        "ci_high": 1628.79,
+        "se": 222.96
       }
     },
     {
@@ -1169,9 +1169,9 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 36.17,
-        "ci_low": 4.82,
-        "ci_high": 67.53,
+        "bb_per_100": 37.7,
+        "ci_low": 6.34,
+        "ci_high": 69.06,
         "se": 16.0
       }
     },
@@ -1183,10 +1183,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 9.21,
-        "ci_low": -16.34,
-        "ci_high": 34.75,
-        "se": 13.03
+        "bb_per_100": 10.63,
+        "ci_low": -14.53,
+        "ci_high": 35.79,
+        "se": 12.84
       }
     },
     {
@@ -1197,10 +1197,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 7.31,
-        "ci_low": -12.81,
-        "ci_high": 27.42,
-        "se": 10.26
+        "bb_per_100": 7.09,
+        "ci_low": -13.13,
+        "ci_high": 27.32,
+        "se": 10.32
       }
     },
     {
@@ -1211,9 +1211,9 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 267.88,
-        "ci_low": 148.15,
-        "ci_high": 387.61,
+        "bb_per_100": 267.6,
+        "ci_low": 147.86,
+        "ci_high": 387.35,
         "se": 61.09
       }
     },
@@ -1239,10 +1239,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 65.35,
-        "ci_low": 2.79,
-        "ci_high": 127.91,
-        "se": 31.92
+        "bb_per_100": 67.06,
+        "ci_low": 4.23,
+        "ci_high": 129.9,
+        "se": 32.06
       }
     },
     {
@@ -1253,10 +1253,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 52.88,
-        "ci_low": 5.2,
-        "ci_high": 100.55,
-        "se": 24.33
+        "bb_per_100": 47.42,
+        "ci_low": 0.17,
+        "ci_high": 94.67,
+        "se": 24.11
       }
     },
     {
@@ -1267,10 +1267,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 16.29,
-        "ci_low": -15.17,
-        "ci_high": 47.76,
-        "se": 16.05
+        "bb_per_100": 15.98,
+        "ci_low": -15.52,
+        "ci_high": 47.49,
+        "se": 16.07
       }
     },
     {
@@ -1281,10 +1281,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 916.4,
-        "ci_low": 640.16,
-        "ci_high": 1192.64,
-        "se": 140.94
+        "bb_per_100": 914.72,
+        "ci_low": 638.4,
+        "ci_high": 1191.04,
+        "se": 140.98
       }
     },
     {
@@ -1309,10 +1309,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 117.84,
-        "ci_low": 16.64,
-        "ci_high": 219.03,
-        "se": 51.63
+        "bb_per_100": 112.38,
+        "ci_low": 11.83,
+        "ci_high": 212.93,
+        "se": 51.3
       }
     },
     {
@@ -1323,10 +1323,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 77.9,
-        "ci_low": -6.79,
-        "ci_high": 162.58,
-        "se": 43.21
+        "bb_per_100": 80.39,
+        "ci_low": -4.23,
+        "ci_high": 165.02,
+        "se": 43.18
       }
     },
     {
@@ -1337,9 +1337,9 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 48.95,
-        "ci_low": -27.68,
-        "ci_high": 125.57,
+        "bb_per_100": 48.8,
+        "ci_low": -27.83,
+        "ci_high": 125.44,
         "se": 39.1
       }
     },
@@ -1351,10 +1351,10 @@
       "result": {
         "deals": 400,
         "hands": 3600,
-        "bb_per_100": 965.82,
-        "ci_low": 529.71,
-        "ci_high": 1401.92,
-        "se": 222.5
+        "bb_per_100": 969.62,
+        "ci_low": 533.42,
+        "ci_high": 1405.81,
+        "se": 222.55
       }
     },
     {
@@ -1378,45 +1378,45 @@
       "id": "tag_regular",
       "label": "TAG Regular",
       "hands": 2500,
-      "vpip_pct": 25.08,
+      "vpip_pct": 25.04,
       "pfr_pct": 17.68,
-      "limp_pct": 2.76,
-      "three_bet_pct": 8.42,
-      "cbet_pct": 44.58,
-      "wtsd_pct": 29.63,
-      "af": 3.2,
+      "limp_pct": 2.72,
+      "three_bet_pct": 8.41,
+      "cbet_pct": 46.01,
+      "wtsd_pct": 29.11,
+      "af": 3.15,
       "open_shove_pct": 0.0,
       "hu_vs_easy": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 122.81,
-        "ci_low": -41.5,
-        "ci_high": 287.12,
-        "se": 83.83
+        "bb_per_100": 114.96,
+        "ci_low": -49.7,
+        "ci_high": 279.62,
+        "se": 84.01
       },
       "hu_vs_calling": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 164.98,
-        "ci_low": 40.64,
-        "ci_high": 289.32,
-        "se": 63.44
+        "bb_per_100": 173.6,
+        "ci_low": 52.95,
+        "ci_high": 294.26,
+        "se": 61.56
       },
       "hu_vs_shover": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 71.08,
-        "ci_low": -118.7,
-        "ci_high": 260.87,
-        "se": 96.83
+        "bb_per_100": 74.88,
+        "ci_low": -115.6,
+        "ci_high": 265.35,
+        "se": 97.18
       },
       "hu_lbr": {
         "deals": 400,
         "hands": 800,
-        "bb_per_100": 150.81,
-        "ci_low": 17.19,
-        "ci_high": 284.44,
-        "se": 68.17
+        "bb_per_100": 104.09,
+        "ci_low": -41.99,
+        "ci_high": 250.18,
+        "se": 74.53
       }
     },
     {
@@ -1424,45 +1424,45 @@
       "id": "lag_action",
       "label": "LAG Action",
       "hands": 2500,
-      "vpip_pct": 26.72,
-      "pfr_pct": 18.8,
-      "limp_pct": 2.4,
-      "three_bet_pct": 8.91,
-      "cbet_pct": 42.71,
-      "wtsd_pct": 31.2,
-      "af": 2.65,
+      "vpip_pct": 26.68,
+      "pfr_pct": 18.84,
+      "limp_pct": 2.32,
+      "three_bet_pct": 8.8,
+      "cbet_pct": 43.92,
+      "wtsd_pct": 30.09,
+      "af": 2.56,
       "open_shove_pct": 0.0,
       "hu_vs_easy": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 138.85,
-        "ci_low": 21.82,
-        "ci_high": 255.89,
-        "se": 59.71
+        "bb_per_100": 150.85,
+        "ci_low": 24.92,
+        "ci_high": 276.79,
+        "se": 64.25
       },
       "hu_vs_calling": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 183.98,
-        "ci_low": 67.76,
-        "ci_high": 300.19,
-        "se": 59.29
+        "bb_per_100": 142.1,
+        "ci_low": 27.53,
+        "ci_high": 256.68,
+        "se": 58.46
       },
       "hu_vs_shover": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 163.63,
-        "ci_low": -30.01,
-        "ci_high": 357.26,
-        "se": 98.8
+        "bb_per_100": 150.67,
+        "ci_low": -42.42,
+        "ci_high": 343.76,
+        "se": 98.52
       },
       "hu_lbr": {
         "deals": 400,
         "hands": 800,
-        "bb_per_100": 149.69,
-        "ci_low": 21.1,
-        "ci_high": 278.27,
-        "se": 65.6
+        "bb_per_100": 196.28,
+        "ci_low": 63.88,
+        "ci_high": 328.68,
+        "se": 67.55
       }
     },
     {
@@ -1471,44 +1471,44 @@
       "label": "Tricky/Trap",
       "hands": 2500,
       "vpip_pct": 26.04,
-      "pfr_pct": 16.96,
-      "limp_pct": 3.36,
-      "three_bet_pct": 8.22,
-      "cbet_pct": 44.17,
-      "wtsd_pct": 30.97,
-      "af": 2.23,
+      "pfr_pct": 17.04,
+      "limp_pct": 3.28,
+      "three_bet_pct": 8.21,
+      "cbet_pct": 44.44,
+      "wtsd_pct": 30.89,
+      "af": 2.28,
       "open_shove_pct": 0.0,
       "hu_vs_easy": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 22.1,
-        "ci_low": -111.28,
-        "ci_high": 155.49,
-        "se": 68.05
+        "bb_per_100": -1.83,
+        "ci_low": -134.18,
+        "ci_high": 130.51,
+        "se": 67.52
       },
       "hu_vs_calling": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 156.1,
-        "ci_low": 18.65,
-        "ci_high": 293.55,
-        "se": 70.13
+        "bb_per_100": 177.33,
+        "ci_low": 40.32,
+        "ci_high": 314.35,
+        "se": 69.91
       },
       "hu_vs_shover": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 169.79,
-        "ci_low": 0.63,
-        "ci_high": 338.96,
-        "se": 86.31
+        "bb_per_100": 147.88,
+        "ci_low": -21.37,
+        "ci_high": 317.12,
+        "se": 86.35
       },
       "hu_lbr": {
         "deals": 400,
         "hands": 800,
-        "bb_per_100": 90.13,
-        "ci_low": -35.03,
-        "ci_high": 215.28,
-        "se": 63.85
+        "bb_per_100": 118.22,
+        "ci_low": -7.41,
+        "ci_high": 243.85,
+        "se": 64.1
       }
     },
     {
@@ -1516,45 +1516,45 @@
       "id": "gritty_hero_caller",
       "label": "Gritty Hero-Caller",
       "hands": 2500,
-      "vpip_pct": 24.0,
-      "pfr_pct": 15.12,
-      "limp_pct": 2.84,
-      "three_bet_pct": 6.5,
-      "cbet_pct": 34.55,
-      "wtsd_pct": 37.31,
-      "af": 1.96,
+      "vpip_pct": 23.96,
+      "pfr_pct": 15.16,
+      "limp_pct": 2.76,
+      "three_bet_pct": 6.59,
+      "cbet_pct": 35.58,
+      "wtsd_pct": 36.19,
+      "af": 1.93,
       "open_shove_pct": 0.0,
       "hu_vs_easy": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 146.92,
-        "ci_low": 21.42,
-        "ci_high": 272.41,
-        "se": 64.03
+        "bb_per_100": 142.56,
+        "ci_low": 23.83,
+        "ci_high": 261.3,
+        "se": 60.58
       },
       "hu_vs_calling": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 186.85,
-        "ci_low": 82.88,
-        "ci_high": 290.83,
-        "se": 53.05
+        "bb_per_100": 192.5,
+        "ci_low": 85.0,
+        "ci_high": 300.0,
+        "se": 54.85
       },
       "hu_vs_shover": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 7.04,
-        "ci_low": -170.54,
-        "ci_high": 184.63,
-        "se": 90.6
+        "bb_per_100": 9.33,
+        "ci_low": -170.56,
+        "ci_high": 189.22,
+        "se": 91.78
       },
       "hu_lbr": {
         "deals": 400,
         "hands": 800,
-        "bb_per_100": 84.63,
-        "ci_low": -16.6,
-        "ci_high": 185.85,
-        "se": 51.65
+        "bb_per_100": 48.38,
+        "ci_low": -60.94,
+        "ci_high": 157.69,
+        "se": 55.77
       }
     },
     {
@@ -1562,45 +1562,45 @@
       "id": "tight_passive",
       "label": "Tight-Passive",
       "hands": 2500,
-      "vpip_pct": 22.16,
-      "pfr_pct": 12.68,
-      "limp_pct": 4.64,
-      "three_bet_pct": 5.22,
-      "cbet_pct": 28.37,
-      "wtsd_pct": 32.95,
-      "af": 2.12,
+      "vpip_pct": 22.2,
+      "pfr_pct": 12.96,
+      "limp_pct": 4.44,
+      "three_bet_pct": 5.42,
+      "cbet_pct": 28.67,
+      "wtsd_pct": 32.72,
+      "af": 2.27,
       "open_shove_pct": 0.0,
       "hu_vs_easy": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 29.73,
-        "ci_low": -91.02,
-        "ci_high": 150.48,
-        "se": 61.61
+        "bb_per_100": 24.25,
+        "ci_low": -100.42,
+        "ci_high": 148.92,
+        "se": 63.61
       },
       "hu_vs_calling": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 195.33,
-        "ci_low": 71.61,
-        "ci_high": 319.05,
-        "se": 63.12
+        "bb_per_100": 204.19,
+        "ci_low": 75.58,
+        "ci_high": 332.79,
+        "se": 65.61
       },
       "hu_vs_shover": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 166.54,
-        "ci_low": -19.68,
-        "ci_high": 352.76,
-        "se": 95.01
+        "bb_per_100": 151.29,
+        "ci_low": -37.14,
+        "ci_high": 339.72,
+        "se": 96.14
       },
       "hu_lbr": {
         "deals": 400,
         "hands": 800,
-        "bb_per_100": 137.16,
-        "ci_low": 31.98,
-        "ci_high": 242.33,
-        "se": 53.66
+        "bb_per_100": 142.91,
+        "ci_low": 35.57,
+        "ci_high": 250.24,
+        "se": 54.76
       }
     },
     {
@@ -1608,45 +1608,45 @@
       "id": "loose_splashy",
       "label": "Loose-Splashy",
       "hands": 2500,
-      "vpip_pct": 27.32,
-      "pfr_pct": 14.84,
-      "limp_pct": 5.08,
-      "three_bet_pct": 4.96,
+      "vpip_pct": 27.4,
+      "pfr_pct": 14.76,
+      "limp_pct": 5.04,
+      "three_bet_pct": 4.83,
       "cbet_pct": 43.51,
-      "wtsd_pct": 28.09,
-      "af": 2.69,
+      "wtsd_pct": 26.64,
+      "af": 2.66,
       "open_shove_pct": 0.0,
       "hu_vs_easy": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 95.81,
-        "ci_low": -17.26,
-        "ci_high": 208.88,
-        "se": 57.69
+        "bb_per_100": 74.19,
+        "ci_low": -37.42,
+        "ci_high": 185.8,
+        "se": 56.94
       },
       "hu_vs_calling": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 223.15,
-        "ci_low": 114.87,
-        "ci_high": 331.42,
-        "se": 55.24
+        "bb_per_100": 216.88,
+        "ci_low": 105.67,
+        "ci_high": 328.08,
+        "se": 56.74
       },
       "hu_vs_shover": {
         "deals": 600,
         "hands": 1200,
-        "bb_per_100": 29.33,
-        "ci_low": -143.61,
-        "ci_high": 202.28,
-        "se": 88.24
+        "bb_per_100": 27.5,
+        "ci_low": -148.44,
+        "ci_high": 203.44,
+        "se": 89.77
       },
       "hu_lbr": {
         "deals": 400,
         "hands": 800,
-        "bb_per_100": 21.53,
-        "ci_low": -89.6,
-        "ci_high": 132.66,
-        "se": 56.7
+        "bb_per_100": 35.44,
+        "ci_low": -81.37,
+        "ci_high": 152.24,
+        "se": 59.59
       }
     }
   ],
@@ -1669,73 +1669,73 @@
       "QQ": 1.0,
       "TT": 0.9966
     },
-    "postflop_non_allin_reraise_pct_hu": 6.96,
-    "postflop_non_allin_reraise_pct_6max": 4.69,
-    "postflop_non_allin_reraise_pct_9max": 4.56,
+    "postflop_non_allin_reraise_pct_hu": 7.44,
+    "postflop_non_allin_reraise_pct_6max": 4.74,
+    "postflop_non_allin_reraise_pct_9max": 4.45,
     "mean_open_bb_0_limpers": 2.55,
-    "mean_open_bb_1_limper": 4.38,
+    "mean_open_bb_1_limper": 4.4,
     "mean_open_bb_2plus_limpers": 6.78,
-    "non_allin_3bet_share_pct": 99.5,
+    "non_allin_3bet_share_pct": 99.51,
     "mean_3bet_mult_ip": 3.1,
-    "mean_3bet_mult_oop": 4.24,
+    "mean_3bet_mult_oop": 4.28,
     "aces_full_river_fold_prob": 0.0,
     "cardroom_6max_macro": {
       "seat_hands": 15000,
-      "decisions": 22555,
+      "decisions": 22487,
       "vpip_pct": 25.22,
-      "pfr_pct": 16.013333333333332,
-      "limp_pct": 3.513333333333333,
+      "pfr_pct": 16.073333333333334,
+      "limp_pct": 3.4266666666666667,
       "open_shove_pct": 0.0,
-      "three_bet_pct": 7.029754654602401,
+      "three_bet_pct": 7.03369225425495,
       "four_bet_pct": 6.185567010309279,
-      "cbet_pct": 39.87473903966597,
-      "check_raise_pct": 6.190476190476191,
-      "wtsd_pct": 31.66847629388346,
-      "wsd_pct": 49.94285714285714,
-      "aggression_factor": 2.41534008683068,
-      "mean_open_bb_0_limpers": 2.5479414951245936,
-      "mean_open_bb_1_limper": 4.375,
+      "cbet_pct": 40.5888538380652,
+      "check_raise_pct": 6.272617611580217,
+      "wtsd_pct": 30.892531876138435,
+      "wsd_pct": 49.882075471698116,
+      "aggression_factor": 2.4234104046242773,
+      "mean_open_bb_0_limpers": 2.5503229278794404,
+      "mean_open_bb_1_limper": 4.404166666666667,
       "mean_open_bb_2plus_limpers": 6.777777777777778,
-      "mean_3bet_mult_ip": 3.1012195121951223,
-      "mean_3bet_mult_oop": 4.24470238095237,
+      "mean_3bet_mult_ip": 3.1024691358024694,
+      "mean_3bet_mult_oop": 4.282494084590347,
       "action_dist": [
-        0.5341166038572379,
-        0.28330747062735534,
-        0.09430281534027932,
-        0.023054755043227664,
-        0.05289292839725116,
-        0.007714475726003103,
-        0.004610951008645533
+        0.5363988082002935,
+        0.27971716992039847,
+        0.09592208831769466,
+        0.02685996353448659,
+        0.04847245074932183,
+        0.0077378040645706405,
+        0.0048917152132343135
       ],
       "preflop_open_hist": [
         0.0,
-        0.8847902981303689,
-        0.027286508337544216,
-        0.0035371399696816574,
-        0.05659423951490652,
-        0.02425467407781708,
-        0.0035371399696816574,
+        0.8761952692501258,
+        0.0412682435832914,
+        0.0035228988424760945,
+        0.050830397584297936,
+        0.024660291897332664,
+        0.0035228988424760945,
         0.0
       ],
       "preflop_3bet_hist": [
         0.0,
-        0.1806930693069307,
-        0.15841584158415842,
-        0.5767326732673267,
-        0.07920792079207921,
-        0.0049504950495049506
+        0.17777777777777778,
+        0.16296296296296298,
+        0.5753086419753086,
+        0.07901234567901234,
+        0.0049382716049382715
       ],
       "postflop_pot_hist": [
-        0.18454164170161774,
-        0.011384062312762133,
-        0.19292989814260036,
-        0.475733972438586,
-        0.04553624925104853,
-        0.037747153984421807,
-        0.05212702216896345
+        0.20512820512820512,
+        0.015503875968992248,
+        0.22301729278473464,
+        0.4180083482409064,
+        0.05008944543828265,
+        0.032796660703637445,
+        0.055456171735241505
       ]
     },
-    "macro_stat_jsd_vs_phh_6max": 0.00801
+    "macro_stat_jsd_vs_phh_6max": 0.00726
   },
   "session_reads": {
     "shover_40bb_adaptive": {
@@ -1869,9 +1869,9 @@
       "ci_high": 133.25,
       "se": 39.87
     },
-    "opener_3bet_rate_static_pct": 21.95,
-    "opener_3bet_rate_adaptive_pct": 20.73,
-    "nit_marginal_fold_static_pct": 44.44,
-    "nit_marginal_fold_adaptive_pct": 44.44
+    "opener_3bet_rate_static_pct": 19.51,
+    "opener_3bet_rate_adaptive_pct": 29.27,
+    "nit_marginal_fold_static_pct": 33.33,
+    "nit_marginal_fold_adaptive_pct": 33.33
   }
 }

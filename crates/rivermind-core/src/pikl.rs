@@ -1584,8 +1584,8 @@ impl<'a> BlueprintBackend<'a> {
 struct PublicNodeLookup {
     /// For each abstract token at the node: `(human_class, real_action)`.
     token_classes: Vec<(HumanAction, Action)>,
-    /// Number of distinct non-all-in raise classes available in this blueprint node.
-    distinct_non_shove_raises: usize,
+    /// Which of `{BetSmall, BetMedium, BetLarge, BetOverbet}` are present in this blueprint node.
+    bp_raise_classes: [bool; 4],
     /// Lookup handle to fetch per-pair blueprint probabilities.
     source: NodeSource,
 }
@@ -1639,14 +1639,14 @@ impl<'a> LifelikePolicy<'a> {
         match &mut self.backend {
             BlueprintBackend::PriorOnly => PublicNodeLookup {
                 token_classes: Vec::new(),
-                distinct_non_shove_raises: 0,
+                bp_raise_classes: [false; 4],
                 source: NodeSource::Uncovered,
             },
             BlueprintBackend::HeadsUp(bp) => {
                 if view.seat_order.len() != 2 {
                     return PublicNodeLookup {
                         token_classes: Vec::new(),
-                        distinct_non_shove_raises: 0,
+                        bp_raise_classes: [false; 4],
                         source: NodeSource::Uncovered,
                     };
                 }
@@ -1654,7 +1654,7 @@ impl<'a> LifelikePolicy<'a> {
                 let Some(node) = node_opt else {
                     return PublicNodeLookup {
                         token_classes: Vec::new(),
-                        distinct_non_shove_raises: 0,
+                        bp_raise_classes: [false; 4],
                         source: NodeSource::Uncovered,
                     };
                 };
@@ -1669,10 +1669,9 @@ impl<'a> LifelikePolicy<'a> {
                     }
                     token_classes.push((cls, act));
                 }
-                let distinct = raise_seen.iter().filter(|&&b| b).count();
                 PublicNodeLookup {
                     token_classes,
-                    distinct_non_shove_raises: distinct,
+                    bp_raise_classes: raise_seen,
                     source: NodeSource::BundleNode { d, node },
                 }
             }
@@ -1681,7 +1680,7 @@ impl<'a> LifelikePolicy<'a> {
                 if !(3..=mp.table()).contains(&k) {
                     return PublicNodeLookup {
                         token_classes: Vec::new(),
-                        distinct_non_shove_raises: 0,
+                        bp_raise_classes: [false; 4],
                         source: NodeSource::Uncovered,
                     };
                 }
@@ -1705,16 +1704,15 @@ impl<'a> LifelikePolicy<'a> {
                                 token_classes.push((HumanAction::Fold, Action::FOLD));
                             }
                         }
-                        let distinct = raise_seen.iter().filter(|&&b| b).count();
                         return PublicNodeLookup {
                             token_classes,
-                            distinct_non_shove_raises: distinct,
+                            bp_raise_classes: raise_seen,
                             source: NodeSource::EarlyRow { row, allowed },
                         };
                     }
                     return PublicNodeLookup {
                         token_classes: Vec::new(),
-                        distinct_non_shove_raises: 0,
+                        bp_raise_classes: [false; 4],
                         source: NodeSource::Uncovered,
                     };
                 }
@@ -1723,7 +1721,7 @@ impl<'a> LifelikePolicy<'a> {
                 let Some(node) = node_opt else {
                     return PublicNodeLookup {
                         token_classes: Vec::new(),
-                        distinct_non_shove_raises: 0,
+                        bp_raise_classes: [false; 4],
                         source: NodeSource::Uncovered,
                     };
                 };
@@ -1738,10 +1736,9 @@ impl<'a> LifelikePolicy<'a> {
                     }
                     token_classes.push((cls, act));
                 }
-                let distinct = raise_seen.iter().filter(|&&b| b).count();
                 PublicNodeLookup {
                     token_classes,
-                    distinct_non_shove_raises: distinct,
+                    bp_raise_classes: raise_seen,
                     source: NodeSource::BundleNode { d, node },
                 }
             }
@@ -1846,7 +1843,7 @@ impl<'a> LifelikePolicy<'a> {
             f64::INFINITY
         };
 
-        // Smoothly project coarse v1 blueprint raise mass onto human cash-game sizing classes
+        // Smoothly project coarse blueprint raise mass onto human cash-game sizing classes
         // while preserving 100% of total non-all-in aggression mass (disabled at tau == 0).
         if bp_covered && tau_eff > 0.0 && tau_eff.is_finite() {
             bp_probs = smooth_coarse_blueprint_raises(
@@ -1854,7 +1851,7 @@ impl<'a> LifelikePolicy<'a> {
                 bp_probs,
                 human_probs,
                 legal,
-                lookup.distinct_non_shove_raises,
+                lookup.bp_raise_classes,
                 tau_eff,
                 self.config.clean_human_sizing,
             );
@@ -1942,7 +1939,9 @@ impl<'a> LifelikePolicy<'a> {
             }
         }
 
-        // 2. Relentless preflop opener -> widen 3-betting with playable/strong hands.
+        // 2. Relentless preflop opener -> widen 3-betting with strong and playable medium hands.
+        //    Note: `r.pfr - priors.pfr` is already Bayesian-shrunk by `r.pfr_confidence`,
+        //    so we scale directly by `(r.pfr - priors.pfr)` without double-shrinking.
         if view.street == Street::Preflop {
             let pf_raises = view
                 .actions
@@ -1956,16 +1955,25 @@ impl<'a> LifelikePolicy<'a> {
                 && r.is_aggressive_opener(priors)
             {
                 let chen = chen_score(hole);
-                let excess = ((r.pfr - priors.pfr) / 0.20).clamp(0.0, 1.0) * r.pfr_confidence;
+                let excess = ((r.pfr - priors.pfr) / 0.16).clamp(0.0, 1.0);
                 if chen >= 7 {
-                    let boost = (2.10 * excess).clamp(0.0, 1.65);
+                    let boost = (2.10 * excess).clamp(0.0, 1.95);
                     for c in [HumanAction::BetSmall, HumanAction::BetMedium, HumanAction::BetLarge] {
                         if legal[c as usize] {
                             dq[c as usize] += boost;
                         }
                     }
-                    dq[HumanAction::CheckCall as usize] -= boost * 0.30;
-                    dq[HumanAction::Fold as usize] -= boost * 0.65;
+                    dq[HumanAction::CheckCall as usize] -= boost * 0.45;
+                    dq[HumanAction::Fold as usize] -= boost * 0.70;
+                } else if chen >= 5 {
+                    let boost = (1.55 * excess).clamp(0.0, 1.35);
+                    for c in [HumanAction::BetSmall, HumanAction::BetMedium, HumanAction::BetLarge] {
+                        if legal[c as usize] {
+                            dq[c as usize] += boost;
+                        }
+                    }
+                    dq[HumanAction::CheckCall as usize] -= boost * 0.25;
+                    dq[HumanAction::Fold as usize] -= boost * 0.55;
                 }
             }
         }
@@ -1977,14 +1985,14 @@ impl<'a> LifelikePolicy<'a> {
             && r.is_tight_nit(priors)
             && to_call > 0
         {
-            let nit_str = ((priors.vpip - r.vpip) / 0.14).clamp(0.0, 1.0) * r.vpip_confidence;
+            let nit_str = ((priors.vpip - r.vpip) / 0.14).clamp(0.0, 1.0);
             let strong_hand = if view.street == Street::Preflop {
                 chen_score(hole) >= 11
             } else {
                 postflop_category(hole, &view.board) >= 2 || features[83] > 0.5 || features[84] > 0.5
             };
             if !strong_hand {
-                let shift = (1.85 * nit_str).clamp(0.0, 1.45);
+                let shift = (1.85 * nit_str).clamp(0.0, 1.55);
                 dq[HumanAction::Fold as usize] += shift;
                 dq[HumanAction::CheckCall as usize] -= shift * 0.60;
                 for c in [HumanAction::BetSmall, HumanAction::BetMedium, HumanAction::BetLarge, HumanAction::BetOverbet]
@@ -2363,7 +2371,7 @@ fn smooth_coarse_blueprint_raises(
     mut bp: [f64; NUM_ACTIONS],
     human: [f64; NUM_ACTIONS],
     legal: &[bool; NUM_ACTIONS],
-    distinct_bp_raises: usize,
+    bp_raise_classes: [bool; 4],
     tau: f64,
     clean_sizing: bool,
 ) -> [f64; NUM_ACTIONS] {
@@ -2393,21 +2401,32 @@ fn smooth_coarse_blueprint_raises(
         return bp;
     }
 
-    let coarseness = match distinct_bp_raises {
+    let distinct_bp_raises = bp_raise_classes.iter().filter(|&&b| b).count();
+    let h_raise_sum: f64 = (2..=5).filter(|&i| legal[i]).map(|i| human[i]).sum();
+    if h_raise_sum <= 1e-9 {
+        return bp;
+    }
+
+    // Share of human non-all-in raise mass that falls on legal sizing classes
+    // absent from this blueprint node (e.g. `BetMedium` on v2's `2.5×`/`4.5×`
+    // opens and `3/4`-pot postflop trees). When the abstraction omits a class
+    // humans strongly prefer, smooth harder so it is not floored to `1e-4`.
+    let missing_human_mass: f64 =
+        (2..=5).filter(|&i| legal[i] && !bp_raise_classes[i - 2]).map(|i| human[i] / h_raise_sum).sum();
+
+    let base_coarseness = match distinct_bp_raises {
         0 | 1 => 0.78,
         2 => 0.45,
         3 => 0.18,
         _ => 0.0,
     };
+    let coarseness =
+        if distinct_bp_raises >= 4 { 0.0 } else { (base_coarseness + 0.55 * missing_human_mass).min(0.92) };
     if coarseness <= 0.0 {
         return bp;
     }
 
-    let gamma = (tau / (tau + 0.35)) * coarseness;
-    let h_raise_sum: f64 = (2..=5).filter(|&i| legal[i]).map(|i| human[i]).sum();
-    if h_raise_sum <= 1e-9 {
-        return bp;
-    }
+    let gamma = (tau / (tau + 0.25)) * coarseness;
 
     for i in 2..=5 {
         if legal[i] {
@@ -2962,5 +2981,139 @@ finishing_stacks = [17150, 9900, 7600, 10000, 5350, 10000]
             assert!((sum - 1.0).abs() < 1e-9, "pair {p} row sum={sum}");
             assert!(row.iter().all(|&x| x.is_finite() && x >= 0.0));
         }
+    }
+
+    #[test]
+    fn lifelike_widens_three_bet_against_relentless_opener_on_v2_bundle() {
+        let dir = std::env::temp_dir().join(format!("rivermind-pikl-opener-v2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hu_dir = dir.join("hu-m2");
+        synthetic_bundle(&hu_dir, 0, "hu-m2", &[50, 100, 200]).unwrap();
+        let hu_bundle = ServingBundle::open(&hu_dir, true).unwrap();
+        let prior = tiny_prior();
+        let cfg = HandConfig::new(50, 100, 0).unwrap();
+
+        let make_facing_open = |bb_hand: &str| {
+            let want = cards(bb_hand).unwrap();
+            let rest: Vec<Card> = (0..DECK_SIZE as u8).filter(|c| !want.contains(c)).collect();
+            let mut deck = vec![want[0], rest[0], want[1], rest[1]];
+            deck.extend_from_slice(&rest[2..]);
+            let st = start_hand(cfg, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
+            let st = apply(&st, Action::raise_to(300)).unwrap();
+            seat_view(&st, 1)
+        };
+
+        let agg_snap = TableSessionSnapshot {
+            seat_count: 2,
+            seats: vec![
+                OpponentRead {
+                    seat: 0,
+                    hands_observed: 40,
+                    vpip: 0.58,
+                    vpip_confidence: 0.58,
+                    pfr: 0.50,
+                    pfr_confidence: 0.58,
+                    ..OpponentRead::default()
+                },
+                OpponentRead { seat: 1, ..OpponentRead::default() },
+            ],
+        };
+        let normal_snap = TableSessionSnapshot {
+            seat_count: 2,
+            seats: vec![
+                OpponentRead {
+                    seat: 0,
+                    hands_observed: 40,
+                    vpip: 0.52,
+                    vpip_confidence: 0.58,
+                    pfr: 0.36,
+                    pfr_confidence: 0.58,
+                    ..OpponentRead::default()
+                },
+                OpponentRead { seat: 1, ..OpponentRead::default() },
+            ],
+        };
+
+        let mut base = LifelikePolicy::from_bundle(&hu_bundle, None, &prior, PiklConfig::with_tau(0.5)).unwrap();
+        let mut vs_agg = LifelikePolicy::from_bundle(&hu_bundle, None, &prior, PiklConfig::with_tau(0.5)).unwrap();
+        vs_agg.set_session(Some(agg_snap));
+        let mut vs_norm = LifelikePolicy::from_bundle(&hu_bundle, None, &prior, PiklConfig::with_tau(0.5)).unwrap();
+        vs_norm.set_session(Some(normal_snap));
+
+        // 1. Strong hand (AJs, chen >= 7): 3-bet probability rises sharply vs relentless opener.
+        let v_ajs = make_facing_open("Ah Jh");
+        let p_ajs_base = base.evaluate_class_probs(&v_ajs, &mut PythonRandom::new(41)).unwrap();
+        let p_ajs_agg = vs_agg.evaluate_class_probs(&v_ajs, &mut PythonRandom::new(41)).unwrap();
+        let p_ajs_norm = vs_norm.evaluate_class_probs(&v_ajs, &mut PythonRandom::new(41)).unwrap();
+        let tb = |p: &[f64; NUM_ACTIONS]| p[2] + p[3] + p[4];
+        assert!(
+            tb(&p_ajs_agg) > tb(&p_ajs_base) + 0.08,
+            "AJs must 3-bet noticeably more on hu-m2 vs relentless opener: base={:.3} agg={:.3}",
+            tb(&p_ajs_base),
+            tb(&p_ajs_agg)
+        );
+        assert!(
+            (tb(&p_ajs_norm) - tb(&p_ajs_base)).abs() < 1e-9,
+            "normal-PFR opponent must trigger zero relentless-opener shift"
+        );
+
+        // 2. Playable medium hand (K9s, chen in 5..=6): mixes more 3-bets vs relentless opener.
+        let v_k9s = make_facing_open("Kh 9h");
+        assert!((5..=6).contains(&chen_score(v_k9s.hole_cards.unwrap())));
+        let p_k9s_base = base.evaluate_class_probs(&v_k9s, &mut PythonRandom::new(42)).unwrap();
+        let p_k9s_agg = vs_agg.evaluate_class_probs(&v_k9s, &mut PythonRandom::new(42)).unwrap();
+        assert!(
+            tb(&p_k9s_agg) > tb(&p_k9s_base) + 0.05,
+            "playable K9s must widen 3-bet vs relentless opener: base={:.3} agg={:.3}",
+            tb(&p_k9s_base),
+            tb(&p_k9s_agg)
+        );
+
+        // 3. Trash hand (72o, chen <= 4): must NOT receive a relentless-opener 3-bet boost.
+        let v_72o = make_facing_open("7h 2c");
+        assert!(chen_score(v_72o.hole_cards.unwrap()) <= 4);
+        let p_72_base = base.evaluate_class_probs(&v_72o, &mut PythonRandom::new(43)).unwrap();
+        let p_72_agg = vs_agg.evaluate_class_probs(&v_72o, &mut PythonRandom::new(43)).unwrap();
+        assert!(
+            (tb(&p_72_agg) - tb(&p_72_base)).abs() < 1e-9,
+            "trash 72o must never be boosted to 3-bet: base={:.4} agg={:.4}",
+            tb(&p_72_base),
+            tb(&p_72_agg)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_class_smoothing_populates_absent_bet_medium_while_conserving_aggression() {
+        let cfg = HandConfig::new(50, 100, 0).unwrap();
+        let deck: Vec<Card> = (0..DECK_SIZE as u8).collect();
+        let st = start_hand(cfg, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
+        let view = seat_view(&st, st.to_act.unwrap());
+        let legal = [true; NUM_ACTIONS];
+
+        // Simulated v2 node with only BetSmall (2.5x) and BetLarge (4.5x), omitting BetMedium (3x).
+        let bp = [0.20, 0.30, 0.20, 0.00, 0.30, 0.00, 0.00];
+        let human_med_heavy = [0.20, 0.30, 0.15, 0.30, 0.04, 0.01, 0.00];
+        let human_aligned = [0.20, 0.30, 0.25, 0.01, 0.24, 0.00, 0.00];
+        let v2_classes = [true, false, true, false];
+
+        let out_med = smooth_coarse_blueprint_raises(&view, bp, human_med_heavy, &legal, v2_classes, 0.50, true);
+        let out_aligned = smooth_coarse_blueprint_raises(&view, bp, human_aligned, &legal, v2_classes, 0.50, true);
+
+        // Total non-all-in raise mass and passive/fold probabilities are strictly conserved.
+        assert!((out_med[0] - bp[0]).abs() < 1e-12);
+        assert!((out_med[1] - bp[1]).abs() < 1e-12);
+        let bp_raise_sum: f64 = bp[2..=5].iter().sum();
+        let med_raise_sum: f64 = out_med[2..=5].iter().sum();
+        let aligned_raise_sum: f64 = out_aligned[2..=5].iter().sum();
+        assert!((med_raise_sum - bp_raise_sum).abs() < 1e-12);
+        assert!((aligned_raise_sum - bp_raise_sum).abs() < 1e-12);
+
+        // Missing BetMedium gets populated strongly when humans prefer BetMedium,
+        // and stays near zero when humans already align with the blueprint's classes.
+        assert!(out_med[HumanAction::BetMedium as usize] > 0.14);
+        assert!(out_med[HumanAction::BetLarge as usize] < bp[HumanAction::BetLarge as usize] - 0.10);
+        assert!(out_aligned[HumanAction::BetMedium as usize] < 0.01);
     }
 }

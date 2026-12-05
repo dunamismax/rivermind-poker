@@ -1,0 +1,50 @@
+{
+  "tau": 0.5,
+  "seed": 20261203,
+  "v1_control": {
+    "tau": 0.5,
+    "seed": 20261203,
+    "hu_bundle": "artifacts/models/hu-m1-s0-1024m/bundle",
+    "six_bundle": "artifacts/models/6max-s1-s0-3600m/bundle",
+    "hu_lbr": {
+      "deals": 3000,
+      "hands": 6000,
+      "bb_per_100": 98.46,
+      "ci_low": 52.75,
+      "ci_high": 144.18,
+      "se": 23.32
+    },
+    "six_lbr": {
+      "deals": 1500,
+      "hands": 9000,
+      "bb_per_100": 56.72,
+      "ci_low": 21.03,
+      "ci_high": 92.42,
+      "se": 18.21
+    },
+    "seconds": 232.37
+  },
+  "v2": {
+    "tau": 0.5,
+    "seed": 20261203,
+    "hu_bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+    "six_bundle": "artifacts/models/6max-s2-s0-6000m/bundle",
+    "hu_lbr": {
+      "deals": 3000,
+      "hands": 6000,
+      "bb_per_100": 62.34,
+      "ci_low": 16.34,
+      "ci_high": 108.33,
+      "se": 23.47
+    },
+    "six_lbr": {
+      "deals": 1500,
+      "hands": 9000,
+      "bb_per_100": 48.29,
+      "ci_low": 16.82,
+      "ci_high": 79.77,
+      "se": 16.06
+    },
+    "seconds": 266.34
+  }
+}
