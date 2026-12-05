@@ -47,6 +47,7 @@ Promoted on 2026-12-04, replacing `6max-s1-s0-3600m`, by the owner's decision (D
 - **Kept in:** `artifacts/models/6max-s2-s0-6000m/` (`checkpoint/` and `bundle/`).
 - **Exploitability (LBR from heads-up at 6 seats, served bundle):** at least +67.16 (+63.99 to +70.33) big blinds per 100 hands, over 100,000 deals, seed 0 ([report](evaluations/6max-s2-s0-6000m-lbr.md); recorded 2026-12-04).
 - **RiverMind Hard with real-time search (multiway river and unequal-stack preflop subgames):** +106.97 (+89.65 to +124.28) against RiverMind Easy; +754.25 (+670.49 to +838.00) against the calling station; +2.21 (-4.64 to +9.06) against the blueprint alone at 100 big blinds, over 10,000 duplicate deals each, seed 0; LBR +58.95 (+44.51 to +73.39) against `6max-s2-s0-6000m`'s +67.16 (+63.99 to +70.33): passed ([report](evaluations/6max-s2-s0-6000m-mw-search-lbr.md)); inconclusive at the gate ([evaluation](evaluations/6max-s2-s0-6000m-mw-search.md); recorded 2026-12-05).
+- **RiverMind Hard with real-time search (multiway river and unequal-stack preflop subgames):** +108.95 (+100.22 to +117.67) against RiverMind Easy; +776.37 (+734.61 to +818.13) against the calling station; +2.86 (-0.66 to +6.37) against the blueprint alone at 100 big blinds, over 40,000 duplicate deals each, seed 1; LBR +58.95 (+44.51 to +73.39) against `6max-s2-s0-6000m`'s +67.16 (+63.99 to +70.33): passed ([report](evaluations/6max-s2-s0-6000m-mw-search-lbr.md)); inconclusive at the gate ([evaluation](evaluations/6max-s2-s0-6000m-mw-search-40k.md); recorded 2026-12-05).
 
 ### 9-max: `9max-o1-e50-s0`
 
