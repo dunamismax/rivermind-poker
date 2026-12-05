@@ -1630,6 +1630,820 @@
         "incumbent": "9max-o1-s0",
         "incumbent_report": "evaluations/9max-o1-s0-lbr.json"
       }
+    },
+    {
+      "date": "2026-12-04",
+      "format": "heads-up",
+      "name": "hu-m2-s0-3500m",
+      "outcome": "inconclusive",
+      "incumbent": "hu-m1-s0-1024m",
+      "checkpoint": {
+        "abstraction": "hu-m2",
+        "iteration": 3500032000,
+        "manifest_sha256": "36fe998056296c6546f2bdda8c86458b5cc512fd347b510640a099e83372add9",
+        "files": {
+          "regrets.npy": "f564ba6f1d7add02b4916251b914c2e6e6500b3ef19ccc3909251163b25d5928",
+          "strategy.npy": "554389529098387939f80de17c2d2dec106f8841a28028807e7edc2acc28654a"
+        },
+        "trees": [
+          {
+            "depth": 50,
+            "sha256": "470fe7c595e6b55e09a9fa6c089c9c5dd9c9f8af39770438197fc23f3b943b0e"
+          },
+          {
+            "depth": 100,
+            "sha256": "366f7acb565c4c547f18653c12e14bd20e5f9b0b74435b5d269942a7d721592c"
+          },
+          {
+            "depth": 200,
+            "sha256": "dabde51ce9bf87669e8273c3cd207d2f7b17ad467df474bebc6950bc74b894a7"
+          }
+        ],
+        "settings": {
+          "abstraction": "hu-m2",
+          "chunk_size": 1000,
+          "chunks_per_batch": 64,
+          "depths": [
+            50,
+            100,
+            200
+          ],
+          "discount_every": 1000000,
+          "discount_until": 60000000,
+          "prune_after": 30000000,
+          "prune_probability": 0.95,
+          "prune_threshold": -10000000,
+          "regret_floor": -11000000,
+          "seed": 0
+        },
+        "engine": {
+          "package": "rivermind-core 0.1.0",
+          "source_sha256": "1ad0077937a194fd22e6ffa2fff1b268a3e1deec3ae5d95b45c840a448f2d71c"
+        },
+        "trained_by": "e2592bf9c0be893109ed5cbb6eb56fc3b836ae9b",
+        "cards": {
+          "seed": 0,
+          "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+          "sha256": {
+            "flop.npy": "7de79411cf737916947770b02046bc59c9b48f65436fafef9f9030bd4f0c3447",
+            "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+            "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+            "flop_centroids.npy": "b0d21c64f02fb676b2a06aa82c2fd307ff06c175f673dab218b0ef249548ddd1",
+            "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+            "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+            "river.npy": "756d746b6c09c612c7eaad9600dd8c6e04b054ed24d5cc54b58b9d4584eb34ae",
+            "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+            "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+            "river_centroids.npy": "c7d93abc0efd3bc8f40f3818aea30a379a9d0c7b80846193a3f5ffea455d3dc4",
+            "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+            "turn.npy": "b175f8fb8e545e7609376509078be1f384029c24a5c4e043f35fc575fe941e80",
+            "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+            "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+            "turn_centroids.npy": "2f4e1d8b8bc30005eceeea99b46f0339ae0588d6a6cc0821cbe75139601fd43e",
+            "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+          }
+        }
+      },
+      "bundle": {
+        "levels": 255,
+        "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+        "files": {
+          "flop.u16": "e52465ee975f8466bf96adb9e0db21a32ae22bda0d26d23bbba20c36f4e7b41f",
+          "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+          "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+          "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+          "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
+          "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+          "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+          "strategy.u8": "14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f",
+          "trees.json": "b24044d928e5c7600919ebf07d4d4202ff0fa0b4b3dc0f83d7cf5e07e98deccb",
+          "turn.u16": "60ecc72b536f4f5e838d2e7d04dd839200e19201e7a0bd201e2ec895d6ce1948",
+          "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+          "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+        }
+      },
+      "evaluations": [
+        {
+          "candidate": "checkpoint",
+          "report": "evaluations/hu-m2-s0-3500m.json",
+          "sha256": "6f48214389ecad776c45a85a1f8f49cdebe7d6021c1c3aa936da3a5c1e840fd8",
+          "outcome": "inconclusive",
+          "deals": 50000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 77.47,
+              "ci95_bb_per_100": [
+                67.47,
+                87.47
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 224.49,
+              "ci95_bb_per_100": [
+                214.13,
+                234.84
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": 1.41,
+              "ci95_bb_per_100": [
+                -5.0,
+                7.81
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "hu-m1-s0-1024m"
+            }
+          ]
+        },
+        {
+          "candidate": "bundle",
+          "report": "evaluations/hu-m2-s0-3500m-served.json",
+          "sha256": "ea36a4926bbd66b036a8aa5c98e50c5882785c17fad7bbccc2c2cbf75ce8751a",
+          "outcome": "inconclusive",
+          "deals": 50000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 77.1,
+              "ci95_bb_per_100": [
+                67.11,
+                87.08
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 224.75,
+              "ci95_bb_per_100": [
+                214.43,
+                235.07
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": 1.09,
+              "ci95_bb_per_100": [
+                -5.3,
+                7.48
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "hu-m1-s0-1024m"
+            }
+          ]
+        }
+      ],
+      "note": null,
+      "lbr": {
+        "report": "evaluations/hu-m2-s0-3500m-lbr.json",
+        "sha256": "708d682582020fcc9f423f0d9fafd87aa177c8d57aef7dff8b0af24d1c8af66e",
+        "lbr_bb_per_100": 107.11,
+        "ci95_bb_per_100": [
+          88.0,
+          126.21
+        ],
+        "incumbent_lbr_bb_per_100": 126.52,
+        "incumbent_ci95_bb_per_100": [
+          120.41,
+          132.63
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "hu-m1-s0-1024m",
+        "incumbent_report": "evaluations/hu-m1-s0-1024m-lbr.json"
+      }
+    },
+    {
+      "date": "2026-12-04",
+      "format": "heads-up",
+      "name": "hu-m2-s0-3500m",
+      "outcome": "promoted",
+      "incumbent": "hu-m1-s0-1024m",
+      "checkpoint": {
+        "abstraction": "hu-m2",
+        "iteration": 3500032000,
+        "manifest_sha256": "36fe998056296c6546f2bdda8c86458b5cc512fd347b510640a099e83372add9",
+        "files": {
+          "regrets.npy": "f564ba6f1d7add02b4916251b914c2e6e6500b3ef19ccc3909251163b25d5928",
+          "strategy.npy": "554389529098387939f80de17c2d2dec106f8841a28028807e7edc2acc28654a"
+        },
+        "trees": [
+          {
+            "depth": 50,
+            "sha256": "470fe7c595e6b55e09a9fa6c089c9c5dd9c9f8af39770438197fc23f3b943b0e"
+          },
+          {
+            "depth": 100,
+            "sha256": "366f7acb565c4c547f18653c12e14bd20e5f9b0b74435b5d269942a7d721592c"
+          },
+          {
+            "depth": 200,
+            "sha256": "dabde51ce9bf87669e8273c3cd207d2f7b17ad467df474bebc6950bc74b894a7"
+          }
+        ],
+        "settings": {
+          "abstraction": "hu-m2",
+          "chunk_size": 1000,
+          "chunks_per_batch": 64,
+          "depths": [
+            50,
+            100,
+            200
+          ],
+          "discount_every": 1000000,
+          "discount_until": 60000000,
+          "prune_after": 30000000,
+          "prune_probability": 0.95,
+          "prune_threshold": -10000000,
+          "regret_floor": -11000000,
+          "seed": 0
+        },
+        "engine": {
+          "package": "rivermind-core 0.1.0",
+          "source_sha256": "1ad0077937a194fd22e6ffa2fff1b268a3e1deec3ae5d95b45c840a448f2d71c"
+        },
+        "trained_by": "e2592bf9c0be893109ed5cbb6eb56fc3b836ae9b",
+        "cards": {
+          "seed": 0,
+          "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+          "sha256": {
+            "flop.npy": "7de79411cf737916947770b02046bc59c9b48f65436fafef9f9030bd4f0c3447",
+            "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+            "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+            "flop_centroids.npy": "b0d21c64f02fb676b2a06aa82c2fd307ff06c175f673dab218b0ef249548ddd1",
+            "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+            "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+            "river.npy": "756d746b6c09c612c7eaad9600dd8c6e04b054ed24d5cc54b58b9d4584eb34ae",
+            "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+            "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+            "river_centroids.npy": "c7d93abc0efd3bc8f40f3818aea30a379a9d0c7b80846193a3f5ffea455d3dc4",
+            "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+            "turn.npy": "b175f8fb8e545e7609376509078be1f384029c24a5c4e043f35fc575fe941e80",
+            "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+            "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+            "turn_centroids.npy": "2f4e1d8b8bc30005eceeea99b46f0339ae0588d6a6cc0821cbe75139601fd43e",
+            "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+          }
+        }
+      },
+      "bundle": {
+        "levels": 255,
+        "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+        "files": {
+          "flop.u16": "e52465ee975f8466bf96adb9e0db21a32ae22bda0d26d23bbba20c36f4e7b41f",
+          "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+          "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+          "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+          "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
+          "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+          "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+          "strategy.u8": "14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f",
+          "trees.json": "b24044d928e5c7600919ebf07d4d4202ff0fa0b4b3dc0f83d7cf5e07e98deccb",
+          "turn.u16": "60ecc72b536f4f5e838d2e7d04dd839200e19201e7a0bd201e2ec895d6ce1948",
+          "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+          "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+        }
+      },
+      "evaluations": [
+        {
+          "candidate": "checkpoint",
+          "report": "evaluations/hu-m2-s0-3500m.json",
+          "sha256": "6f48214389ecad776c45a85a1f8f49cdebe7d6021c1c3aa936da3a5c1e840fd8",
+          "outcome": "inconclusive",
+          "deals": 50000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 77.47,
+              "ci95_bb_per_100": [
+                67.47,
+                87.47
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 224.49,
+              "ci95_bb_per_100": [
+                214.13,
+                234.84
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": 1.41,
+              "ci95_bb_per_100": [
+                -5.0,
+                7.81
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "hu-m1-s0-1024m"
+            }
+          ]
+        },
+        {
+          "candidate": "bundle",
+          "report": "evaluations/hu-m2-s0-3500m-served.json",
+          "sha256": "ea36a4926bbd66b036a8aa5c98e50c5882785c17fad7bbccc2c2cbf75ce8751a",
+          "outcome": "inconclusive",
+          "deals": 50000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 77.1,
+              "ci95_bb_per_100": [
+                67.11,
+                87.08
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 224.75,
+              "ci95_bb_per_100": [
+                214.43,
+                235.07
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": 1.09,
+              "ci95_bb_per_100": [
+                -5.3,
+                7.48
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "hu-m1-s0-1024m"
+            }
+          ]
+        }
+      ],
+      "note": "The owner promotes it over an inconclusive 100 bb head-to-head with hu-m1-s0-1024m (+1.09, -5.30 to +7.48 served): it passes every other gate check and the LBR rule (+107.11 against +126.52), plays 200 bb (+16.37 against hu-m1 at 200 bb) and passes bet-audit (D-38).",
+      "override": {
+        "by": "D-38",
+        "gate": "inconclusive",
+        "decided": "2026-12-04"
+      },
+      "lbr": {
+        "report": "evaluations/hu-m2-s0-3500m-lbr.json",
+        "sha256": "708d682582020fcc9f423f0d9fafd87aa177c8d57aef7dff8b0af24d1c8af66e",
+        "lbr_bb_per_100": 107.11,
+        "ci95_bb_per_100": [
+          88.0,
+          126.21
+        ],
+        "incumbent_lbr_bb_per_100": 126.52,
+        "incumbent_ci95_bb_per_100": [
+          120.41,
+          132.63
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "hu-m1-s0-1024m",
+        "incumbent_report": "evaluations/hu-m1-s0-1024m-lbr.json"
+      }
+    },
+    {
+      "date": "2026-12-04",
+      "format": "6-max",
+      "name": "6max-s2-s0-6000m",
+      "outcome": "inconclusive",
+      "incumbent": "6max-s1-s0-3600m",
+      "checkpoint": {
+        "abstraction": "6max-s2",
+        "iteration": 6000000000,
+        "manifest_sha256": "cd446de2b074fcdf6519b96218795f096df472a5108ae0f729fa2c472541587e",
+        "files": {
+          "regrets.npy": "4bb29c89f882c099e86a98ff72131025883b88103b7f3191cd8eb341fd1efc7c",
+          "strategy.npy": "23447b44fbb527e3b2e6a48b7922f451e0826faa67b7ade6147ae45aede1da03"
+        },
+        "trees": [
+          {
+            "depth": 50,
+            "sha256": "1281d327c7aa166496865c36da204bc142d5104ac69a92f74905fda4efa57073"
+          },
+          {
+            "depth": 100,
+            "sha256": "e6968cd551c322f522a2e46103ae032ef17a0c91a6d387a9c8db021e83bf60a4"
+          },
+          {
+            "depth": 200,
+            "sha256": "1d33a194f1d4bf500b6f701c9b2d0f803bfe94c1260136991fa55b1c5129e6c4"
+          }
+        ],
+        "settings": {
+          "abstraction": "6max-s2",
+          "chunk_size": 1000,
+          "chunks_per_batch": 64,
+          "depths": [
+            50,
+            100,
+            200
+          ],
+          "discount_every": 4000000,
+          "discount_until": 240000000,
+          "prune_after": 120000000,
+          "prune_probability": 0.95,
+          "prune_threshold": -60000000,
+          "regret_floor": -66000000,
+          "seed": 0
+        },
+        "engine": {
+          "package": "rivermind-core 0.1.0",
+          "source_sha256": "1ad0077937a194fd22e6ffa2fff1b268a3e1deec3ae5d95b45c840a448f2d71c"
+        },
+        "trained_by": "6216eea68fdc7b6e4e845dd0c8cc6d850ad40d19",
+        "cards": {
+          "seed": 0,
+          "table_set": "c1975de06282f441aa48447f02d9ad893743d50252de7d11800d813ee5f3e73b",
+          "sha256": {
+            "flop.npy": "a3b4d551c1e0f06aefa22310e9a7a9ca76b9b18b4b9cecb9cd5bca754138e8ba",
+            "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+            "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+            "flop_centroids.npy": "9b1a06466e0f252db7eb410ba6dd5e82bbff768b181d9e9f53c9a704fd33501a",
+            "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+            "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+            "river.npy": "2c89cf9411af82885c48ebc27ccde1526fddfd6d39aa08272c3664534f16ae3a",
+            "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+            "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+            "river_centroids.npy": "85b4ddd8ef97d0ebc6e762e0417ae5f34a55737446d284f03ed51561b1d96417",
+            "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+            "turn.npy": "bde6194972f5eeec56018530e2bf0399861b05142716a724e14f7dc00c7bc605",
+            "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+            "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+            "turn_centroids.npy": "6d41f7579e48b407ab605f2e4da6d61b63dd702141602e9ca9c208f1316124cd",
+            "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+          }
+        }
+      },
+      "bundle": {
+        "levels": 255,
+        "table_set": "c1975de06282f441aa48447f02d9ad893743d50252de7d11800d813ee5f3e73b",
+        "files": {
+          "flop.u16": "1ad584df6404ba6491d532f19c66c435b1eaa4cc8d53538a1bef1d402b464c93",
+          "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+          "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+          "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+          "river.u16": "4657aca8032b2829dcbab327cd408a4d5bca090f948813cff2606ffbddd9d4fb",
+          "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+          "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+          "strategy.u8": "1e9fe74af34c5f51d96a0ab8b7715dfe505fd23a1734ad0370aabb97b51acd32",
+          "trees.json": "959a19313b1848e489c15dc1aa859f66eb1096abcccb308700670032cb97a1ad",
+          "turn.u16": "b4c6a7ba9210826d7b4762bb9d246f7abbcfdbd7c270ad491df44d24ef802a63",
+          "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+          "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+        }
+      },
+      "evaluations": [
+        {
+          "candidate": "checkpoint",
+          "report": "evaluations/6max-s2-s0-6000m.json",
+          "sha256": "29bf281990f4e0bd98a2cf82693890aa333b0067800fbabd58a94010fd2c5e65",
+          "outcome": "inconclusive",
+          "deals": 20000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 72.94,
+              "ci95_bb_per_100": [
+                61.37,
+                84.51
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 646.3,
+              "ci95_bb_per_100": [
+                586.54,
+                706.06
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": -2.38,
+              "ci95_bb_per_100": [
+                -7.43,
+                2.67
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "6max-s1-s0-3600m"
+            }
+          ]
+        },
+        {
+          "candidate": "bundle",
+          "report": "evaluations/6max-s2-s0-6000m-served.json",
+          "sha256": "26719b34a32c20d6a8f1b1e5bcba129fcb905bf90ef4b4666c8f110fe6e57509",
+          "outcome": "inconclusive",
+          "deals": 20000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 73.96,
+              "ci95_bb_per_100": [
+                62.36,
+                85.55
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 644.89,
+              "ci95_bb_per_100": [
+                585.14,
+                704.64
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": -2.58,
+              "ci95_bb_per_100": [
+                -7.64,
+                2.48
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "6max-s1-s0-3600m"
+            }
+          ]
+        }
+      ],
+      "note": null,
+      "lbr": {
+        "report": "evaluations/6max-s2-s0-6000m-lbr.json",
+        "sha256": "e7050ef2479bcafd9f891d25b5079a01e96710ad98f4ebcdd8d7c4c00a49f2c7",
+        "lbr_bb_per_100": 67.16,
+        "ci95_bb_per_100": [
+          63.99,
+          70.33
+        ],
+        "incumbent_lbr_bb_per_100": 77.14,
+        "incumbent_ci95_bb_per_100": [
+          73.92,
+          80.35
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "6max-s1-s0-3600m",
+        "incumbent_report": "evaluations/6max-s1-s0-3600m-lbr.json"
+      }
+    },
+    {
+      "date": "2026-12-04",
+      "format": "6-max",
+      "name": "6max-s2-s0-6000m",
+      "outcome": "promoted",
+      "incumbent": "6max-s1-s0-3600m",
+      "checkpoint": {
+        "abstraction": "6max-s2",
+        "iteration": 6000000000,
+        "manifest_sha256": "cd446de2b074fcdf6519b96218795f096df472a5108ae0f729fa2c472541587e",
+        "files": {
+          "regrets.npy": "4bb29c89f882c099e86a98ff72131025883b88103b7f3191cd8eb341fd1efc7c",
+          "strategy.npy": "23447b44fbb527e3b2e6a48b7922f451e0826faa67b7ade6147ae45aede1da03"
+        },
+        "trees": [
+          {
+            "depth": 50,
+            "sha256": "1281d327c7aa166496865c36da204bc142d5104ac69a92f74905fda4efa57073"
+          },
+          {
+            "depth": 100,
+            "sha256": "e6968cd551c322f522a2e46103ae032ef17a0c91a6d387a9c8db021e83bf60a4"
+          },
+          {
+            "depth": 200,
+            "sha256": "1d33a194f1d4bf500b6f701c9b2d0f803bfe94c1260136991fa55b1c5129e6c4"
+          }
+        ],
+        "settings": {
+          "abstraction": "6max-s2",
+          "chunk_size": 1000,
+          "chunks_per_batch": 64,
+          "depths": [
+            50,
+            100,
+            200
+          ],
+          "discount_every": 4000000,
+          "discount_until": 240000000,
+          "prune_after": 120000000,
+          "prune_probability": 0.95,
+          "prune_threshold": -60000000,
+          "regret_floor": -66000000,
+          "seed": 0
+        },
+        "engine": {
+          "package": "rivermind-core 0.1.0",
+          "source_sha256": "1ad0077937a194fd22e6ffa2fff1b268a3e1deec3ae5d95b45c840a448f2d71c"
+        },
+        "trained_by": "6216eea68fdc7b6e4e845dd0c8cc6d850ad40d19",
+        "cards": {
+          "seed": 0,
+          "table_set": "c1975de06282f441aa48447f02d9ad893743d50252de7d11800d813ee5f3e73b",
+          "sha256": {
+            "flop.npy": "a3b4d551c1e0f06aefa22310e9a7a9ca76b9b18b4b9cecb9cd5bca754138e8ba",
+            "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+            "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+            "flop_centroids.npy": "9b1a06466e0f252db7eb410ba6dd5e82bbff768b181d9e9f53c9a704fd33501a",
+            "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+            "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+            "river.npy": "2c89cf9411af82885c48ebc27ccde1526fddfd6d39aa08272c3664534f16ae3a",
+            "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+            "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+            "river_centroids.npy": "85b4ddd8ef97d0ebc6e762e0417ae5f34a55737446d284f03ed51561b1d96417",
+            "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+            "turn.npy": "bde6194972f5eeec56018530e2bf0399861b05142716a724e14f7dc00c7bc605",
+            "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+            "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+            "turn_centroids.npy": "6d41f7579e48b407ab605f2e4da6d61b63dd702141602e9ca9c208f1316124cd",
+            "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+          }
+        }
+      },
+      "bundle": {
+        "levels": 255,
+        "table_set": "c1975de06282f441aa48447f02d9ad893743d50252de7d11800d813ee5f3e73b",
+        "files": {
+          "flop.u16": "1ad584df6404ba6491d532f19c66c435b1eaa4cc8d53538a1bef1d402b464c93",
+          "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+          "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+          "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+          "river.u16": "4657aca8032b2829dcbab327cd408a4d5bca090f948813cff2606ffbddd9d4fb",
+          "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+          "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+          "strategy.u8": "1e9fe74af34c5f51d96a0ab8b7715dfe505fd23a1734ad0370aabb97b51acd32",
+          "trees.json": "959a19313b1848e489c15dc1aa859f66eb1096abcccb308700670032cb97a1ad",
+          "turn.u16": "b4c6a7ba9210826d7b4762bb9d246f7abbcfdbd7c270ad491df44d24ef802a63",
+          "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+          "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+        }
+      },
+      "evaluations": [
+        {
+          "candidate": "checkpoint",
+          "report": "evaluations/6max-s2-s0-6000m.json",
+          "sha256": "29bf281990f4e0bd98a2cf82693890aa333b0067800fbabd58a94010fd2c5e65",
+          "outcome": "inconclusive",
+          "deals": 20000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 72.94,
+              "ci95_bb_per_100": [
+                61.37,
+                84.51
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 646.3,
+              "ci95_bb_per_100": [
+                586.54,
+                706.06
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": -2.38,
+              "ci95_bb_per_100": [
+                -7.43,
+                2.67
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "6max-s1-s0-3600m"
+            }
+          ]
+        },
+        {
+          "candidate": "bundle",
+          "report": "evaluations/6max-s2-s0-6000m-served.json",
+          "sha256": "26719b34a32c20d6a8f1b1e5bcba129fcb905bf90ef4b4666c8f110fe6e57509",
+          "outcome": "inconclusive",
+          "deals": 20000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 73.96,
+              "ci95_bb_per_100": [
+                62.36,
+                85.55
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 644.89,
+              "ci95_bb_per_100": [
+                585.14,
+                704.64
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": -2.58,
+              "ci95_bb_per_100": [
+                -7.64,
+                2.48
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "6max-s1-s0-3600m"
+            }
+          ]
+        }
+      ],
+      "note": "The owner promotes it over an inconclusive 100 bb head-to-head with 6max-s1-s0-3600m (-2.58, -7.64 to +2.48 served): it passes every other gate check and the LBR rule (LBR-from-HU +67.16 against +77.14 over 100,000 deals), adds 200 bb depth and non-all-in re-raises, and passes all seven bet-audit checks (D-38).",
+      "override": {
+        "by": "D-38",
+        "gate": "inconclusive",
+        "decided": "2026-12-04"
+      },
+      "lbr": {
+        "report": "evaluations/6max-s2-s0-6000m-lbr.json",
+        "sha256": "e7050ef2479bcafd9f891d25b5079a01e96710ad98f4ebcdd8d7c4c00a49f2c7",
+        "lbr_bb_per_100": 67.16,
+        "ci95_bb_per_100": [
+          63.99,
+          70.33
+        ],
+        "incumbent_lbr_bb_per_100": 77.14,
+        "incumbent_ci95_bb_per_100": [
+          73.92,
+          80.35
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "6max-s1-s0-3600m",
+        "incumbent_report": "evaluations/6max-s1-s0-3600m-lbr.json"
+      }
     }
   ],
   "levels": [
@@ -2252,6 +3066,42 @@
         58.76
       ],
       "after_decisions": 9
+    },
+    {
+      "date": "2026-12-04",
+      "format": "heads-up",
+      "model": "hu-m2-s0-3500m",
+      "candidate": "bundle",
+      "report": "evaluations/hu-m2-s0-3500m-lbr.json",
+      "sha256": "708d682582020fcc9f423f0d9fafd87aa177c8d57aef7dff8b0af24d1c8af66e",
+      "seats": 2,
+      "deals": 20000,
+      "seed": 0,
+      "method": "local best response (Lis\u00fd and Bowling, 2017)",
+      "lbr_bb_per_100": 107.11,
+      "ci95_bb_per_100": [
+        88.0,
+        126.21
+      ],
+      "after_decisions": 11
+    },
+    {
+      "date": "2026-12-04",
+      "format": "6-max",
+      "model": "6max-s2-s0-6000m",
+      "candidate": "bundle",
+      "report": "evaluations/6max-s2-s0-6000m-lbr.json",
+      "sha256": "e7050ef2479bcafd9f891d25b5079a01e96710ad98f4ebcdd8d7c4c00a49f2c7",
+      "seats": 6,
+      "deals": 100000,
+      "seed": 0,
+      "method": "local best response from heads-up (after Lis\u00fd and Bowling, 2017)",
+      "lbr_bb_per_100": 67.16,
+      "ci95_bb_per_100": [
+        63.99,
+        70.33
+      ],
+      "after_decisions": 13
     }
   ]
 }

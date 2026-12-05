@@ -228,7 +228,8 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 	const hard = page.getByRole('region', { name: 'RiverMind Hard, heads-up' });
 	const served = hard.getByRole('table').first();
 	const easy = served.getByRole('row', { name: /RiverMind Easy\* 100 bb/ });
-	await expect(easy).toContainText('40,000');
+	// Its hands, as the served report counts them (40,000 for hu-m1, 100,000 for hu-m2 since D-38).
+	await expect(easy).toContainText(/\d{2,3},000/);
 	await expect(easy).toContainText(/\+\d+\.\d to \+\d+\.\d/);
 	await expect(served.getByRole('row', { name: /Calling bot\* 100 bb/ })).toBeVisible();
 	await expect(

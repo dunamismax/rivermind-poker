@@ -30,7 +30,7 @@ use rivermind_core::bundle::ServingBundle;
 use rivermind_core::cards::cards;
 use rivermind_core::duplicate::{BLOCK, deck_for, seed_int};
 use rivermind_core::levels::{CoherentMedium, MEDIUM_BP_WEIGHT};
-use rivermind_core::multiway::{EarlyTable, MultiwayPolicy, load_table};
+use rivermind_core::multiway::{EarlyTable, MultiwayPolicy, load_nine, load_table};
 use rivermind_core::policy::BlueprintPolicy;
 use rivermind_core::pyrandom::PythonRandom;
 use rivermind_core::simple::{
@@ -82,6 +82,20 @@ impl FormatModel {
             }
         };
         Ok(Self { bundle, early, seats })
+    }
+
+    /// The nine-seat model: a native nine-seat bundle (`9max-s2`), or a legacy
+    /// early table over `six` when that is its bundle, else over the six-seat
+    /// bundle its manifest names (so a v2 `--six` runs beside `9max-o1`).
+    fn open_nine(nine: &Path, six: &Path) -> Result<Self, String> {
+        let text =
+            std::fs::read_to_string(nine.join("manifest.json")).map_err(|e| format!("{}: {e}", nine.display()))?;
+        let manifest: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if manifest.get("builds_on").is_none() {
+            return Self::open(nine, None);
+        }
+        let (bundle, early) = load_nine(nine, Some(six)).or_else(|_| load_nine(nine, None))?;
+        Ok(Self { bundle, early: Some(early), seats: 9 })
     }
 
     fn hard_bot(&self) -> Result<Box<dyn Bot + '_>, String> {
@@ -463,7 +477,7 @@ fn run(args: &[String]) -> Result<(), String> {
     eprintln!("Loading models (threads={threads}, bp_weight={bp_weight:.2}, seed={seed})...");
     let hu = FormatModel::open(&hu_path, None)?;
     let six = FormatModel::open(&six_path, None)?;
-    let nine = FormatModel::open(&six_path, Some(&nine_path))?;
+    let nine = FormatModel::open_nine(&nine_path, &six_path)?;
     let hu2 = match hu2_path {
         Some(ref p) => Some(FormatModel::open(p, None)?),
         None => None,

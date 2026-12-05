@@ -33,6 +33,8 @@ export interface LifelikeBundles {
 	readonly heads: string;
 	readonly multi?: string;
 	readonly nine?: string;
+	/** The six-seat bundle a legacy `nine` early table builds on, when it is not `multi` (D-38). */
+	readonly nineBase?: string;
 	readonly tau?: number;
 }
 
@@ -84,6 +86,7 @@ export class TableLifelikePolicy {
 				heads: bundles.heads,
 				...(bundles.multi ? { multi: bundles.multi } : {}),
 				...(bundles.nine ? { nine: bundles.nine } : {}),
+				...(bundles.nineBase ? { nineBase: bundles.nineBase } : {}),
 				tau: bundles.tau ?? RECOMMENDED_TAU
 			})
 		);

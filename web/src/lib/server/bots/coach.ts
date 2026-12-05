@@ -1028,7 +1028,12 @@ function inspectChampion(hard: ChampionPolicy | null, view: SeatView): p.CoachBo
 	if (hard.nine !== null && dealt <= NINE_SEATS) {
 		if (isNineEarlyBundle(hard.nine.bundle)) {
 			if (hard.multi !== null && dealt > hard.multi.champion.seats) {
-				return inspectMultiway(hard.multi.bundle, hard.nine.champion, view, hard.nine.bundle);
+				return inspectMultiway(
+					hard.nine.base ?? hard.multi.bundle,
+					hard.nine.champion,
+					view,
+					hard.nine.bundle
+				);
 			}
 		} else if (dealt >= 3) {
 			return inspectMultiway(hard.nine.bundle, hard.nine.champion, view, null);

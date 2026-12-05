@@ -3,8 +3,8 @@
 // tables of two to nine. A hand of seven to nine dealt in is the nine-seat
 // model's; three to six stay the six-seat champion's and two the heads-up
 // one's. Medium plays seven to nine only where the nine-seat model's Medium is
-// recorded, and a nine-seat model that fails its check, or builds on another
-// six-seat champion, leaves the bots at six seats.
+// recorded. A nine-seat model on an older six-seat bundle plays over that
+// bundle (D-38), and one that fails its check leaves the bots at six seats.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,12 +17,14 @@ import {
 	loadChampion,
 	loadNineChampion,
 	MEDIUM,
+	REGISTRY_KIND,
 	TablePolicy,
-	type Champion
+	type Champion,
+	type ChampionPolicy
 } from '../bots/champions.ts';
 import { PythonRandom } from '../bots/mt.ts';
 import { defaultBots } from '../bots/policies.ts';
-import { writeChampion, writeNineChampion } from '../bots/testing.ts';
+import { randomStrategy, strategySize, writeChampion, writeNineChampion } from '../bots/testing.ts';
 import { compileGraph, compileTree } from '../bots/tree.ts';
 import { handConfig, startHand } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';
@@ -189,22 +191,54 @@ describe('the runtime', () => {
 	});
 });
 
-describe('a newer six-seat champion', () => {
-	it('leaves out a nine-seat model built on the one before, without failing the candidate check', async () => {
+describe('a newer six-seat champion (D-38)', () => {
+	it('keeps the nine-seat model on the six-seat bundle it was trained on', () => {
+		const newer = mkdtempSync(join(tmpdir(), 'rivermind-nine-'));
+		try {
+			cpSync(models, newer, { recursive: true });
+			const { champion: next } = writeChampion(newer, graphs, {
+				name: 'test-six-next',
+				strategy: randomStrategy(strategySize(graphs), 99),
+				medium: true,
+				others: [heads]
+			});
+			writeFileSync(
+				join(newer, 'champions.json'),
+				JSON.stringify({ format: 1, kind: REGISTRY_KIND, champions: [heads, next, nine] })
+			);
+			const loaded = loadTrained(env(newer), quietLog());
+			expect(loaded.failed).toBeUndefined();
+			expect(loaded.trained[HARD].seats).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+			const hard = loaded.bots[HARD] as ChampionPolicy;
+			expect(hard.multi!.champion.name).toBe('test-six-next');
+			// The early table plays over test-six's bundle, which it was trained on, not the champion's.
+			expect(hard.nine!.base!.path).toBe(bundlePath(newer, six));
+			const policy = hard.forTable() as TablePolicy;
+			const rng = new PythonRandom(3);
+			policy.act(view([0, 1, 2, 3, 4, 5, 6, 7, 8]), rng);
+			policy.act(view([0, 1, 2, 3, 4, 5]), rng);
+			expect(policy.nine!.stats.decisions).toBe(1);
+			expect(policy.multi!.stats.decisions).toBe(1);
+		} finally {
+			rmSync(newer, { recursive: true, force: true });
+		}
+	});
+
+	it('plays at most six seats, and fails the candidate check, when that bundle is missing', async () => {
 		const stale = mkdtempSync(join(tmpdir(), 'rivermind-nine-'));
 		try {
 			cpSync(models, stale, { recursive: true });
 			const registry = JSON.parse(readFileSync(join(stale, 'champions.json'), 'utf8'));
 			registry.champions[2].builds_on = 'older-six';
 			writeFileSync(join(stale, 'champions.json'), JSON.stringify(registry));
-			const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+			const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
 			vi.spyOn(console, 'log').mockImplementation(() => {});
 			const runtime = createRuntime(env(stale));
 			runtimes.push(runtime);
-			expect(warned.mock.calls.flat().join('\n')).toMatch(
-				/test-nine builds on older-six, not the six-seat champion test-six; the trained bots play at most six seats/
+			expect(failed.mock.calls.flat().join('\n')).toMatch(
+				/Could not load the 9-max model test-nine .*the trained bots play at most 6 seats/
 			);
-			expect(await runtime.candidateChecks.champions()).toBe(true);
+			expect(await runtime.candidateChecks.champions()).toBe(false);
 			expect(loadTrained(env(stale), quietLog()).trained[HARD].seats).toEqual([2, 3, 4, 5, 6]);
 		} finally {
 			rmSync(stale, { recursive: true, force: true });

@@ -114,3 +114,29 @@ Measured over 1,500 self-play audit hands per format at 100 bb (plus 200 bb open
 
 - **RiverMind Easy (`Heuristic` / `HeuristicPolicy`)**: Stochastic recreational player calibrated against `P10.1`'s PHH recreational profiles (`docs/evaluations/phh-human-prior.md`). Uses stack-aware open/call/shove thresholds, position- and limper-aware open sizes (`2.5×–4× BB + 1 BB/limper`), realistic non-all-in 3-bets (`~3×–3.8× IP / 3.8×–4.2× OOP`) and 4-bets, flush/straight draw awareness and scare-board bluffs, and a river nuts guard, while intentionally keeping readable recreational leaks (looser preflop VPIP, some limping, sticky postflop calling, lower aggression factor ~0.73–1.12) so beginners can learn and win.
 - **RiverMind Medium (`CoherentMedium` / `CoherentMediumPolicy`)**: Replaces the legacy 50/50 Hard/Easy per-hand coin-flip (`MixedPolicy`) with a single coherent intermediate strategy built over each format's champion blueprint (`hu-m1`/`hu-m2`, `6max-s1`/`6max-s2`, `9max-o1`/`9max-s2`) blended at `MEDIUM_BP_WEIGHT = 0.44` with a disciplined intermediate cash-game regular policy and v1-blueprint sizing guardrails (no deep open-shoves, realistic `+1 BB/limper` opens, non-all-in 3-bets/4-bets, stack-aware shove defense, never folds river nuts). Automatically upgrades whenever a v2 champion promotes.
+
+---
+
+## 5. The v2 champions (D-38, 2026-12-04)
+
+`hu-m2-s0-3500m` and `6max-s2-s0-6000m` became the heads-up and six-seat champions on 2026-12-04 (D-38), so RiverMind Medium on the site is now made from them. The same evaluation, with the same seed (`20261204`), `MEDIUM_BP_WEIGHT = 0.44` and deal counts, on those bundles; 9-max is still `9max-o1-e50-s0` and its rows reproduce section 1's exactly. Raw JSON: [`easy-medium-v2-champions.json`](easy-medium-v2-champions.json).
+
+```sh
+nice -n 19 crates/target/release/easy-medium-eval \
+  --hu artifacts/models/hu-m2-s0-3500m/bundle --six artifacts/models/6max-s2-s0-6000m/bundle \
+  --nine artifacts/models/9max-o1-e50-s0/bundle \
+  --deals-hu 6000 --deals-six 4000 --deals-nine 4000 --seed 20261204 --threads 3 \
+  --out docs/evaluations/easy-medium-v2-champions.json
+```
+
+`easy-medium-eval` reads `--hu`, `--six`, `--nine`, `--hu2`, `--deals-hu`, `--deals-six`, `--deals-nine`, `--threads`, `--seed`, `--bp-weight` and `--out`, and ignores any other `--name value` pair, so the command in [Reproducibility](#reproducibility) above runs with the defaults for most of its flags. Since D-38 it plays a legacy `--nine` over the six-seat bundle its manifest names when `--six` is another one, and takes a native nine-seat bundle.
+
+| Matchup (100 bb) | Heads-up `hu-m2-s0-3500m` (12,000 hands) | 6-max `6max-s2-s0-6000m` (24,000 hands) |
+| --- | ---: | ---: |
+| **RiverMind Hard** vs RiverMind Medium | **+68.54** (+43.65 to +93.43) | **+33.79** (+15.35 to +52.23) |
+| **RiverMind Medium** vs RiverMind Easy | **+81.89** (+57.97 to +105.81) | **+78.74** (+50.13 to +107.35) |
+| **RiverMind Hard** vs RiverMind Easy | **+88.22** (+58.81 to +117.62) | **+89.27** (+62.58 to +115.96) |
+| **RiverMind Medium** vs Calling bot | **+310.19** (+287.79 to +332.59) | **+1,007.33** (+902.61 to +1,112.04) |
+| **RiverMind Medium** vs `shover` at 100 bb | **+268.43** (+187.32 to +349.53), 6,000 hands | **+514.05** (+387.70 to +640.39), 12,000 hands |
+
+Every rung of the ladder still has its 95% lower bound above zero on both. Medium on the v2 bundles opens 0% of hands all-in at 100 and 200 bb in every format, calls a 100 bb shove with `KK`, `QQ`, `JJ` and `AKs` and never with `96s` or `32o`, and never folds the river nuts.

@@ -5,32 +5,32 @@
     {
       "format": "heads-up",
       "seats": 2,
-      "name": "hu-m1-s0-1024m",
-      "abstraction": "hu-m1",
-      "iterations": 1024000000,
-      "promoted": "2026-11-21",
-      "replaced": "hu-m1-s0-128m",
+      "name": "hu-m2-s0-3500m",
+      "abstraction": "hu-m2",
+      "iterations": 3500032000,
+      "promoted": "2026-12-04",
+      "replaced": "hu-m1-s0-1024m",
       "checkpoint": {
-        "manifest_sha256": "8094730cf402da90be6b186deeb0ccdb238b16f68618cc2f7411a1aa3c4a52d0",
+        "manifest_sha256": "36fe998056296c6546f2bdda8c86458b5cc512fd347b510640a099e83372add9",
         "files": {
-          "regrets.npy": "e98f198c360c047d345ee3937076f186f54cbc843e2db7bb21080ab96b203b84",
-          "strategy.npy": "8fe97f5b4e253c8e678da38a76cef9769b4306fcb0d1f8e68a8cfa4945c88839"
+          "regrets.npy": "f564ba6f1d7add02b4916251b914c2e6e6500b3ef19ccc3909251163b25d5928",
+          "strategy.npy": "554389529098387939f80de17c2d2dec106f8841a28028807e7edc2acc28654a"
         }
       },
       "bundle": {
         "levels": 255,
-        "table_set": "4ff8b0efe6ceae251843a229c5c0c42b255a42cf543ebaafc56d1d702ffca06a",
+        "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
         "files": {
-          "flop.u16": "3dca2b64fd249330d3799f70c5cb3eee2ee85d1ce094d6ece36c45e0c08e38c4",
+          "flop.u16": "e52465ee975f8466bf96adb9e0db21a32ae22bda0d26d23bbba20c36f4e7b41f",
           "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
           "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
           "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
           "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
           "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
           "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
-          "strategy.u8": "31a782ea5d70fb72f363c685e31c8d0c70b05938d295b96b9face1fdc340fc8b",
-          "trees.json": "217be9c6f9ce9906bed0b7c8710897b3ccd6d45040986a96f90bb0895589588d",
-          "turn.u16": "a74292a46fb71f3660037e3fbacbd56571b5c5578a2ecca29e453cf9c146b57c",
+          "strategy.u8": "14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f",
+          "trees.json": "b24044d928e5c7600919ebf07d4d4202ff0fa0b4b3dc0f83d7cf5e07e98deccb",
+          "turn.u16": "60ecc72b536f4f5e838d2e7d04dd839200e19201e7a0bd201e2ec895d6ce1948",
           "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
           "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
         }
@@ -38,487 +38,282 @@
       "evaluations": [
         {
           "candidate": "bundle",
-          "report": "evaluations/hu-m1-s0-1024m-served",
-          "deals": 20000,
+          "report": "evaluations/hu-m2-s0-3500m-served",
+          "deals": 50000,
           "seed": 0,
           "blinds": [
             50,
             100
           ],
-          "evaluated_at": "2ea0f416477de3c0b7c517502ca0552052899c3c",
+          "evaluated_at": null,
           "results": [
             {
               "opponent": "heuristic",
               "name": null,
               "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 58.79,
+              "hands": 100000,
+              "bb_per_100": 77.1,
               "ci95": [
-                50.09,
-                67.48
+                67.11,
+                87.08
               ],
               "gate": true
             },
             {
+              "opponent": "heuristic_v1",
+              "name": null,
+              "stack_bb": 100,
+              "hands": 100000,
+              "bb_per_100": 48.35,
+              "ci95": [
+                42.9,
+                53.79
+              ],
+              "gate": false
+            },
+            {
               "opponent": "calling_station",
               "name": null,
               "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 224.92,
+              "hands": 100000,
+              "bb_per_100": 224.75,
               "ci95": [
-                208.64,
-                241.2
+                214.43,
+                235.07
               ],
               "gate": true
-            },
-            {
-              "opponent": "random",
-              "name": null,
-              "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 209.67,
-              "ci95": [
-                188.65,
-                230.68
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "min_bettor",
-              "name": null,
-              "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 268.94,
-              "ci95": [
-                244.13,
-                293.76
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "heuristic",
-              "name": null,
-              "stack_bb": 40,
-              "hands": 40000,
-              "bb_per_100": 41.91,
-              "ci95": [
-                36.65,
-                47.17
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "heuristic",
-              "name": null,
-              "stack_bb": 150,
-              "hands": 40000,
-              "bb_per_100": 70.27,
-              "ci95": [
-                58.72,
-                81.83
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 40,
-              "hands": 40000,
-              "bb_per_100": 173.79,
-              "ci95": [
-                163.27,
-                184.31
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 150,
-              "hands": 40000,
-              "bb_per_100": 265.92,
-              "ci95": [
-                243.48,
-                288.35
-              ],
-              "gate": false
             },
             {
               "opponent": "champion",
-              "name": "hu-m1-s0-128m",
+              "name": "hu-m1-s0-1024m",
               "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 21.14,
+              "hands": 100000,
+              "bb_per_100": 1.09,
               "ci95": [
-                10.45,
-                31.84
+                -5.3,
+                7.48
               ],
               "gate": true
+            },
+            {
+              "opponent": "champion",
+              "name": "hu-m1-s0-1024m",
+              "stack_bb": 200,
+              "hands": 100000,
+              "bb_per_100": 16.37,
+              "ci95": [
+                6.37,
+                26.36
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 100000,
+              "bb_per_100": 46.4,
+              "ci95": [
+                40.62,
+                52.19
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 100000,
+              "bb_per_100": 93.65,
+              "ci95": [
+                79.7,
+                107.6
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 100000,
+              "bb_per_100": 183.39,
+              "ci95": [
+                176.79,
+                189.99
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 100000,
+              "bb_per_100": 242.27,
+              "ci95": [
+                229.54,
+                254.99
+              ],
+              "gate": false
             }
           ]
         },
         {
           "candidate": "checkpoint",
-          "report": "evaluations/hu-m1-s0-1024m",
-          "deals": 20000,
+          "report": "evaluations/hu-m2-s0-3500m",
+          "deals": 50000,
           "seed": 0,
           "blinds": [
             50,
             100
           ],
-          "evaluated_at": "2ea0f416477de3c0b7c517502ca0552052899c3c",
+          "evaluated_at": null,
           "results": [
             {
               "opponent": "heuristic",
               "name": null,
               "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 59.05,
+              "hands": 100000,
+              "bb_per_100": 77.47,
               "ci95": [
-                50.41,
-                67.7
+                67.47,
+                87.47
               ],
               "gate": true
             },
             {
+              "opponent": "heuristic_v1",
+              "name": null,
+              "stack_bb": 100,
+              "hands": 100000,
+              "bb_per_100": 48.46,
+              "ci95": [
+                43.01,
+                53.91
+              ],
+              "gate": false
+            },
+            {
               "opponent": "calling_station",
               "name": null,
               "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 226.66,
+              "hands": 100000,
+              "bb_per_100": 224.49,
               "ci95": [
-                210.33,
-                242.99
+                214.13,
+                234.84
               ],
               "gate": true
-            },
-            {
-              "opponent": "random",
-              "name": null,
-              "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 209.16,
-              "ci95": [
-                188.13,
-                230.19
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "min_bettor",
-              "name": null,
-              "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 267.08,
-              "ci95": [
-                242.25,
-                291.92
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "heuristic",
-              "name": null,
-              "stack_bb": 40,
-              "hands": 40000,
-              "bb_per_100": 41.65,
-              "ci95": [
-                36.4,
-                46.91
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "heuristic",
-              "name": null,
-              "stack_bb": 150,
-              "hands": 40000,
-              "bb_per_100": 70.87,
-              "ci95": [
-                59.33,
-                82.4
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 40,
-              "hands": 40000,
-              "bb_per_100": 174.01,
-              "ci95": [
-                163.47,
-                184.55
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 150,
-              "hands": 40000,
-              "bb_per_100": 269.16,
-              "ci95": [
-                246.63,
-                291.68
-              ],
-              "gate": false
             },
             {
               "opponent": "champion",
-              "name": "hu-m1-s0-128m",
+              "name": "hu-m1-s0-1024m",
               "stack_bb": 100,
-              "hands": 40000,
-              "bb_per_100": 21.38,
+              "hands": 100000,
+              "bb_per_100": 1.41,
               "ci95": [
-                10.71,
-                32.05
+                -5.0,
+                7.81
               ],
               "gate": true
+            },
+            {
+              "opponent": "champion",
+              "name": "hu-m1-s0-1024m",
+              "stack_bb": 200,
+              "hands": 100000,
+              "bb_per_100": 17.13,
+              "ci95": [
+                7.12,
+                27.14
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 100000,
+              "bb_per_100": 46.52,
+              "ci95": [
+                40.73,
+                52.31
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 100000,
+              "bb_per_100": 93.56,
+              "ci95": [
+                79.62,
+                107.5
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 100000,
+              "bb_per_100": 183.8,
+              "ci95": [
+                177.2,
+                190.41
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 100000,
+              "bb_per_100": 242.74,
+              "ci95": [
+                229.97,
+                255.51
+              ],
+              "gate": false
             }
           ]
         }
       ],
-      "levels": {
-        "medium": {
-          "share": 0.5,
-          "recorded": "2026-11-30",
-          "evaluation": {
-            "candidate": "medium",
-            "report": "evaluations/hu-m1-s0-1024m-medium-2",
-            "deals": 20000,
-            "seed": 0,
-            "blinds": [
-              50,
-              100
-            ],
-            "evaluated_at": "5ab263e0fa658101e3a01b84b50ff96583baf860",
-            "results": [
-              {
-                "opponent": "heuristic",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 40000,
-                "bb_per_100": 26.23,
-                "ci95": [
-                  20.01,
-                  32.45
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "calling_station",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 40000,
-                "bb_per_100": 261.93,
-                "ci95": [
-                  246.94,
-                  276.92
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "random",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 40000,
-                "bb_per_100": 189.93,
-                "ci95": [
-                  171.08,
-                  208.77
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "min_bettor",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 40000,
-                "bb_per_100": 167.94,
-                "ci95": [
-                  148.19,
-                  187.69
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "shover",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 40000,
-                "bb_per_100": 82.01,
-                "ci95": [
-                  60.4,
-                  103.62
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "hard",
-                "name": "hu-m1-s0-1024m",
-                "stack_bb": 100,
-                "hands": 40000,
-                "bb_per_100": -38.36,
-                "ci95": [
-                  -48.14,
-                  -28.58
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "heuristic",
-                "name": null,
-                "stack_bb": 40,
-                "hands": 40000,
-                "bb_per_100": 20.46,
-                "ci95": [
-                  16.66,
-                  24.26
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "heuristic",
-                "name": null,
-                "stack_bb": 150,
-                "hands": 40000,
-                "bb_per_100": 29.66,
-                "ci95": [
-                  21.3,
-                  38.03
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "calling_station",
-                "name": null,
-                "stack_bb": 40,
-                "hands": 40000,
-                "bb_per_100": 201.8,
-                "ci95": [
-                  191.9,
-                  211.71
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "calling_station",
-                "name": null,
-                "stack_bb": 150,
-                "hands": 40000,
-                "bb_per_100": 282.68,
-                "ci95": [
-                  263.93,
-                  301.43
-                ],
-                "gate": false
-              }
-            ]
-          }
-        },
-        "search": {
-          "level": "search",
-          "settings": {
-            "floor": 0.002,
-            "iterations": 400,
-            "river_sizes": "search-river"
-          },
-          "recorded": "2026-12-03",
-          "evaluation": {
-            "candidate": "search",
-            "report": "evaluations/hu-m1-s0-1024m-search-50k",
-            "deals": 50000,
-            "seed": 0,
-            "blinds": [
-              50,
-              100
-            ],
-            "evaluated_at": "d701571cd9440a6ea4abe5dd61a27a1af7e824a2",
-            "results": [
-              {
-                "opponent": "heuristic",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 100000,
-                "bb_per_100": 54.93,
-                "ci95": [
-                  49.45,
-                  60.42
-                ],
-                "gate": true
-              },
-              {
-                "opponent": "calling_station",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 100000,
-                "bb_per_100": 252.93,
-                "ci95": [
-                  241.12,
-                  264.73
-                ],
-                "gate": true
-              },
-              {
-                "opponent": "blueprint",
-                "name": "hu-m1-s0-1024m",
-                "stack_bb": 100,
-                "hands": 100000,
-                "bb_per_100": 7.03,
-                "ci95": [
-                  0.81,
-                  13.25
-                ],
-                "gate": true
-              }
-            ]
-          },
-          "lbr": {
-            "report": "evaluations/hu-m1-s0-1024m-search-lbr",
-            "lbr_bb_per_100": 91.61,
-            "ci95": [
-              73.06,
-              110.16
-            ],
-            "blueprint_lbr_bb_per_100": 126.52,
-            "blueprint_ci95": [
-              120.41,
-              132.63
-            ]
-          }
-        }
+      "override": {
+        "by": "D-38",
+        "note": "The owner promotes it over an inconclusive 100 bb head-to-head with hu-m1-s0-1024m (+1.09, -5.30 to +7.48 served): it passes every other gate check and the LBR rule (+107.11 against +126.52), plays 200 bb (+16.37 against hu-m1 at 200 bb) and passes bet-audit (D-38).",
+        "lbr_waived": false
       }
     },
     {
       "format": "6-max",
       "seats": 6,
-      "name": "6max-s1-s0-3600m",
-      "abstraction": "6max-s1",
-      "iterations": 3600000000,
-      "promoted": "2026-11-23",
-      "replaced": "6max-s1-s0-1000m",
+      "name": "6max-s2-s0-6000m",
+      "abstraction": "6max-s2",
+      "iterations": 6000000000,
+      "promoted": "2026-12-04",
+      "replaced": "6max-s1-s0-3600m",
       "checkpoint": {
-        "manifest_sha256": "38c69109d70c2f58fa0b1563870671cf47fa172c1fdc7ac7c983b04940616d84",
+        "manifest_sha256": "cd446de2b074fcdf6519b96218795f096df472a5108ae0f729fa2c472541587e",
         "files": {
-          "regrets.npy": "60133bee656fcb2d5d1e98487555d7a9574b77ca3825fbeccedc85fa5b6388b6",
-          "strategy.npy": "8eec4e434766dc3806b6d0dc7463620a746eb39b8aa6498440edc734b413ff7a"
+          "regrets.npy": "4bb29c89f882c099e86a98ff72131025883b88103b7f3191cd8eb341fd1efc7c",
+          "strategy.npy": "23447b44fbb527e3b2e6a48b7922f451e0826faa67b7ade6147ae45aede1da03"
         }
       },
       "bundle": {
         "levels": 255,
-        "table_set": "085cfca5ce89a7363be57d1bcf04cd89d599cc55faba669a0bd2b2606279e3e9",
+        "table_set": "c1975de06282f441aa48447f02d9ad893743d50252de7d11800d813ee5f3e73b",
         "files": {
-          "flop.u16": "ebdd11e183fe7c2a6e2e7b21874d9b47cf25caf12933f4143b33eab210c8c8da",
+          "flop.u16": "1ad584df6404ba6491d532f19c66c435b1eaa4cc8d53538a1bef1d402b464c93",
           "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
           "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
           "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
           "river.u16": "4657aca8032b2829dcbab327cd408a4d5bca090f948813cff2606ffbddd9d4fb",
           "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
           "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
-          "strategy.u8": "32fdd163adb8ca9625d3d4524bfefefe1a8f0d540b32524867f78bb566d73154",
-          "trees.json": "cdbb54512525b3b73d30fe9473c3cbf9b253e35c4ea4bfa54033f949b9c47859",
-          "turn.u16": "594fae66c1fda940b528e70c75b30c63ef32f6a196bfa077640dbe7ef872f29e",
+          "strategy.u8": "1e9fe74af34c5f51d96a0ab8b7715dfe505fd23a1734ad0370aabb97b51acd32",
+          "trees.json": "959a19313b1848e489c15dc1aa859f66eb1096abcccb308700670032cb97a1ad",
+          "turn.u16": "b4c6a7ba9210826d7b4762bb9d246f7abbcfdbd7c270ad491df44d24ef802a63",
           "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
           "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
         }
@@ -526,385 +321,323 @@
       "evaluations": [
         {
           "candidate": "bundle",
-          "report": "evaluations/6max-s1-s0-3600m-served",
+          "report": "evaluations/6max-s2-s0-6000m-served",
           "deals": 20000,
           "seed": 0,
           "blinds": [
             50,
             100
           ],
-          "evaluated_at": "e9562af106cfdf0670ab113277a69d219ee443e4",
+          "evaluated_at": "464635822ba9391bc7f07ec904a9d94d3bef6017",
           "results": [
             {
               "opponent": "heuristic",
               "name": null,
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 20.3,
+              "bb_per_100": 73.96,
               "ci95": [
-                15.02,
-                25.59
+                62.36,
+                85.55
               ],
               "gate": true
             },
             {
+              "opponent": "heuristic_v1",
+              "name": null,
+              "stack_bb": 100,
+              "hands": 120000,
+              "bb_per_100": 20.94,
+              "ci95": [
+                15.77,
+                26.1
+              ],
+              "gate": false
+            },
+            {
               "opponent": "calling_station",
               "name": null,
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 596.27,
+              "bb_per_100": 644.89,
               "ci95": [
-                540.14,
-                652.41
+                585.14,
+                704.64
               ],
               "gate": true
             },
             {
-              "opponent": "random",
+              "opponent": "shover",
               "name": null,
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 514.65,
+              "bb_per_100": 322.48,
               "ci95": [
-                479.88,
-                549.41
+                269.15,
+                375.81
               ],
               "gate": false
             },
             {
-              "opponent": "min_bettor",
-              "name": null,
-              "stack_bb": 100,
-              "hands": 120000,
-              "bb_per_100": 353.99,
-              "ci95": [
-                306.63,
-                401.34
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "heuristic",
+              "opponent": "shover",
               "name": null,
               "stack_bb": 40,
               "hands": 120000,
-              "bb_per_100": 14.6,
+              "bb_per_100": 136.51,
               "ci95": [
-                11.54,
-                17.67
+                115.7,
+                157.32
               ],
               "gate": false
             },
             {
-              "opponent": "heuristic",
+              "opponent": "shover",
               "name": null,
-              "stack_bb": 150,
+              "stack_bb": 200,
               "hands": 120000,
-              "bb_per_100": 27.6,
+              "bb_per_100": 731.75,
               "ci95": [
-                20.6,
-                34.59
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 40,
-              "hands": 120000,
-              "bb_per_100": 240.55,
-              "ci95": [
-                217.22,
-                263.89
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 150,
-              "hands": 120000,
-              "bb_per_100": 891.23,
-              "ci95": [
-                806.89,
-                975.57
+                625.49,
+                838.01
               ],
               "gate": false
             },
             {
               "opponent": "champion",
-              "name": "6max-s1-s0-1000m",
+              "name": "6max-s1-s0-3600m",
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 7.35,
+              "bb_per_100": -2.58,
               "ci95": [
-                2.34,
-                12.37
+                -7.64,
+                2.48
               ],
               "gate": true
+            },
+            {
+              "opponent": "champion",
+              "name": "6max-s1-s0-3600m",
+              "stack_bb": 200,
+              "hands": 120000,
+              "bb_per_100": -2.5,
+              "ci95": [
+                -10.7,
+                5.7
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 120000,
+              "bb_per_100": 42.89,
+              "ci95": [
+                37.03,
+                48.76
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 120000,
+              "bb_per_100": 111.94,
+              "ci95": [
+                92.39,
+                131.5
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 120000,
+              "bb_per_100": 253.04,
+              "ci95": [
+                228.52,
+                277.56
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 120000,
+              "bb_per_100": 1175.43,
+              "ci95": [
+                1054.13,
+                1296.72
+              ],
+              "gate": false
             }
           ]
         },
         {
           "candidate": "checkpoint",
-          "report": "evaluations/6max-s1-s0-3600m",
+          "report": "evaluations/6max-s2-s0-6000m",
           "deals": 20000,
           "seed": 0,
           "blinds": [
             50,
             100
           ],
-          "evaluated_at": "e9562af106cfdf0670ab113277a69d219ee443e4",
+          "evaluated_at": "464635822ba9391bc7f07ec904a9d94d3bef6017",
           "results": [
             {
               "opponent": "heuristic",
               "name": null,
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 20.21,
+              "bb_per_100": 72.94,
               "ci95": [
-                14.92,
-                25.5
+                61.37,
+                84.51
               ],
               "gate": true
             },
             {
+              "opponent": "heuristic_v1",
+              "name": null,
+              "stack_bb": 100,
+              "hands": 120000,
+              "bb_per_100": 20.96,
+              "ci95": [
+                15.8,
+                26.13
+              ],
+              "gate": false
+            },
+            {
               "opponent": "calling_station",
               "name": null,
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 594.45,
+              "bb_per_100": 646.3,
               "ci95": [
-                538.32,
-                650.57
+                586.54,
+                706.06
               ],
               "gate": true
             },
             {
-              "opponent": "random",
+              "opponent": "shover",
               "name": null,
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 517.09,
+              "bb_per_100": 323.14,
               "ci95": [
-                482.3,
-                551.88
+                269.8,
+                376.48
               ],
               "gate": false
             },
             {
-              "opponent": "min_bettor",
-              "name": null,
-              "stack_bb": 100,
-              "hands": 120000,
-              "bb_per_100": 354.74,
-              "ci95": [
-                307.37,
-                402.1
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "heuristic",
+              "opponent": "shover",
               "name": null,
               "stack_bb": 40,
               "hands": 120000,
-              "bb_per_100": 14.69,
+              "bb_per_100": 136.38,
               "ci95": [
-                11.62,
-                17.75
+                115.57,
+                157.19
               ],
               "gate": false
             },
             {
-              "opponent": "heuristic",
+              "opponent": "shover",
               "name": null,
-              "stack_bb": 150,
+              "stack_bb": 200,
               "hands": 120000,
-              "bb_per_100": 27.57,
+              "bb_per_100": 737.26,
               "ci95": [
-                20.57,
-                34.57
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 40,
-              "hands": 120000,
-              "bb_per_100": 241.54,
-              "ci95": [
-                218.2,
-                264.88
-              ],
-              "gate": false
-            },
-            {
-              "opponent": "calling_station",
-              "name": null,
-              "stack_bb": 150,
-              "hands": 120000,
-              "bb_per_100": 888.49,
-              "ci95": [
-                804.17,
-                972.81
+                630.97,
+                843.55
               ],
               "gate": false
             },
             {
               "opponent": "champion",
-              "name": "6max-s1-s0-1000m",
+              "name": "6max-s1-s0-3600m",
               "stack_bb": 100,
               "hands": 120000,
-              "bb_per_100": 7.29,
+              "bb_per_100": -2.38,
               "ci95": [
-                2.27,
-                12.3
+                -7.43,
+                2.67
               ],
               "gate": true
+            },
+            {
+              "opponent": "champion",
+              "name": "6max-s1-s0-3600m",
+              "stack_bb": 200,
+              "hands": 120000,
+              "bb_per_100": -2.78,
+              "ci95": [
+                -10.94,
+                5.38
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 120000,
+              "bb_per_100": 42.66,
+              "ci95": [
+                36.8,
+                48.52
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "heuristic",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 120000,
+              "bb_per_100": 112.14,
+              "ci95": [
+                92.59,
+                131.69
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 40,
+              "hands": 120000,
+              "bb_per_100": 252.63,
+              "ci95": [
+                228.1,
+                277.16
+              ],
+              "gate": false
+            },
+            {
+              "opponent": "calling_station",
+              "name": null,
+              "stack_bb": 200,
+              "hands": 120000,
+              "bb_per_100": 1177.73,
+              "ci95": [
+                1056.44,
+                1299.02
+              ],
+              "gate": false
             }
           ]
         }
       ],
-      "levels": {
-        "medium": {
-          "share": 0.5,
-          "recorded": "2026-11-30",
-          "evaluation": {
-            "candidate": "medium",
-            "report": "evaluations/6max-s1-s0-3600m-medium-2",
-            "deals": 20000,
-            "seed": 0,
-            "blinds": [
-              50,
-              100
-            ],
-            "evaluated_at": "5ab263e0fa658101e3a01b84b50ff96583baf860",
-            "results": [
-              {
-                "opponent": "heuristic",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 120000,
-                "bb_per_100": 10.05,
-                "ci95": [
-                  6.06,
-                  14.03
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "calling_station",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 120000,
-                "bb_per_100": 773.54,
-                "ci95": [
-                  725.49,
-                  821.58
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "random",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 120000,
-                "bb_per_100": 381.05,
-                "ci95": [
-                  353.19,
-                  408.9
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "min_bettor",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 120000,
-                "bb_per_100": 269.01,
-                "ci95": [
-                  232.35,
-                  305.68
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "shover",
-                "name": null,
-                "stack_bb": 100,
-                "hands": 120000,
-                "bb_per_100": 259.79,
-                "ci95": [
-                  219.97,
-                  299.61
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "hard",
-                "name": "6max-s1-s0-3600m",
-                "stack_bb": 100,
-                "hands": 120000,
-                "bb_per_100": -4.92,
-                "ci95": [
-                  -9.54,
-                  -0.3
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "heuristic",
-                "name": null,
-                "stack_bb": 40,
-                "hands": 120000,
-                "bb_per_100": 7.43,
-                "ci95": [
-                  5.22,
-                  9.64
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "heuristic",
-                "name": null,
-                "stack_bb": 150,
-                "hands": 120000,
-                "bb_per_100": 11.67,
-                "ci95": [
-                  6.39,
-                  16.95
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "calling_station",
-                "name": null,
-                "stack_bb": 40,
-                "hands": 120000,
-                "bb_per_100": 343.6,
-                "ci95": [
-                  323.16,
-                  364.05
-                ],
-                "gate": false
-              },
-              {
-                "opponent": "calling_station",
-                "name": null,
-                "stack_bb": 150,
-                "hands": 120000,
-                "bb_per_100": 1104.23,
-                "ci95": [
-                  1032.82,
-                  1175.64
-                ],
-                "gate": false
-              }
-            ]
-          }
-        }
+      "override": {
+        "by": "D-38",
+        "note": "The owner promotes it over an inconclusive 100 bb head-to-head with 6max-s1-s0-3600m (-2.58, -7.64 to +2.48 served): it passes every other gate check and the LBR rule (LBR-from-HU +67.16 against +77.14 over 100,000 deals), adds 200 bb depth and non-all-in re-raises, and passes all seven bet-audit checks (D-38).",
+        "lbr_waived": false
       }
     },
     {

@@ -364,7 +364,8 @@ pub fn shared_any_bundle(path: &Path) -> Result<&'static ServingBundle, String> 
 /// its manifest the first time it is asked for.
 pub fn shared_bundle(path: &Path) -> Result<&'static ServingBundle, String> {
     let bundle = shared_any_bundle(path)?;
-    if bundle.manifest["abstraction"] != "hu-m1" {
+    // Any heads-up abstraction (`hu-m1`, and `hu-m2` since D-38), never a multiway one.
+    if bundle_seats(bundle)? != 2 {
         return Err(format!("{} is not a heads-up bundle", path.display()));
     }
     Ok(bundle)
@@ -400,6 +401,24 @@ fn shared_early_table(path: &Path) -> Result<EarlyTable, String> {
     let table = load_table(&path)?;
     tables.push((path, table.clone()));
     Ok(table)
+}
+
+/// Refuse a legacy nine-seat early table over any six-seat bundle but the one
+/// its manifest names (`builds_on.files`), so it never plays over another graph.
+fn check_builds_on(nine: &Path, six: &ServingBundle) -> Result<(), String> {
+    let text = std::fs::read_to_string(nine.join("manifest.json")).map_err(|e| format!("{}: {e}", nine.display()))?;
+    let doc: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", nine.display()))?;
+    let wanted = &doc["builds_on"]["files"];
+    let found: serde_json::Map<String, Value> = six.manifest["files"]
+        .as_object()
+        .ok_or("a six-seat bundle without files")?
+        .iter()
+        .map(|(name, entry)| (name.clone(), entry["sha256"].clone()))
+        .collect();
+    if wanted != &Value::Object(found) {
+        return Err(format!("{} builds on another six-seat bundle", nine.display()));
+    }
+    Ok(())
 }
 
 fn is_early_nine_bundle(path: &Path) -> bool {
@@ -452,6 +471,9 @@ impl ServedLifelike {
     /// `{"heads": "<hu bundle>", "multi": "<6max bundle>", "nine": "<9max bundle>", "tau": 0.5}`.
     /// `multi` and `nine` are optional; `nine` may be either a legacy `9max-o1`
     /// early-table bundle (requiring `multi`) or a native `9max-s2` graph bundle.
+    /// A legacy `nine` plays over `nineBase` when given (the six-seat bundle it
+    /// was trained on, when that is no longer `multi`, D-38), else over `multi`,
+    /// and is refused unless that bundle's files are the ones its manifest names.
     pub fn open(config_json: &str) -> Result<ServedLifelike, String> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -459,6 +481,7 @@ impl ServedLifelike {
             heads: String,
             multi: Option<String>,
             nine: Option<String>,
+            nine_base: Option<String>,
             tau: Option<f64>,
         }
         let cfg: Config = serde_json::from_str(config_json).map_err(|e| format!("lifelike config: {e}"))?;
@@ -498,8 +521,14 @@ impl ServedLifelike {
             Some(path) => {
                 let nine_path = Path::new(path);
                 if is_early_nine_bundle(nine_path) {
-                    let six = multi_bundle_ref
-                        .ok_or_else(|| format!("{path} is an early-seat nine-max bundle and needs multi"))?;
+                    if multi_bundle_ref.is_none() {
+                        return Err(format!("{path} is an early-seat nine-max bundle and needs multi"));
+                    }
+                    let six = match cfg.nine_base.as_deref() {
+                        Some(base) => shared_any_bundle(Path::new(base))?,
+                        None => multi_bundle_ref.expect("checked above"),
+                    };
+                    check_builds_on(nine_path, six)?;
                     let early = shared_early_table(nine_path)?;
                     nine_seats = MAX_SEATS;
                     Some(
@@ -1041,6 +1070,51 @@ mod tests {
         assert!(served.act_json(&json!({"view": good}).to_string()).is_err());
         assert!(ServedLifelike::open(r#"{"heads": "/missing", "tau": -1}"#).is_err());
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn search_opens_any_heads_up_bundle_and_no_multiway_one() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-heads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let v2 = base.join("hu-m2");
+        let six = base.join("six");
+        synthetic_bundle(&v2, 0, "hu-m2", &[50]).unwrap();
+        synthetic_bundle(&six, 0, "6max-s1", &[50]).unwrap();
+        assert!(shared_bundle(&v2).is_ok());
+        assert!(shared_bundle(&six).err().unwrap().contains("is not a heads-up bundle"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn served_lifelike_plays_a_legacy_nine_on_its_own_six_seat_bundle() {
+        // D-38: the six-seat champion moved on, and the legacy nine-seat model stays on the bundle it was trained on.
+        let base = std::env::temp_dir().join(format!("rivermind-serve-nine-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let hu_path = base.join("hu");
+        let six_old = base.join("six-old");
+        let six_new = base.join("six-new");
+        let nine_path = base.join("nine");
+        synthetic_bundle(&hu_path, 0, "hu-m1", &[50]).unwrap();
+        synthetic_bundle(&six_old, 0, "6max-s1", &[50]).unwrap();
+        synthetic_bundle(&six_new, 1, "6max-s1", &[50]).unwrap();
+        crate::reference::synthetic_nine(&nine_path, &six_old, 0).unwrap();
+        let open = |base_path: Option<&Path>| {
+            let mut cfg = json!({
+                "heads": hu_path.to_str().unwrap(),
+                "multi": six_new.to_str().unwrap(),
+                "nine": nine_path.to_str().unwrap(),
+            });
+            if let Some(p) = base_path {
+                cfg["nineBase"] = json!(p.to_str().unwrap());
+            }
+            ServedLifelike::open(&cfg.to_string())
+        };
+        // Over the new six-seat bundle the early table would play another graph: refused.
+        assert!(open(None).err().unwrap().contains("builds on another six-seat bundle"));
+        assert!(open(Some(&six_new)).is_err());
+        let served = open(Some(&six_old)).unwrap();
+        assert_eq!(served.describe()["seats"], json!([2, 3, 4, 5, 6, 7, 8, 9]));
         let _ = std::fs::remove_dir_all(&base);
     }
 

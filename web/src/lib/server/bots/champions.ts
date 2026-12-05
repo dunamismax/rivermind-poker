@@ -300,13 +300,19 @@ export function isNineEarlyBundle(bundle: NineBundle | Bundle): bundle is NineBu
 export interface LoadedNine {
 	champion: Champion;
 	bundle: NineBundle | Bundle;
+	/**
+	 * The six-seat bundle a legacy early table builds on, when that is not the
+	 * six-seat champion's (D-38: `9max-o1-e50-s0` stays on `6max-s1-s0-3600m`
+	 * after `6max-s2` became the six-seat champion). Absent, it is the champion's.
+	 */
+	base?: Bundle;
 }
 
-/** Load a nine-seat champion from `models`, refusing anything but the registered early table on `six`, the champion it builds on. */
+/** Load a nine-seat champion from `models`, refusing anything but the registered early table on `six`, the six-seat model it builds on. */
 export function loadNineChampion(
 	models: string,
 	champion: Champion,
-	six: LoadedChampion
+	six: { champion: { name: string }; bundle: Bundle }
 ): NineBundle {
 	if (champion.builds_on !== six.champion.name) {
 		throw new BundleError(
@@ -334,6 +340,18 @@ export function loadNineChampion(
 	return bundle;
 }
 
+/**
+ * The six-seat bundle a legacy nine-seat champion builds on, from `models`,
+ * when it is no longer the six-seat champion (D-38). `loadNineChampion`
+ * then checks every file of it against the nine-seat bundle's manifest.
+ */
+export function loadNineBase(models: string, champion: Champion): Bundle {
+	if (champion.builds_on === undefined) {
+		throw new BundleError(`${champion.name} builds on no six-seat bundle`);
+	}
+	return loadBundle(join(models, champion.builds_on, 'bundle'));
+}
+
 /** The fewest players dealt in that a multiway champion plays; two is heads-up. */
 export const MULTIWAY_LEAST = 3;
 
@@ -354,7 +372,8 @@ export class TablePolicy implements Policy {
 		name: string,
 		heads: Bundle,
 		multi: Bundle | null = null,
-		nine: NineBundle | Bundle | null = null
+		nine: NineBundle | Bundle | null = null,
+		nineBase: Bundle | null = null
 	) {
 		this.name = name;
 		this.heads = new BlueprintPolicy(heads, { name });
@@ -362,7 +381,9 @@ export class TablePolicy implements Policy {
 		if (nine === null) {
 			this.nine = null;
 		} else if (isNineEarlyBundle(nine)) {
-			this.nine = multi === null ? null : new NineSeatPolicy(multi, nine, { name });
+			// A legacy early table plays over the six-seat bundle it builds on.
+			const base = nineBase ?? multi;
+			this.nine = multi === null || base === null ? null : new NineSeatPolicy(base, nine, { name });
 		} else {
 			this.nine = new MultiwayBlueprintPolicy(nine, { name });
 		}
@@ -529,7 +550,8 @@ export class ChampionPolicy {
 			HARD,
 			this.bundle,
 			this.multi?.bundle ?? null,
-			this.nine?.bundle ?? null
+			this.nine?.bundle ?? null,
+			this.nine?.base ?? null
 		);
 		return this.search === null
 			? table
@@ -541,7 +563,9 @@ export class ChampionPolicy {
 export const COHERENT_MEDIUM_EVALUATED: ReadonlySet<string> = new Set([
 	'hu-m1-s0-1024m',
 	'hu-m2-s0-1500m',
+	'hu-m2-s0-3500m',
 	'6max-s1-s0-3600m',
+	'6max-s2-s0-6000m',
 	'9max-o1-e50-s0'
 ]);
 
@@ -594,7 +618,13 @@ export class MediumPolicy implements Policy {
 	/** A Medium with its own memory of hands, the champions' included, for one table. */
 	forTable(): CoherentMediumPolicy {
 		return medium(
-			new TablePolicy(HARD, this.bundle, this.multi?.bundle ?? null, this.nine?.bundle ?? null)
+			new TablePolicy(
+				HARD,
+				this.bundle,
+				this.multi?.bundle ?? null,
+				this.nine?.bundle ?? null,
+				this.nine?.base ?? null
+			)
 		);
 	}
 }

@@ -123,6 +123,88 @@
 				}
 			]
 		},
+		'hu-m2-s0-3500m': {
+			deals: 6_000,
+			results: [
+				{
+					opponent: 'heuristic',
+					name: null,
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: 81.89,
+					ci95: [57.97, 105.81],
+					gate: true
+				},
+				{
+					opponent: 'calling_station',
+					name: null,
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: 310.19,
+					ci95: [287.79, 332.59],
+					gate: true
+				},
+				{
+					opponent: 'shover',
+					name: null,
+					stack_bb: 100,
+					hands: 6_000,
+					bb_per_100: 268.43,
+					ci95: [187.32, 349.53],
+					gate: false
+				},
+				{
+					opponent: 'hard',
+					name: 'hu-m2-s0-3500m',
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: -68.54,
+					ci95: [-93.43, -43.65],
+					gate: false
+				}
+			]
+		},
+		'6max-s2-s0-6000m': {
+			deals: 4_000,
+			results: [
+				{
+					opponent: 'heuristic',
+					name: null,
+					stack_bb: 100,
+					hands: 24_000,
+					bb_per_100: 78.74,
+					ci95: [50.13, 107.35],
+					gate: true
+				},
+				{
+					opponent: 'calling_station',
+					name: null,
+					stack_bb: 100,
+					hands: 24_000,
+					bb_per_100: 1007.33,
+					ci95: [902.61, 1112.04],
+					gate: true
+				},
+				{
+					opponent: 'shover',
+					name: null,
+					stack_bb: 100,
+					hands: 12_000,
+					bb_per_100: 514.05,
+					ci95: [387.7, 640.39],
+					gate: false
+				},
+				{
+					opponent: 'hard',
+					name: '6max-s2-s0-6000m',
+					stack_bb: 100,
+					hands: 24_000,
+					bb_per_100: -33.79,
+					ci95: [-52.23, -15.35],
+					gate: false
+				}
+			]
+		},
 		'6max-s1-s0-3600m': {
 			deals: 4_000,
 			results: [
@@ -230,9 +312,15 @@
 	const multiway = champions.some((c) => c.seats === 6);
 	/** The same for Medium, which plays six seats only where the six-seat model's Medium is recorded. */
 	const mediumMultiway = champions.some((c) => c.seats === 6 && (c.mediumV2 || c.medium));
-	/** Whether a nine-seat model is offered on the six-seat one, and its Medium. */
-	const nine = champions.some((c) => c.seats === 9);
-	const mediumNine = champions.some((c) => c.seats === 9 && (c.mediumV2 || c.medium));
+	/**
+	 * Whether a nine-seat model is offered on the six-seat champion, so that champion plays most
+	 * decisions at seven to nine, and its Medium. A legacy nine-seat model on an older six-seat
+	 * bundle (D-38) plays those on its own base instead, and a native one plays them itself.
+	 */
+	const sixName = champions.find((c) => c.seats === 6)?.name;
+	const onSix = (c: (typeof champions)[number]) => c.seats === 9 && c.buildsOn === sixName;
+	const nine = champions.some(onSix);
+	const mediumNine = champions.some((c) => onSix(c) && (c.mediumV2 || c.medium));
 	const wordFor = (n: number) =>
 		['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n - 2] ?? String(n);
 	/** Which hands a served model plays (P5.7), as a sentence's end. */

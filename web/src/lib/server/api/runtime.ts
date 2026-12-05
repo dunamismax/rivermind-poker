@@ -77,6 +77,7 @@ import {
 	LIFELIKE,
 	LifelikePolicy,
 	loadChampion,
+	loadNineBase,
 	loadNineChampion,
 	MEDIUM,
 	MediumPolicy,
@@ -233,6 +234,52 @@ const COHERENT_MEDIUM_EVAL_RESULTS: Readonly<Record<string, readonly p.BotResult
 			hands: 12_000,
 			bb_per_100: -70.45,
 			ci95: [-95.68, -45.22]
+		}
+	],
+	'hu-m2-s0-3500m': [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 12_000,
+			bb_per_100: 81.89,
+			ci95: [57.97, 105.81]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 12_000,
+			bb_per_100: 310.19,
+			ci95: [287.79, 332.59]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 12_000,
+			bb_per_100: -68.54,
+			ci95: [-93.43, -43.65]
+		}
+	],
+	'6max-s2-s0-6000m': [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 24_000,
+			bb_per_100: 78.74,
+			ci95: [50.13, 107.35]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 24_000,
+			bb_per_100: 1007.33,
+			ci95: [902.61, 1112.04]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 24_000,
+			bb_per_100: -33.79,
+			ci95: [-52.23, -15.35]
 		}
 	],
 	'6max-s1-s0-3600m': [
@@ -515,32 +562,35 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 	let nine: LoadedNine | null = null;
 	const nineChampion = championFor(registry, NINE_SEATS);
 	if (nineChampion !== null && nineChampion.builds_on !== undefined) {
-		if (multi !== null && nineChampion.builds_on !== multi.champion.name) {
-			// A newer six-seat champion: the nine-seat model must be trained again on it before it is served.
-			log.warn(
-				`The ${nineChampion.format} model ${nineChampion.name} builds on ${nineChampion.builds_on}, ` +
-					`not the six-seat champion ${multi.champion.name}; the trained bots play at most six seats`
+		try {
+			if (multi === null)
+				throw new Error(`it builds on ${nineChampion.builds_on}, which is not loaded`);
+			const started = performance.now();
+			// A newer six-seat champion (D-38): the legacy nine-seat model keeps playing over
+			// the six-seat bundle it was trained on, kept beside the champions, until native
+			// `9max-s2` replaces it; every file of that bundle is checked against its manifest.
+			const onChampion = nineChampion.builds_on === multi.champion.name;
+			const base = onChampion ? multi.bundle : loadNineBase(models, nineChampion);
+			const earlyBundle = loadNineChampion(
+				models,
+				nineChampion,
+				onChampion ? multi : { champion: { name: nineChampion.builds_on }, bundle: base }
 			);
-		} else {
-			try {
-				if (multi === null)
-					throw new Error(`it builds on ${nineChampion.builds_on}, which is not loaded`);
-				const started = performance.now();
-				const earlyBundle = loadNineChampion(models, nineChampion, multi);
-				nine = { champion: nineChampion, bundle: earlyBundle };
-				const seconds = ((performance.now() - started) / 1000).toFixed(1);
-				log.info(
-					`${BOT_LABELS[HARD]} plays ${nineChampion.name}: early table ${earlyBundle.path} checked against the registry in ${seconds} s ` +
-						`(early.u8 ${nineChampion.bundle.files['early.u8']}, on ${multi.champion.name})`
-				);
-			} catch (error) {
-				failed.push(nineChampion.name);
-				log.error(
-					`Could not load the ${nineChampion.format} model ${nineChampion.name} from ${models}; ` +
-						`the trained bots play at most ${multi?.champion.seats ?? 2} seats`,
-					error
-				);
-			}
+			nine = onChampion
+				? { champion: nineChampion, bundle: earlyBundle }
+				: { champion: nineChampion, bundle: earlyBundle, base };
+			const seconds = ((performance.now() - started) / 1000).toFixed(1);
+			log.info(
+				`${BOT_LABELS[HARD]} plays ${nineChampion.name}: early table ${earlyBundle.path} checked against the registry in ${seconds} s ` +
+					`(early.u8 ${nineChampion.bundle.files['early.u8']}, on ${nineChampion.builds_on})`
+			);
+		} catch (error) {
+			failed.push(nineChampion.name);
+			log.error(
+				`Could not load the ${nineChampion.format} model ${nineChampion.name} from ${models}; ` +
+					`the trained bots play at most ${multi?.champion.seats ?? 2} seats`,
+				error
+			);
 		}
 	} else if (nineChampion !== null) {
 		// Native 9-seat blueprint (P9.13 `9max-s2`, format 2 graph without `early.u8`).
@@ -661,6 +711,7 @@ function loadLifelike(
 				heads: bundlePath(models, heads.champion),
 				...(multi ? { multi: bundlePath(models, multi.champion) } : {}),
 				...(nine ? { nine: bundlePath(models, nine.champion) } : {}),
+				...(nine?.base ? { nineBase: nine.base.path } : {}),
 				tau: RECOMMENDED_TAU
 			},
 			{ addon }

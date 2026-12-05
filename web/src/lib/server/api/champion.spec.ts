@@ -416,11 +416,15 @@ describe('the registry this build was made with', () => {
 			'heuristic',
 			'calling_station'
 		]);
-		expect(described.results.every((r) => r.ci95[0] > 0)).toBe(true);
+		expect(described.results.slice(0, 2).every((r) => r.ci95[0] > 0)).toBe(true);
+		// Against the champion it replaced the lower bound is above zero too, unless the
+		// owner promoted it over an inconclusive result, which the registry records (D-30, D-38).
+		const replaced = described.results.slice(2);
+		if (!replaced.every((r) => r.ci95[0] > 0)) expect(found!.override?.by).toMatch(/^D-\d+$/);
 		// The six-seat champion is registered too, and served beside it (P5.7).
 		const six = championFor(REGISTRY, 6);
 		expect(six?.format).toBe('6-max');
-		expect(six?.abstraction).toBe('6max-s1');
+		expect(six?.abstraction).toBe('6max-s2');
 	});
 
 	// The bundle is 450 MB and lives outside Git: checked where it is kept.
