@@ -114,10 +114,13 @@ struct TournamentsView: View {
             }
             if let history = model.history.value {
                 Section {
-                    LabeledContent("Played", value: "\(history.trophies.played)")
-                    LabeledContent("Wins", value: "\(history.trophies.wins)")
-                    LabeledContent("In the money", value: "\(history.trophies.cashes)")
-                    LabeledContent("Prizes less entries", value: ConfigResponse.chips(history.trophies.net))
+                    LabeledContent("Played", value: ConfigResponse.chips(history.trophies.played))
+                    LabeledContent("Wins", value: ConfigResponse.chips(history.trophies.wins))
+                    LabeledContent("In the money", value: ConfigResponse.chips(history.trophies.cashes))
+                    LabeledContent("Prizes less entries") {
+                        Text(TournamentWords.signed(history.trophies.net))
+                            .foregroundStyle(history.trophies.net >= 0 ? Palette.greenLight.color : Palette.redLight.color)
+                    }
                     ForEach(history.results, id: \.tableID) { result in
                         Text(
                             "\(TournamentWords.ordinal(result.place)) of \(result.entrants) · \(TournamentWords.buyIn(result.buyIn))"
@@ -330,5 +333,35 @@ struct TournamentJoinPanel: View {
         .foregroundStyle(Palette.paper.text)
         .padding(.horizontal, 12)
         .padding(.top, 6)
+    }
+}
+
+/// A player's tournament trophies and totals (P11.6), shared by `ProfileView` and
+/// `PlayerProfileView` once the player has finished at least one tournament.
+struct TournamentTrophiesSection: View {
+    let trophies: TournamentTrophies
+    let summary: String
+    let identifierPrefix: String
+
+    var body: some View {
+        Section {
+            Label {
+                Text(summary)
+                    .foregroundStyle(Palette.goldLight.color)
+            } icon: {
+                Image(systemName: trophies.wins > 0 ? "trophy.fill" : "trophy")
+                    .foregroundStyle(trophies.wins > 0 ? Palette.gold.color : Palette.goldLight.color)
+            }
+            .accessibilityIdentifier("\(identifierPrefix).summary")
+            LabeledContent("Played", value: ConfigResponse.chips(trophies.played))
+            LabeledContent("Wins", value: ConfigResponse.chips(trophies.wins))
+            LabeledContent("In the money", value: ConfigResponse.chips(trophies.cashes))
+            LabeledContent("Prizes less entries") {
+                Text(TournamentWords.signed(trophies.net))
+                    .foregroundStyle(trophies.net >= 0 ? Palette.greenLight.color : Palette.redLight.color)
+            }
+        } header: {
+            Text("Tournament trophies")
+        }
     }
 }

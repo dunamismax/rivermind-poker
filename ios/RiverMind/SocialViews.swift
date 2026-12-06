@@ -186,25 +186,74 @@ struct LeaderboardView: View {
                 if board.pages > 1 {
                     Section {
                         HStack {
-                            Button("Previous") { Task { await model.load(page: board.page - 1) } }
+                            Button("Previous") { Task { await model.loadBoard(page: board.page - 1) } }
                                 .disabled(board.page <= 1)
                             Spacer()
                             Text("Page \(board.page) of \(board.pages)").font(.footnote)
                             Spacer()
-                            Button("Next") { Task { await model.load(page: board.page + 1) } }
+                            Button("Next") { Task { await model.loadBoard(page: board.page + 1) } }
                                 .disabled(board.page >= board.pages)
                         }
                         .buttonStyle(.borderless)
                     }
                 }
             }
+            tournamentBoardSection
         }
         .navigationTitle(AnalyticsWords.leaderboardTitle)
         .scrollContentBackground(.hidden)
         .kitPage()
         .disabled(model.board.busy)
-        .task(id: "\(model.period.rawValue) \(model.rank.rawValue)") { await model.load() }
+        .task(id: "\(model.period.rawValue) \(model.rank.rawValue)") { await model.loadBoard() }
+        .task(id: model.period) { await model.loadTournaments() }
+        .refreshable { await model.load(page: model.board.value?.page ?? 1) }
         .accessibilityIdentifier("leaderboard")
+    }
+
+    /// The tournament leaderboard (P11.6), mirroring `TournamentBoard.svelte` for the selected period.
+    private var tournamentBoardSection: some View {
+        Section {
+            if let error = model.tournaments.error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.redLight.color)
+            } else if let tournaments = model.tournaments.value {
+                if tournaments.entries.isEmpty {
+                    Text(TournamentWords.boardEmpty)
+                        .foregroundStyle(Palette.paperShade.text)
+                        .accessibilityIdentifier("leaderboard.tournaments.empty")
+                }
+                ForEach(tournaments.entries, id: \.rank) { entry in
+                    NavigationLink {
+                        PlayerProfileView(lobby: lobby, name: entry.name)
+                    } label: {
+                        LabeledContent {
+                            Text(TournamentWords.signed(entry.net))
+                                .foregroundStyle(entry.net >= 0 ? Palette.greenLight.color : Palette.redLight.color)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(entry.rank). \(entry.name)\(entry.you ? " (you)" : "")")
+                                    .foregroundStyle(entry.you ? Palette.goldLight.color : Palette.paper.text)
+                                Text(TournamentWords.boardRecord(wins: entry.wins, played: entry.played))
+                                    .font(.footnote)
+                                    .foregroundStyle(Palette.haze.text)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("leaderboard.tournaments.entry.\(entry.rank)")
+                }
+            } else {
+                ProgressView()
+            }
+        } header: {
+            Text(TournamentWords.boardTitle)
+                .accessibilityIdentifier("leaderboard.tournaments.title")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(TournamentWords.boardNote)
+                if let tournaments = model.tournaments.value, !tournaments.listed {
+                    Text(TournamentWords.boardUnlisted)
+                }
+            }
+        }
     }
 }
 
@@ -339,6 +388,9 @@ struct PlayerProfileView: View {
                         Text(FriendWords.hidden)
                     }
                     if let mutual = FriendWords.mutualLine(profile) { Text(mutual) }
+                }
+                if let trophies = profile.trophies, let summary = TournamentWords.trophies(trophies) {
+                    TournamentTrophiesSection(trophies: trophies, summary: summary, identifierPrefix: "player.trophies")
                 }
                 if !profile.badges.isEmpty {
                     Section {

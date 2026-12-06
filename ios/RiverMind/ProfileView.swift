@@ -61,6 +61,9 @@ struct ProfileView: View {
                 if let bankroll = model.wallet?.bankroll {
                     bankrollSection(bankroll)
                 }
+                if let trophies = model.trophies, let summary = TournamentWords.trophies(trophies) {
+                    TournamentTrophiesSection(trophies: trophies, summary: summary, identifierPrefix: "profile.trophies")
+                }
                 if !account.signedIn, model.offered {
                     signInSection
                 }
@@ -110,7 +113,10 @@ struct ProfileView: View {
                             preferredBrowserSession: .shared,
                             additionalHeaderFields: [:])
                     }
-                    if signedIn { await lobby.accountChanged(leaving: table) }
+                    if signedIn {
+                        await lobby.accountChanged(leaving: table)
+                        await model.load()
+                    }
                 }
             } label: {
                 Label("Sign in with Google", systemImage: "person.badge.key")

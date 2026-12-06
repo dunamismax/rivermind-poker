@@ -11,8 +11,20 @@ public enum TournamentWords {
         "Starting early fills the empty seats with these bots; they are labelled, and a place a bot takes pays nothing."
     public static let leaveNote =
         "Leaving a tournament under way forfeits your seat; sitting out keeps it, folding for you."
+    public static let boardTitle = "Tournaments"
+    public static let boardNote =
+        "Prizes less entries in play chips, then wins. Free tournaments count their places alone."
+    public static let boardEmpty = "No accounts have played a tournament in this period."
+    public static let boardUnlisted =
+        "Only accounts with a username are listed; guests and hidden accounts never are."
 
     static func commas(_ n: Int) -> String { ConfigResponse.chips(n) }
+
+    /// Signed comma-formatted play chips (`+1,200`, `0`, `-500`).
+    public static func signed(_ n: Int) -> String { n > 0 ? "+\(commas(n))" : commas(n) }
+
+    /// A player's tournament leaderboard summary line (`2 of 5 won`).
+    public static func boardRecord(wins: Int, played: Int) -> String { "\(wins) of \(played) won" }
 
     /// 1st, 2nd, 3rd, 4th…
     public static func ordinal(_ n: Int) -> String {
@@ -140,5 +152,11 @@ public enum TournamentWords {
         case .running: return "Level \(info.level)"
         default: return "Results"
         }
+    }
+
+    /// A player's tournament record in one line, or nil before their first (`trophiesLine` in tournament.ts).
+    public static func trophies(_ t: TournamentTrophies?) -> String? {
+        guard let t, t.played > 0 else { return nil }
+        return "Tournaments: \(t.played) played, \(t.wins) \(t.wins == 1 ? "win" : "wins"), \(t.cashes) in the money, prizes less entries \(signed(t.net))"
     }
 }

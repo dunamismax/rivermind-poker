@@ -138,4 +138,21 @@ private let signedAccount = #"""
         let sent = try JSONDecoder().decode(SignOutRequest.self, from: signOutBody)
         #expect(sent.everywhere == true)
     }
+
+    @Test func loadsTournamentTrophiesAlongsideAccount() async {
+        let history = #"""
+            {"results":[{"table_id":"t1","place":1,"entrants":6,"buy_in":1000,"prize":3900,"at":1800000000}],
+             "trophies":{"played":3,"wins":1,"cashes":2,"prizes":6000,"net":3000}}
+            """#
+        let server = FakeServer([
+            "GET /api/account": [.init(body: Data(signedAccount.utf8))],
+            "GET /api/tournaments/history": [.init(body: Data(history.utf8))],
+        ])
+        let model = AccountModel(client: APIClient(server: local, transport: server.transport))
+        await model.load()
+        #expect(model.trophies == TournamentTrophies(played: 3, wins: 1, cashes: 2, prizes: 6000, net: 3000))
+        #expect(
+            TournamentWords.trophies(model.trophies)
+                == "Tournaments: 3 played, 1 win, 2 in the money, prizes less entries +3,000")
+    }
 }

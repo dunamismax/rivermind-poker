@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import RiverMindKit
@@ -81,5 +82,87 @@ import Testing
         #expect(TournamentWords.canStart(info(status: .registering, entrants: 1, host: true)))
         #expect(!TournamentWords.canStart(info(status: .registering, entrants: 1, host: true, fill: nil)))
         #expect(!TournamentWords.canStart(info(status: .registering, host: false)))
+    }
+
+    @Test func formatsTrophiesAndSignedBoardChips() {
+        #expect(TournamentWords.signed(1250) == "+1,250")
+        #expect(TournamentWords.signed(0) == "0")
+        #expect(TournamentWords.signed(-500) == "-500")
+        #expect(TournamentWords.boardRecord(wins: 2, played: 5) == "2 of 5 won")
+        #expect(TournamentWords.trophies(nil) == nil)
+        #expect(TournamentWords.trophies(TournamentTrophies(played: 0, wins: 0, cashes: 0, prizes: 0, net: 0)) == nil)
+        #expect(
+            TournamentWords.trophies(TournamentTrophies(played: 1, wins: 1, cashes: 1, prizes: 3900, net: 2900))
+                == "Tournaments: 1 played, 1 win, 1 in the money, prizes less entries +2,900")
+        #expect(
+            TournamentWords.trophies(TournamentTrophies(played: 4, wins: 2, cashes: 3, prizes: 7000, net: -1000))
+                == "Tournaments: 4 played, 2 wins, 3 in the money, prizes less entries -1,000")
+        #expect(
+            TournamentWords.trophies(TournamentTrophies(played: 2, wins: 0, cashes: 0, prizes: 0, net: 0))
+                == "Tournaments: 2 played, 0 wins, 0 in the money, prizes less entries 0")
+    }
+}
+
+@MainActor
+@Suite struct TournamentSocialModelTests {
+    private static let cashBoardJSON = #"""
+        {"period":"week","rank":"net","page":1,"pages":2,"total":2,"min_hands":10,
+         "entries":[{"place":1,"name":"Alice","hands":25,"net":1500,"bb_per_100":12.5,"you":false}],
+         "you":{"listed":true,"place":2,"hands":20,"net":500,"bb_per_100":4.0,"reason":null}}
+        """#
+
+    private static let tournamentBoardJSON = #"""
+        {"period":"week","listed":true,
+         "entries":[
+           {"rank":1,"name":"Alice","played":5,"wins":2,"cashes":3,"net":4200,"you":false},
+           {"rank":2,"name":"Bob","played":3,"wins":0,"cashes":1,"net":-500,"you":true}
+         ]}
+        """#
+
+    private static let profileWithTrophiesJSON = #"""
+        {"name":"Alice","ref":"ref-alice","since":1800000000,"listed":true,
+         "stats":{"hands":25,"vpip":0.24,"pfr":0.18,"bb_per_100":12.5},
+         "badges":[{"key":"first_win","title":"First win","about":"Won a hand.","earned":true}],
+         "relation":null,"you":false,"mutual_hands":4,"mutual_tables":1,
+         "trophies":{"played":5,"wins":2,"cashes":3,"prizes":9200,"net":4200}}
+        """#
+
+    @Test func leaderboardLoadsCashAndTournamentBoardsTogether() async throws {
+        let server = FakeServer([
+            "GET /api/leaderboard": [.init(body: Data(Self.cashBoardJSON.utf8))],
+            "GET /api/tournaments/leaderboard": [.init(body: Data(Self.tournamentBoardJSON.utf8))],
+        ])
+        let model = LeaderboardModel(client: APIClient(server: local, transport: server.transport))
+        model.period = .all
+        await model.load()
+
+        #expect(model.board.error == nil)
+        #expect(model.board.value?.entries.count == 1)
+        #expect(model.tournaments.error == nil)
+        let tourneys = try #require(model.tournaments.value)
+        #expect(tourneys.listed)
+        #expect(tourneys.entries.count == 2)
+        #expect(tourneys.entries[0].name == "Alice")
+        #expect(tourneys.entries[1].you)
+        let query = try #require(
+            server.requests.first { $0.url?.path() == "/api/tournaments/leaderboard" }?.url?.query())
+        #expect(query == "period=all")
+
+        // Paginating the cash board preserves the tournament board.
+        await model.loadBoard(page: 2)
+        #expect(model.tournaments.value?.entries.count == 2)
+    }
+
+    @Test func playerProfileDecodesTournamentTrophies() async throws {
+        let server = FakeServer([
+            "GET /api/players/Alice": [.init(body: Data(Self.profileWithTrophiesJSON.utf8))],
+        ])
+        let model = PlayerProfileModel(client: APIClient(server: local, transport: server.transport), name: "Alice")
+        await model.load()
+        let profile = try #require(model.profile.value)
+        #expect(profile.trophies == TournamentTrophies(played: 5, wins: 2, cashes: 3, prizes: 9200, net: 4200))
+        #expect(
+            TournamentWords.trophies(profile.trophies)
+                == "Tournaments: 5 played, 2 wins, 3 in the money, prizes less entries +4,200")
     }
 }

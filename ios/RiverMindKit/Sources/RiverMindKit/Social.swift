@@ -88,20 +88,34 @@ public final class Loaded<Value: Sendable> {
     }
 }
 
-/// The leaderboards (P11.3): the period, the rank and the page shown.
+/// The leaderboards (P11.3, P11.6): the period, the rank, the cash board page and the
+/// tournament board for the same period.
 @MainActor
 @Observable
 public final class LeaderboardModel {
     public var period: LeaderboardPeriod = .week
     public var rank: LeaderboardRank = .net
     public let board = Loaded<LeaderboardResponse>()
+    public let tournaments = Loaded<TournamentBoardResponse>()
     private let client: APIClient
 
     public init(client: APIClient) { self.client = client }
 
     public func load(page: Int = 1) async {
         let (period, rank) = (period, rank)
+        async let cash: Void = board.run { try await client.leaderboard(period: period, rank: rank, page: page) }
+        async let tourneys: Void = tournaments.run { try await client.tournamentBoard(period: period) }
+        _ = await (cash, tourneys)
+    }
+
+    public func loadBoard(page: Int = 1) async {
+        let (period, rank) = (period, rank)
         await board.run { try await client.leaderboard(period: period, rank: rank, page: page) }
+    }
+
+    public func loadTournaments() async {
+        let period = period
+        await tournaments.run { try await client.tournamentBoard(period: period) }
     }
 }
 
