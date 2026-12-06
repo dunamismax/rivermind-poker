@@ -126,7 +126,7 @@ playing against themselves with Monte Carlo counterfactual regret minimization
 
 | Bot | How it plays |
 | --- | --- |
-| **RiverMind Hard** | The trained champion for the table’s size: heads-up (`hu-m1-s0-1024m`) with real-time river search and exploitability-bounded in-memory session adaptation ([search](docs/evaluations/hu-m1-s0-1024m-search-50k.md), [adaptation](docs/evaluations/p9-15-safe-adaptation.md)), six-max (`6max-s1-s0-3600m`) at three to six seats, and nine-max (`9max-o1-e50-s0`) at seven to nine |
+| **RiverMind Hard** | The trained champion for the table’s size: heads-up (`hu-m2-s0-3500m`) with real-time river search and exploitability-bounded in-memory session adaptation ([search](docs/evaluations/hu-m2-s0-3500m-search-50k.md), [adaptation](docs/evaluations/p9-15-safe-adaptation.md)), six-max (`6max-s2-s0-6000m`) at three to six seats, and nine-max (`9max-s2-s0-12000m`) at seven to nine |
 | **RiverMind Lifelike** | Human-like AI combining self-play blueprints with a behavioral prior trained on openly licensed CC-BY-4.0 human hand histories via KL-regularized search (`piKL` at τ = 0.50), with six distinct named cardroom personas held per session and entropy-calibrated pacing ([report](docs/evaluations/pikl-lifelike-pareto.md)) |
 | **RiverMind Medium** | A single coherent intermediate regular built over each format’s champion blueprint with realistic cash-game sizing, sitting strictly between Easy and Hard at 2, 6 and 9 seats ([report](docs/evaluations/easy-medium-v2.md)) |
 | **RiverMind Easy** | Coherent stochastic recreational opponent calibrated from open human play: position- and limper-aware raises, stack-aware shove defense, selective bluffs, and readable leaks ([report](docs/evaluations/easy-medium-v2.md)) |
@@ -145,9 +145,17 @@ adaptation reports are linked above):
 
 | Format | Champion | Training iterations | Against RiverMind Easy | Against the calling bot | Evaluations |
 | --- | --- | --- | --- | --- | --- |
-| Heads-up | `hu-m1-s0-1024m` | 1,024,000,000 | +58.79 (+50.09 to +67.48) | +224.92 (+208.64 to +241.20) | [checkpoint](docs/evaluations/hu-m1-s0-1024m.md), [served](docs/evaluations/hu-m1-s0-1024m-served.md) |
-| 6-max | `6max-s1-s0-3600m` | 3,600,000,000 | +20.30 (+15.02 to +25.59) | +596.27 (+540.14 to +652.41) | [checkpoint](docs/evaluations/6max-s1-s0-3600m.md), [served](docs/evaluations/6max-s1-s0-3600m-served.md) |
-| 9-max | `9max-o1-e50-s0` | 30,000,000 | +9.13 (+4.61 to +13.64) | +1219.28 (+1174.99 to +1263.57) | [checkpoint](docs/evaluations/9max-o1-e50-s0.md), [served](docs/evaluations/9max-o1-e50-s0-served.md) |
+| Heads-up | `hu-m2-s0-3500m` | 3,500,032,000 | +77.10 (+67.11 to +87.08) | +224.75 (+214.43 to +235.07) | [checkpoint](docs/evaluations/hu-m2-s0-3500m.md), [served](docs/evaluations/hu-m2-s0-3500m-served.md) |
+| 6-max | `6max-s2-s0-6000m` | 6,000,000,000 | +73.96 (+62.36 to +85.55) | +644.89 (+585.14 to +704.64) | [checkpoint](docs/evaluations/6max-s2-s0-6000m.md), [served](docs/evaluations/6max-s2-s0-6000m-served.md) |
+| 9-max | `9max-s2-s0-12000m` | 12,000,000,000 | +58.20 (+47.73 to +68.67) | +262.77 (+212.51 to +313.02) | [checkpoint](docs/evaluations/9max-s2-s0-12000m.md), [served](docs/evaluations/9max-s2-s0-12000m-served.md) |
+
+The heads-up value is over 50,000 deals. None of the three is shown to beat the
+champion it replaced: each came out even head to head (`+1.09`, `−2.58` and
+`−2.92`, every interval spanning zero) and was promoted by the owner's override
+(D-38, D-40) because it passed every other check, the exploitability rule
+included. The nine-seat model also has open defects that its
+[audit](docs/evaluations/9max-s2-s0-12000m-audit.md) publishes: its big blind
+calls too few early shoves, and it sometimes calls an open-shove with junk.
 
 [docs/models.md](docs/models.md) is the registry: every champion and every run
 put to the gate, with the hashes of its files, so each report can be

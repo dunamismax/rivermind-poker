@@ -2846,6 +2846,212 @@
         "incumbent": "9max-o1-e50-s0",
         "incumbent_report": "evaluations/9max-o1-e50-s0-lbr.json"
       }
+    },
+    {
+      "date": "2026-12-06",
+      "format": "9-max",
+      "name": "9max-s2-s0-12000m",
+      "outcome": "promoted",
+      "incumbent": "9max-o1-e50-s0",
+      "checkpoint": {
+        "abstraction": "9max-s2",
+        "iteration": 12000000000,
+        "manifest_sha256": "d05170a4240684e8f019445a88c694f2ce2c90d834b987b02f0039927e4b9e40",
+        "files": {
+          "regrets.npy": "97936fa630abe5122bf460afc7c8e4eb9e197b79a2706ec6b3460fac35df3a49",
+          "strategy.npy": "a221985a82c2420b846a03e61f203cfdfd88017ccf2fd4b3d6e11c6acf444d99"
+        },
+        "trees": [
+          {
+            "depth": 50,
+            "sha256": "0110c57bad9e8ba763c075998d1f5549d7b5af06fe3db1bf82dfa4d7990bae3f"
+          },
+          {
+            "depth": 100,
+            "sha256": "9d6dc77290c461bc540f834e63daee5c7909f37c3048293ac5584a6f65c69574"
+          },
+          {
+            "depth": 200,
+            "sha256": "69c1311b70686aea333a8c3f9753cd7073dad03ee12a28173ea5b038061e8938"
+          }
+        ],
+        "settings": {
+          "abstraction": "9max-s2",
+          "chunk_size": 1000,
+          "chunks_per_batch": 64,
+          "depths": [
+            50,
+            100,
+            200
+          ],
+          "discount_every": 4000000,
+          "discount_until": 240000000,
+          "prune_after": 120000000,
+          "prune_probability": 0.95,
+          "prune_threshold": -60000000,
+          "regret_floor": -66000000,
+          "seed": 0
+        },
+        "engine": {
+          "package": "rivermind-core 0.1.0",
+          "source_sha256": "1ad0077937a194fd22e6ffa2fff1b268a3e1deec3ae5d95b45c840a448f2d71c"
+        },
+        "trained_by": "ec31aed1f2cecafc80c8140f10ed64d7a880ed9f",
+        "cards": {
+          "seed": 0,
+          "table_set": "c1975de06282f441aa48447f02d9ad893743d50252de7d11800d813ee5f3e73b",
+          "sha256": {
+            "flop.npy": "a3b4d551c1e0f06aefa22310e9a7a9ca76b9b18b4b9cecb9cd5bca754138e8ba",
+            "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+            "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+            "flop_centroids.npy": "9b1a06466e0f252db7eb410ba6dd5e82bbff768b181d9e9f53c9a704fd33501a",
+            "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+            "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+            "river.npy": "2c89cf9411af82885c48ebc27ccde1526fddfd6d39aa08272c3664534f16ae3a",
+            "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+            "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+            "river_centroids.npy": "85b4ddd8ef97d0ebc6e762e0417ae5f34a55737446d284f03ed51561b1d96417",
+            "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+            "turn.npy": "bde6194972f5eeec56018530e2bf0399861b05142716a724e14f7dc00c7bc605",
+            "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+            "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+            "turn_centroids.npy": "6d41f7579e48b407ab605f2e4da6d61b63dd702141602e9ca9c208f1316124cd",
+            "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+          }
+        }
+      },
+      "bundle": {
+        "levels": 255,
+        "table_set": "c1975de06282f441aa48447f02d9ad893743d50252de7d11800d813ee5f3e73b",
+        "files": {
+          "flop.u16": "1ad584df6404ba6491d532f19c66c435b1eaa4cc8d53538a1bef1d402b464c93",
+          "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+          "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+          "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+          "river.u16": "4657aca8032b2829dcbab327cd408a4d5bca090f948813cff2606ffbddd9d4fb",
+          "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+          "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+          "strategy.u8": "0c6fedb5c1b7f2856ea87df5b10e64bde2436197dd591f91ef42e62d00696495",
+          "trees.json": "c0f30ccc30bafc7d97076f95cc8dfb9a6fdfb13b708ab1df16cd3b10aaba9a78",
+          "turn.u16": "b4c6a7ba9210826d7b4762bb9d246f7abbcfdbd7c270ad491df44d24ef802a63",
+          "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+          "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+        }
+      },
+      "evaluations": [
+        {
+          "candidate": "checkpoint",
+          "report": "evaluations/9max-s2-s0-12000m.json",
+          "sha256": "f6b28eb202eae3a8a68f83bd6e88d93ad3abaedea6df7c68b7d99e412781836d",
+          "outcome": "inconclusive",
+          "deals": 20000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 57.7,
+              "ci95_bb_per_100": [
+                47.23,
+                68.18
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 262.04,
+              "ci95_bb_per_100": [
+                211.8,
+                312.28
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": -3.13,
+              "ci95_bb_per_100": [
+                -10.22,
+                3.96
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "9max-o1-e50-s0"
+            }
+          ]
+        },
+        {
+          "candidate": "bundle",
+          "report": "evaluations/9max-s2-s0-12000m-served.json",
+          "sha256": "0f89b867e2ebe2e39ff221dade0c48ddaa010a56a31ae90ca46d5fe8620eaef1",
+          "outcome": "inconclusive",
+          "deals": 20000,
+          "seed": 0,
+          "checks": [
+            {
+              "opponent": "heuristic",
+              "stack_bb": 100,
+              "bb_per_100": 58.2,
+              "ci95_bb_per_100": [
+                47.73,
+                68.67
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "calling_station",
+              "stack_bb": 100,
+              "bb_per_100": 262.77,
+              "ci95_bb_per_100": [
+                212.51,
+                313.02
+              ],
+              "passed": true,
+              "outcome": "passed"
+            },
+            {
+              "opponent": "incumbent",
+              "stack_bb": 100,
+              "bb_per_100": -2.92,
+              "ci95_bb_per_100": [
+                -9.99,
+                4.16
+              ],
+              "passed": false,
+              "outcome": "inconclusive",
+              "incumbent": "9max-o1-e50-s0"
+            }
+          ]
+        }
+      ],
+      "note": "Owner's override (D-40): head to head inconclusive against 9max-o1-e50-s0 (-2.92, -9.99 to +4.16 served); LBR +47.37 against +56.53; open defects: the big blind under-calls early shoves (static KK vs a 100 bb UTG shove 41%) and the 96s/32o junk-call check fails.",
+      "override": {
+        "by": "D-40",
+        "gate": "inconclusive",
+        "decided": "2026-12-06"
+      },
+      "lbr": {
+        "report": "evaluations/9max-s2-s0-12000m-lbr.json",
+        "sha256": "82c26bc7109ed641e40bcea0423d2ad42bfb9c064fc7f4d5b4405136625c41bb",
+        "lbr_bb_per_100": 47.37,
+        "ci95_bb_per_100": [
+          45.26,
+          49.47
+        ],
+        "incumbent_lbr_bb_per_100": 56.53,
+        "incumbent_ci95_bb_per_100": [
+          54.31,
+          58.76
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "9max-o1-e50-s0",
+        "incumbent_report": "evaluations/9max-o1-e50-s0-lbr.json"
+      }
     }
   ],
   "levels": [

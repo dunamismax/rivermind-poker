@@ -255,15 +255,16 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 	await expect(six.getByText('The strategy this site serves')).toBeVisible();
 	await expect(six.getByText(/goes to the heads-up model instead/)).toBeVisible();
 	await expect(hard.getByText(/the hands at bigger tables where only two are left/)).toBeVisible();
-	// The nine-seat model (P5.6, option 1), described as the six-seat model with an early-seat table.
+	// The native nine-seat model (D-40), which plays every hand with seven to nine dealt in.
 	const nine = page.getByRole('region', { name: 'RiverMind Hard, 9-max' });
 	await expect(
-		nine.getByText(/At tables of seven to nine RiverMind Hard plays the six-seat model/)
+		nine.getByText(/plays every hand with seven to nine players dealt in/)
 	).toBeVisible();
 	await expect(nine.getByText('The strategy this site serves')).toBeVisible();
-	await expect(nine.getByText(/Its early table’s SHA-256/)).toBeVisible();
-	// Promoted by the owner although even with the model before it (D-30), and the page says so.
-	await expect(nine.getByText(/Served by the owner’s decision \(D-30\)/)).toBeVisible();
+	await expect(nine.getByText(/Its strategy file’s SHA-256/)).toBeVisible();
+	// Promoted by the owner although even with the model before it (D-40), with its open defects.
+	await expect(nine.getByText(/Served by the owner’s decision \(D-40\)/)).toBeVisible();
+	await expect(nine.getByText(/under-calls early shoves/)).toBeVisible();
 	// RiverMind Lifelike (P10.3/P10.4): honest human-data + piKL explanation and evaluation links (D-7).
 	const lifelike = page.getByRole('region', { name: 'RiverMind Lifelike' });
 	await expect(lifelike).toBeVisible();

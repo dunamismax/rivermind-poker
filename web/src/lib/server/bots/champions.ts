@@ -582,7 +582,8 @@ export const COHERENT_MEDIUM_EVALUATED: ReadonlySet<string> = new Set([
 	'hu-m2-s0-3500m',
 	'6max-s1-s0-3600m',
 	'6max-s2-s0-6000m',
-	'9max-o1-e50-s0'
+	'9max-o1-e50-s0',
+	'9max-s2-s0-12000m'
 ]);
 
 /**

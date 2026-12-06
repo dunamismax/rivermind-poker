@@ -252,6 +252,47 @@
 				}
 			]
 		},
+		'9max-s2-s0-12000m': {
+			deals: 4_000,
+			results: [
+				{
+					opponent: 'heuristic',
+					name: null,
+					stack_bb: 100,
+					hands: 36_000,
+					bb_per_100: 45.61,
+					ci95: [20.69, 70.52],
+					gate: true
+				},
+				{
+					opponent: 'calling_station',
+					name: null,
+					stack_bb: 100,
+					hands: 36_000,
+					bb_per_100: 1214.48,
+					ci95: [1128.7, 1300.25],
+					gate: true
+				},
+				{
+					opponent: 'shover',
+					name: null,
+					stack_bb: 100,
+					hands: 18_000,
+					bb_per_100: 569.18,
+					ci95: [439.45, 698.92],
+					gate: false
+				},
+				{
+					opponent: 'hard',
+					name: '9max-s2-s0-12000m',
+					stack_bb: 100,
+					hands: 36_000,
+					bb_per_100: -50.2,
+					ci95: [-67.31, -33.1],
+					gate: false
+				}
+			]
+		},
 		'9max-o1-e50-s0': {
 			deals: 4_000,
 			results: [
@@ -343,7 +384,9 @@
 				: 'and it plays tables of 2 seats only'
 			: seats === 6 && biggest
 				? 'and it plays hands of three to six players, at tables of three to six seats, and almost every decision at tables of seven to nine (below)'
-				: `and it plays hands of three to ${wordFor(seats)} players, at tables of three to ${wordFor(seats)} seats`;
+				: seats === 9 && bigger
+					? 'and it plays every hand with seven to nine players dealt in; at its tables a hand with three to six dealt in goes to the six-seat model, and one with two to the heads-up model'
+					: `and it plays hands of three to ${wordFor(seats)} players, at tables of three to ${wordFor(seats)} seats`;
 	const opponentName = (row: { opponent: string; name: string | null }) =>
 		row.opponent === 'champion'
 			? `The champion before it${row.name ? ` (${row.name})` : ''}`

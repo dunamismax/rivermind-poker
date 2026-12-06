@@ -140,3 +140,27 @@ nice -n 19 crates/target/release/easy-medium-eval \
 | **RiverMind Medium** vs `shover` at 100 bb | **+268.43** (+187.32 to +349.53), 6,000 hands | **+514.05** (+387.70 to +640.39), 12,000 hands |
 
 Every rung of the ladder still has its 95% lower bound above zero on both. Medium on the v2 bundles opens 0% of hands all-in at 100 and 200 bb in every format, calls a 100 bb shove with `KK`, `QQ`, `JJ` and `AKs` and never with `96s` or `32o`, and never folds the river nuts.
+
+---
+
+## 6. The native nine-seat model (D-40, 2026-12-06)
+
+`9max-s2-s0-12000m` became the nine-seat champion on 2026-12-06 (D-40), so RiverMind Medium at seven to nine dealt in is now made from it. The same evaluation as section 5, with the same seed (`20261204`), `MEDIUM_BP_WEIGHT = 0.44` and deal counts, with the native bundle as `--nine`; the heads-up and 6-max rows reproduce section 5's exactly. Raw JSON: [`easy-medium-v2-nine-s2.json`](easy-medium-v2-nine-s2.json).
+
+```sh
+nice -n 19 crates/target/release/easy-medium-eval \
+  --hu artifacts/models/hu-m2-s0-3500m/bundle --six artifacts/models/6max-s2-s0-6000m/bundle \
+  --nine artifacts/models/9max-s2-s0-12000m/bundle \
+  --deals-hu 6000 --deals-six 4000 --deals-nine 4000 --seed 20261204 --threads 3 \
+  --out docs/evaluations/easy-medium-v2-nine-s2.json
+```
+
+| Matchup (100 bb) | 9-max `9max-s2-s0-12000m` (36,000 hands) |
+| --- | ---: |
+| **RiverMind Hard** vs RiverMind Medium | **+50.20** (+33.10 to +67.31) |
+| **RiverMind Medium** vs RiverMind Easy | **+45.61** (+20.69 to +70.52) |
+| **RiverMind Hard** vs RiverMind Easy | **+46.30** (+23.04 to +69.56) |
+| **RiverMind Medium** vs Calling bot | **+1,214.48** (+1,128.70 to +1,300.25) |
+| **RiverMind Medium** vs `shover` at 100 bb | **+569.18** (+439.45 to +698.92), 18,000 hands |
+
+Medium sits strictly between Easy and Hard at nine seats, every lower bound above zero. Its nine-seat sizing audit: VPIP `21.0%`, PFR `12.3%`, limps `1.7%`, opens `3.01 / 3.78 / 4.67` bb with 0 / 1 / 2+ limpers, 3-bets `3.15×` in position and `4.09×` out of position, every 3-bet and 4-bet non-all-in, and no 100 or 200 bb open-shoves.
