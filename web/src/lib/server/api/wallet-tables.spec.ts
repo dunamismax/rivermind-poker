@@ -83,6 +83,50 @@ describe('wallets at the tables', () => {
 		await checkLedgersOf(server.site.wallet, [alice.playerId]);
 	});
 
+	it('counts locked SNG and MTT buy-ins in chips_in_play to block the bust-reload exploit (P12.1)', async () => {
+		const server = await serve(4);
+		const alice = await Player.create(server);
+		// Park all 20,000 chips in a registering 10,000-chip SNG and a registering 10,000-chip MTT.
+		const sng = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			seats: 2,
+			buy_in: 10_000,
+			bots: 'calling_station'
+		});
+		const mtt = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			kind: 'mtt',
+			field: 12,
+			seats: 6,
+			buy_in: 10_000,
+			bots: 'calling_station'
+		});
+		expect(await alice.balance()).toBe(0);
+		const parked = await alice.json<p.WalletResponse>('GET', '/api/wallet');
+		expect(parked.bankroll!.chips_in_play).toBe(20_000);
+		expect(parked.bankroll!.net).toBe(0);
+		expect(parked.reloads![1].available).toBe(false);
+		expect((await alice.request('POST', '/api/wallet/reload', { kind: 'bust' })).status).toBe(409);
+
+		// Start the MTT: active MTT buy-in still counts while Alice is in the field.
+		expect((await alice.request('POST', `/api/tournaments/${mtt.table_id}/start`)).status).toBe(
+			204
+		);
+		const running = await alice.json<p.WalletResponse>('GET', '/api/wallet');
+		expect(running.bankroll!.chips_in_play).toBe(20_000);
+		expect(running.reloads![1].available).toBe(false);
+		expect((await alice.request('POST', '/api/wallet/reload', { kind: 'bust' })).status).toBe(409);
+
+		// Unregister from the SNG: 10,000 returns to balance, 10,000 stays locked in running MTT.
+		expect(
+			(await alice.request('POST', `/api/tournaments/${sng.table_id}/unregister`)).status
+		).toBe(204);
+		const half = await alice.json<p.WalletResponse>('GET', '/api/wallet');
+		expect(half.balance).toBe(10_000);
+		expect(half.bankroll!.chips_in_play).toBe(10_000);
+		expect(half.bankroll!.net).toBe(0);
+		await server.tables.mtts.cancel(mtt.table_id);
+		await checkLedgersOf(server.site.wallet, [alice.playerId]);
+	});
+
 	it.each([0, 1, 2])('balance every ledger through random play (seed %i)', async (seed) => {
 		const server = await serve(seed);
 		const outcome = await randomPlay(server, seed, 600, (ids) =>

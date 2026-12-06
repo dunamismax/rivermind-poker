@@ -3,6 +3,7 @@
 // moved to keep the tables even, tables broken down to a final table, and the pool paid.
 import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
+import { Action } from '../engine/state.ts';
 import { balancePlan, tableSizes, type MttState } from './mtt.ts';
 import { Player, TestServer, tick } from './tables.testing.ts';
 import { STARTING_GRANT } from './wallet.ts';
@@ -241,9 +242,221 @@ describe('multi-table tournaments over the API', () => {
 		for (const bad of [
 			{ kind: 'mtt', field: 7 },
 			{ kind: 'mtt', seats: 4 },
-			{ kind: 'mtt', bots: 'lifelike' }
+			{ kind: 'mtt', bots: 'lifelike' },
+			{ kind: 'mtt', buy_in: 123 },
+			{ kind: 'mtt', level_seconds: 99 }
 		]) {
 			expect((await alice.request('POST', '/api/tournaments', bad)).status).toBe(400);
 		}
+	});
+
+	it('enforces maxTables, evicts abandoned registering MTTs and enforces mutual blocks (P12.1)', async () => {
+		const server = await new TestServer({
+			seed: 34,
+			tables: { maxTables: 2, idleSeconds: 100 }
+		}).start();
+		servers.push(server);
+		const alice = await Player.create(server);
+		const bob = await Player.create(server);
+		const carol = await Player.create(server);
+
+		// A 12-player 6-seat MTT reserves 2 table slots (fills maxTables = 2).
+		const made = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			kind: 'mtt',
+			field: 12,
+			seats: 6,
+			buy_in: 1000,
+			bots: 'calling_station'
+		});
+		expect(await alice.balance()).toBe(STARTING_GRANT - 1000);
+		// Another cash table or MTT cannot bypass maxTables.
+		expect((await bob.request('POST', '/api/tables', { seats: 2 })).status).toBe(503);
+		expect(
+			(
+				await bob.request('POST', '/api/tournaments', {
+					kind: 'mtt',
+					field: 12,
+					seats: 6,
+					buy_in: 0
+				})
+			).status
+		).toBe(503);
+
+		// Mutual blocks are enforced on MTT registration (both directions).
+		await server.site.safety.setRelation(alice.playerId, bob.playerId, 'block');
+		expect(
+			(await bob.request('POST', `/api/tournaments/${made.table_id}/register`, {})).status
+		).toBe(409);
+		expect(
+			(await bob.json<p.TournamentListResponse>('GET', '/api/tournaments')).tournaments[0].blocked
+		).toBe(true);
+		await server.site.safety.setRelation(carol.playerId, alice.playerId, 'block');
+		expect(
+			(await carol.request('POST', `/api/tournaments/${made.table_id}/register`, {})).status
+		).toBe(409);
+
+		// Once abandoned for idleSeconds, creating another table evicts the registering MTT and refunds Alice.
+		server.clock.advance(101);
+		const cash = await bob.request('POST', '/api/tables', { seats: 2, bots: null });
+		expect(cash.status, await cash.clone().text()).toBe(201);
+		await server.tables.settled();
+		expect(server.tables.mtts.states.has(made.table_id)).toBe(false);
+		expect(await alice.balance()).toBe(STARTING_GRANT);
+	});
+
+	it('resolves private MTT invites via /api/invites/:code and lets spectators & eliminated entrants watch over /ws (P12.1)', async () => {
+		const server = await serve(35);
+		const alice = await Player.create(server);
+		const bob = await Player.create(server);
+		const carol = await Player.create(server);
+
+		// Private MTT: invite returned, resolved via /api/invites/:code, wrong code is 404.
+		const priv = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			kind: 'mtt',
+			field: 12,
+			seats: 6,
+			buy_in: 1000,
+			bots: 'calling_station',
+			private: true
+		});
+		expect(priv.invite).toEqual(expect.any(String));
+		expect((await bob.request('GET', '/api/invites/wrong-code')).status).toBe(404);
+		const invited = await bob.json<p.TableSummary>('GET', `/api/invites/${priv.invite}`);
+		expect(invited).toMatchObject({
+			table_id: priv.table_id,
+			private: true,
+			tournament: { kind: 'mtt', status: 'registering', buy_in: 1000 }
+		});
+		// Register using the invite code via /api/tournaments/:id/register.
+		const reg = await bob.json<p.NewTableResponse>(
+			'POST',
+			`/api/tournaments/${priv.table_id}/register`,
+			{ invite: priv.invite }
+		);
+		expect(reg.invite).toBe(priv.invite);
+		expect((await alice.request('POST', `/api/tournaments/${priv.table_id}/start`)).status).toBe(
+			204
+		);
+		const privState = server.tables.mtts.states.get(priv.table_id)!;
+		// Carol (non-entrant) cannot watch a private MTT table over /ws.
+		const cs = await carol.socket();
+		cs.send({ type: 'join_table', table_id: privState.tables[0] });
+		expect((await cs.error()).code).toBe('unknown_table');
+		// Bob leaves (eliminated from private MTT) and can still watch any open table of that private MTT.
+		const bobTable = privState.tables.find(
+			(t) => server.runner(t).table.seatOf(bob.playerId) !== null
+		)!;
+		await server.runner(bobTable).leave(bob.playerId);
+		await until(
+			() => privState.places.some((x) => x.player_id === bob.playerId),
+			'Bob eliminated from private MTT'
+		);
+		const bs = await bob.socket();
+		const watchedPriv = await bs.join(privState.tables[0]);
+		expect(watchedPriv.table_id).toBe(privState.tables[0]);
+
+		// Public MTT: non-entrant Carol can watch an open table over /ws.
+		const pub = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			kind: 'mtt',
+			field: 12,
+			seats: 6,
+			buy_in: 0,
+			bots: 'calling_station',
+			private: false
+		});
+		expect((await alice.request('POST', `/api/tournaments/${pub.table_id}/start`)).status).toBe(
+			204
+		);
+		const pubState = server.tables.mtts.states.get(pub.table_id)!;
+		const watchedPub = await cs.join(pubState.tables[0]);
+		expect(watchedPub.table_id).toBe(pubState.tables[0]);
+		expect(watchedPub.view.private).toBe(false);
+	});
+
+	it('breaks simultaneous MTT busts by starting stack rather than entrant order (P12.1)', async () => {
+		// Deterministic dealer: places As/Ah at indices 2 & 5 (button's hole cards) and Ac/Ad at
+		// indices 6 & 7 (flop), so the button makes quad Aces and busts both other seats together.
+		const quadAcesDealer = () => ({
+			below: (bound: number) =>
+				bound === 52 ? 2 : bound === 51 ? 5 : bound === 50 ? 7 : bound === 49 ? 6 : bound - 1,
+			botSeed: () => 1n
+		});
+		const server = await new TestServer({
+			seed: 36,
+			tables: { idleSeconds: 1e9 },
+			runner: { dealer: quadAcesDealer }
+		}).start();
+		servers.push(server);
+		const alice = await Player.create(server);
+		const bob = await Player.create(server);
+		const carol = await Player.create(server);
+		const made = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			kind: 'mtt',
+			field: 12,
+			seats: 6,
+			buy_in: 0,
+			bots: null
+		});
+		await bob.request('POST', `/api/tournaments/${made.table_id}/register`, {});
+		await carol.request('POST', `/api/tournaments/${made.table_id}/register`, {});
+		server.tables.mtts.stackFor = () => 10_000;
+		expect((await alice.request('POST', `/api/tournaments/${made.table_id}/start`)).status).toBe(
+			204
+		);
+		const state = server.tables.mtts.states.get(made.table_id)!;
+		expect(state.tables).toHaveLength(1);
+		const runner = server.runner(state.tables[0]);
+		await server.settle();
+		expect(runner.table.handNo).toBe(1);
+		// On hand 2, the button advances by one seat from hand 1's button and will hold quad 3s.
+		// Between the two other seats, give the entrant earlier in `state.entrants` the LARGER stack (500)
+		// and the later entrant the SMALLER stack (100): starting-stack tie-break must place the
+		// larger stack ahead (2nd) and the smaller stack behind (3rd).
+		const winnerSeat = (runner.table.hand!.button + 1) % 3;
+		const loserSeats = [0, 1, 2].filter((s) => s !== winnerSeat);
+		const pA = runner.table.seats[loserSeats[0]]!;
+		const pB = runner.table.seats[loserSeats[1]]!;
+		const idxA = state.entrants.findIndex((e) => e.player_id === pA.playerId);
+		const idxB = state.entrants.findIndex((e) => e.player_id === pB.playerId);
+		const [earlier, later] = idxA < idxB ? [pA, pB] : [pB, pA];
+
+		// Between hands 1 and 2 (after hand 1 settles its stacks, before hand 2 deals), set
+		// stacks to 10_000 / 500 / 100 so winnerSeat busts both `earlier` and `later` together.
+		let armed = true;
+		runner.beforePublish.push((r) => {
+			if (!armed || r.table.handInProgress || r.table.handNo !== 1) return;
+			armed = false;
+			r.table.seats[winnerSeat]!.stack = 10_000;
+			earlier.stack = 500;
+			later.stack = 100;
+		});
+		while (runner.table.handNo === 1 && runner.table.handInProgress) {
+			const toAct = runner.table.toAct!;
+			const acting = runner.table.seats[toAct]!;
+			await runner.act(acting.playerId, Action.fold());
+		}
+		await server.settle();
+		expect(runner.table.handNo).toBe(2);
+		expect(runner.table.hand!.button).toBe(winnerSeat);
+		expect(runner.table.hand!.startingStacks[runner.table.seatOf(earlier.playerId)!]).toBe(500);
+		expect(runner.table.hand!.startingStacks[runner.table.seatOf(later.playerId)!]).toBe(100);
+		// Put all three players all-in on hand 2 so winnerSeat busts both `earlier` and `later` together.
+		while (runner.table.handNo === 2 && runner.table.handInProgress) {
+			const toAct = runner.table.toAct!;
+			const acting = runner.table.seats[toAct]!;
+			const legal = runner.table.view(toAct)!.legal!;
+			const action =
+				legal.raiseKind !== null
+					? Action.of(legal.raiseKind, legal.maxTo)
+					: legal.canCheck
+						? Action.check()
+						: Action.call();
+			await runner.act(acting.playerId, action);
+		}
+		await until(() => state.status === 'finished', 'simultaneous bust finished MTT');
+		const placeOf = (id: string) => state.places.find((x) => x.player_id === id)!.place;
+		expect(placeOf(earlier.playerId)).toBe(2);
+		expect(placeOf(later.playerId)).toBe(3);
+		expect(placeOf(runner.table.seats[winnerSeat]!.playerId)).toBe(1);
 	});
 });

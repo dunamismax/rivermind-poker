@@ -202,6 +202,7 @@ export function playerStats(
 			if (practice < limit) practice += 1;
 			continue;
 		}
+		if (hand.tournament) continue;
 		if (counted === limit) continue;
 		counted += 1;
 		const won = mine.net;

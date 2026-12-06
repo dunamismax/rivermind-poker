@@ -241,6 +241,17 @@ describe('Sit-and-Go tournaments over the API', () => {
 		);
 		expect(board).toEqual({ period: 'all', entries: [], listed: false });
 
+		// Tournament hands are never marked Practice and stay out of both cash and practice stats (P12.1).
+		const played = await won.json<p.HandListResponse>('GET', '/api/hands');
+		expect(played.hands.length).toBeGreaterThan(0);
+		expect(played.hands.every((h) => h.practice === false)).toBe(true);
+		const stats = await won.json<p.StatsResponse>('GET', '/api/stats');
+		expect(stats.hands).toBe(0);
+		expect(stats.practice_hands).toBe(0);
+		const analytics = await won.json<p.AnalyticsResponse>('GET', '/api/analytics');
+		expect(analytics.stats.hands).toBe(0);
+		expect(analytics.stats.practice_hands).toBe(0);
+
 		// The finished table stays for its results, then closes paying nothing more.
 		server.clock.advance(400);
 		await server.settle();

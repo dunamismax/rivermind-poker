@@ -65,11 +65,11 @@ describe.skipIf(!url)('tournaments on PostgreSQL', () => {
 		await first.settle();
 		const before = first.runner(tableId).tournament!;
 		expect(before.status).toBe('running');
-		const saved = await db.execute<{ practice: boolean; status: string }>(
-			sql`SELECT practice, state->'lobby'->'tournament'->>'status' AS status FROM poker_tables WHERE id = ${tableId}`
+		const saved = await db.execute<{ practice: boolean; tournament: boolean; status: string }>(
+			sql`SELECT practice, tournament, state->'lobby'->'tournament'->>'status' AS status FROM poker_tables WHERE id = ${tableId}`
 		);
-		// Its hands stay out of the cash boards and stats, as practice hands do.
-		expect(saved.rows[0]).toEqual({ practice: true, status: 'running' });
+		// Tournament tables are flagged `tournament`, never `practice`, so hands stay out of cash stats without inflating practice_hands (P12.1).
+		expect(saved.rows[0]).toEqual({ practice: false, tournament: true, status: 'running' });
 		await first.stop();
 		servers.splice(servers.indexOf(first), 1);
 
@@ -122,5 +122,16 @@ describe.skipIf(!url)('tournaments on PostgreSQL', () => {
 			'/api/tournaments/history'
 		);
 		expect(history.trophies).toEqual({ played: 1, wins: 1, cashes: 1, prizes: 2000, net: 1000 });
+		// Tournament hands appear in /hands without the Practice label and do not count in cash or practice stats (P12.1).
+		const wonPlayer = Player.from(third, won);
+		const handsList = await wonPlayer.json<p.HandListResponse>('GET', '/api/hands');
+		expect(handsList.hands.length).toBeGreaterThan(0);
+		expect(handsList.hands.every((h) => h.practice === false)).toBe(true);
+		const stats = await wonPlayer.json<p.StatsResponse>('GET', '/api/stats');
+		expect(stats.hands).toBe(0);
+		expect(stats.practice_hands).toBe(0);
+		const analytics = await wonPlayer.json<p.AnalyticsResponse>('GET', '/api/analytics');
+		expect(analytics.stats.hands).toBe(0);
+		expect(analytics.stats.practice_hands).toBe(0);
 	});
 });

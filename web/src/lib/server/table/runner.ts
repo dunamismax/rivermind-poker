@@ -321,6 +321,8 @@ export class TableRunner {
 	private tournamentCredits: TournamentCredit[] = [];
 	/** Finishes not yet taken by a hook, which stores them with the next save. */
 	private tournamentResults: TournamentResult[] = [];
+	/** Ordered departures captured before hooks drain `table.departures`, for MTT bust tie-breaks (P12.1). */
+	private mttDepartures: Departure[] = [];
 
 	constructor(
 		tableId: string,
@@ -411,8 +413,14 @@ export class TableRunner {
 	 */
 	private tournamentStep(): void {
 		const state = this.tournament;
-		if (state === null || state.mtt !== undefined) return; // an MTT's coordinator does the rest
+		if (state === null) return;
 		const table = this.table;
+		if (state.mtt !== undefined) {
+			for (const d of table.departures) {
+				if (d.left) this.mttDepartures.push(d);
+			}
+			return; // an MTT's coordinator does the rest
+		}
 		const now = this.options.clock.now();
 		if (state.status === 'registering') {
 			for (const d of table.departures) {
@@ -542,6 +550,11 @@ export class TableRunner {
 	/** Finishes recorded since the last take; a hook stores them with its save. */
 	takeTournamentResults(): TournamentResult[] {
 		return this.tournamentResults.splice(0);
+	}
+
+	/** Ordered departures captured since the last take, for an MTT's coordinator (P12.1). */
+	takeMttDepartures(): Departure[] {
+		return this.mttDepartures.splice(0);
 	}
 
 	/**

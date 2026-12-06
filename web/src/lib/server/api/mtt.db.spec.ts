@@ -86,8 +86,16 @@ describe.skipIf(!url)('multi-table tournaments on PostgreSQL', () => {
 		expect(state.status).toBe('running');
 		expect(state.tables).toEqual(before.tables);
 		for (const t of state.tables) expect(second.runner(t).table.tournament).toBe(true);
-		// Alice leaves her table: once no person is left, the bots are placed by chips.
+		// Restored MTT humans are marked disconnected until they rejoin via /ws (P12.1).
 		const at2 = state.tables.find((t) => second.runner(t).table.seatOf(alice.playerId) !== null)!;
+		const aliceSeat = second.runner(at2).table.seatOf(alice.playerId)!;
+		expect(second.runner(at2).table.seats[aliceSeat]!.connected).toBe(false);
+		// MTT tables are marked `tournament = true, practice = false` (P12.1).
+		const tableFlags = await db.execute<{ practice: boolean; tournament: boolean }>(
+			sql`SELECT practice, tournament FROM poker_tables WHERE id = ${at2}`
+		);
+		expect(tableFlags.rows).toEqual([{ practice: false, tournament: true }]);
+		// Alice leaves her table: once no person is left, the bots are placed by chips.
 		await second.runner(at2).leave(alice.playerId);
 		await until(() => state.status === 'finished', 'the MTT finished');
 		const mine = state.places.find((x) => x.player_id === alice.playerId)!;

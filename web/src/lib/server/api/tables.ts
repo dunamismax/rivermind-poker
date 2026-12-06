@@ -37,7 +37,7 @@
  * connected to a restored table yet, so its people are marked disconnected
  * until they rejoin.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { Voice } from './voice.ts';
 import type * as p from '../../protocol-v2.ts';
 import { ChampionPolicy, HARD } from '../bots/champions.ts';
@@ -413,16 +413,42 @@ export class Tables {
 	}
 
 	/**
-	 * A player's chips at wallet tables (P11.2): stacks, chips in a hand under way and
-	 * waiting rebuys. Practice chips never came from a wallet.
+	 * A player's chips at wallet tables and locked tournament entries (P11.2, P12.1):
+	 * cash stacks, chips in a hand under way, waiting rebuys, and buy-ins locked in
+	 * registering or active Sit-and-Go and multi-table tournaments. Practice chips never
+	 * came from a wallet.
 	 */
 	chipsInPlay(playerId: string): number {
 		let chips = 0;
 		for (const runner of this.manager.tables.values()) {
-			if (runner.closed || runner.practice !== null || runner.tournament !== null) continue;
+			if (runner.closed || runner.practice !== null) continue;
+			if (runner.tournament !== null) {
+				const t = runner.tournament;
+				if (
+					t.mtt === undefined &&
+					(t.status === 'registering' || t.status === 'running') &&
+					runner.table.seatOf(playerId) !== null
+				) {
+					chips += t.buy_in;
+				}
+				continue;
+			}
 			for (const [seat, player] of runner.table.players()) {
 				if (player.playerId !== playerId) continue;
 				chips += runner.table.stackOf(seat) + runner.table.inPotOf(seat) + player.pendingRebuy;
+			}
+		}
+		for (const state of this.mtts.states.values()) {
+			if (state.buy_in <= 0) continue;
+			if (state.status === 'registering') {
+				if (state.registered.some((e) => e.player_id === playerId)) chips += state.buy_in;
+			} else if (state.status === 'running') {
+				if (
+					state.entrants.some((e) => e.player_id === playerId) &&
+					!state.places.some((x) => x.player_id === playerId)
+				) {
+					chips += state.buy_in;
+				}
 			}
 		}
 		return chips;
@@ -518,9 +544,10 @@ export class Tables {
 		}
 	}
 
-	/** Resolves once every table being closed has closed (for tests). */
+	/** Resolves once every table being closed and idle MTT being cancelled has settled (for tests). */
 	async settled(): Promise<void> {
 		while (this.closing.size) await Promise.allSettled([...this.closing.values()]);
+		await this.mtts.settled();
 	}
 
 	private setup(runner: TableRunner): void {
@@ -561,7 +588,8 @@ export class Tables {
 				runner.name,
 				finished,
 				runner.practice !== null,
-				this.site.clock()
+				this.site.clock(),
+				runner.tournament !== null
 			);
 		}
 		for (const reveal of runner.table.handReveals) {
@@ -637,7 +665,14 @@ export class Tables {
 			}
 			restored += 1;
 			if (runner.practice !== null) this.practice.set(runner.practice, saved.tableId);
-			if (runner.tournament?.mtt !== undefined) continue; // its coordinator takes it back below
+			if (runner.tournament?.mtt !== undefined) {
+				for (const [, player] of runner.table.players()) {
+					if (player.bot === null && player.connected) {
+						await runner.setConnected(player.playerId, false);
+					}
+				}
+				continue; // its coordinator takes it back below
+			}
 			if (runner.tournament?.status === 'finished') {
 				this.closeFinished(runner);
 				continue;
@@ -774,11 +809,13 @@ export class Tables {
 			const idle = runner.practice !== null ? PRACTICE_IDLE_SECONDS : this.idleSeconds;
 			if (now - runner.humanAt >= idle) this.scheduleClose(tableId, IDLE_CLOSED);
 		}
+		this.mtts.evict(now, this.idleSeconds);
 	}
 
 	/**
 	 * The open tables of one kind, practice or shared. A table being closed no
 	 * longer counts, so the request whose eviction closes it gets its place (P6A.5).
+	 * Shared tables include the table capacity reserved by registering MTTs (P12.1).
 	 */
 	openCount(practice: boolean): number {
 		let count = 0;
@@ -786,16 +823,25 @@ export class Tables {
 			const isPractice = runner.practice !== null;
 			if (isPractice === practice && !this.closing.has(runner.tableId)) count++;
 		}
+		if (!practice) count += this.mtts.reservedTables();
 		return count;
+	}
+
+	/** Make room for `needed` shared tables (less `alreadyCounted` reserved), or refuse with 503. */
+	makeRoomFor(needed: number, alreadyCounted = 0): void {
+		this.evict();
+		if (this.openCount(false) - alreadyCounted + needed > this.maxTables) {
+			throw new HttpError(503, TABLES_FULL);
+		}
 	}
 
 	/** Make room for one more table of the kind, or refuse with a 503. */
 	private makeRoom(practice: boolean): void {
-		this.evict();
 		if (!practice) {
-			if (this.openCount(false) >= this.maxTables) throw new HttpError(503, TABLES_FULL);
+			this.makeRoomFor(1);
 			return;
 		}
+		this.evict();
 		if (this.openCount(true) < this.maxPractice) return;
 		// Full: the practice table nobody follows that has been idle longest closes now.
 		let oldest: TableRunner | null = null;
@@ -972,7 +1018,7 @@ export class Tables {
 				throw error;
 			}
 		}
-		const seat = free[Math.floor(Math.random() * free.length)];
+		const seat = free[randomInt(free.length)];
 		try {
 			await runner.sit(seat, playerId, player.handle, state.start_stack);
 		} catch (error) {
@@ -1035,7 +1081,7 @@ export class Tables {
 			}
 			summaries.push(tableSummary(runner, playerId, blocks));
 		}
-		summaries.push(...this.mtts.list(playerId));
+		summaries.push(...this.mtts.list(playerId, blocks));
 		const order = (t: p.TableSummary) => (t.tournament?.status === 'registering' ? 0 : 1);
 		summaries.sort(
 			(a, b) =>
@@ -1319,6 +1365,19 @@ export class Tables {
 		return [...this.manager.tables.values()].filter((r) => !this.closing.has(r.tableId));
 	}
 
+	/** Whether `playerId` may follow a private table as an entrant or spectator of its tournament. */
+	private canWatchTournament(
+		runner: TableRunner,
+		playerId: string,
+		invite: string | null = null
+	): boolean {
+		if (runner.tournament === null) return false;
+		if (runner.tournament.mtt !== undefined) {
+			return this.mtts.canWatchTable(runner, playerId, invite);
+		}
+		return runner.tournament.entrants.some((e) => e.player_id === playerId);
+	}
+
 	/** A table the player may see: public, one they are at, or private with its invite code. */
 	lobbyRunner(tableId: string, playerId: string, invite: string | null = null): TableRunner {
 		const runner = this.manager.get(tableId);
@@ -1326,6 +1385,7 @@ export class Tables {
 		if (
 			runner.private &&
 			!runner.isMember(playerId) &&
+			!this.canWatchTournament(runner, playerId, invite) &&
 			!inviteMatches(runner, invite) &&
 			!this.friendInviteFits(invite, runner.tableId, playerId)
 		) {
@@ -1503,6 +1563,15 @@ export class Tables {
 	): Promise<p.SeatResponse> {
 		const tableId = runner.tableId;
 		const playerId = player.playerId;
+		const blocks = await this.site.safety.blocksInvolving(playerId);
+		if (
+			runner.table.players().some(([, other]) => blocks.has(other.playerId)) ||
+			[...runner.table.reservations.values()].some(
+				(hold) => hold.playerId !== playerId && blocks.has(hold.playerId)
+			)
+		) {
+			throw new HttpError(409, 'You cannot sit at that table.');
+		}
 		const amount = holdOnly ? null : await this.buyInFor(playerId, runner.table.config, buyIn);
 		let held: { seat: number; ready: boolean };
 		try {
@@ -1593,6 +1662,10 @@ export class Tables {
 	}
 
 	async joinWaitlist(player: PlayerRecord, runner: TableRunner): Promise<number> {
+		const blocks = await this.site.safety.blocksInvolving(player.playerId);
+		if (runner.table.players().some(([, other]) => blocks.has(other.playerId))) {
+			throw new HttpError(409, 'You cannot sit at that table.');
+		}
 		const balance = await this.site.wallet.balance(player.playerId);
 		const minimum = runner.table.config.minBuyIn;
 		if (balance < minimum) {
@@ -1811,7 +1884,12 @@ export class Tables {
 	async join(connection: Connection, tableId: string): Promise<void> {
 		const runner = this.runner(tableId);
 		const playerId = connection.playerId;
-		if (runner.private && !connection.tables.has(tableId) && !runner.isMember(playerId)) {
+		if (
+			runner.private &&
+			!connection.tables.has(tableId) &&
+			!runner.isMember(playerId) &&
+			!this.canWatchTournament(runner, playerId)
+		) {
 			// Only its people may follow a private table; to others it does not exist.
 			throw new RequestError('unknown_table', GONE);
 		}
@@ -1902,9 +1980,13 @@ export class Tables {
 				await this.unfollow(connection, tableId);
 				connection.send({ type: 'left_table', table_id: tableId });
 				break;
-			case 'sit':
+			case 'sit': {
 				if (runner.practice !== null) throw new RequestError('bad_request', PRACTICE_REFUSED);
 				if (runner.tournament !== null) throw new RequestError('bad_request', TOURNAMENT_SEATING);
+				const blocks = await this.site.safety.blocksInvolving(playerId);
+				if (runner.table.players().some(([, other]) => blocks.has(other.playerId))) {
+					throw new RequestError('bad_request', 'You cannot sit at that table.');
+				}
 				await this.payIn(playerId, message.buy_in, 'buy_in', tableId);
 				try {
 					await runner.sit(message.seat, playerId, connection.name, message.buy_in);
@@ -1913,6 +1995,7 @@ export class Tables {
 					throw error;
 				}
 				break;
+			}
 			case 'react':
 				this.react(connection, runner, message.reaction);
 				break;

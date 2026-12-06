@@ -276,7 +276,7 @@ export function playerAnalytics(
 ): AnalyticsResponse {
 	const rows: AnalyticsHand[] = [];
 	for (const hand of played) {
-		if (hand.practice || rows.length === limit) continue;
+		if (hand.practice || hand.tournament || rows.length === limit) continue;
 		const mine = hand.seats.find((s) => s.playerId === playerId);
 		if (!mine) continue;
 		rows.push({

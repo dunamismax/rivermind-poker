@@ -15,11 +15,13 @@
  * gone out, and is placed. Prizes and finishes are paid and stored in
  * the transaction that saves the finished state.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import type * as p from '../../protocol-v2.ts';
 import { BOT_LABELS, botName, Lock, type Log, type TableRunner } from '../table/runner.ts';
 import { tableConfig } from '../table/table.ts';
 import {
+	BUY_INS,
+	LEVEL_SECONDS,
 	LEVELS,
 	levelAt,
 	payoutsFor,
@@ -33,6 +35,7 @@ import {
 	type TournamentState
 } from '../table/tournament.ts';
 import type { TournamentCredit, TournamentResult } from '../table/runner.ts';
+import { sameText } from './auth.ts';
 import { HttpError, RequestError } from './errors.ts';
 import type { PlayerRecord } from './players.ts';
 import type { Tables } from './tables.ts';
@@ -73,6 +76,8 @@ export interface MttState {
 	field: number;
 	started_at: number | null;
 	finished_at: number | null;
+	/** When someone last registered or changed this MTT, for idle eviction while registering (P12.1). */
+	active_at?: number;
 	/** People registered before the start. */
 	registered: Entrant[];
 	/** Everyone dealt in at the start. */
@@ -105,10 +110,14 @@ export function isMttStorage(store: unknown): store is MttStorage {
 
 function shuffle<T>(items: T[]): T[] {
 	for (let i = items.length - 1; i > 0; i--) {
-		const j = randomBytes(4).readUInt32LE() % (i + 1);
+		const j = randomInt(i + 1);
 		[items[i], items[j]] = [items[j], items[i]];
 	}
 	return items;
+}
+
+function mttInviteMatches(state: MttState, invite: string | null): boolean {
+	return state.invite !== null && invite !== null && sameText(state.invite, invite);
 }
 
 /** Split `count` players over the fewest tables of `seats`, as evenly as can be. */
@@ -165,6 +174,8 @@ export class Mtts {
 	/** Player id -> the MTT table they sit at, for the views. */
 	private readonly seating = new Map<string, Map<string, string>>();
 	private readonly closing = new Set<string>();
+	/** Idle registering MTTs being cancelled, and the work cancelling each (P12.1). */
+	private readonly cancelling = new Map<string, Promise<void>>();
 	private readonly log: Log;
 	private memoryStore: MttStorage | null;
 	/** An entrant's chips at the start: the tournament's stack; tests set their own. */
@@ -207,6 +218,67 @@ export class Mtts {
 		}
 	}
 
+	/** Table capacity reserved by registering MTTs, so `maxTables` cannot be bypassed (P12.1). */
+	reservedTables(): number {
+		let count = 0;
+		for (const state of this.states.values()) {
+			if (state.status === 'registering' && !this.cancelling.has(state.id)) {
+				count += tableSizes(state.field, state.seats).length;
+			}
+		}
+		return count;
+	}
+
+	/** Cancel registering MTTs abandoned for `idleSeconds`, refunding their entrants (P12.1). */
+	evict(now: number, idleSeconds: number): void {
+		for (const state of [...this.states.values()]) {
+			if (state.status !== 'registering' || this.cancelling.has(state.id)) continue;
+			const activeAt = state.active_at ?? now;
+			if (now - activeAt >= idleSeconds) this.scheduleCancel(state.id);
+		}
+	}
+
+	private scheduleCancel(id: string): void {
+		if (this.cancelling.has(id)) return;
+		const work = this.cancel(id)
+			.catch((error: unknown) => this.log.error(`Could not cancel idle tournament ${id}`, error))
+			.finally(() => {
+				if (this.cancelling.get(id) === work) this.cancelling.delete(id);
+			});
+		this.cancelling.set(id, work);
+	}
+
+	/** Resolves once every idle MTT cancellation under way has finished (for tests). */
+	async settled(): Promise<void> {
+		while (this.cancelling.size) await Promise.allSettled([...this.cancelling.values()]);
+	}
+
+	/** Find a private MTT by its invite code in constant time (P12.1). */
+	findInvite(code: string): MttState | null {
+		for (const state of this.states.values()) {
+			if (state.status === 'cancelled' || this.cancelling.has(state.id)) continue;
+			if (state.private && mttInviteMatches(state, code)) return state;
+		}
+		return null;
+	}
+
+	/**
+	 * Whether `playerId` may follow or view an open MTT table (P12.1): anyone for a public
+	 * MTT, and any entrant (playing or eliminated) or invite holder for a private MTT.
+	 */
+	canWatchTable(runner: TableRunner, playerId: string, invite: string | null = null): boolean {
+		const id = runner.tournament?.mtt;
+		if (id === undefined) return false;
+		const state = this.states.get(id);
+		if (state === undefined || state.status === 'cancelled') return false;
+		if (!state.private) return true;
+		return (
+			state.registered.some((e) => e.player_id === playerId) ||
+			state.entrants.some((e) => e.player_id === playerId) ||
+			mttInviteMatches(state, invite)
+		);
+	}
+
 	// Requests
 
 	get(id: string, playerId: string, invite: string | null = null): MttState {
@@ -216,7 +288,7 @@ export class Mtts {
 		const member =
 			state.registered.some((e) => e.player_id === playerId) ||
 			state.entrants.some((e) => e.player_id === playerId);
-		if (state.private && !member && invite !== state.invite) {
+		if (state.private && !member && !mttInviteMatches(state, invite)) {
 			throw new HttpError(404, 'That tournament no longer exists.');
 		}
 		return state;
@@ -232,6 +304,12 @@ export class Mtts {
 				`A multi-table tournament has ${MTT_SEATS.join(' or ')} seats a table.`
 			);
 		}
+		if (!BUY_INS.includes(request.buy_in)) {
+			throw new HttpError(400, `buy_in must be one of [${BUY_INS.join(', ')}]`);
+		}
+		if (!LEVEL_SECONDS.includes(request.level_seconds)) {
+			throw new HttpError(400, `level_seconds must be one of [${LEVEL_SECONDS.join(', ')}]`);
+		}
 		const field = request.field ?? MTT_FIELDS[0];
 		if (!MTT_FIELDS.includes(field)) {
 			throw new HttpError(400, `field must be one of ${MTT_FIELDS.join(', ')}`);
@@ -246,6 +324,7 @@ export class Mtts {
 				`${BOT_LABELS[bots] ?? bots} does not play tables of ${request.seats}.`
 			);
 		}
+		this.tables.makeRoomFor(tableSizes(field, request.seats).length);
 		const id = MTT_PREFIX + randomBytes(9).toString('base64url');
 		const free = request.buy_in === 0 ? 'Free' : `${request.buy_in.toLocaleString('en-US')}-chip`;
 		const state: MttState = {
@@ -266,6 +345,7 @@ export class Mtts {
 			field,
 			started_at: null,
 			finished_at: null,
+			active_at: this.now(),
 			registered: [],
 			entrants: [],
 			places: [],
@@ -283,15 +363,19 @@ export class Mtts {
 		return { id, invite: state.invite };
 	}
 
-	register(player: PlayerRecord, id: string, invite: string | null): Promise<void> {
+	register(player: PlayerRecord, id: string, invite: string | null): Promise<MttState> {
 		const state = this.get(id, player.playerId, invite);
 		return this.lock(id).run(async () => {
 			if (state.status !== 'registering') {
 				throw new HttpError(409, 'That tournament has already started.');
 			}
-			if (state.registered.some((e) => e.player_id === player.playerId)) return;
+			if (state.registered.some((e) => e.player_id === player.playerId)) return state;
 			if (state.registered.length >= state.field)
 				throw new HttpError(409, 'That tournament is full.');
+			const blocks = await this.tables.site.safety.blocksInvolving(player.playerId);
+			if (state.registered.some((e) => blocks.has(e.player_id))) {
+				throw new HttpError(409, 'You cannot play in that tournament.');
+			}
 			if (state.buy_in > 0) {
 				try {
 					await this.tables.payIn(player.playerId, state.buy_in, 'tourney_entry', id);
@@ -301,6 +385,7 @@ export class Mtts {
 				}
 			}
 			state.registered.push({ player_id: player.playerId, name: player.handle, bot: null });
+			state.active_at = this.now();
 			try {
 				await this.save(state);
 			} catch (error) {
@@ -309,6 +394,7 @@ export class Mtts {
 				throw error;
 			}
 			if (state.registered.length >= state.field) await this.startNow(state);
+			return state;
 		});
 	}
 
@@ -324,6 +410,7 @@ export class Mtts {
 			const at = state.registered.findIndex((e) => e.player_id === playerId);
 			if (at < 0) return;
 			state.registered.splice(at, 1);
+			state.active_at = this.now();
 			const credits: TournamentCredit[] =
 				state.buy_in > 0
 					? [{ playerId, amount: state.buy_in, kind: 'tourney_refund', tableId: id }]
@@ -359,6 +446,9 @@ export class Mtts {
 				});
 			}
 		}
+		const sizes = tableSizes(entrants.length, state.seats);
+		const reserved = tableSizes(state.field, state.seats).length;
+		this.tables.makeRoomFor(sizes.length, reserved);
 		const now = this.now();
 		state.status = 'running';
 		state.started_at = now;
@@ -370,7 +460,6 @@ export class Mtts {
 		state.pool = state.buy_in * entrants.length;
 		state.payouts = payoutsFor(entrants.length);
 		const order = shuffle([...entrants]);
-		const sizes = tableSizes(order.length, state.seats);
 		const runners: TableRunner[] = [];
 		for (let t = 0; t < sizes.length; t++) {
 			const runner = this.tables.manager.create(
@@ -383,7 +472,12 @@ export class Mtts {
 				}),
 				{
 					name: `${state.name} · table ${t + 1}`,
-					lobby: { fill: null, private: true, invite: null, tournament: this.tableCopy(state) }
+					lobby: {
+						fill: null,
+						private: state.private,
+						invite: null,
+						tournament: this.tableCopy(state)
+					}
 				}
 			);
 			runner.table.tournament = true;
@@ -475,13 +569,27 @@ export class Mtts {
 		if (this.tables.isStopping) return;
 		const runners = this.runnersOf(state);
 		const seated = new Set<string>();
+		const departedOrder: string[] = [];
 		for (const runner of runners) {
 			for (const [, player] of runner.table.players()) seated.add(player.playerId);
 			for (const m of runner.table.movedOut) seated.add(m.playerId);
+			for (const d of runner.takeMttDepartures()) departedOrder.push(d.playerId);
 		}
+		const unseated = new Map(
+			remaining(state)
+				.filter((e) => !seated.has(e.player_id))
+				.map((e) => [e.player_id, e])
+		);
 		let changed = false;
-		for (const entrant of remaining(state)) {
-			if (seated.has(entrant.player_id)) continue;
+		// Place departures in table.departures order first so simultaneous busts break ties by starting stack (P12.1).
+		for (const playerId of departedOrder) {
+			const entrant = unseated.get(playerId);
+			if (entrant === undefined) continue;
+			unseated.delete(playerId);
+			state.places.push(placed(state, entrant, remaining(state).length));
+			changed = true;
+		}
+		for (const entrant of unseated.values()) {
 			state.places.push(placed(state, entrant, remaining(state).length));
 			changed = true;
 		}
@@ -553,8 +661,9 @@ export class Mtts {
 						)
 						.sort((a, b) => a.table.players().length - b.table.players().length)[0];
 					if (target === undefined) continue; // no room yet: it waits for the next look
+					const free = target.table.freeSeats();
 					await target.seatEntrant(
-						target.table.freeSeats()[0],
+						free[randomInt(free.length)],
 						entry.playerId,
 						entry.name,
 						entry.chips,
@@ -682,6 +791,7 @@ export class Mtts {
 				this.log.error('A saved tournament could not be read', error);
 				continue;
 			}
+			if (state.active_at === undefined) state.active_at = this.now();
 			this.states.set(state.id, state);
 			if (state.status === 'running') {
 				this.link(state);
@@ -745,9 +855,14 @@ export class Mtts {
 	}
 
 	/** An MTT as the lobby lists it, in a table summary's shape. */
-	summary(state: MttState, playerId: string): p.TableSummary {
+	summary(
+		state: MttState,
+		playerId: string,
+		blocks: ReadonlySet<string> = new Set()
+	): p.TableSummary {
 		const info = this.info(state, playerId);
 		const mine = state.registered.some((e) => e.player_id === playerId) || info.your_table !== null;
+		const active = state.status === 'registering' ? state.registered : remaining(state);
 		return {
 			table_id: state.id,
 			name: state.name,
@@ -757,11 +872,8 @@ export class Mtts {
 			min_buy_in: state.start_stack,
 			max_buy_in: state.start_stack,
 			private: state.private,
-			people: (state.status === 'registering' ? state.registered : remaining(state)).filter(
-				(e) => e.bot === null
-			).length,
-			bots:
-				state.status === 'registering' ? 0 : remaining(state).filter((e) => e.bot !== null).length,
+			people: active.filter((e) => e.bot === null).length,
+			bots: state.status === 'registering' ? 0 : active.filter((e) => e.bot !== null).length,
 			free_seats: state.status === 'registering' ? state.field - state.registered.length : 0,
 			bot_seats: 0,
 			holds: 0,
@@ -770,21 +882,21 @@ export class Mtts {
 			seated: mine,
 			hold: null,
 			waitlist_position: null,
-			blocked: false,
+			blocked: active.some((e) => blocks.has(e.player_id)),
 			tournament: info
 		};
 	}
 
-	list(playerId: string): p.TableSummary[] {
+	list(playerId: string, blocks: ReadonlySet<string> = new Set()): p.TableSummary[] {
 		const out: p.TableSummary[] = [];
 		for (const state of this.states.values()) {
-			if (state.status === 'cancelled') continue;
+			if (state.status === 'cancelled' || this.cancelling.has(state.id)) continue;
 			const member =
 				state.registered.some((e) => e.player_id === playerId) ||
 				state.entrants.some((e) => e.player_id === playerId);
 			if (state.private && !member) continue;
 			if (state.status === 'finished' && !member) continue;
-			out.push(this.summary(state, playerId));
+			out.push(this.summary(state, playerId, blocks));
 		}
 		return out;
 	}

@@ -60,6 +60,8 @@ export interface PlayedHand {
 	seats: readonly HandSeatRecord[];
 	/** Played at a practice table (P6.0b), so not counted in competitive stats. */
 	practice: boolean;
+	/** Played at a tournament table (P11.6, P12.1): excluded from cash stats without being practice. */
+	tournament?: boolean;
 }
 
 /**
@@ -158,7 +160,8 @@ export class MemoryHands implements HandArchive {
 		tableName: string,
 		finished: FinishedHand,
 		practice = false,
-		at = wallClock()
+		at = wallClock(),
+		tournament = false
 	): PlayedHand {
 		const seats = seatRecords(finished);
 		const handId = this.next++;
@@ -170,7 +173,8 @@ export class MemoryHands implements HandArchive {
 			at,
 			record: withDeal(handRecord(finished.state), finished.salts),
 			seats,
-			practice
+			practice,
+			tournament
 		};
 		this.kept.set(handId, hand);
 		for (const seat of seats) {
@@ -225,7 +229,7 @@ export class MemoryHands implements HandArchive {
 		let hands = 0;
 		const tables = new Set<string>();
 		for (const hand of this.kept.values()) {
-			if (hand.practice) continue;
+			if (hand.practice || hand.tournament) continue;
 			const ids = hand.seats.map((s) => s.playerId);
 			if (ids.includes(playerId) && ids.includes(otherId)) {
 				hands += 1;
@@ -238,7 +242,7 @@ export class MemoryHands implements HandArchive {
 	async totals(since: number | null, playerId?: string): Promise<TotalsGroup[]> {
 		const groups = new Map<string, TotalsGroup>();
 		for (const hand of this.kept.values()) {
-			if (hand.practice || (since !== null && hand.at < since)) continue;
+			if (hand.practice || hand.tournament || (since !== null && hand.at < since)) continue;
 			const bigBlind = Number((hand.record.config as JsonObject).big_blind);
 			for (const seat of hand.seats) {
 				if (seat.playerId === null || seat.playerId === DELETED_PLAYER) continue;
@@ -291,7 +295,8 @@ export class DatabaseHands implements HandArchive {
 				handNo: hands.handNo,
 				endedAt: epochOf(hands.endedAt),
 				record: handHistories.record,
-				practice: pokerTables.practice
+				practice: pokerTables.practice,
+				tournament: pokerTables.tournament
 			})
 			.from(hands)
 			.innerJoin(handHistories, eq(handHistories.handId, hands.id))
@@ -325,7 +330,8 @@ export class DatabaseHands implements HandArchive {
 				at: row.endedAt ?? 0,
 				record: row.record as JsonObject,
 				seats: seats.get(row.id) ?? [],
-				practice: row.practice
+				practice: row.practice,
+				tournament: row.tournament
 			});
 		}
 		return handIds.flatMap((id) => found.get(id) ?? []);
@@ -364,14 +370,14 @@ export class DatabaseHands implements HandArchive {
 			pfr: number;
 		}>(sql`
 			WITH mine AS NOT MATERIALIZED (
-				SELECT hp.hand_id, hp.net, hp.big_blind, hp.vpip, hp.pfr, t.practice
+				SELECT hp.hand_id, hp.net, hp.big_blind, hp.vpip, hp.pfr, t.practice, t.tournament
 				FROM hand_players hp
 				JOIN hands h ON h.id = hp.hand_id
 				JOIN poker_tables t ON t.id = h.table_id
 				WHERE hp.player_id = ${playerId}
 			), wallet AS (
 				SELECT net, big_blind, vpip, pfr FROM mine
-				WHERE NOT practice AND big_blind IS NOT NULL
+				WHERE NOT practice AND NOT tournament AND big_blind IS NOT NULL
 				ORDER BY hand_id DESC LIMIT ${limit}
 			)
 			SELECT big_blind::float8 AS big_blind, count(*)::int AS hands, sum(net)::float8 AS net,
@@ -420,7 +426,7 @@ export class DatabaseHands implements HandArchive {
 			FROM hand_players hp
 			JOIN hands h ON h.id = hp.hand_id
 			JOIN poker_tables t ON t.id = h.table_id
-			WHERE hp.player_id = ${playerId} AND NOT t.practice AND hp.street_seen IS NOT NULL
+			WHERE hp.player_id = ${playerId} AND NOT t.practice AND NOT t.tournament AND hp.street_seen IS NOT NULL
 				AND hp.big_blind IS NOT NULL
 			ORDER BY hp.hand_id DESC LIMIT ${limit}
 		`);
@@ -453,7 +459,7 @@ export class DatabaseHands implements HandArchive {
 			JOIN hand_players b ON b.hand_id = a.hand_id AND b.player_id = ${otherId}
 			JOIN hands h ON h.id = a.hand_id
 			JOIN poker_tables t ON t.id = h.table_id
-			WHERE a.player_id = ${playerId} AND NOT t.practice
+			WHERE a.player_id = ${playerId} AND NOT t.practice AND NOT t.tournament
 		`);
 		return result.rows[0] ?? { hands: 0, tables: 0 };
 	}
@@ -482,7 +488,7 @@ export class DatabaseHands implements HandArchive {
 			JOIN poker_tables t ON t.id = h.table_id
 			JOIN players p ON p.id = hp.player_id
 			CROSS JOIN LATERAL (SELECT coalesce(hp.big_blind, t.big_blind) AS big_blind) h_bb
-			WHERE NOT t.practice AND h.ended_at IS NOT NULL AND ${window} AND ${who}
+			WHERE NOT t.practice AND NOT t.tournament AND h.ended_at IS NOT NULL AND ${window} AND ${who}
 			GROUP BY hp.player_id, p.username, h_bb.big_blind
 		`);
 		return result.rows.map((r) => ({

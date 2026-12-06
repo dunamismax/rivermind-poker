@@ -320,7 +320,9 @@ export const pokerTables = pgTable(
 		createdAt: now('created_at'),
 		updatedAt: now('updated_at'),
 		/** A guest's practice table (P6.0b): no wallet chips, and its hands stay out of competitive stats. */
-		practice: boolean('practice').default(false).notNull()
+		practice: boolean('practice').default(false).notNull(),
+		/** A tournament table (P11.6, P12.1): tournament chips stay out of cash stats without marking hands as practice. */
+		tournament: boolean('tournament').default(false).notNull()
 	},
 	(t) => [
 		primaryKey({ name: 'pk_poker_tables', columns: [t.id] }),

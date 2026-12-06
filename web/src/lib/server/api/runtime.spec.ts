@@ -2,14 +2,23 @@
 // environment alone, as `node build/start.js` makes it, it deals every live
 // table from the operating system's cryptographic randomness (D-8), never a
 // seeded generator.
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
+import { COHERENT_MEDIUM_EVALUATED, REGISTRY, type Champion } from '../bots/champions.ts';
 import { NATURAL_BOT_PACE, NATURAL_HAND_PAUSE } from '../table/pace.ts';
 import { cryptoDealer } from '../table/runner.ts';
-import { createRuntime, loadSecret, type Runtime } from './runtime.ts';
+import {
+	createRuntime,
+	describeLifelike,
+	describeMedium,
+	EASY_MEDIUM_V2_REPORT,
+	LIFELIKE_REPORT,
+	loadSecret,
+	type Runtime
+} from './runtime.ts';
 
 const drawn = vi.hoisted(() => [] as number[]);
 
@@ -117,5 +126,66 @@ describe('the runtime of a started server', () => {
 		const named = loadSecret({ RIVERMIND_SECRET: 'from-env', RIVERMIND_SECRET_FILE: file });
 		expect(Buffer.from(named!).toString('utf8')).toBe('from-env');
 		expect(loadSecret({})).toBeNull();
+	});
+
+	it('publishes non-empty D-7 evaluation metadata for every coherent Medium and v2 Lifelike champion (P12.1)', () => {
+		const root = resolve(import.meta.dirname, '../../../../..');
+		expect(existsSync(join(root, EASY_MEDIUM_V2_REPORT))).toBe(true);
+		expect(existsSync(join(root, LIFELIKE_REPORT))).toBe(true);
+		expect(LIFELIKE_REPORT).toBe('docs/evaluations/pikl-lifelike-v2.md');
+
+		// Every champion in COHERENT_MEDIUM_EVALUATED (including 9max-s2-s0-12000m) has published results and report.
+		for (const name of COHERENT_MEDIUM_EVALUATED) {
+			const fake: Champion = {
+				format: name.startsWith('hu-') ? 'heads-up' : name.startsWith('6max-') ? '6-max' : '9-max',
+				seats: name.startsWith('hu-') ? 2 : name.startsWith('6max-') ? 6 : 9,
+				name,
+				abstraction: name,
+				iterations: 1000,
+				promoted: '2026-12-06',
+				replaced: null,
+				checkpoint: { manifest_sha256: 'a', files: {} },
+				bundle: { levels: 255, table_set: 'b', files: {} },
+				evaluations: []
+			};
+			const desc = describeMedium(fake);
+			expect(desc.report, name).toBe(EASY_MEDIUM_V2_REPORT);
+			expect(desc.results.length, name).toBeGreaterThanOrEqual(2);
+		}
+
+		// Live registered champions in champions.json all produce complete Medium and v2 Lifelike metadata.
+		const nine = REGISTRY.champions.find((c) => c.name === '9max-s2-s0-12000m');
+		expect(nine).toBeDefined();
+		const medNine = describeMedium(nine!, [7, 8, 9]);
+		expect(medNine.report).toBe(EASY_MEDIUM_V2_REPORT);
+		expect(medNine.results.map((r) => [r.opponent, r.bb_per_100])).toEqual([
+			['heuristic', 45.61],
+			['calling_station', 1214.48],
+			['hard', -50.2]
+		]);
+
+		const hu = REGISTRY.champions.find((c) => c.seats === 2)!;
+		const six = REGISTRY.champions.find((c) => c.seats === 6)!;
+		expect(describeLifelike(hu, [2])).toMatchObject({
+			report: 'docs/evaluations/pikl-lifelike-v2.md',
+			results: expect.arrayContaining([
+				expect.objectContaining({ opponent: 'heuristic', bb_per_100: 76.0 }),
+				expect.objectContaining({ opponent: 'hard', bb_per_100: -16.89 })
+			])
+		});
+		expect(describeLifelike(six, [3, 4, 5, 6])).toMatchObject({
+			report: 'docs/evaluations/pikl-lifelike-v2.md',
+			results: expect.arrayContaining([
+				expect.objectContaining({ opponent: 'heuristic', bb_per_100: 79.19 }),
+				expect.objectContaining({ opponent: 'hard', bb_per_100: 16.01 })
+			])
+		});
+		expect(describeLifelike(nine!, [7, 8, 9])).toMatchObject({
+			report: 'docs/evaluations/pikl-lifelike-v2.md',
+			results: expect.arrayContaining([
+				expect.objectContaining({ opponent: 'heuristic', bb_per_100: 67.06 }),
+				expect.objectContaining({ opponent: 'hard', bb_per_100: 15.98 })
+			])
+		});
 	});
 });

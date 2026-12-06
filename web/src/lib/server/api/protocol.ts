@@ -179,6 +179,8 @@ export type Checks = [
 	Check<Same<Infer<typeof FriendInviteRequest>, Filled<p.FriendInviteRequest>>>,
 	Check<Same<Infer<typeof AppSignInRequest>, Filled<p.AppSignInRequest>>>,
 	Check<Same<Infer<typeof NewTableRequest>, Filled<p.NewTableRequest>>>,
+	Check<Same<Infer<typeof NewTournamentRequest>, Filled<p.NewTournamentRequest>>>,
+	Check<Same<Infer<typeof TournamentRegisterRequest>, Filled<p.TournamentRegisterRequest>>>,
 	Check<Same<Infer<typeof PracticeRequest>, Filled<p.PracticeRequest>>>,
 	Check<Same<Infer<typeof PracticeCoachRequest>, Filled<p.PracticeCoachRequest>>>,
 	Check<Same<Infer<typeof PracticeSetupRequest>, Filled<p.PracticeSetupRequest>>>,
@@ -188,5 +190,8 @@ export type Checks = [
 	Check<Same<Infer<typeof ReportRequest>, Filled<p.ReportRequest>>>,
 	Check<Same<Infer<typeof RelationRequest>, Filled<p.RelationRequest>>>,
 	Check<Same<Infer<typeof HelloMessage>, p.HelloMessage>>,
-	Check<Same<Infer<typeof ClientMessage>, Filled<p.ClientMessage>>>
+	Check<Same<Infer<typeof ClientMessage>, Filled<p.ClientMessage>>>,
+	Check<Same<Infer<typeof PushSubscribeRequest>, Filled<p.PushSubscribeRequest>>>,
+	Check<Same<Infer<typeof PushUnsubscribeRequest>, Filled<p.PushUnsubscribeRequest>>>,
+	Check<Same<Infer<typeof PushPreferencesRequest>, Filled<p.PushPreferences>>>
 ];

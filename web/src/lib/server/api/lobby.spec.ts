@@ -188,16 +188,30 @@ describe('the lobby', () => {
 		expect(server.runner(small.table_id).table.config.bigBlind).toBe(50);
 	});
 
-	it('keeps blocked players apart at quick seat', async () => {
+	it('keeps blocked players apart at quick seat and direct cash seating (P12.1)', async () => {
 		const server = await serve();
 		const alice = await Player.create(server);
 		const bob = await Player.create(server);
+		const carol = await Player.create(server);
 		const tableId = (await newTable(alice, { seats: 6, bots: null })).table_id;
 		await server.site.safety.setRelation(bob.playerId, alice.playerId, 'block');
 		const quick = await bob.json<p.SeatResponse>('POST', '/api/quick-seat', { seats: 6 });
 		expect(quick.table_id).not.toBe(tableId);
 		expect((await lobby(bob)).find((t) => t.table_id === tableId)!.blocked).toBe(true);
 		expect((await lobby(alice)).find((t) => t.table_id === tableId)!.blocked).toBe(false);
+		// Direct HTTP seat and WS sit refuse mutual blocks in both directions.
+		await takeSeat(bob, tableId, { buy_in: 4_000 }, 409);
+		const b = await bob.socket();
+		await b.join(tableId);
+		b.send({ type: 'sit', table_id: tableId, seat: 1, buy_in: 4_000 });
+		expect((await b.error()).code).toBe('bad_request');
+		// Reverse direction: Alice blocked Carol, so Carol cannot sit at Alice's table either.
+		await server.site.safety.setRelation(alice.playerId, carol.playerId, 'block');
+		await takeSeat(carol, tableId, { buy_in: 4_000 }, 409);
+		const c = await carol.socket();
+		await c.join(tableId);
+		c.send({ type: 'sit', table_id: tableId, seat: 2, buy_in: 4_000 });
+		expect((await c.error()).code).toBe('bad_request');
 	});
 
 	it('needs the invite for a private table', async () => {

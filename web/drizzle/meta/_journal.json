@@ -78,6 +78,13 @@
       "when": 1796516051865,
       "tag": "0010_apns_sandbox",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796583539906,
+      "tag": "0011_tournament_tables",
+      "breakpoints": true
     }
   ]
 }

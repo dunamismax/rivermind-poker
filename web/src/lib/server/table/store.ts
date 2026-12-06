@@ -17,9 +17,10 @@
 // transaction as the save that took them off the table, so a crash can never
 // pay them twice or lose them. A practice table (P6.0b) pays nothing: its
 // chips never came from a wallet. Its row is marked `practice`, so its hands
-// stay out of competitive stats. So is a tournament table's (P11.6), whose chips
-// are tournament chips: its prizes and entries given back are paid, and each
-// person's finish stored in `tournament_results`, with the save that set them.
+// stay out of competitive stats. A tournament table's row is marked `tournament`
+// (P11.6, P12.1), keeping its tournament-chip hands out of cash stats without
+// mislabeling them as practice; its prizes and entries given back are paid, and
+// each person's finish stored in `tournament_results`, with the save that set them.
 
 import { and, asc, eq, isNotNull, notInArray, sql } from 'drizzle-orm';
 import { detailColumns, seatRecords, type HandSeatRecord } from '../api/hands.ts';
@@ -140,7 +141,8 @@ export class TableStore implements TableStorage {
 					status: 'open',
 					state,
 					stateFormat: SNAPSHOT_FORMAT,
-					practice: typeof lobby.practice === 'string' || lobby.tournament !== undefined
+					practice: typeof lobby.practice === 'string',
+					tournament: lobby.tournament !== undefined
 				})
 				.onConflictDoUpdate({
 					target: pokerTables.id,

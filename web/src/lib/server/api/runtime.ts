@@ -334,6 +334,29 @@ const COHERENT_MEDIUM_EVAL_RESULTS: Readonly<Record<string, readonly p.BotResult
 			bb_per_100: -25.02,
 			ci95: [-43.07, -6.97]
 		}
+	],
+	'9max-s2-s0-12000m': [
+		{
+			opponent: 'heuristic',
+			label: BOT_LABELS.heuristic,
+			hands: 36_000,
+			bb_per_100: 45.61,
+			ci95: [20.69, 70.52]
+		},
+		{
+			opponent: 'calling_station',
+			label: BOT_LABELS.calling_station,
+			hands: 36_000,
+			bb_per_100: 1214.48,
+			ci95: [1128.7, 1300.25]
+		},
+		{
+			opponent: 'hard',
+			label: BOT_LABELS.hard,
+			hands: 36_000,
+			bb_per_100: -50.2,
+			ci95: [-67.31, -33.1]
+		}
 	]
 };
 
@@ -345,7 +368,7 @@ export function describeMedium(champion: Champion, seats?: readonly number[]): p
 			...(seats ? { seats: [...seats] } : {}),
 			report: EASY_MEDIUM_V2_REPORT,
 			name: champion.name,
-			promoted: '2026-12-03',
+			promoted: champion.promoted > '2026-12-03' ? champion.promoted : '2026-12-03',
 			iterations: champion.iterations,
 			stack_bb: 100,
 			results: coherent.map((r) => ({ ...r, ci95: [...r.ci95] }))
@@ -376,8 +399,8 @@ export function describeSearch(champion: Champion, seats?: readonly number[]): p
 	};
 }
 
-/** Published P10.3 evaluation report for `RiverMind Lifelike` (`tau = 0.50`, D-7). */
-export const LIFELIKE_REPORT = 'docs/evaluations/pikl-lifelike-pareto.md';
+/** Published P10.3 v2 evaluation report for `RiverMind Lifelike` (`tau = 0.50`, D-7). */
+export const LIFELIKE_REPORT = 'docs/evaluations/pikl-lifelike-v2.md';
 
 const LIFELIKE_EVAL_RESULTS: Readonly<Record<number, readonly p.BotResult[]>> = {
 	2: [
@@ -385,29 +408,29 @@ const LIFELIKE_EVAL_RESULTS: Readonly<Record<number, readonly p.BotResult[]>> = 
 			opponent: 'heuristic',
 			label: BOT_LABELS.heuristic,
 			hands: 3_000,
-			bb_per_100: 83.73,
-			ci95: [38.38, 129.08]
+			bb_per_100: 76.0,
+			ci95: [-14.46, 166.46]
 		},
 		{
 			opponent: 'calling_station',
 			label: BOT_LABELS.calling_station,
 			hands: 3_000,
-			bb_per_100: 215.51,
-			ci95: [133.07, 297.94]
+			bb_per_100: 159.26,
+			ci95: [78.07, 240.44]
 		},
 		{
 			opponent: 'medium',
 			label: BOT_LABELS.medium,
 			hands: 3_000,
-			bb_per_100: 50.97,
-			ci95: [-4.67, 106.6]
+			bb_per_100: 24.59,
+			ci95: [-51.73, 100.91]
 		},
 		{
 			opponent: 'hard',
 			label: BOT_LABELS.hard,
 			hands: 3_000,
-			bb_per_100: -15.32,
-			ci95: [-70.61, 39.96]
+			bb_per_100: -16.89,
+			ci95: [-72.25, 38.46]
 		}
 	],
 	6: [
@@ -415,22 +438,29 @@ const LIFELIKE_EVAL_RESULTS: Readonly<Record<number, readonly p.BotResult[]>> = 
 			opponent: 'heuristic',
 			label: BOT_LABELS.heuristic,
 			hands: 3_600,
-			bb_per_100: 37.87,
-			ci95: [12.05, 63.68]
+			bb_per_100: 79.19,
+			ci95: [13.58, 144.79]
 		},
 		{
 			opponent: 'calling_station',
 			label: BOT_LABELS.calling_station,
 			hands: 3_600,
-			bb_per_100: 411.81,
-			ci95: [174.99, 648.64]
+			bb_per_100: 499.95,
+			ci95: [260.5, 739.41]
+		},
+		{
+			opponent: 'medium',
+			label: BOT_LABELS.medium,
+			hands: 3_600,
+			bb_per_100: 4.23,
+			ci95: [-35.93, 44.39]
 		},
 		{
 			opponent: 'hard',
 			label: BOT_LABELS.hard,
 			hands: 3_600,
-			bb_per_100: -6.09,
-			ci95: [-35.84, 23.65]
+			bb_per_100: 16.01,
+			ci95: [-8.05, 40.06]
 		}
 	],
 	9: [
@@ -438,29 +468,36 @@ const LIFELIKE_EVAL_RESULTS: Readonly<Record<number, readonly p.BotResult[]>> = 
 			opponent: 'heuristic',
 			label: BOT_LABELS.heuristic,
 			hands: 3_600,
-			bb_per_100: 6.46,
-			ci95: [-27.32, 40.23]
+			bb_per_100: 67.06,
+			ci95: [4.23, 129.9]
 		},
 		{
 			opponent: 'calling_station',
 			label: BOT_LABELS.calling_station,
 			hands: 3_600,
-			bb_per_100: 916.4,
-			ci95: [640.16, 1192.64]
+			bb_per_100: 914.72,
+			ci95: [638.4, 1191.04]
+		},
+		{
+			opponent: 'medium',
+			label: BOT_LABELS.medium,
+			hands: 3_600,
+			bb_per_100: 47.42,
+			ci95: [0.17, 94.67]
 		},
 		{
 			opponent: 'hard',
 			label: BOT_LABELS.hard,
 			hands: 3_600,
-			bb_per_100: 16.29,
-			ci95: [-15.17, 47.76]
+			bb_per_100: 15.98,
+			ci95: [-15.52, 47.49]
 		}
 	]
 };
 
 /**
  * `RiverMind Lifelike` (`piKL`, `tau = 0.50`, P10.3/P10.4) as `GET /api/config`
- * describes it: its published 100 bb evaluation from `docs/evaluations/pikl-lifelike-pareto.md`.
+ * describes it: its published 100 bb v2 evaluation from `docs/evaluations/pikl-lifelike-v2.md`.
  */
 export function describeLifelike(champion: Champion, seats?: readonly number[]): p.BotChampion {
 	const results = LIFELIKE_EVAL_RESULTS[champion.seats] ?? LIFELIKE_EVAL_RESULTS[2];
@@ -468,7 +505,7 @@ export function describeLifelike(champion: Champion, seats?: readonly number[]):
 		...(seats ? { seats: [...seats] } : {}),
 		report: LIFELIKE_REPORT,
 		name: `pikl-${champion.name}`,
-		promoted: '2026-12-03',
+		promoted: '2026-12-04',
 		iterations: champion.iterations,
 		stack_bb: 100,
 		results: results.map((r) => ({ ...r, ci95: [...r.ci95] }))

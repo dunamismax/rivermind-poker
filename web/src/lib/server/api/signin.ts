@@ -178,6 +178,7 @@ export class SignIn {
 			}
 			const made = await this.site.players.create();
 			if (await accounts.link(made.playerId, provider, subject)) {
+				await this.site.wallet.visit(made.playerId, this.site.clock());
 				return { player: made, outcome: 'new' };
 			}
 		}

@@ -1054,8 +1054,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const asked = await body(request, TournamentRegisterRequest);
 			const player = await playerOf(request);
 			if (tableId.startsWith(MTT_PREFIX)) {
-				await tables.mtts.register(player, tableId, asked.invite);
-				const response: p.NewTableResponse = { table_id: tableId, seat: 0, invite: asked.invite };
+				const state = await tables.mtts.register(player, tableId, asked.invite);
+				const response: p.NewTableResponse = { table_id: tableId, seat: 0, invite: state.invite };
 				return json(response);
 			}
 			const runner = tables.tournamentRunner(tableId, player.playerId, asked.invite);
@@ -1099,18 +1099,28 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 
 		const invite: Route = async (request, [code]) => {
 			const player = await playerOf(request);
-			// A private table's code, or a friend's invite to any table (P11.4).
+			const blocks = await site.safety.blocksInvolving(player.playerId);
+			// A private table's code, a friend's invite to any table (P11.4), or a private MTT's code (P12.1).
 			const runner =
 				tables.findInvite(code) ?? tables.friendInviteRunner(code, player.playerId, site.clock());
-			if (runner === null) {
-				throw new HttpError(404, 'That invite has expired: its table has closed.');
+			if (runner !== null) {
+				return json(tableSummary(runner, player.playerId, blocks));
 			}
-			return json(tableSummary(runner, player.playerId));
+			const mtt = tables.mtts.findInvite(code);
+			if (mtt !== null) {
+				return json(tables.mtts.summary(mtt, player.playerId, blocks));
+			}
+			throw new HttpError(404, 'That invite has expired: its table has closed.');
 		};
 
 		const takeSeat: Route = async (request, [tableId]) => {
 			const asked = await body(request, SeatRequest);
 			const player = await playerOf(request);
+			if (tableId.startsWith(MTT_PREFIX) && !asked.hold_only) {
+				await tables.mtts.register(player, tableId, asked.invite);
+				const response: p.SeatResponse = { table_id: tableId, seat: 0, seated: true, hold: null };
+				return json(response);
+			}
 			// A seat at a tournament is a registration (P11.6): an invite opened in any
 			// client, an older app's included, sits the guest down as registering does.
 			const lobby = tables.lobbyRunner(tableId, player.playerId, asked.invite);

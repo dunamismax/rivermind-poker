@@ -209,6 +209,10 @@ export function signInSuite(stores: Stores): void {
 		const browser = new Browser();
 		const landed = await browser.signIn('carol-google');
 		expect(landed.searchParams.get('signed_in')).toBe('new');
+		// Starting grant is paid immediately on sign-in, even before POST /api/session (P12.1).
+		const wallet = await browser.json<p.WalletResponse>('GET', '/api/wallet');
+		expect(wallet.balance).toBe(STARTING_GRANT);
+		expect(wallet.reloads![1].available).toBe(false);
 		const carol = await browser.session();
 		expect(carol).toMatchObject({ created: false, signed_in: true, balance: STARTING_GRANT });
 	});

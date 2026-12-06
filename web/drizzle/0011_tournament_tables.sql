@@ -1,0 +1,2 @@
+ALTER TABLE "poker_tables" ADD COLUMN "tournament" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+UPDATE "poker_tables" SET "tournament" = true, "practice" = false WHERE "practice" AND (("state"->'lobby' ? 'tournament') OR "id" IN (SELECT "table_id" FROM "tournament_results") OR "id" IN (SELECT jsonb_array_elements_text("state"->'tables') FROM "tournaments"));
