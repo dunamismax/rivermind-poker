@@ -10,6 +10,7 @@ struct ProfileView: View {
     let table: TableConnection
     @State private var model: AccountModel
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @Environment(AppPush.self) private var push: AppPush?
 
     init(lobby: LobbyModel, table: TableConnection) {
         self.lobby = lobby
@@ -196,6 +197,9 @@ struct ProfileView: View {
 
     private func signOut(everywhere: Bool) {
         Task {
+            // The account's devices are told nothing more on this phone (P11.5): forgotten
+            // while the session is still the account's.
+            await push?.leave()
             if await model.signOut(everywhere: everywhere) {
                 await lobby.accountChanged(leaving: table)
             }

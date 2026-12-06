@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Push notifications (P11.5). Development here; an App Store profile's production
+	     value replaces it when the release is signed (ios/release.sh checks it). -->
+	<key>aps-environment</key>
+	<string>development</string>
 	<!-- Invite links open the app (P5D.8a): the site serves the association file naming
 	     /?invite= for D9QMP3LP8H.com.rivermindpoker.app (appSiteAssociation in web/server/app.ts). -->
 	<key>com.apple.developer.associated-domains</key>

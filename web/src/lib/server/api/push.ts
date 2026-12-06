@@ -37,7 +37,8 @@ export const DEFAULT_PREFERENCES: PushPreferences = { turn: true, friends: true,
 export interface PushSubscriptionRecord {
 	id: string;
 	playerId: string;
-	kind: 'web' | 'apns';
+	/** `apns_dev`: a development build's token, sent through Apple's sandbox. */
+	kind: 'web' | 'apns' | 'apns_dev';
 	/** A Web Push endpoint, or an APNs device token. */
 	endpoint: string;
 	p256dh: string | null;
@@ -301,24 +302,37 @@ export interface ApnsConfig {
 	teamId: string;
 	/** The app's bundle id. */
 	topic: string;
-	/** `https://api.push.apple.com`, the sandbox's, or a test's own HTTP/2 server. */
+	/** Production tokens' service: `https://api.push.apple.com`, or a test's own HTTP/2 server. */
 	origin: string;
+	/** Development tokens' (a debug build's): `https://api.sandbox.push.apple.com`. */
+	sandboxOrigin: string;
 }
 
+export const APNS_PRODUCTION = 'https://api.push.apple.com';
+export const APNS_SANDBOX = 'https://api.sandbox.push.apple.com';
+
 /**
- * The APNs switch: a config only when the key file exists and every name is set, so the
- * iPhone path stays off until the owner's key is on the host.
+ * The APNs switch: a config only when the key and every name are set, so the iPhone path
+ * stays off until the owner's key is on the host. The key is the .p8's PEM in base64 on
+ * one line (`RIVERMIND_APNS_KEY_P8_BASE64`, the host's root-only apns.env) or a file
+ * (`RIVERMIND_APNS_KEY_FILE`); the topic is `RIVERMIND_APNS_BUNDLE_ID` (or `_TOPIC`).
+ * `RIVERMIND_APNS_ORIGIN` sends both kinds of token to one server, for the tests.
  */
 export function apnsConfigFrom(
 	env: Readonly<Record<string, string | undefined>>
 ): ApnsConfig | null {
-	const file = env.RIVERMIND_APNS_KEY_FILE;
 	const keyId = env.RIVERMIND_APNS_KEY_ID;
 	const teamId = env.RIVERMIND_APNS_TEAM_ID;
-	if (!file || !keyId || !teamId) return null;
+	if (!keyId || !teamId) return null;
 	let key: string;
 	try {
-		key = readFileSync(file, 'utf8');
+		if (env.RIVERMIND_APNS_KEY_P8_BASE64) {
+			key = Buffer.from(env.RIVERMIND_APNS_KEY_P8_BASE64.trim(), 'base64').toString('utf8');
+		} else if (env.RIVERMIND_APNS_KEY_FILE) {
+			key = readFileSync(env.RIVERMIND_APNS_KEY_FILE, 'utf8');
+		} else {
+			return null;
+		}
 		createPrivateKey(key);
 	} catch {
 		return null;
@@ -327,16 +341,26 @@ export function apnsConfigFrom(
 		key,
 		keyId,
 		teamId,
-		topic: env.RIVERMIND_APNS_TOPIC || 'com.rivermindpoker.app',
-		origin: env.RIVERMIND_APNS_ORIGIN || 'https://api.push.apple.com'
+		topic: env.RIVERMIND_APNS_BUNDLE_ID || env.RIVERMIND_APNS_TOPIC || 'com.rivermindpoker.app',
+		origin: env.RIVERMIND_APNS_ORIGIN || APNS_PRODUCTION,
+		sandboxOrigin: env.RIVERMIND_APNS_ORIGIN || APNS_SANDBOX
 	};
 }
+
+/** APNs reasons that mean the token will never work again here: forget it. */
+const APNS_GONE = new Set([
+	'BadDeviceToken',
+	'DeviceTokenNotForTopic',
+	'Unregistered',
+	'ExpiredToken'
+]);
 
 /** Apple's push service over HTTP/2, with a provider token (JWT, ES256) from the .p8 key. */
 export class ApnsSender implements PushSender {
 	readonly config: ApnsConfig;
 	private token: { value: string; at: number } | null = null;
-	private session: ClientHttp2Session | null = null;
+	/** One HTTP/2 session per origin: production and the sandbox. */
+	private sessions = new Map<string, ClientHttp2Session>();
 
 	constructor(config: ApnsConfig) {
 		this.config = config;
@@ -355,20 +379,27 @@ export class ApnsSender implements PushSender {
 		return this.token.value;
 	}
 
-	private connection(): ClientHttp2Session {
-		if (this.session && !this.session.closed && !this.session.destroyed) return this.session;
-		this.session = connect(this.config.origin);
-		this.session.on('error', () => {
-			this.session = null;
+	private connection(origin: string): ClientHttp2Session {
+		const open = this.sessions.get(origin);
+		if (open && !open.closed && !open.destroyed) return open;
+		const session = connect(origin);
+		session.on('error', () => {
+			if (this.sessions.get(origin) === session) this.sessions.delete(origin);
 		});
-		this.session.unref();
-		return this.session;
+		session.unref();
+		this.sessions.set(origin, session);
+		return session;
 	}
 
 	send(subscription: PushSubscriptionRecord, notice: Notice, now: number): Promise<SendResult> {
-		if (subscription.kind !== 'apns' || !/^[0-9a-f]{64,200}$/i.test(subscription.endpoint)) {
+		if (
+			(subscription.kind !== 'apns' && subscription.kind !== 'apns_dev') ||
+			!/^[0-9a-f]{64,200}$/i.test(subscription.endpoint)
+		) {
 			return Promise.resolve('gone');
 		}
+		const origin =
+			subscription.kind === 'apns_dev' ? this.config.sandboxOrigin : this.config.origin;
 		const body = JSON.stringify({
 			aps: {
 				alert: { title: notice.title, body: notice.body },
@@ -380,7 +411,7 @@ export class ApnsSender implements PushSender {
 		return new Promise((resolve) => {
 			let session: ClientHttp2Session;
 			try {
-				session = this.connection();
+				session = this.connection(origin);
 			} catch {
 				resolve('failed');
 				return;
@@ -401,8 +432,25 @@ export class ApnsSender implements PushSender {
 			});
 			request.on('response', (headers) => {
 				const status = Number(headers[':status']);
-				request.resume();
-				resolve(status === 200 ? 'sent' : status === 410 || status === 400 ? 'gone' : 'failed');
+				if (status === 200) {
+					request.resume();
+					resolve('sent');
+					return;
+				}
+				// 410, or a 400 whose reason says the token is no good: forget the token. Any
+				// other refusal (a bad topic or key: the host's mistake) keeps it.
+				let text = '';
+				request.setEncoding('utf8');
+				request.on('data', (chunk: string) => (text += chunk.slice(0, 1024)));
+				request.on('end', () => {
+					let reason = '';
+					try {
+						reason = String((JSON.parse(text) as { reason?: unknown }).reason ?? '');
+					} catch {
+						// not JSON: no reason
+					}
+					resolve(status === 410 || APNS_GONE.has(reason) ? 'gone' : 'failed');
+				});
 			});
 			request.on('error', () => resolve('failed'));
 			request.end(body);
@@ -410,8 +458,8 @@ export class ApnsSender implements PushSender {
 	}
 
 	close(): void {
-		this.session?.close();
-		this.session = null;
+		for (const session of this.sessions.values()) session.close();
+		this.sessions.clear();
 	}
 }
 

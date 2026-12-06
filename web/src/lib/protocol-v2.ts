@@ -1452,6 +1452,8 @@ export interface PushSubscribeRequest {
 	/** For Web Push: the subscription's keys, base64url. */
 	p256dh?: string | null;
 	auth?: string | null;
+	/** For APNs: the token is a development build's, sent through Apple's sandbox. */
+	sandbox?: boolean | null;
 }
 
 /** `POST /api/push/unsubscribe`: forget one device's subscription. */

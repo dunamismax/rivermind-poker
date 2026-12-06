@@ -15,6 +15,8 @@ struct SettingsView: View {
     let voice: AppVoice?
     let client: APIClient
     @Environment(\.dismiss) private var dismiss
+    /// Push notifications (P11.5); absent in the gallery and other debug roots.
+    @Environment(AppPush.self) private var push: AppPush?
     @State private var own: AppVoice?
 
     var body: some View {
@@ -85,6 +87,7 @@ struct SettingsView: View {
                     Text(Preferences.autoMuckHint)
                 }
                 voiceSection
+                if let push, push.offered { notificationsSection(push) }
             }
             .scrollContentBackground(.hidden)
             .navigationTitle("Settings")
@@ -107,6 +110,47 @@ struct SettingsView: View {
             mine.use(NativeVoice.make(client: client))
             own = mine
         }
+    }
+
+    /// Notifications on this phone (P11.5): off until turned on here; which kinds come is
+    /// the player's choice on every device of theirs.
+    @ViewBuilder private func notificationsSection(_ push: AppPush) -> some View {
+        Section {
+            Toggle(
+                "Notifications on this phone",
+                isOn: Binding(
+                    get: { push.enabled },
+                    set: { on in Task { if on { await push.turnOn() } else { await push.turnOff() } } })
+            )
+            .accessibilityIdentifier("settings.push")
+            if push.enabled, let preferences = push.preferences {
+                Toggle("Your turn while you are away", isOn: pushBinding(push, preferences, \.turn))
+                    .accessibilityIdentifier("settings.push.turn")
+                Toggle("Friend requests", isOn: pushBinding(push, preferences, \.friends))
+                    .accessibilityIdentifier("settings.push.friends")
+                Toggle("Invites to a table", isOn: pushBinding(push, preferences, \.invites))
+                    .accessibilityIdentifier("settings.push.invites")
+            }
+            if let error = push.error {
+                Text(error).foregroundStyle(Palette.haze.text)
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text(AppPush.note)
+        }
+    }
+
+    private func pushBinding(
+        _ push: AppPush, _ preferences: PushPreferences, _ kind: WritableKeyPath<PushPreferences, Bool>
+    ) -> Binding<Bool> {
+        Binding(
+            get: { preferences[keyPath: kind] },
+            set: { on in
+                var next = preferences
+                next[keyPath: kind] = on
+                Task { await push.set(next) }
+            })
     }
 
     private var shown: AppVoice? { voice ?? own }

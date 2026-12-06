@@ -10,9 +10,10 @@ struct RiverMindApp: App {
     /// What the guest chose in the settings (P5D.13).
     @State private var preferences = Preferences()
     @Environment(\.scenePhase) private var scenePhase
-    /// Push notifications (P11.5), off until the server offers APNs.
+    /// Push notifications (P11.5): opt-in in the settings, once the server offers APNs.
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
-    @State private var push = AppPush(client: RiverMindApp.client, permission: PhonePushPermission())
+    @State private var push = AppPush(
+        service: RiverMindApp.client, permission: PhonePushPermission(), sandbox: AppPush.sandboxBuild)
 
     init() {
         #if DEBUG
@@ -27,6 +28,7 @@ struct RiverMindApp: App {
             root
                 .kitPage()  // the site's night and gold, dark whatever the phone's appearance (Q-12)
                 .environment(preferences)
+                .environment(push)
                 .environment(\.cardBack, preferences.cardBack)
                 .task {
                     table.watchNetwork()

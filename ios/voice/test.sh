@@ -42,6 +42,16 @@ fi
 xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b >/dev/null
 
+# Warnings in this package's own sources fail the run. Not -warnings-as-errors
+# in OTHER_SWIFT_FLAGS: Xcode 26 builds the local packages it depends on
+# (RiverMindKit, RiverMindMLS) with -suppress-warnings, and swiftc refuses both.
+own_warnings() {
+	if grep -E "^$here/(swift|bridge)/[^:]+:[0-9]+:[0-9]+: warning:" "$1" | sort -u >&2; then
+		echo "warnings in ios/voice: fix them" >&2
+		exit 1
+	fi
+}
+
 if [ "$mode" = room ]; then
 	if curl -s -o /dev/null "http://127.0.0.1:$room_port/"; then
 		echo "something already answers on 127.0.0.1:$room_port: stop it or set RIVERMIND_NATIVE_ROOM_PORT" >&2
@@ -49,8 +59,9 @@ if [ "$mode" = room ]; then
 	fi
 	cd "$here/swift"
 	xcodebuild build-for-testing -scheme RiverMindMedia-Package -destination "id=$udid" \
-		-derivedDataPath "$here/.deps/DerivedData" OTHER_SWIFT_FLAGS='$(inherited) -warnings-as-errors' \
+		-derivedDataPath "$here/.deps/DerivedData" \
 		> "$logs/room-build.log" 2>&1 || { grep -E "error:" "$logs/room-build.log" >&2; exit 1; }
+	own_warnings "$logs/room-build.log"
 	(cd "$root/web" && exec env NATIVE_ROOM_PORT="$room_port" pnpm exec playwright test \
 		--config playwright.voice-native.config.ts) > "$logs/room-browsers.log" 2>&1 &
 	browsers=$!
@@ -99,9 +110,9 @@ cd "$here/swift"
 set +e
 TEST_RUNNER_RIVERMIND_NATIVE_MEDIA_SERVER="http://127.0.0.1:$port" \
 	xcodebuild test -scheme RiverMindMedia-Package -destination "id=$udid" \
-	-derivedDataPath "$here/.deps/DerivedData" -collect-test-diagnostics never \
-	OTHER_SWIFT_FLAGS='$(inherited) -warnings-as-errors' > "$logs/test.log" 2>&1
+	-derivedDataPath "$here/.deps/DerivedData" -collect-test-diagnostics never > "$logs/test.log" 2>&1
 status=$?
 set -e
 grep -E "error:|warning:|Test run|Test .*(passed|failed)|native media:|\*\* TEST" "$logs/test.log" || true
+if [ "$status" -eq 0 ]; then own_warnings "$logs/test.log"; fi
 exit "$status"

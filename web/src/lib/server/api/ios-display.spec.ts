@@ -474,7 +474,9 @@ const EVENTS: Omit<p.TableEvent, 'seq'>[] = [
 	{ kind: 'eliminated', seat: 4, name: 'Dee', reason: 'busted' },
 	{ kind: 'eliminated', seat: 0, name: 'Ann', reason: 'left' },
 	{ kind: 'level', amount: 100, added: 50, count: 0 },
-	{ kind: 'level', amount: 200, added: 100, count: 20 }
+	{ kind: 'level', amount: 200, added: 100, count: 20 },
+	{ kind: 'tournament_finished' },
+	{ kind: 'tournament_moved' }
 ];
 
 function eventCases(messages: p.TableMessage[]) {

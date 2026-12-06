@@ -21,6 +21,13 @@ struct RootView: View {
             guard let code = LobbyWords.inviteCode(in: url.absoluteString) else { return }
             Task { await model.openInvite(code) }
         }
+        // A tapped notification's invite opens the same way (P11.5).
+        .task {
+            PushDelegate.opener = { url in
+                guard let code = LobbyWords.inviteCode(in: url.absoluteString) else { return }
+                Task { await model.openInvite(code) }
+            }
+        }
         #if DEBUG
             // `RIVERMIND_LAUNCH_TIMING=1` prints how long the lobby took from the process's
             // start to ready, its tables listed (P5D.13's launch measurement, CONTRIBUTING.md).
@@ -811,6 +818,8 @@ struct DeleteGuestSection: View {
     let table: TableConnection
     /// An account (P11.1) is deleted the same way, with its username and its link to Google.
     var account = false
+    /// Push notifications (P11.5): this phone is forgotten before the guest goes.
+    @Environment(AppPush.self) private var push: AppPush?
     @State private var asking = false
     @State private var deleting = false
 
@@ -833,6 +842,7 @@ struct DeleteGuestSection: View {
             Button("Delete for good", role: .destructive) {
                 deleting = true
                 Task {
+                    await push?.leave()
                     await model.deleteGuest(leaving: table)
                     deleting = false
                 }

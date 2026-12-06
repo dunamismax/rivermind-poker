@@ -13,7 +13,8 @@
 #
 # Signing is manual and never touches Xcode's accounts: the archive and the export use the
 # Apple Distribution certificate in the login keychain and the App Store profile
-# “RiverMind Poker App Store”, both made through the App Store Connect API with the key
+# “RiverMind Poker App Store Push” (the first one went invalid when the app ID gained the
+# Push Notifications capability, P11.5), both made through the App Store Connect API with the key
 # (owner, 2026-11-29: “The key only”), and the upload is altool's with the key. Never pass
 # -allowProvisioningUpdates or an -authentication* flag to xcodebuild: with them it loaded the
 # Apple ID signed in to Xcode, found its keychain entry invalid and signed the owner out of
@@ -32,7 +33,7 @@ exported="$out/export"
 logs="$out/logs"
 
 team=${RIVERMIND_TEAM:-D9QMP3LP8H}
-profile="RiverMind Poker App Store"
+profile="RiverMind Poker App Store Push"
 identity="Apple Distribution"
 
 # The same version checks as ios/test.sh: the build the app names to the server is its
@@ -182,6 +183,7 @@ codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p - >"$out/entit
 grep -q '"get-task-allow" => false' "$out/entitlements.txt" || fail "the build can be debugged (get-task-allow)"
 # Invite links open the app (P5D.8a).
 grep -q 'applinks:rivermindpoker.com' "$out/entitlements.txt" || fail "no Associated Domains entitlement for the site"
+grep -q '"aps-environment" => "production"' "$out/entitlements.txt" || fail "no production push entitlement (aps-environment)"
 size=$(du -h "$ipa" | cut -f1)
 echo "RiverMind Poker $version ($build), signed by $authority: $ipa ($size)"
 if [ "$what" = upload ]; then

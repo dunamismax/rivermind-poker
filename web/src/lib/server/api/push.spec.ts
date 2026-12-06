@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
 import { newVapidKeys } from './push-crypto.ts';
 import {
+	APNS_PRODUCTION,
+	APNS_SANDBOX,
 	ApnsSender,
 	apnsConfigFrom,
 	endpointAllowed,
@@ -322,5 +324,110 @@ describe('APNs (behind its switch)', () => {
 		).toBe(true);
 		answer = 410;
 		expect(await apns.send(record, notice('invite'), 2001)).toBe('gone');
+	});
+});
+
+describe('APNs: the owner’s key, production and sandbox tokens', () => {
+	/** A fake APNs that answers each request with `answer()`. */
+	async function fakeApns(answer: () => [number, string]) {
+		const seen: { path: string; topic: string }[] = [];
+		const fake: Http2Server = createServer((request, response) => {
+			request.resume();
+			request.on('end', () => {
+				seen.push({
+					path: String(request.headers[':path']),
+					topic: String(request.headers['apns-topic'])
+				});
+				const [status, reason] = answer();
+				response.statusCode = status;
+				response.end(status === 200 ? '' : JSON.stringify({ reason }));
+			});
+		});
+		await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve));
+		closers.push(() => fake.close());
+		return { origin: `http://127.0.0.1:${(fake.address() as { port: number }).port}`, seen };
+	}
+
+	function ownerKey() {
+		const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+		const pem = privateKey.export({ format: 'pem', type: 'pkcs8' }) as string;
+		return Buffer.from(pem).toString('base64');
+	}
+
+	it('reads the key from apns.env and sends each token to its own service', async () => {
+		const env = {
+			RIVERMIND_APNS_KEY_P8_BASE64: ownerKey(),
+			RIVERMIND_APNS_KEY_ID: 'KEY123',
+			RIVERMIND_APNS_TEAM_ID: 'TEAM456',
+			RIVERMIND_APNS_BUNDLE_ID: 'com.example.app'
+		};
+		const config = apnsConfigFrom(env)!;
+		expect(config).toMatchObject({
+			keyId: 'KEY123',
+			teamId: 'TEAM456',
+			topic: 'com.example.app',
+			origin: APNS_PRODUCTION,
+			sandboxOrigin: APNS_SANDBOX
+		});
+		expect(apnsConfigFrom({ ...env, RIVERMIND_APNS_KEY_P8_BASE64: 'bm90IGEga2V5' })).toBeNull();
+		expect(apnsConfigFrom({ ...env, RIVERMIND_APNS_TEAM_ID: '' })).toBeNull();
+
+		let reason = '';
+		const production = await fakeApns(() => [200, '']);
+		const sandbox = await fakeApns(() => (reason ? [400, reason] : [200, '']));
+		const apns = new ApnsSender({
+			...config,
+			origin: production.origin,
+			sandboxOrigin: sandbox.origin
+		});
+		closers.push(() => apns.close());
+		const token = 'cd'.repeat(32);
+		const record = (kind: 'apns' | 'apns_dev') => ({
+			id: '1',
+			playerId: 'p1',
+			kind,
+			endpoint: token,
+			p256dh: null,
+			auth: null
+		});
+		expect(await apns.send(record('apns'), notice('turn'), 3000)).toBe('sent');
+		expect(await apns.send(record('apns_dev'), notice('turn'), 3000)).toBe('sent');
+		expect(production.seen).toEqual([{ path: `/3/device/${token}`, topic: 'com.example.app' }]);
+		expect(sandbox.seen).toHaveLength(1);
+		// A refusal that is the host's mistake keeps the token; one that says the token is
+		// no good forgets it.
+		reason = 'BadTopic';
+		expect(await apns.send(record('apns_dev'), notice('turn'), 3001)).toBe('failed');
+		reason = 'BadDeviceToken';
+		expect(await apns.send(record('apns_dev'), notice('turn'), 3002)).toBe('gone');
+	});
+
+	it('keeps a development build’s token as one for the sandbox', async () => {
+		const config = apnsConfigFrom({
+			RIVERMIND_APNS_KEY_P8_BASE64: ownerKey(),
+			RIVERMIND_APNS_KEY_ID: 'K',
+			RIVERMIND_APNS_TEAM_ID: 'T'
+		})!;
+		const apns = new ApnsSender(config);
+		const server = await new TestServer({ seed: 53, site: { push: { apns } } }).start();
+		servers.push(server);
+		const ann = await Player.create(server);
+		expect((await ann.json<p.PushConfigResponse>('GET', '/api/push')).apns).toBe(true);
+		const debug = await ann.request('POST', '/api/push/subscriptions', {
+			kind: 'apns',
+			endpoint: 'AB'.repeat(32),
+			sandbox: true
+		});
+		expect(debug.status).toBe(201);
+		const release = await ann.request('POST', '/api/push/subscriptions', {
+			kind: 'apns',
+			endpoint: 'ef'.repeat(32)
+		});
+		expect(release.status).toBe(201);
+		const kept = await server.site.push.store.subscriptions(ann.playerId);
+		expect(kept.map((x) => [x.kind, x.endpoint]).sort()).toEqual([
+			['apns', 'ef'.repeat(32)],
+			['apns_dev', 'ab'.repeat(32)]
+		]);
 	});
 });

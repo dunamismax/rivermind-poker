@@ -468,7 +468,11 @@ export class Mtts {
 	/** Places, the finish, then one move or table break. Call under the lock. */
 	private async look(state: MttState): Promise<void> {
 		if (state.status !== 'running') return;
+		// While the server stops, its tables close under the look: nobody would count as
+		// seated and the tournament would end. It goes on after the restart instead.
+		if (this.tables.isStopping) return;
 		await this.seatMoved(state);
+		if (this.tables.isStopping) return;
 		const runners = this.runnersOf(state);
 		const seated = new Set<string>();
 		for (const runner of runners) {
@@ -611,6 +615,11 @@ export class Mtts {
 		}
 		await this.save(state, credits, results);
 		this.link(state);
+		// Anyone still waiting to move was placed by their chips above: they go nowhere now.
+		// (Under load a look can finish the tournament before a free seat is found for them.)
+		for (const runner of runners) {
+			for (const entry of [...runner.table.movedOut]) await runner.moved(entry.playerId);
+		}
 		for (const runner of runners) await runner.tournamentOver();
 		this.log.info(
 			`Tournament ${state.id} finished: ${state.entrants.length} entrants, pool ${state.pool}`

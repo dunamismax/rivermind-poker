@@ -153,7 +153,8 @@ export const PushSubscribeRequest = object({
 	kind: oneOf(['web', 'apns'] as const),
 	endpoint: str({ maxLength: 1024 }),
 	p256dh: optional(nullable(str({ maxLength: 128 })), null),
-	auth: optional(nullable(str({ maxLength: 64 })), null)
+	auth: optional(nullable(str({ maxLength: 64 })), null),
+	sandbox: optional(nullable(bool()), null)
 });
 
 export const PushUnsubscribeRequest = object({ endpoint: str({ maxLength: 1024 }) });

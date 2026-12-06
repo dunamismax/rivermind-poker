@@ -1,0 +1,2 @@
+ALTER TABLE "push_subscriptions" DROP CONSTRAINT "ck_push_subscriptions_kind";--> statement-breakpoint
+ALTER TABLE "push_subscriptions" ADD CONSTRAINT "ck_push_subscriptions_kind" CHECK (kind IN ('web', 'apns', 'apns_dev'));

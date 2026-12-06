@@ -582,7 +582,7 @@ export const pushSubscriptions = pgTable(
 	{
 		id: identity('id'),
 		playerId: varchar('player_id', { length: 64 }).notNull(),
-		kind: varchar('kind', { length: 8 }).$type<'web' | 'apns'>().notNull(),
+		kind: varchar('kind', { length: 8 }).$type<'web' | 'apns' | 'apns_dev'>().notNull(),
 		endpoint: text('endpoint').notNull(),
 		p256dh: varchar('p256dh', { length: 128 }),
 		auth: varchar('auth', { length: 64 }),
@@ -597,7 +597,7 @@ export const pushSubscriptions = pgTable(
 		}).onDelete('cascade'),
 		index('ix_push_subscriptions_player_id').on(t.playerId),
 		uniqueIndex('uq_push_subscriptions_endpoint').on(t.endpoint),
-		check('ck_push_subscriptions_kind', sql`kind IN ('web', 'apns')`),
+		check('ck_push_subscriptions_kind', sql`kind IN ('web', 'apns', 'apns_dev')`),
 		check(
 			'ck_push_subscriptions_keys',
 			sql`(kind = 'web') = (p256dh IS NOT NULL AND auth IS NOT NULL)`

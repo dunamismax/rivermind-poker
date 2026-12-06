@@ -690,7 +690,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 				throw new HttpError(400, 'That is not a device token.');
 			await site.push.store.add({
 				playerId: player.playerId,
-				kind: 'apns',
+				// A development build's token goes through Apple's sandbox.
+				kind: asked.sandbox ? 'apns_dev' : 'apns',
 				endpoint: asked.endpoint.toLowerCase(),
 				p256dh: null,
 				auth: null

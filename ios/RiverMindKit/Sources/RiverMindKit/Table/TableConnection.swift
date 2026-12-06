@@ -218,10 +218,32 @@ public final class TableConnection {
     /// a call's banner) changes nothing.
     public func phase(_ phase: AppPhase) {
         switch phase {
-        case .background where !keepsConnectedInBackground: suspend()
-        case .active: resume()
+        case .background where !keepsConnectedInBackground:
+            onScreen = false
+            suspend()
+        case .background: setOnScreen(false)
+        case .active:
+            setOnScreen(true)
+            resume()
         default: break
         }
+    }
+
+    /// Whether the app is on screen, as the page's `visibility` message says (P11.5): a
+    /// player whose sockets at a table are all gone or off screen is pushed a notification
+    /// when about 10 seconds of their turn are left. Only voice keeps the socket in the
+    /// background, so only then does the table need telling.
+    public private(set) var onScreen = true
+
+    private func setOnScreen(_ visible: Bool) {
+        guard onScreen != visible else { return }
+        onScreen = visible
+        sendVisibility()
+    }
+
+    private func sendVisibility() {
+        guard let tableID else { return }
+        _ = send(.visibility(VisibilityMessage(tableID: tableID, visible: onScreen)), isAction: false)
     }
 
     /// Rejoins at once whenever the network moves to a new path, until `stopWatchingNetwork`.
@@ -377,6 +399,8 @@ public final class TableConnection {
                 self.enqueue(hello, on: socket)
                 self.enqueue(join, on: socket)
                 self.connected = true
+                // Joined again while off screen (voice keeps the table in the background).
+                if !self.onScreen { self.sendVisibility() }
                 while true {
                     let text = try await socket.receive()
                     guard self.socket === socket else { return }

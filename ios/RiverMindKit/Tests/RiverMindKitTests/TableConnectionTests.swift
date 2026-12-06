@@ -431,8 +431,13 @@ final class Harness {
         let socket = h.socket
         h.connection.phase(.background)
         #expect(!socket.closed && !h.connection.suspended)
+        // ...and tells the table the app is off screen, so a turn alert can come (P11.5).
+        await eventually { socket.types.last == "visibility" }
+        #expect(!h.connection.onScreen && socket.types == ["hello", "join_table", "visibility"])
         h.connection.phase(.active)
         #expect(h.connection.joins == 2)
+        await eventually { socket.types.count == 4 }
+        #expect(h.connection.onScreen && socket.types.last == "visibility")
     }
 
     @Test func rejoinsAtOnceWhenTheNetworkMoves() async {

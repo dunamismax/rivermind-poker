@@ -7289,6 +7289,8 @@ public struct PushSubscribeRequest: Codable, Sendable, Hashable {
     /// For Web Push: the subscription's keys, base64url.
     public var p256dh: String?
     public var auth: String?
+    /// For APNs: the token is a development build's, sent through Apple's sandbox.
+    public var sandbox: Bool?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -7297,6 +7299,7 @@ public struct PushSubscribeRequest: Codable, Sendable, Hashable {
     public enum Null: Sendable, Hashable {
         case p256dh
         case auth
+        case sandbox
     }
 
     public init(
@@ -7304,12 +7307,14 @@ public struct PushSubscribeRequest: Codable, Sendable, Hashable {
         endpoint: String,
         p256dh: String? = nil,
         auth: String? = nil,
+        sandbox: Bool? = nil,
         nulls: Set<Null> = []
     ) {
         self.kind = kind
         self.endpoint = endpoint
         self.p256dh = p256dh
         self.auth = auth
+        self.sandbox = sandbox
         self.nulls = nulls
     }
 
@@ -7318,6 +7323,7 @@ public struct PushSubscribeRequest: Codable, Sendable, Hashable {
         case endpoint
         case p256dh
         case auth
+        case sandbox
     }
 
     public init(from decoder: any Decoder) throws {
@@ -7326,8 +7332,10 @@ public struct PushSubscribeRequest: Codable, Sendable, Hashable {
         endpoint = try container.decode(String.self, forKey: .endpoint)
         p256dh = try container.decodeIfPresent(String.self, forKey: .p256dh)
         auth = try container.decodeIfPresent(String.self, forKey: .auth)
+        sandbox = try container.decodeIfPresent(Bool.self, forKey: .sandbox)
         if container.contains(.p256dh), try container.decodeNil(forKey: .p256dh) { nulls.insert(.p256dh) }
         if container.contains(.auth), try container.decodeNil(forKey: .auth) { nulls.insert(.auth) }
+        if container.contains(.sandbox), try container.decodeNil(forKey: .sandbox) { nulls.insert(.sandbox) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -7336,6 +7344,7 @@ public struct PushSubscribeRequest: Codable, Sendable, Hashable {
         try container.encode(endpoint, forKey: .endpoint)
         if let p256dh { try container.encode(p256dh, forKey: .p256dh) } else if nulls.contains(.p256dh) { try container.encodeNil(forKey: .p256dh) }
         if let auth { try container.encode(auth, forKey: .auth) } else if nulls.contains(.auth) { try container.encodeNil(forKey: .auth) }
+        if let sandbox { try container.encode(sandbox, forKey: .sandbox) } else if nulls.contains(.sandbox) { try container.encodeNil(forKey: .sandbox) }
     }
 }
 

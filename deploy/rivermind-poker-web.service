@@ -77,10 +77,11 @@ EnvironmentFile=/etc/web-apps/rivermind_poker/web.env
 EnvironmentFile=-/etc/web-apps/rivermind_poker/google.env
 # Push notifications (P11.5): RIVERMIND_VAPID_PUBLIC_KEY, RIVERMIND_VAPID_PRIVATE_KEY and
 # RIVERMIND_VAPID_SUBJECT for Web Push, in a root-only file of their own. Optional: without
-# it no browser is offered notifications. The app's (APNs) stay off until the owner's .p8
-# key is on the host: then add LoadCredential=apns:<its path> and set
-# RIVERMIND_APNS_KEY_FILE=%d/apns, RIVERMIND_APNS_KEY_ID and RIVERMIND_APNS_TEAM_ID here.
+# it no browser is offered notifications. The app's (APNs) come from the owner's key in
+# root-only apns.env (RIVERMIND_APNS_KEY_ID, _TEAM_ID, _BUNDLE_ID and _KEY_P8_BASE64, the
+# .p8's PEM in base64 on one line). Optional too: without it the app offers none.
 EnvironmentFile=-/etc/web-apps/rivermind_poker/push.env
+EnvironmentFile=-/etc/web-apps/rivermind_poker/apns.env
 # The secret that signs session cookies, made by the first table server, so
 # every guest stays signed in. It stays root-only where it is; systemd hands
 # this service a read-only copy that the dynamic user can read.
