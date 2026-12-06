@@ -18,8 +18,6 @@ import type {
 	DeleteGuestRequest,
 	DeleteGuestResponse,
 	HandCoachResponse,
-	HandDetail,
-	HandListResponse,
 	StatsResponse,
 	HttpError,
 	NewTableRequest,
@@ -53,6 +51,15 @@ import type {
 	PushSubscribeRequest
 } from '../protocol-v2.ts';
 import type { VoiceTokenResponse } from '../voice/signalling.ts';
+import {
+	exportFilename,
+	handFilterParams,
+	type HandBookmarkResponse,
+	type HandExportFormat,
+	type HandStudioDetail,
+	type HandStudioFilters,
+	type HandStudioListResponse
+} from './hand-studio.ts';
 
 export class ApiError extends Error {
 	constructor(
@@ -619,29 +626,102 @@ export async function fetchProfile(
 
 export async function fetchHands(
 	before: string | null = null,
-	fetcher: typeof fetch = fetch
-): Promise<HandListResponse> {
-	const query = new URLSearchParams({ limit: '20' });
-	if (before) query.set('before', before);
+	fetcher: typeof fetch = fetch,
+	filters: Partial<HandStudioFilters> = {}
+): Promise<HandStudioListResponse> {
+	const query = handFilterParams(filters, { limit: 20, before });
 	const value = await body(await fetcher(`/api/hands?${query}`, { credentials: 'same-origin' }));
 	if (!isRecord(value) || !Array.isArray(value.hands) || typeof value.more !== 'boolean') {
 		throw new ApiError('Unexpected /api/hands response', 200);
 	}
-	return value as unknown as HandListResponse;
+	return value as unknown as HandStudioListResponse;
 }
 
-/** One hand this player played, with every card they may see. */
+/** One hand this player played, with every card they may see (and optional private bookmark). */
 export async function fetchHand(
 	handId: string,
 	fetcher: typeof fetch = fetch
-): Promise<HandDetail> {
+): Promise<HandStudioDetail> {
 	const value = await body(
 		await fetcher(`/api/hands/${encodeURIComponent(handId)}`, { credentials: 'same-origin' })
 	);
 	if (!isRecord(value) || !isRecord(value.hand) || typeof value.text !== 'string') {
 		throw new ApiError('Unexpected hand response', 200);
 	}
-	return value as unknown as HandDetail;
+	return value as unknown as HandStudioDetail;
+}
+
+/** Save or update a private study bookmark (tags and optional note) on a hand (P15.1). */
+export async function saveHandBookmark(
+	handId: string,
+	tags: readonly string[],
+	note: string,
+	fetcher: typeof fetch = fetch
+): Promise<HandBookmarkResponse> {
+	const value = await post(
+		`/api/hands/${encodeURIComponent(handId)}/bookmark`,
+		{ tags: [...tags], note },
+		fetcher
+	);
+	if (!isRecord(value) || !Array.isArray(value.tags) || typeof value.note !== 'string') {
+		throw new ApiError('Unexpected bookmark response', 200);
+	}
+	return value as unknown as HandBookmarkResponse;
+}
+
+/** Remove a private study bookmark from a hand (P15.1). */
+export function deleteHandBookmark(handId: string, fetcher: typeof fetch = fetch): Promise<void> {
+	return remove(`/api/hands/${encodeURIComponent(handId)}/bookmark`, fetcher);
+}
+
+export interface HandExportDownload {
+	text: string;
+	filename: string;
+	contentType: string;
+}
+
+function filenameFromDisposition(header: string | null, fallback: string): string {
+	if (!header) return fallback;
+	const match = /filename="([^"]+)"/.exec(header);
+	return match?.[1] || fallback;
+}
+
+async function readExportResponse(
+	response: Response,
+	fallbackName: string
+): Promise<HandExportDownload> {
+	if (!response.ok) await body(response);
+	const text = await response.text();
+	return {
+		text,
+		filename: filenameFromDisposition(response.headers.get('content-disposition'), fallbackName),
+		contentType: response.headers.get('content-type') ?? 'text/plain; charset=utf-8'
+	};
+}
+
+/** Fetch a personal single-hand export in PokerStars, PHH or JSON format (P15.1). */
+export async function fetchHandExport(
+	handId: string,
+	format: HandExportFormat,
+	fetcher: typeof fetch = fetch
+): Promise<HandExportDownload> {
+	const query = new URLSearchParams({ format });
+	const response = await fetcher(`/api/hands/${encodeURIComponent(handId)}/export?${query}`, {
+		credentials: 'same-origin'
+	});
+	return readExportResponse(response, exportFilename(format, handId));
+}
+
+/** Fetch a personal filtered batch export in PokerStars, PHH or JSON format (P15.1). */
+export async function fetchHandsBatchExport(
+	format: HandExportFormat,
+	filters: Partial<HandStudioFilters> = {},
+	fetcher: typeof fetch = fetch,
+	limit = 200
+): Promise<HandExportDownload> {
+	const query = handFilterParams(filters, { format, limit });
+	const response = await fetcher(`/api/hands/export?${query}`, { credentials: 'same-origin' });
+	return readExportResponse(response, exportFilename(format, null));
 }
 
 /**

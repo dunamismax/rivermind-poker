@@ -1,19 +1,30 @@
 <script lang="ts">
-	// A finished hand to step through (P6.1): the blinds, each action, each street,
-	// the showdown and the result, with the board, the pot, every seat's cards and
-	// bets as they stood, and why each pot went where it did. It opens on the
-	// result, so the hand reads as it ended; Back and the left arrow walk it
-	// backwards. `replay.ts` builds the steps from the hand the viewer was sent,
-	// which holds only the cards they may see.
+	// A finished hand to step through (P6.1, P15.1): the blinds, each action, each
+	// street, the showdown and the result, with the board, the pot, live SPR, every
+	// seat's starting/live stacks, cards and bets as they stood, street/decision
+	// jumps, Play/Pause auto-stepping, and a clickable Coach verdict overview strip.
+	// It opens on the result, so the hand reads as it ended; Back and the left arrow
+	// walk it backwards. `replay.ts` builds the steps from the hand the viewer was
+	// sent, which holds only the cards they may see.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import TableCard from './TableCard.svelte';
-	import type { HandCoachResponse, HandDetail } from '../protocol-v2.ts';
+	import type { CoachRating, HandCoachResponse, HandDetail } from '../protocol-v2.ts';
 	import { fetchHandCoach, startPracticeSetup } from './api.ts';
 	import CoachCard from './CoachCard.svelte';
 	import { COACH_REPLAY_BUTTON, COACH_REPLAY_LIFELIKE_BUTTON } from './coach.ts';
 	import { TABLE_KEY } from './connection.svelte.ts';
 	import DealCheck from './DealCheck.svelte';
+	import {
+		activeJumpStage,
+		coachOverviewItems,
+		heroDecisionSteps,
+		liveSeatStack,
+		nextDecisionStep,
+		parseStartingStacks,
+		stepSpr,
+		streetJumpTargets
+	} from './hand-studio.ts';
 	import { buildReplay, stageOf, stepForKey } from './replay.ts';
 
 	let {
@@ -32,6 +43,9 @@
 	} = $props();
 
 	const steps = $derived(buildReplay(detail));
+	const startingStacks = $derived(parseStartingStacks(detail));
+	const streetJumps = $derived(streetJumpTargets(steps));
+
 	/** The step chosen, for the hand it was chosen in; another hand opens on its result. */
 	let chosen = $state<{ hand: string; index: number } | null>(null);
 	const index = $derived(
@@ -41,10 +55,14 @@
 	);
 	const step = $derived(steps[index]);
 	const last = $derived(steps.length - 1);
+	const activeStage = $derived(activeJumpStage(step));
+	const spr = $derived(stepSpr(step, startingStacks));
 	/** Five places: the cards dealt so far, then empty slots. */
 	const board = $derived(Array.from({ length: 5 }, (_, place) => step.board[place]));
 	/** Seat number of the viewer in this hand. */
 	const viewerSeat = $derived(detail.seats.find((s) => s.you)?.seat ?? null);
+	const heroDecisions = $derived(heroDecisionSteps(steps, viewerSeat));
+	const nextHeroStep = $derived(nextDecisionStep(steps, index, viewerSeat));
 	/** 0-based index into `detail.actions` when the current step is one of the viewer's own decisions. */
 	const viewerActionIndex = $derived.by(() => {
 		if (step.kind !== 'action' || viewerSeat === null || step.acting !== viewerSeat) return null;
@@ -54,25 +72,104 @@
 	});
 	const isHeadsUp = $derived(detail.seats.length === 2);
 
-	// Replay coach (P8.6, P10.6): fetched on demand once per hand and cached per hand_id.
+	// Play / Pause auto-stepper (P15.1): always user-initiated, slows under reduced motion,
+	// and stops cleanly on manual step, hand switch, end of hand, or unmount.
+	let playing = $state(false);
+	let playingHandId = $state<string | null>(null);
+
+	function prefersReducedMotion(): boolean {
+		if (typeof window === 'undefined') return false;
+		return (
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+			document.documentElement.dataset.motion === 'off'
+		);
+	}
+
+	function stopPlay() {
+		playing = false;
+		playingHandId = null;
+	}
+
+	function togglePlay() {
+		if (playing) {
+			stopPlay();
+			return;
+		}
+		if (steps.length <= 1) return;
+		const handId = detail.hand.hand_id;
+		if (index >= last) {
+			chosen = { hand: handId, index: 0 };
+		}
+		playingHandId = handId;
+		playing = true;
+	}
+
+	$effect(() => {
+		const handId = detail.hand.hand_id;
+		if (!playing || playingHandId !== handId) {
+			if (playing && playingHandId !== handId) stopPlay();
+			return;
+		}
+		const cadenceMs = prefersReducedMotion() ? 1600 : 1000;
+		const timer = setInterval(() => {
+			if (index >= last) {
+				stopPlay();
+				return;
+			}
+			chosen = { hand: handId, index: Math.min(last, index + 1) };
+		}, cadenceMs);
+		return () => clearInterval(timer);
+	});
+
+	// Replay coach (P8.6, P10.6, P15.1): fetched asynchronously in the background for the
+	// full-hand verdict overview strip without blocking initial replay render, while the
+	// detailed `CoachCard` opens when the player asks "What would Hard do?" or taps a verdict pill.
 	let coachCache = $state<{ hand: string; data: HandCoachResponse } | null>(null);
 	let coachLoading = $state(false);
 	let coachError = $state<string | null>(null);
+	let coachOpenHand = $state<string | null>(null);
 	let replaying = $state(false);
 	const coachData = $derived(coachCache?.hand === detail.hand.hand_id ? coachCache.data : null);
+	const coachCardOpen = $derived(coachOpenHand === detail.hand.hand_id);
+	const coachOverview = $derived(coachData ? coachOverviewItems(steps, coachData.decisions) : []);
 	const currentAdvice = $derived(
 		coachData && viewerActionIndex !== null
 			? (coachData.decisions.find((d) => d.action_index === viewerActionIndex) ?? null)
 			: null
 	);
 
+	$effect(() => {
+		const handId = detail.hand.hand_id;
+		if (heroDecisions.length === 0) return;
+		if (coachCache?.hand === handId) return;
+		let cancelled = false;
+		fetchHandCoach(handId)
+			.then((data) => {
+				if (!cancelled && detail.hand.hand_id === handId) {
+					coachCache = { hand: handId, data };
+				}
+			})
+			.catch(() => {
+				// Non-blocking background overview: errors surface only when explicitly requested.
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
+
 	async function askCoach() {
+		const handId = detail.hand.hand_id;
+		if (coachData) {
+			coachOpenHand = handId;
+			return;
+		}
 		if (coachLoading) return;
 		coachLoading = true;
 		coachError = null;
 		try {
-			const data = await fetchHandCoach(detail.hand.hand_id);
-			coachCache = { hand: detail.hand.hand_id, data };
+			const data = await fetchHandCoach(handId);
+			coachCache = { hand: handId, data };
+			coachOpenHand = handId;
 		} catch (e) {
 			coachError = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -82,6 +179,7 @@
 
 	async function replayFromHere(actionIndex: number, bot?: string) {
 		if (replaying) return;
+		stopPlay();
 		replaying = true;
 		coachError = null;
 		try {
@@ -113,6 +211,7 @@
 	let next = $state<HTMLButtonElement>();
 
 	function go(to: number) {
+		stopPlay();
 		const target = Math.max(0, Math.min(last, to));
 		// A button about to be disabled would take the keyboard with it: hand the
 		// focus to the one that still works.
@@ -123,6 +222,11 @@
 			if (target === last && focused.dataset.go && !backwards) back?.focus();
 		}
 		chosen = { hand: detail.hand.hand_id, index: target };
+	}
+
+	function jumpToVerdict(stepIndex: number) {
+		go(stepIndex);
+		coachOpenHand = detail.hand.hand_id;
 	}
 
 	function onkey(event: KeyboardEvent) {
@@ -146,6 +250,13 @@
 	/** A result's colour: won, lost or even. */
 	const tone = (net: number) =>
 		net > 0 ? 'won text-green-light' : net < 0 ? 'lost text-red-light' : 'text-paper-shade';
+
+	const overviewPillTone = (rating: CoachRating) =>
+		rating === 'solid'
+			? 'border-green-light bg-green-deep text-green-light'
+			: rating === 'mixed'
+				? 'border-gold bg-ink text-gold-light'
+				: 'border-red-light bg-red-deep text-red-light';
 
 	const tag = 'tag bg-ink px-3 text-s text-violet-light';
 	const goldTag = 'tag gold bg-gold px-3 text-s text-ink';
@@ -206,9 +317,56 @@
 			Last
 		</button>
 	</div>
-	<div class="flex flex-wrap items-baseline justify-between gap-x-4 text-s">
+	<div
+		class="flex min-w-0 flex-wrap items-center gap-2"
+		role="group"
+		aria-label="Street jumps and playback"
+	>
+		{#each streetJumps as target (target.id)}
+			<button
+				type="button"
+				class="ui-btn small choice px-3"
+				data-street-jump={target.id}
+				aria-pressed={activeStage === target.id}
+				disabled={target.stepIndex === null}
+				onclick={() => target.stepIndex !== null && go(target.stepIndex)}
+			>
+				{target.label}
+			</button>
+		{/each}
+		<button
+			type="button"
+			class="ui-btn small px-3"
+			data-next-decision
+			disabled={nextHeroStep === null}
+			onclick={() => nextHeroStep !== null && go(nextHeroStep)}
+		>
+			Next decision
+		</button>
+		<button
+			type="button"
+			class="ui-btn small choice px-3"
+			data-replay-play
+			aria-pressed={playing}
+			disabled={steps.length <= 1}
+			onclick={togglePlay}
+		>
+			{playing ? 'Pause' : 'Play'}
+		</button>
+	</div>
+	<div class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-s">
 		<span class="text-paper-shade">{stageOf(step)} · step {index + 1} of {steps.length}</span>
-		<span class="text-gold-light text-shadow-ink">Pot {chips(step.pot)}</span>
+		<span class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+			<span class="text-gold-light text-shadow-ink">Pot {chips(step.pot)}</span>
+			{#if spr}
+				<span
+					class="spr tag bg-ink px-2 text-s text-paper-shade"
+					title="Effective stack {chips(spr.effectiveStack)} / pot {chips(spr.pot)}"
+				>
+					SPR {spr.label}
+				</span>
+			{/if}
+		</span>
 	</div>
 	<!-- Room for three lines, so a short step and a long one leave the board where it is. -->
 	<div class="grid min-h-32 content-start gap-1 text-s leading-[1.4] text-paper" role="status">
@@ -237,6 +395,8 @@
 	<ul class="seats grid gap-1">
 		{#each step.seats as seat (seat.seat)}
 			{@const acting = step.acting === seat.seat}
+			{@const startStack = startingStacks.get(seat.seat) ?? null}
+			{@const liveStack = liveSeatStack(step, seat.seat, startingStacks)}
 			<li
 				class={[
 					'grid items-center border-b-2 border-deep-slate px-2 py-2',
@@ -248,26 +408,39 @@
 				class:you={seat.you}
 				class:acting
 			>
-				<span class="who flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-					{#if acting}<span class="text-gold-light" aria-hidden="true">→</span>{/if}
-					<!-- A folded name is dimmed by its colour, not by opacity, so it keeps its contrast (P6.6). -->
-					<span
-						class={[
-							'max-w-full truncate',
-							seat.folded ? 'text-haze' : seat.you && 'text-gold-light'
-						]}
-					>
-						{seat.name}
-					</span>
-					{#if seat.kind === 'bot'}<span class={tag}>Bot</span>{/if}
-					{#if seat.you}<span class={goldTag}>You</span>{/if}
-					{#if detail.button === seat.seat}<span class={tag}>Button</span>{/if}
-					{#if seat.folded}<span class={quiet}>Folded</span>{:else if seat.allIn}<span
-							class={quiet}
+				<div class="min-w-0 grid gap-1">
+					<span class="who flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+						{#if acting}<span class="text-gold-light" aria-hidden="true">→</span>{/if}
+						<!-- A folded name is dimmed by its colour, not by opacity, so it keeps its contrast (P6.6). -->
+						<span
+							class={[
+								'max-w-full truncate',
+								seat.folded ? 'text-haze' : seat.you && 'text-gold-light'
+							]}
 						>
-							All-in
-						</span>{:else if seat.mucked}<span class={quiet}>Mucked</span>{/if}
-				</span>
+							{seat.name}
+						</span>
+						{#if seat.kind === 'bot'}<span class={tag}>Bot</span>{/if}
+						{#if seat.you}<span class={goldTag}>You</span>{/if}
+						{#if detail.button === seat.seat}<span class={tag}>Button</span>{/if}
+						{#if seat.folded}<span class={quiet}>Folded</span>{:else if seat.allIn}<span
+								class={quiet}
+							>
+								All-in
+							</span>{:else if seat.mucked}<span class={quiet}>Mucked</span>{/if}
+					</span>
+					{#if startStack !== null && liveStack !== null}
+						<span class="seat-stack flex flex-wrap gap-x-2 text-xs text-paper-shade">
+							{#if step.kind === 'result'}
+								<span>Final {chips(liveStack)}</span>
+								<span class="text-haze">Start {chips(startStack)}</span>
+							{:else}
+								<span>Stack {chips(liveStack)}</span>
+								<span class="text-haze">Start {chips(startStack)}</span>
+							{/if}
+						</span>
+					{/if}
+				</div>
 				<!-- The viewer's cards as they held them; anyone else's face down until shown. -->
 				<span
 					class={[
@@ -302,10 +475,44 @@
 			</li>
 		{/each}
 	</ul>
+	{#if coachOverview.length > 0}
+		<div
+			class="coach-overview grid gap-2 border-t-2 border-deep-slate pt-3"
+			role="group"
+			aria-label="Coach verdict overview"
+		>
+			<div
+				class="flex min-w-0 flex-wrap items-baseline justify-between gap-2 text-xs text-paper-shade"
+			>
+				<span>Coach overview</span>
+				<span>Jump to a decision</span>
+			</div>
+			<div class="flex min-w-0 flex-wrap gap-2">
+				{#each coachOverview as item (item.actionIndex)}
+					{@const active = index === item.stepIndex}
+					<button
+						type="button"
+						class={[
+							'cursor-pointer rounded-[6px] border px-3 py-1.5 text-s font-[600]',
+							overviewPillTone(item.rating),
+							active && 'outline-2 outline-offset-1 outline-gold-light'
+						]}
+						data-coach-jump={item.actionIndex}
+						data-coach-rating={item.rating}
+						aria-current={active ? 'step' : undefined}
+						title="{item.streetLabel}: {item.actionLabel} ({item.ratingLabel})"
+						onclick={() => jumpToVerdict(item.stepIndex)}
+					>
+						{item.streetLabel} · {item.ratingLabel}
+					</button>
+				{/each}
+			</div>
+		</div>
+	{/if}
 	{#if viewerActionIndex !== null}
 		<div class="replay-coach grid gap-3 border-t-2 border-deep-slate pt-3">
 			<div class="flex flex-wrap items-center gap-3">
-				{#if !coachData}
+				{#if !coachCardOpen}
 					<button
 						type="button"
 						class="ui-btn small blue"
@@ -339,7 +546,7 @@
 			{#if coachError}
 				<p class="text-s text-red-light" role="alert">{coachError}</p>
 			{/if}
-			{#if currentAdvice}
+			{#if coachCardOpen && currentAdvice}
 				<CoachCard advice={currentAdvice} compact={!roomy} />
 			{/if}
 		</div>

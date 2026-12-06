@@ -107,10 +107,10 @@ export async function checkReview(page: Page, handNo: number): Promise<HandDetai
 	await expect(replay).toHaveAttribute('data-step', '2');
 	await page.keyboard.press('ArrowLeft');
 	await expect(replay).toHaveAttribute('data-step', '1');
-	await open.getByRole('button', { name: 'Next' }).click();
+	await open.getByRole('button', { name: 'Next', exact: true }).click();
 	await expect(replay).toHaveAttribute('data-step', '2');
-	await open.getByRole('button', { name: 'Last' }).click();
+	await open.getByRole('button', { name: 'Last', exact: true }).click();
 	await expect(replay).toHaveAttribute('data-step', String(steps));
-	await expect(open.getByRole('button', { name: 'Next' })).toBeDisabled();
+	await expect(open.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
 	return stored;
 }

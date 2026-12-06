@@ -1,7 +1,18 @@
+import { readFileSync } from 'node:fs';
 import type { Locator } from '@playwright/test';
 import type { Card } from '../src/lib/protocol-v2.ts';
 import { cardName } from '../src/lib/wording.ts';
-import { expect, nameOf, noOverflow, playUntilHand, sitDown, test } from './fixtures.ts';
+import {
+	expect,
+	leaveTable,
+	nameOf,
+	noOverflow,
+	playUntilHand,
+	seated,
+	sitDown,
+	test
+} from './fixtures.ts';
+import { keepPlaying } from './review.ts';
 
 // Fair dealing and transparency (P4.6): a player opens the hands they played,
 // with their cards and the board, and reads how dealing works.
@@ -119,4 +130,165 @@ test('the lobby links to the hands and the rules', async ({ page }) => {
 	await page.goBack();
 	await page.getByRole('link', { name: 'Your hands' }).click();
 	await expect(page.getByText(/No hands yet/)).toBeVisible();
+});
+
+test('hand history studio filters, bookmarks, personal exports and upgraded replay', async ({
+	page,
+	cspViolations
+}) => {
+	test.setTimeout(180_000);
+	// Play one wallet cash hand and one practice hand so format filtering is real.
+	await sitDown(page, 2);
+	await playUntilHand(page, 2, 90_000);
+	await leaveTable(page);
+
+	await page.getByRole('button', { name: 'Practice vs bots' }).click();
+	await expect(seated(page)).toBeVisible();
+	await keepPlaying(page, async () => {
+		const res = await page.evaluate(async () => {
+			const r = await fetch('/api/hands?kind=practice&limit=1');
+			const body = (await r.json()) as { hands: unknown[] };
+			return body.hands.length;
+		});
+		return res >= 1;
+	});
+
+	await page.goto('/hands');
+	const studio = page.getByRole('region', { name: 'Filter and export' });
+	const handsRegion = page.getByRole('region', { name: 'Hands' });
+	const rows = handsRegion.getByRole('listitem');
+	await expect(rows.first()).toBeVisible();
+	const totalRows = await rows.count();
+	expect(totalRows).toBeGreaterThanOrEqual(2);
+	await noOverflow(page);
+
+	// Format filter: practice only, then cash only, then Clear filters.
+	await studio.getByLabel('Format', { exact: true }).selectOption('practice');
+	await expect(studio.getByText('1 active')).toBeVisible();
+	await expect(rows.first()).toContainText('Practice');
+	const practiceCount = await rows.count();
+	expect(practiceCount).toBeGreaterThanOrEqual(1);
+	expect(practiceCount).toBeLessThan(totalRows);
+
+	await studio.getByRole('button', { name: 'Clear filters' }).click();
+	await expect(rows).toHaveCount(totalRows);
+
+	// Open a hand and verify upgraded Replay (stacks, SPR, street jumps, Next decision, Play/Pause, Coach overview).
+	await rows.first().getByRole('button').click();
+	const detail = page.getByRole('region', { name: /^Hand \d+ at / });
+	await expect(detail).toBeVisible();
+	const replay = detail.locator('.replay');
+
+	// Starting stacks and live stacks appear on every seat row.
+	const seatStacks = replay.locator('.seat-stack');
+	await expect(seatStacks.first()).toBeVisible();
+	await expect(seatStacks.first()).toContainText(/Start [\d,]+/);
+
+	// Jump to Pre-flop via street jump button and check live SPR.
+	const preJump = replay.locator('[data-street-jump="pre"]');
+	await preJump.click();
+	await expect(replay).toHaveAttribute('data-step', '1');
+	await expect(preJump).toHaveAttribute('aria-pressed', 'true');
+	await expect(replay.locator('.spr')).toHaveText(/^SPR \d+(\.\d)?$/);
+
+	// Next decision jumps to a hero decision step where Coach can be asked.
+	const nextDecision = replay.locator('[data-next-decision]');
+	if (await nextDecision.isEnabled()) {
+		await nextDecision.click();
+		await expect(replay.getByRole('button', { name: 'What would Hard do?' })).toBeVisible();
+	}
+
+	// Play / Pause auto-stepper advances the step and stops cleanly on Pause.
+	await replay.getByRole('button', { name: 'First' }).click();
+	const playBtn = replay.locator('[data-replay-play]');
+	await playBtn.click();
+	await expect(playBtn).toHaveText('Pause');
+	await expect(playBtn).toHaveAttribute('aria-pressed', 'true');
+	await expect
+		.poll(async () => Number(await replay.getAttribute('data-step')), {
+			timeout: 5_000
+		})
+		.toBeGreaterThan(1);
+	await playBtn.click();
+	await expect(playBtn).toHaveText('Play');
+	await expect(playBtn).toHaveAttribute('aria-pressed', 'false');
+
+	// Full-hand Coach verdict overview strip loads non-blockingly and jumps straight to the clicked decision.
+	const overview = replay.locator('.coach-overview');
+	await expect(overview).toBeVisible({ timeout: 10_000 });
+	const firstVerdict = overview.locator('[data-coach-jump]').first();
+	await expect(firstVerdict).toContainText(/Solid|Mixed|Unusual/);
+	await firstVerdict.click();
+	await expect(replay.locator('.coach-card')).toBeVisible();
+	await expect(firstVerdict).toHaveAttribute('aria-current', 'step');
+
+	// Bookmarking UI: preset tags, custom tag, private study note, persistence & filtering.
+	const bookmarkBox = detail.getByRole('group', { name: 'Study bookmark' });
+	await bookmarkBox.getByRole('button', { name: 'Bluff', exact: true }).click();
+	await bookmarkBox.getByRole('button', { name: 'Review', exact: true }).click();
+	await bookmarkBox.getByLabel('Custom tag').fill('StudySpot');
+	await bookmarkBox.getByRole('button', { name: 'Add tag' }).click();
+	await bookmarkBox.getByLabel('Private study note').fill('Check river sizing and range balance.');
+	await bookmarkBox.getByRole('button', { name: 'Save bookmark' }).click();
+	await expect(bookmarkBox).toContainText('Bookmark saved.');
+	await expect(detail.locator('.meta')).toContainText('Bookmarked');
+	await expect(rows.first()).toContainText('Saved');
+	await expect(rows.first()).toContainText('Bluff');
+
+	// Filter by bookmarked + advanced tag filter and verify across reload.
+	await studio.getByLabel('Bookmarks').selectOption('true');
+	await studio.getByRole('button', { name: /^More filters/ }).click();
+	await studio.getByLabel('Bookmark tag').fill('Bluff');
+	await studio.getByRole('button', { name: 'Apply filters' }).click();
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText('Saved');
+
+	// Phone 375px zero horizontal overflow check with More filters + open detail + bookmark editor + Coach strip.
+	const prevViewport = page.viewportSize();
+	await page.setViewportSize({ width: 375, height: 812 });
+	await noOverflow(page);
+	if (prevViewport) await page.setViewportSize(prevViewport);
+
+	// Personal single-hand downloads in PokerStars, PHH and JSON (zero public share URLs).
+	const exportBar = detail.getByRole('group', { name: 'Export this hand' });
+	for (const [format, ext, snippet] of [
+		['pokerstars', '.txt', 'PokerStars Hand #'],
+		['phh', '.phh', 'variant = "NT"'],
+		['json', '.json', '"hand_id"']
+	] as const) {
+		await exportBar.getByLabel('Hand export format').selectOption(format);
+		const [dl] = await Promise.all([
+			page.waitForEvent('download'),
+			exportBar.getByRole('button', { name: 'Download hand' }).click()
+		]);
+		expect(dl.suggestedFilename()).toContain(ext);
+		const filePath = await dl.path();
+		expect(filePath).toBeTruthy();
+		expect(readFileSync(filePath!, 'utf8')).toContain(snippet);
+	}
+
+	// Personal filtered batch download in PHH format.
+	await studio.getByLabel('Batch export format').selectOption('phh');
+	const [batchDl] = await Promise.all([
+		page.waitForEvent('download'),
+		studio.getByRole('button', { name: 'Download filtered' }).click()
+	]);
+	expect(batchDl.suggestedFilename()).toBe('rivermind-hands.phhs');
+	const batchPath = await batchDl.path();
+	expect(readFileSync(batchPath!, 'utf8')).toContain('variant = "NT"');
+
+	// Reload and confirm bookmark persisted, then remove it.
+	await page.reload();
+	await expect(rows.first()).toContainText('Saved');
+	await rows.first().getByRole('button').click();
+	const reloadedDetail = page.getByRole('region', { name: /^Hand \d+ at / });
+	await expect(reloadedDetail.getByLabel('Private study note')).toHaveValue(
+		'Check river sizing and range balance.'
+	);
+	await reloadedDetail.getByRole('button', { name: 'Remove bookmark' }).click();
+	await expect(reloadedDetail).toContainText('Bookmark removed.');
+	await studio.getByLabel('Bookmarks').selectOption('true');
+	await expect(handsRegion).toContainText('No hands match the current filters.');
+
+	expect(cspViolations).toEqual([]);
 });
