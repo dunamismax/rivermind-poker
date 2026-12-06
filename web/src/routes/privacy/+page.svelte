@@ -148,10 +148,10 @@
 				</li>
 				<li>
 					Notifications in the iPhone app, only if you turn them on in its settings: the site keeps
-					that phone's device token and which notifications you chose, until you turn them off,
-					sign out, Apple says the token is gone, or you delete your guest or account. Apple's
-					push service carries each one and sees what it says (a turn running out, a friend
-					request or an invite, with a player's or table's name).
+					that phone's device token and which notifications you chose, until you turn them off, sign
+					out, Apple says the token is gone, or you delete your guest or account. Apple's push
+					service carries each one and sees what it says (a turn running out, a friend request or an
+					invite, with a player's or table's name).
 				</li>
 			</ul>
 		</section>
