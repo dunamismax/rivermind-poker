@@ -1,10 +1,11 @@
 <script lang="ts">
-	import PlayingCard from '../components/PlayingCard.svelte';
 	import { preferences } from './preferences.svelte.ts';
 	import type { SeatInfo, Turn } from '../protocol-v2.ts';
-	import { avatarClass, botLabel, podName, seatLabel, seatStatus } from './faces.ts';
+	import { botLabel, podName, seatAvatarClass, seatLabel, seatStatus } from './faces.ts';
+	import { cardKey } from './hand-name.ts';
 	import { clockLeft } from './layout.ts';
-	import { chips } from './table.ts';
+	import { chips, type ActionBadge } from './table.ts';
+	import TableCard from './TableCard.svelte';
 	import type { SeatVoice } from './voice.svelte.ts';
 	import { SEAT_VOICE_TEXT, seatVoiceText } from './voice-words.ts';
 
@@ -20,6 +21,11 @@
 		reaction = null,
 		relation = '',
 		voice = null,
+		madeHand = null,
+		actionPill = null,
+		winningCards = null,
+		showdownDim = false,
+		timeBank = null,
 		onselect
 	}: {
 		info: SeatInfo;
@@ -38,6 +44,16 @@
 		relation?: string;
 		/** This person in table voice, while the viewer is in it (P4C.6). */
 		voice?: SeatVoice | null;
+		/** Live best made-hand readout for the viewer's seat (P13.2). */
+		madeHand?: string | null;
+		/** Transient action pill shown briefly on the seat plate (P13.2). */
+		actionPill?: ActionBadge | null;
+		/** Winning 5-card keys for this seat at showdown (P13.2). */
+		winningCards?: ReadonlySet<string> | null;
+		/** Dim non-winning cards during a showdown highlight (P13.2). */
+		showdownDim?: boolean;
+		/** Remaining time bank seconds for the viewer's seat (P13.2). */
+		timeBank?: number | null;
 		/** Opens the menu to mute, block or report this player; set only for other people. */
 		onselect?: () => void;
 	} = $props();
@@ -125,6 +141,17 @@
 				? 'fill-warn'
 				: 'fill-green-light'
 	);
+	/** WCAG AA high-contrast palette tones for transient seat action pills (P13.2). */
+	const ACTION_TONE: Record<ActionBadge['kind'], string> = {
+		check: 'bg-green-deep text-green-light',
+		call: 'bg-blue-deep text-blue-light',
+		bet: 'bg-amber-deep text-gold-light',
+		raise: 'bg-amber-deep text-gold-light',
+		fold: 'bg-ink text-haze',
+		all_in: 'bg-red-dark text-white'
+	};
+	const pillBase =
+		'pointer-events-none absolute -top-5 left-1/2 z-3 -translate-x-1/2 rounded-full px-3 py-0 text-xs leading-8 whitespace-nowrap [box-shadow:0_0_0_1px_var(--edge),var(--elevation-1)] phone:px-2 phone:leading-7';
 </script>
 
 <div
@@ -148,12 +175,13 @@
 		]}
 	>
 		{#if info.cards}
-			{#each info.cards as card (`${card.rank}${card.suit}`)}
-				<PlayingCard {card} />
+			{#each info.cards as card (cardKey(card))}
+				{@const isWin = winningCards?.has(cardKey(card)) ?? false}
+				<TableCard {card} highlight={isWin} dimmed={showdownDim && !isWin} />
 			{/each}
 		{:else if info.has_cards}
-			<PlayingCard card={null} />
-			<PlayingCard card={null} />
+			<TableCard card={null} />
+			<TableCard card={null} />
 		{/if}
 	</div>
 	<div
@@ -168,7 +196,11 @@
 		]}
 	>
 		<span
-			class={['sprite avatar lap:size-12', avatarClass(info), !me && 'phone:hidden']}
+			class={[
+				'sprite avatar lap:size-12',
+				seatAvatarClass(info, me ? preferences.avatar : null),
+				!me && 'phone:hidden'
+			]}
 			aria-hidden="true"
 		></span>
 		<div class="who min-w-0 flex-1">
@@ -220,8 +252,24 @@
 				{/if}
 			</div>
 		</div>
+		{#if actionPill}
+			<span
+				class={['action-pill animate-fade', pillBase, ACTION_TONE[actionPill.kind]]}
+				data-action-badge={actionPill.kind}
+			>
+				{actionPill.label}
+			</span>
+		{:else if me && madeHand}
+			<span
+				class={['made-hand max-w-[calc(100%-8px)] truncate bg-ink text-gold-light', pillBase]}
+				title={madeHand}
+				data-made-hand
+			>
+				{madeHand}
+			</span>
+		{/if}
 		{#if reaction}<div
-				class="bubble ui-paper pointer-events-none absolute bottom-[calc(100%-6px)] left-1/2 z-4 -translate-x-1/2 animate-fade px-4 py-1 text-s leading-10 whitespace-nowrap text-ink"
+				class="bubble ui-paper pointer-events-none absolute bottom-[calc(100%+4px)] left-1/2 z-4 -translate-x-1/2 animate-fade px-4 py-1 text-s leading-10 whitespace-nowrap text-ink"
 				role="status"
 			>
 				<span class="sr-only">{info.name}: </span>{reaction}
@@ -318,7 +366,14 @@
 					/>
 				</svg>
 				<span class={['secs', !me && 'phone:hidden']}>
-					{clock.bank ? 'Bank ' : ''}{clock.seconds}s
+					{clock.bank
+						? 'Bank '
+						: ''}{clock.seconds}s{#if me && !clock.bank && timeBank !== null && timeBank > 0}<span
+							class="bank-reserve ml-2 text-mist"
+							title="Time bank reserve"
+						>
+							· +{Math.ceil(timeBank)}s
+						</span>{/if}
 				</span>
 			</div>
 		{/if}

@@ -10,12 +10,16 @@ import {
 	serializePreferences
 } from './preferences.ts';
 
-describe('table settings (P6.5)', () => {
-	test('start at the site defaults: the burgundy lattice, normal speed, sounds, keys and auto-muck on', () => {
+describe('table settings (P6.5, P13.2)', () => {
+	test('start at the site defaults: burgundy lattice, four-colour deck, emerald felt, auto avatar, normal speed, sounds, keys and auto-muck on', () => {
 		expect(parsePreferences(null)).toEqual({
 			back: 'lattice-burgundy',
+			deck: 'four',
+			felt: 'emerald',
+			avatar: null,
 			speed: 'normal',
 			sound: true,
+			soundVolume: 1,
 			shortcuts: true,
 			autoMuckLosing: true
 		});
@@ -25,18 +29,34 @@ describe('table settings (P6.5)', () => {
 	test('read each stored choice and fall back on anything malformed', () => {
 		const stored = {
 			back: 'lattice-navy',
+			deck: 'two',
+			felt: 'burgundy',
+			avatar: 3,
 			speed: 'fast',
 			sound: false,
+			soundVolume: 0.45,
 			shortcuts: false,
 			autoMuckLosing: false
 		};
 		expect(parsePreferences(JSON.stringify(stored))).toEqual(stored);
 		expect(parsePreferences(serializePreferences(stored as never))).toEqual(stored);
-		for (const text of ['{', '[]', '"x"', 'null', '{"back":"pixel","speed":"slow","sound":1}'])
+		for (const text of [
+			'{',
+			'[]',
+			'"x"',
+			'null',
+			'{"back":"pixel","deck":"eight","felt":"neon","avatar":9,"speed":"slow","sound":1,"soundVolume":"loud"}'
+		])
 			expect(parsePreferences(text)).toEqual(DEFAULT_PREFERENCES);
-		expect(parsePreferences('{"back":"lattice-green","extra":true}')).toEqual({
+		expect(parsePreferences('{"back":"lattice-green","soundVolume":2.5,"extra":true}')).toEqual({
 			...DEFAULT_PREFERENCES,
-			back: 'lattice-green'
+			back: 'lattice-green',
+			soundVolume: 1
+		});
+		expect(parsePreferences('{"soundVolume":-0.5,"avatar":-1}')).toEqual({
+			...DEFAULT_PREFERENCES,
+			soundVolume: 0,
+			avatar: null
 		});
 	});
 

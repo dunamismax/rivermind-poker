@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SeatInfo } from '../protocol-v2.ts';
-import { podName, seatLabel, seatStatus } from './faces.ts';
+import { avatarClass, podName, seatAvatarClass, seatLabel, seatStatus } from './faces.ts';
 
 describe('podName', () => {
 	const shown = (name: string) =>
@@ -80,5 +80,12 @@ describe('a seat’s words', () => {
 		expect(seatLabel({ ...seat, kind: 'bot', name: 'RiverMind Easy 2' }, false)).toBe(
 			'Seat 3: RiverMind Easy 2 (bot)'
 		);
+	});
+
+	it('honours a chosen avatar for a human seat and falls back cleanly (P13.2)', () => {
+		expect(seatAvatarClass(seat, null)).toBe(avatarClass(seat));
+		expect(seatAvatarClass(seat, 4)).toBe('avatar-person-4');
+		expect(seatAvatarClass(seat, 99)).toBe(avatarClass(seat));
+		expect(seatAvatarClass({ ...seat, kind: 'bot', bot: 'hard' }, 4)).toBe('avatar-hard');
 	});
 });

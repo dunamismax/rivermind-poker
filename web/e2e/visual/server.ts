@@ -71,6 +71,14 @@ class FixedPlayers implements PlayerStore {
 		return record;
 	}
 
+	async suspend(): Promise<boolean> {
+		return false;
+	}
+
+	async unsuspend(): Promise<boolean> {
+		return false;
+	}
+
 	async byUsername(): Promise<PlayerRecord | null> {
 		return null;
 	}

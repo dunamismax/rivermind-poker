@@ -7,7 +7,7 @@
 	import { onMount } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import PlayingCard from '#lib/components/PlayingCard.svelte';
+	import TableCard from '#lib/nl/TableCard.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import {
 		ApiError,
@@ -215,7 +215,7 @@
 									</span>{/if}<span class="whitespace-nowrap">{when(hand.at)}</span>
 							</span>
 							<span class="cards card-peek col-2 row-[1/3]" aria-hidden="true">
-								{#each hand.cards as card (`${card.rank}${card.suit}`)}<PlayingCard {card} />{/each}
+								{#each hand.cards as card (`${card.rank}${card.suit}`)}<TableCard {card} />{/each}
 							</span>
 							<span class="net col-3 row-[1/3] text-right {tone(hand.net)}">
 								{signed(hand.net)}

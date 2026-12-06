@@ -61,7 +61,9 @@ import {
 	startSession,
 	takeSeat
 } from './api.ts';
+import { potLines } from './bet.ts';
 import { REACTION_MS } from './safety.ts';
+import { chips, nameOf } from './table.ts';
 
 /** Where a Phase 3 page kept its player and bearer token, until P4.1. */
 export const LEGACY_PLAYER_KEY = 'rivermind.nl.player';
@@ -77,8 +79,9 @@ export const LEGACY_CLOSED_MESSAGE =
 /**
  * A logged event with the name of the player in its seat when it happened, so
  * the log still names a player who has since left and someone else sat down.
+ * `pots` records pot winner lines when a `hand_ended` event settles (P13.2).
  */
-export type LoggedEvent = TableEvent & { who: string | null };
+export type LoggedEvent = TableEvent & { who: string | null; pots?: string[] };
 
 /** A reaction showing beside a seat. */
 export interface ShownReaction {
@@ -590,10 +593,24 @@ export class NlConnection {
 				this.clockOffset = this.#now() - message.view.server_time;
 				this.#sitWhenReady(message.view);
 				if (message.events.length) {
-					const logged = message.events.map((event) => ({
-						...event,
-						who: whoWas(event, before, message.view)
-					}));
+					const logged: LoggedEvent[] = message.events.map((event) => {
+						const entry: LoggedEvent = {
+							...event,
+							who: whoWas(event, before, message.view)
+						};
+						if (
+							event.kind === 'hand_ended' &&
+							message.view.hand?.result?.pots.length &&
+							(event.hand_no === undefined || event.hand_no === message.view.hand.hand_no)
+						) {
+							entry.pots = potLines(
+								message.view.hand.result,
+								(seat) => nameOf(message.view, seat),
+								chips
+							);
+						}
+						return entry;
+					});
 					this.log = [...this.log, ...logged].slice(-LOG_LIMIT);
 				}
 				return;

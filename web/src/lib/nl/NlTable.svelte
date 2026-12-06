@@ -1,10 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { tableCardUrls } from '../card-assets.ts';
 	import { RUNOUT_BEAT } from '../engine/runout.ts';
 	import ConnectionStatus from '../components/ConnectionStatus.svelte';
-	import PlayingCard from '../components/PlayingCard.svelte';
 	import type {
 		BotOption,
 		CoachAdvice,
@@ -30,12 +28,14 @@
 	} from './coach.ts';
 	import type { NlConnection } from './connection.svelte.ts';
 	import { chipFor } from './faces.ts';
+	import { cardKey, formatMadeHand, showdownHighlight } from './hand-name.ts';
 	import { inviteLink as inviteLinkFor } from './lobby.ts';
 	import FriendInviteList from './FriendInviteList.svelte';
 	import HandReplay from './HandReplay.svelte';
 	import { betClass, clockLeft, placeClass, sideClass } from './layout.ts';
 	import {
 		EMPTY_SEAT_TEXT,
+		actionBadge,
 		buyInHint,
 		busted as bustedAt,
 		canMuckCards,
@@ -49,7 +49,6 @@
 		inHand as inHandAt,
 		joinLine,
 		leaveWarning,
-		logLines,
 		myTurn as myTurnAt,
 		nameOf as nameAt,
 		noHandText,
@@ -57,12 +56,15 @@
 		rebuyRoom as rebuyRoomAt,
 		refillText,
 		reviewable as reviewableAt,
+		richLogLines,
 		runoutBoards,
 		runoutLog,
 		runoutView,
 		seatPotContribution,
 		spokenEvent,
+		timeBankText,
 		turnText,
+		type ActionBadge,
 		type LeaveWarning
 	} from './table.ts';
 	import NlSeat from './NlSeat.svelte';
@@ -79,8 +81,11 @@
 	import SettingsPanel from './SettingsPanel.svelte';
 	import TournamentPanel from './TournamentPanel.svelte';
 	import { blindsText, tableToFollow, tournamentTag } from './tournament.ts';
-	import { play } from './sounds.ts';
+	import { cueForEvents, play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
+	import { TabAlert } from './tab-alert.ts';
+	import TableCard from './TableCard.svelte';
+	import { tableThemeCardUrls } from './theme-cards.ts';
 	import { TableVoice } from './voice.svelte.ts';
 	import './seat-places.css';
 
@@ -130,9 +135,10 @@
 			voice.diagnostics();
 	}
 
-	// Fetch the faces and the back, so no card pops in mid-deal.
+	// Fetch the faces, active back and felt-matched slot, so no card pops in mid-deal.
 	$effect(() => {
-		for (const src of tableCardUrls(preferences.back)) new Image().src = src;
+		for (const src of tableThemeCardUrls(preferences.back, preferences.deck, preferences.felt))
+			new Image().src = src;
 	});
 
 	// All bar popovers are strictly mutually exclusive (P12.2).
@@ -417,7 +423,7 @@
 	const nameOf = (seat: number) => nameAt(view, seat);
 	const board = $derived(Array.from({ length: 5 }, (_, i) => hand?.board[i]));
 	const lines = $derived(
-		logLines(activeRunout ? runoutLog(connection.log) : connection.log, view, chips)
+		richLogLines(activeRunout ? runoutLog(connection.log) : connection.log, view, chips)
 	);
 	const winners = $derived(
 		result ? potLines(result, nameOf, chips).map((text, i) => ({ key: i, text })) : []
@@ -425,6 +431,16 @@
 	const myTurn = $derived(myTurnAt(view));
 	const canShow = $derived(canShowCards(view));
 	const canMuck = $derived(canMuckCards(view, preferences.autoMuckLosing));
+	const madeHand = $derived(
+		me && !me.folded && me.cards && me.cards.length >= 2
+			? formatMadeHand([...me.cards, ...(hand?.board ?? [])])
+			: null
+	);
+	const hl = $derived(showdownHighlight(view));
+	const bankReserve = $derived(timeBankText(view));
+	const myTimeBank = $derived(
+		view.settings.time_bank_seconds > 0 && view.you.time_bank !== null ? view.you.time_bank : null
+	);
 
 	// Acting ahead of the turn (P6.5): one choice at a time, for this hand only, taken
 	// once when the turn comes. The boxes stand in the dock where the action panel's
@@ -440,11 +456,13 @@
 		if (preAction !== null && hand?.hand_no !== preHand) preAction = null;
 	});
 
-	// The turn's chime and a won pot's (P6.5), each once; a turn a ticked box takes is silent.
-	// A screen reader hears the turn too (P6.6), ahead of what it is reading, and the
-	// keyboard is given the action panel when it was in the dock or nowhere.
+	// The turn's chime and a won pot's (P6.5), plus expanded soundscape cues & low-clock
+	// ticks (P13.2); a turn a ticked box takes is silent. A screen reader hears the turn
+	// too (P6.6), and the keyboard is given the action panel when it was in the dock.
 	let heardTurn: number | null = null;
 	let heardWin: number | null = null;
+	let eventSoundSeq: number | null = null;
+	let lastTickKey = '';
 	$effect(() => {
 		const legal = view.you.legal;
 		const turn = view.turn;
@@ -452,7 +470,7 @@
 		heardTurn = turn.seq;
 		const choice = preAction;
 		if (choice === null) {
-			play('turn', preferences.sound);
+			play('turn', preferences.sound, preferences.soundVolume);
 			turnSpoken = { id: turn.seq, text: turnText(view) ?? '' };
 			void tick().then(focusPanel);
 			return;
@@ -468,7 +486,105 @@
 	$effect(() => {
 		if (!result || !hand || mine === null || heardWin === hand.hand_no) return;
 		heardWin = hand.hand_no;
-		if ((result.winnings[mine] ?? 0) > 0) play('win', preferences.sound);
+		if ((result.winnings[mine] ?? 0) > 0) play('win', preferences.sound, preferences.soundVolume);
+	});
+	$effect(() => {
+		const log = activeRunout ? runoutLog(connection.log) : connection.log;
+		const newest = log.at(-1)?.seq ?? null;
+		if (newest === null) {
+			if (!activeRunout) eventSoundSeq = null;
+			return;
+		}
+		if (eventSoundSeq === null) {
+			eventSoundSeq = newest;
+			return;
+		}
+		if (newest <= eventSoundSeq) return;
+		const fresh = log.filter((event) => event.seq > eventSoundSeq!);
+		eventSoundSeq = newest;
+		const cue = cueForEvents(fresh);
+		if (cue && (!myTurn || cue === 'level_up'))
+			play(cue, preferences.sound, preferences.soundVolume);
+	});
+	$effect(() => {
+		if (!myTurn || !view.turn || !inHand) {
+			lastTickKey = '';
+			return;
+		}
+		const c = clockLeft(view.turn, now);
+		const urgent = c.seconds > 0 && (c.bank ? c.seconds <= 10 : c.seconds <= 5);
+		if (!urgent) return;
+		const key = `${view.turn.seq}:${c.bank ? 'b' : 'a'}:${c.seconds}`;
+		if (key !== lastTickKey) {
+			lastTickKey = key;
+			play('tick', preferences.sound, preferences.soundVolume);
+		}
+	});
+
+	// Dynamic browser tab title & favicon alert when tabbed away on the viewer's turn (P13.2).
+	const tabAlert = new TabAlert();
+	$effect(() => {
+		tabAlert.update(myTurn);
+	});
+	onMount(() => {
+		const onVisibility = () => tabAlert.update(myTurn);
+		document.addEventListener('visibilitychange', onVisibility);
+		return () => {
+			document.removeEventListener('visibilitychange', onVisibility);
+			tabAlert.restore();
+		};
+	});
+	onDestroy(() => tabAlert.restore());
+
+	// Transient action pills on seat plates (P13.2): brief 2.4s badges cleared on new street/hand.
+	const ACTION_BADGE_MS = 2400;
+	let actionBadges = $state<Record<number, { id: number; badge: ActionBadge }>>({});
+	let actionBadgeSeq: number | null = null;
+	let actionBadgeId = 0;
+	let actionBadgeTimers: Record<number, ReturnType<typeof setTimeout>> = {};
+	function clearAllBadges() {
+		for (const timer of Object.values(actionBadgeTimers)) clearTimeout(timer);
+		actionBadgeTimers = {};
+		actionBadges = {};
+	}
+	onDestroy(clearAllBadges);
+	$effect(() => {
+		const log = activeRunout ? runoutLog(connection.log) : connection.log;
+		const newest = log.at(-1)?.seq ?? null;
+		if (newest === null) {
+			if (!activeRunout) actionBadgeSeq = null;
+			return;
+		}
+		if (actionBadgeSeq === null) {
+			actionBadgeSeq = newest;
+			return;
+		}
+		if (newest <= actionBadgeSeq) return;
+		const fresh = log.filter((event) => event.seq > actionBadgeSeq!);
+		actionBadgeSeq = newest;
+		untrack(() => {
+			for (const event of fresh) {
+				if (event.kind === 'hand_started' || event.kind === 'board') {
+					clearAllBadges();
+					continue;
+				}
+				const badge = actionBadge(event);
+				if (!badge || event.seat === null || event.seat === undefined) continue;
+				const seat = event.seat;
+				const prev = actionBadgeTimers[seat];
+				if (prev) clearTimeout(prev);
+				const id = ++actionBadgeId;
+				actionBadges = { ...actionBadges, [seat]: { id, badge } };
+				actionBadgeTimers[seat] = setTimeout(() => {
+					delete actionBadgeTimers[seat];
+					if (actionBadges[seat]?.id === id) {
+						const rest = { ...actionBadges };
+						delete rest[seat];
+						actionBadges = rest;
+					}
+				}, ACTION_BADGE_MS);
+			}
+		});
 	});
 
 	// What a screen reader hears of the table (P6.6, as the app's VoiceOver does): each new
@@ -1202,7 +1318,8 @@
 					aria-label="Board"
 				>
 					{#each board as card, i (i)}
-						<PlayingCard {card} />
+						{@const isWin = card ? hl.board.has(cardKey(card)) : false}
+						<TableCard {card} highlight={isWin} dimmed={hl.active && Boolean(card) && !isWin} />
 					{/each}
 				</div>
 				<div
@@ -1226,6 +1343,11 @@
 						reaction={connection.reactions[seat]?.text ?? null}
 						relation={relationText(connection.relationOf(info.ref))}
 						voice={voice.seat(seat, info.ref, seat === mine)}
+						madeHand={seat === mine ? madeHand : null}
+						actionPill={actionBadges[seat]?.badge ?? null}
+						winningCards={hl.seats.get(seat) ?? null}
+						showdownDim={hl.active && Boolean(info.cards)}
+						timeBank={seat === mine ? myTimeBank : null}
 						onselect={info.kind === 'human' && seat !== mine ? () => pick(seat) : undefined}
 					/>
 					{#if info.bet > 0 && !result}
@@ -1453,6 +1575,15 @@
 				class="waiting ui-inset flex min-h-32 flex-wrap items-center justify-center gap-x-4 gap-y-2 px-6 py-2 text-center text-mist phone:min-h-28 phone:py-1 phone:text-s"
 			>
 				<p role="status">{dockLine(view) || '\u00a0'}</p>
+				{#if bankReserve}
+					<span
+						class="time-bank rounded-full bg-deep-slate px-3 py-0 text-xs leading-8 whitespace-nowrap text-mist"
+						title="Time bank reserve"
+						data-time-bank
+					>
+						{bankReserve}
+					</span>
+				{/if}
 				{#if canShow}
 					<button
 						type="button"
@@ -1671,7 +1802,7 @@
 				{/if}
 			</div>
 			<ol class="grid gap-2 text-s text-mist">
-				{#each lines as line (line.seq)}<li class="first:text-paper">{line.text}</li>{/each}
+				{#each lines as line (line.key)}<li class="first:text-paper">{line.text}</li>{/each}
 			</ol>
 		</section>
 	{/if}

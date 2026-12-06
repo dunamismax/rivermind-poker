@@ -6,7 +6,7 @@
 // sizes the site draws them, to open in a browser at each density.
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { renderDeck } from './art/deck.js';
+import { renderDeck, renderThemeArt, THEME_DIR } from './art/deck.js';
 import { renderIcons } from './art/icons.js';
 import { encodePng } from './art/png.js';
 import { renderAssets, renderSwift } from './art/swift.js';
@@ -14,6 +14,7 @@ import { renderUi } from './art/ui.js';
 
 const WEB = resolve(import.meta.dirname, '..');
 const deck = renderDeck();
+const themeArt = renderThemeArt();
 const ui = renderUi();
 const icons = renderIcons();
 // The iPhone app's look (P5D.5): its tokens and art in Swift, and its asset catalog.
@@ -21,6 +22,7 @@ const swift = renderSwift();
 const assets = renderAssets();
 const files = new Map([
 	...deck,
+	...themeArt,
 	...ui,
 	...icons.svgs,
 	...[...icons.images].map(([path, image]) => [path, encodePng(image)]),
@@ -37,7 +39,9 @@ console.log(`Wrote ${files.size} files.`);
 
 // The site bundles every card file under the deck's directory, and the sprites are named by
 // their stylesheet, so nothing else may stay there.
-for (const artDir of ['src/lib/art/cards', 'src/lib/art/ui'].map((d) => resolve(WEB, d))) {
+for (const artDir of ['src/lib/art/cards', THEME_DIR, 'src/lib/art/ui'].map((d) =>
+	resolve(WEB, d)
+)) {
 	for (const entry of readdirSync(artDir, { recursive: true, withFileTypes: true })) {
 		const path = relative(WEB, resolve(entry.parentPath, entry.name));
 		if (entry.isFile() && !files.has(path)) {

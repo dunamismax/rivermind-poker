@@ -82,6 +82,23 @@ export function avatarClass(seat: { kind: string; bot: string | null; name: stri
 	return `avatar-person-${personAvatar(seat.name)}`;
 }
 
+/** Avatar sprite class, honouring a human player's chosen hand-drawn avatar when set (P13.2). */
+export function seatAvatarClass(
+	seat: { kind: string; bot: string | null; name: string },
+	chosenAvatar: number | null = null
+): string {
+	if (
+		seat.kind === 'human' &&
+		chosenAvatar !== null &&
+		Number.isInteger(chosenAvatar) &&
+		chosenAvatar >= 0 &&
+		chosenAvatar < PERSON_AVATARS
+	) {
+		return `avatar-person-${chosenAvatar}`;
+	}
+	return avatarClass(seat);
+}
+
 /** A chip color for a bet, by its size in big blinds. */
 export function chipFor(amount: number, bigBlind: number): string {
 	const blinds = amount / Math.max(1, bigBlind);

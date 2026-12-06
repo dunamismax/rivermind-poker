@@ -7,7 +7,8 @@
 	import { fetchConfig, fetchInvite } from './api.ts';
 	import { DRILLS } from './coach.ts';
 	import type { NlConnection } from './connection.svelte.ts';
-	import { avatarClass, championLine } from './faces.ts';
+	import { avatarClass, championLine, seatAvatarClass } from './faces.ts';
+	import { preferences } from './preferences.svelte.ts';
 	import {
 		affordableBuyIns,
 		botNote,
@@ -331,7 +332,10 @@
 							<input type="radio" class={radio} name="bots" value="none" bind:group={bots} />
 							<span class={opponent}>
 								<span
-									class="sprite avatar {avatarClass({ kind: 'human', bot: null, name: 'You' })}"
+									class="sprite avatar {seatAvatarClass(
+										{ kind: 'human', bot: null, name: 'You' },
+										preferences.avatar
+									)}"
 									aria-hidden="true"
 								></span>
 								<span class="text grid gap-2 leading-[1.15]">

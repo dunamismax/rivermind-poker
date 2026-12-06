@@ -5,9 +5,10 @@
 // to it by the display fixture (ios-display.spec.ts), so the two cannot drift.
 
 import { boardBeforeRunout, runoutSteps } from '../engine/runout.ts';
-import type { Street, TableEvent, TableView } from '../protocol-v2.ts';
+import type { ActionKind, Street, TableEvent, TableView } from '../protocol-v2.ts';
 import { cardName } from '../wording.ts';
 import { describeEvent, potLines } from './bet.ts';
+import { shortCard } from './replay.ts';
 
 /** A seat's name, or its number when nobody sits there. */
 export function nameOf(view: TableView, seat: number): string {
@@ -192,6 +193,79 @@ export function logLines(
 		.filter((line): line is { seq: number; text: string } => line.text !== null)
 		.slice(-30)
 		.reverse();
+}
+
+/**
+ * Enriched Web hand log (P13.2): shows dealt board cards (`Flop: A♠ K♦ 7♣`) and
+ * pot winner/amount lines beside every action, newest first, up to 30 lines.
+ * Kept separate from `logLines` so `ios-display.spec.ts` stays in parity with iOS.
+ */
+export function richLogLines(
+	log: readonly (TableEvent & { who?: string | null; pots?: string[] })[],
+	view: TableView,
+	format: (n: number) => string = chips
+): { key: string; seq: number; text: string }[] {
+	const out: { key: string; seq: number; text: string }[] = [];
+	for (const event of log) {
+		if (event.kind === 'board' && event.cards && event.cards.length > 0) {
+			const street = event.street === 'flop' ? 'Flop' : event.street === 'turn' ? 'Turn' : 'River';
+			out.push({
+				key: `${event.seq}`,
+				seq: event.seq,
+				text: `${street}: ${event.cards.map(shortCard).join(' ')}`
+			});
+			continue;
+		}
+		if (event.kind === 'hand_ended') {
+			const pots =
+				event.pots && event.pots.length > 0
+					? event.pots
+					: view.hand?.result?.pots.length &&
+						  (event.hand_no === undefined || event.hand_no === view.hand.hand_no)
+						? potLines(view.hand.result, (seat) => nameOf(view, seat), format)
+						: [];
+			pots.forEach((text, i) => {
+				out.push({ key: `${event.seq}-pot-${i}`, seq: event.seq, text });
+			});
+			continue;
+		}
+		const text = describeEvent(event, (seat) => event.who ?? nameOf(view, seat), format);
+		if (text !== null) out.push({ key: `${event.seq}`, seq: event.seq, text });
+	}
+	return out.slice(-30).reverse();
+}
+
+export interface ActionBadge {
+	label: string;
+	kind: ActionKind | 'all_in';
+}
+
+const BADGE_LABELS: Record<ActionKind, string> = {
+	check: 'Check',
+	call: 'Call',
+	bet: 'Bet',
+	raise: 'Raise',
+	fold: 'Fold'
+};
+
+/** Brief action pill for a seat plate when a player acts (P13.2). */
+export function actionBadge(event: TableEvent): ActionBadge | null {
+	if (event.kind !== 'action' || !event.action) return null;
+	if (event.all_in) return { label: 'All-in', kind: 'all_in' };
+	const label = BADGE_LABELS[event.action];
+	return label ? { label, kind: event.action } : null;
+}
+
+/** Remaining time-bank reserve label for the seated viewer, or null when not applicable (P13.2). */
+export function timeBankText(view: TableView): string | null {
+	if (
+		view.you.seat === null ||
+		view.settings.time_bank_seconds <= 0 ||
+		view.you.time_bank === null
+	) {
+		return null;
+	}
+	return `Bank ${Math.max(0, Math.ceil(view.you.time_bank))}s`;
 }
 
 /** What “Review last hand” and the review open when the viewer asks for a hand they were not in. */

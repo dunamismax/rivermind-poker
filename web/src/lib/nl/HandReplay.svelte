@@ -7,7 +7,7 @@
 	// which holds only the cards they may see.
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import PlayingCard from '../components/PlayingCard.svelte';
+	import TableCard from './TableCard.svelte';
 	import type { HandCoachResponse, HandDetail } from '../protocol-v2.ts';
 	import { fetchHandCoach, startPracticeSetup } from './api.ts';
 	import CoachCard from './CoachCard.svelte';
@@ -231,7 +231,7 @@
 		aria-label="Board"
 	>
 		{#each board as card, i (i)}
-			<PlayingCard {card} />
+			<TableCard {card} />
 		{/each}
 	</div>
 	<ul class="seats grid gap-1">
@@ -280,9 +280,9 @@
 					aria-label={seat.cards ? 'Cards' : seat.folded ? undefined : 'Cards not shown'}
 				>
 					{#if seat.cards}
-						{#each seat.cards as card (`${card.rank}${card.suit}`)}<PlayingCard {card} />{/each}
+						{#each seat.cards as card (`${card.rank}${card.suit}`)}<TableCard {card} />{/each}
 					{:else if !seat.folded}
-						<PlayingCard card={null} /><PlayingCard card={null} />
+						<TableCard card={null} /><TableCard card={null} />
 					{/if}
 				</span>
 				<span class="amount text-right">

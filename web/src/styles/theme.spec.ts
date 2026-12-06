@@ -52,6 +52,47 @@ describe('the palette', () => {
 		for (const [control, surface] of CONTROLS)
 			expect(contrast(control, surface), `${control} on ${surface}`).toBeGreaterThanOrEqual(3);
 	});
+
+	test('meets WCAG 2.2 AA contrast across all four clean-2D felt palettes (P13.2)', () => {
+		const ratio = (a: string, b: string) => {
+			const [x, y] = [luminance(a), luminance(b)];
+			return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+		};
+		const feltBlocks = new Map<string, Map<string, string>>([
+			[
+				'emerald',
+				new Map(
+					['felt-deep', 'felt-dark', 'felt', 'felt-light', 'felt-glow'].map((k) => [
+						k,
+						PALETTE.get(k)!
+					])
+				)
+			]
+		]);
+		for (const [, name, body] of kitCss.matchAll(/:root\[data-felt='([a-z]+)'\]\s*\{([^}]*)\}/g)) {
+			const entries = [...body.matchAll(/--color-(felt(?:-[a-z]+)?):\s*(#[0-9a-f]{6});/g)].map(
+				([, k, h]) => [k, h] as const
+			);
+			feltBlocks.set(name, new Map(entries));
+		}
+		expect([...feltBlocks.keys()].sort()).toEqual(['burgundy', 'emerald', 'navy', 'slate']);
+		const gold = PALETTE.get('gold')!;
+		for (const [name, tokens] of feltBlocks) {
+			for (const role of ['felt-deep', 'felt-dark', 'felt', 'felt-light', 'felt-glow']) {
+				expect(tokens.has(role), `${name}: missing ${role}`).toBe(true);
+			}
+			for (const surface of ['felt-dark', 'felt']) {
+				const bg = tokens.get(surface)!;
+				for (const text of TEXT) {
+					expect(
+						ratio(PALETTE.get(text)!, bg),
+						`${name}: ${text} on ${surface}`
+					).toBeGreaterThanOrEqual(4.5);
+				}
+			}
+			expect(ratio(gold, tokens.get('felt')!), `${name}: gold on felt`).toBeGreaterThanOrEqual(3);
+		}
+	});
 });
 
 describe('the theme and the kit', () => {

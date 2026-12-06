@@ -31,11 +31,23 @@ class Settings {
 	get back() {
 		return this.current.back;
 	}
+	get deck() {
+		return this.current.deck;
+	}
+	get felt() {
+		return this.current.felt;
+	}
+	get avatar() {
+		return this.current.avatar;
+	}
 	get speed() {
 		return this.current.speed;
 	}
 	get sound() {
 		return this.current.sound;
+	}
+	get soundVolume() {
+		return this.current.soundVolume;
 	}
 	get shortcuts() {
 		return this.current.shortcuts;
@@ -78,6 +90,8 @@ class Settings {
 	#apply(): void {
 		if (typeof document === 'undefined') return;
 		document.documentElement.dataset.motion = this.current.speed;
+		if (this.current.felt === 'emerald') delete document.documentElement.dataset.felt;
+		else document.documentElement.dataset.felt = this.current.felt;
 	}
 }
 

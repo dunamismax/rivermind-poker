@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, rankClass } from '../engine/evaluator.ts';
 import type { Card, Suit } from '../protocol-v2.ts';
-import { HAND_CLASSES, nameHand } from './hand-name.ts';
+import {
+	HAND_CLASSES,
+	bestFiveKeys,
+	cardKey,
+	formatMadeHand,
+	nameHand,
+	showdownHighlight
+} from './hand-name.ts';
+import type { TableView } from '../protocol-v2.ts';
 
 const SUITS: Record<string, Suit> = { c: 'clubs', d: 'diamonds', h: 'hearts', s: 'spades' };
 const RANKS = '23456789TJQKA';
@@ -58,5 +66,57 @@ describe('naming a hand', () => {
 		}
 		// Seven random cards make every class but a straight flush often enough to be seen.
 		expect(seen.size).toBeGreaterThanOrEqual(8);
+	});
+
+	it('formats crisp made-hand labels and picks the exact best 5 cards (P13.2)', () => {
+		expect(formatMadeHand([])).toBeNull();
+		expect(formatMadeHand(hand('As'))).toBeNull();
+		expect(formatMadeHand(hand('As Kd'))).toBe('Ace-high');
+		expect(formatMadeHand(hand('Kc Kd 7h 7s 2c'))).toBe('Two pair, kings and sevens');
+		expect(formatMadeHand(hand('Ts Js Qs Ks As 2d 3c'))).toBe('Royal flush');
+		expect(formatMadeHand(hand('Ah 9h 7h 4h 2h Kd Kc'))).toBe('Ace-high flush');
+		expect(formatMadeHand(hand('Ac Ad 7h 6s 2c'))).toBe('Pair of aces');
+
+		// Best 5 cards for a 7-card flush omits the two offsuit cards.
+		const flushCards = hand('Ah 9h 7h 4h 2h Kd Kc');
+		expect([...bestFiveKeys(flushCards)].sort()).toEqual(
+			hand('Ah 9h 7h 4h 2h').map(cardKey).sort()
+		);
+
+		// Best 5 cards for two pair picks the highest kicker (Ac over 2d/3c).
+		const twoPair = hand('Kc 7s Kd 7h Ac 3c 2d');
+		expect([...bestFiveKeys(twoPair)].sort()).toEqual(hand('Kc 7s Kd 7h Ac').map(cardKey).sort());
+
+		// Wheel straight picks A-2-3-4-5 over K/Q.
+		const wheel = hand('Ac 2d 3h 4s 5c Kd Qh');
+		expect([...bestFiveKeys(wheel)].sort()).toEqual(hand('Ac 2d 3h 4s 5c').map(cardKey).sort());
+
+		// Showdown highlight identifies winning seat's best 5 cards across hole + board.
+		const board = hand('Kd 7h Ac 3c 2d');
+		const winnerHole = hand('Kc 7s');
+		const loserHole = hand('Qc 9s');
+		const view = {
+			seats: [
+				{ seat: 0, cards: winnerHole },
+				{ seat: 1, cards: loserHole }
+			],
+			hand: {
+				board,
+				result: {
+					showdown: true,
+					pots: [{ amount: 400, eligible: [0, 1], winners: [0], shares: [400] }],
+					uncalled: null,
+					shown: [0, 1],
+					mucked: [],
+					winnings: [400, 0],
+					net: [200, -200]
+				}
+			}
+		} as unknown as TableView;
+		const hl = showdownHighlight(view);
+		expect(hl.active).toBe(true);
+		expect([...hl.board].sort()).toEqual(hand('Kd 7h Ac').map(cardKey).sort());
+		expect([...(hl.seats.get(0) ?? [])].sort()).toEqual(hand('Kc 7s Kd 7h Ac').map(cardKey).sort());
+		expect(hl.seats.has(1)).toBe(false);
 	});
 });

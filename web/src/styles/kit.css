@@ -152,6 +152,54 @@
 		var(--elevation-3);
 }
 
+/* Optional clean-2D felt palettes (P13.2, D-41): Classic Emerald stays the default from
+   theme.css; Midnight Navy, Slate Charcoal and Cardroom Burgundy override the felt tokens
+   alone and are checked to WCAG 2.2 AA in theme.spec.ts. */
+:root[data-felt='navy'] {
+	--color-felt-deep: #0b1629;
+	--color-felt-dark: #10203b;
+	--color-felt: #162b4d;
+	--color-felt-light: #1e3a66;
+	--color-felt-glow: #2b4f88;
+}
+:root[data-felt='slate'] {
+	--color-felt-deep: #12161d;
+	--color-felt-dark: #191f28;
+	--color-felt: #222935;
+	--color-felt-light: #2d3646;
+	--color-felt-glow: #3f4b61;
+}
+:root[data-felt='burgundy'] {
+	--color-felt-deep: #240d14;
+	--color-felt-dark: #33131d;
+	--color-felt: #441a27;
+	--color-felt-light: #592334;
+	--color-felt-glow: #743045;
+}
+
+/* Felt preview swatches for Settings without inline styles (CSP-safe). */
+.felt-swatch {
+	display: inline-block;
+	flex: none;
+	width: calc(14 * var(--spacing));
+	height: calc(10 * var(--spacing));
+	border: 2px solid var(--color-wood-light);
+	border-radius: 9999px;
+	box-shadow: var(--elevation-1);
+}
+.felt-swatch-emerald {
+	background: radial-gradient(ellipse at 50% 40%, #1f5646, #174237 55%, #12352d);
+}
+.felt-swatch-navy {
+	background: radial-gradient(ellipse at 50% 40%, #1e3a66, #162b4d 55%, #10203b);
+}
+.felt-swatch-slate {
+	background: radial-gradient(ellipse at 50% 40%, #2d3646, #222935 55%, #191f28);
+}
+.felt-swatch-burgundy {
+	background: radial-gradient(ellipse at 50% 40%, #592334, #441a27 55%, #33131d);
+}
+
 /* --- Buttons. ----------------------------------------------------------------------
    The label is centred; pressing darkens the face and never moves the label. */
 

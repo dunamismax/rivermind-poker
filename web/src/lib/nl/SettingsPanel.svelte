@@ -1,19 +1,32 @@
 <script lang="ts">
-	// The table's settings (P6.5): the card back, the speed of the table, its sounds and
-	// their mute, the keys, and voice's settings beside them. On /settings and in the
-	// table's bar; they keep in this browser (`preferences.svelte.ts`).
+	// The table's settings (P6.5, expanded in P13.2): card back, four-colour vs two-colour
+	// deck, clean-2D felt palette, selectable hand-drawn avatar, speed, sounds with volume,
+	// keyboard shortcuts, showdown mucking, and voice's settings beside them.
 	import { CARD_BACKS } from '../card-assets.ts';
-	import PlayingCard from '../components/PlayingCard.svelte';
-	import { AUTO_MUCK_HINT, BACK_TEXT, SPEEDS, SPEED_HINT, SPEED_TEXT } from './preferences.ts';
+	import { PERSON_AVATARS } from './faces.ts';
+	import {
+		AUTO_MUCK_HINT,
+		BACK_TEXT,
+		DECK_COLORS,
+		DECK_TEXT,
+		FELTS,
+		FELT_TEXT,
+		SPEEDS,
+		SPEED_HINT,
+		SPEED_TEXT
+	} from './preferences.ts';
 	import { preferences } from './preferences.svelte.ts';
 	import { SHORTCUTS } from './shortcuts.ts';
 	import { play } from './sounds.ts';
+	import TableCard from './TableCard.svelte';
 	import VoiceSettingsFields, { type VoiceSettingsHost } from './VoiceSettingsFields.svelte';
 
 	let { voice }: { voice: VoiceSettingsHost } = $props();
 
 	const heading = 'text-m text-gold-light';
 	const box = 'size-10 accent-gold';
+	const avatarIndices = Array.from({ length: PERSON_AVATARS }, (_, i) => i);
+	const volumePercent = $derived(Math.round(preferences.soundVolume * 100));
 </script>
 
 <div class="settings-panel grid gap-8 text-s text-mist">
@@ -30,13 +43,93 @@
 						checked={preferences.back === back}
 						onchange={() => preferences.set('back', back)}
 					/>
-					<span class="[--k:0.42]" aria-hidden="true"><PlayingCard card={null} {back} /></span>
+					<span class="[--k:0.42]" aria-hidden="true"><TableCard card={null} {back} /></span>
 					{BACK_TEXT[back]}
 				</label>
 			{/each}
 		</div>
+		<p class="text-paper-shade">Face-down cards show this back.</p>
+	</fieldset>
+
+	<fieldset class="grid gap-3">
+		<legend class="{heading} mb-3">Deck colours</legend>
+		<div class="decks flex flex-wrap gap-6">
+			{#each DECK_COLORS as deck (deck)}
+				<label class="flex cursor-pointer items-center gap-3">
+					<input
+						type="radio"
+						class={box}
+						name="deck-colors"
+						value={deck}
+						checked={preferences.deck === deck}
+						onchange={() => preferences.set('deck', deck)}
+					/>
+					<span class="flex gap-1 [--k:0.36]" aria-hidden="true">
+						<TableCard card={{ rank: 14, suit: 'diamonds' }} {deck} />
+						<TableCard card={{ rank: 14, suit: 'clubs' }} {deck} />
+					</span>
+					{DECK_TEXT[deck]}
+				</label>
+			{/each}
+		</div>
 		<p class="text-paper-shade">
-			Face-down cards show this back. The faces are always four-colour.
+			Four-colour gives diamonds blue and clubs green for quick flush reading. Two-colour uses
+			classic red and black.
+		</p>
+	</fieldset>
+
+	<fieldset class="grid gap-3">
+		<legend class="{heading} mb-3">Table felt</legend>
+		<div class="felts flex flex-wrap gap-x-6 gap-y-3">
+			{#each FELTS as felt (felt)}
+				<label class="flex cursor-pointer items-center gap-3">
+					<input
+						type="radio"
+						class={box}
+						name="table-felt"
+						value={felt}
+						checked={preferences.felt === felt}
+						onchange={() => preferences.set('felt', felt)}
+					/>
+					<span class="felt-swatch felt-swatch-{felt}" aria-hidden="true"></span>
+					{FELT_TEXT[felt]}
+				</label>
+			{/each}
+		</div>
+		<p class="text-paper-shade">Changes the felt colour across every table you play.</p>
+	</fieldset>
+
+	<fieldset class="grid gap-3">
+		<legend class="{heading} mb-3">Avatar</legend>
+		<div class="avatars flex flex-wrap items-center gap-x-5 gap-y-3">
+			<label class="flex cursor-pointer items-center gap-3">
+				<input
+					type="radio"
+					class={box}
+					name="player-avatar"
+					value="auto"
+					checked={preferences.avatar === null}
+					onchange={() => preferences.set('avatar', null)}
+				/>
+				Auto
+			</label>
+			{#each avatarIndices as index (index)}
+				<label class="flex cursor-pointer items-center gap-2">
+					<input
+						type="radio"
+						class={box}
+						name="player-avatar"
+						value={String(index)}
+						checked={preferences.avatar === index}
+						onchange={() => preferences.set('avatar', index)}
+					/>
+					<span class="sprite avatar avatar-person-{index}" aria-hidden="true"></span>
+					<span class="sr-only">Avatar {index + 1}</span>
+				</label>
+			{/each}
+		</div>
+		<p class="text-paper-shade">
+			Pick a hand-drawn avatar for your seat plate, or leave on Auto to match your name.
 		</p>
 	</fieldset>
 
@@ -79,13 +172,29 @@
 				type="button"
 				class="ui-btn small"
 				disabled={!preferences.sound}
-				onclick={() => play('turn', preferences.sound)}
+				onclick={() => play('turn', preferences.sound, preferences.soundVolume)}
 			>
 				Play the turn sound
 			</button>
 		</div>
+		<label class="flex min-w-0 flex-wrap items-center gap-3">
+			<span>Sound volume</span>
+			<input
+				type="range"
+				class="ui-range min-w-0 max-w-[220px] flex-1"
+				min="0"
+				max="100"
+				step="5"
+				disabled={!preferences.sound}
+				value={volumePercent}
+				aria-valuetext="{volumePercent}%"
+				oninput={(e) => preferences.set('soundVolume', Number(e.currentTarget.value) / 100)}
+			/>
+			<span class="w-18 text-right text-paper">{volumePercent}%</span>
+		</label>
 		<p class="text-paper-shade">
-			A chime when your turn comes and another when you win a pot. Turning Sounds off mutes them.
+			Table cues for your turn, deals, actions, low clock, won pots and blind levels. Turning Sounds
+			off mutes them all.
 		</p>
 	</fieldset>
 

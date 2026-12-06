@@ -20,6 +20,9 @@ export const RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 /** The backs, the site's default first. */
 export const BACKS = ['lattice-burgundy', 'lattice-navy', 'lattice-green'];
 export const DIR = 'src/lib/art/cards';
+/** Optional two-colour deck faces and alternate felt empty-card slots (P13.2). */
+export const THEME_DIR = 'src/lib/art/cards-2c';
+export const TWO_COLOR_SUITS = ['diamonds', 'clubs'];
 
 const WEB = resolve(import.meta.dirname, '../..');
 
@@ -29,6 +32,19 @@ export function readPalette() {
 	return new Map(
 		[...css.matchAll(/--color-([a-z-]+): (#[0-9a-f]{6});/g)].map(([, n, h]) => [n, h])
 	);
+}
+
+/** Optional felt palettes defined in kit.css (`:root[data-felt='…']`). */
+export function readFeltPalettes() {
+	const css = readFileSync(resolve(WEB, 'src/styles/kit.css'), 'utf8');
+	const felts = new Map();
+	for (const [, name, body] of css.matchAll(/:root\[data-felt='([a-z]+)'\]\s*\{([^}]*)\}/g)) {
+		const colors = new Map(
+			[...body.matchAll(/--color-([a-z-]+):\s*(#[0-9a-f]{6});/g)].map(([, n, h]) => [n, h])
+		);
+		felts.set(name, colors);
+	}
+	return felts;
 }
 
 /** FeltPrep's suit shapes, each in a 100 × 100 box (SuitPip.svelte there). */
@@ -157,6 +173,24 @@ export function face(rank, suit, palette) {
 	]);
 }
 
+/** Two-colour deck face (P13.2): diamonds in red (hearts) and clubs in black (spades). */
+export function faceTwoColor(rank, suit, palette) {
+	const color =
+		suit === 'diamonds'
+			? palette.get('suit-hearts')
+			: suit === 'clubs'
+				? palette.get('suit-spades')
+				: palette.get(`suit-${suit}`);
+	const { rank: r, small, large } = LAYOUT;
+	const x = rank === 10 ? 4.5 : r.x;
+	return svg(cardTitle(rank, suit), [
+		blank(palette),
+		rankMarkup(rank, x, r.y, color),
+		pip(suit, small.x, small.y, small.size, color),
+		pip(suit, large.x, large.y, large.size, color)
+	]);
+}
+
 /** A row of diamonds every 12 units, centred on the card, so the lattice is the same upside down. */
 function lattice() {
 	const cx = CARD_W / 2;
@@ -200,5 +234,17 @@ export function renderDeck(palette = readPalette()) {
 			files.set(`${DIR}/faces/${rank}-${suit}.svg`, face(rank, suit, palette));
 	for (const name of BACKS) files.set(`${DIR}/backs/${name}.svg`, back(name, palette));
 	files.set(`${DIR}/slot.svg`, slot(palette));
+	return files;
+}
+
+/** Optional two-colour faces (diamonds/clubs) and alternate felt board slots (P13.2). */
+export function renderThemeArt(palette = readPalette(), felts = readFeltPalettes()) {
+	const files = new Map();
+	for (const suit of TWO_COLOR_SUITS)
+		for (const rank of RANKS)
+			files.set(`${THEME_DIR}/faces/${rank}-${suit}.svg`, faceTwoColor(rank, suit, palette));
+	for (const [name, feltColors] of felts) {
+		files.set(`${THEME_DIR}/slots/${name}.svg`, slot(feltColors));
+	}
 	return files;
 }

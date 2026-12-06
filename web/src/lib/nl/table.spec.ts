@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { HandInfo, SeatInfo, TableView, TournamentInfo } from '../protocol-v2.ts';
-import { chips, leaveWarning, logLines, pendingRebuyText, seatPotContribution } from './table.ts';
+import {
+	actionBadge,
+	chips,
+	leaveWarning,
+	logLines,
+	pendingRebuyText,
+	richLogLines,
+	seatPotContribution,
+	timeBankText
+} from './table.ts';
 
 function seat(seatNo: number, over: Partial<SeatInfo> = {}): SeatInfo {
 	return {
@@ -183,5 +192,84 @@ describe('table formatting', () => {
 			chips
 		);
 		expect(lines.map((l) => l.text)).toEqual(['Ann raises to 1,200', 'Ann sits down with 10,000']);
+	});
+
+	it('enriches hand log lines with dealt board cards and pot winners (P13.2)', () => {
+		const lines = richLogLines(
+			[
+				{ seq: 1, kind: 'hand_started', seat: 0, hand_no: 4, who: 'Ann' },
+				{
+					seq: 2,
+					kind: 'board',
+					street: 'flop',
+					cards: [
+						{ rank: 14, suit: 'spades' },
+						{ rank: 13, suit: 'diamonds' },
+						{ rank: 7, suit: 'clubs' }
+					],
+					who: null
+				},
+				{
+					seq: 3,
+					kind: 'board',
+					street: 'turn',
+					cards: [{ rank: 4, suit: 'hearts' }],
+					who: null
+				},
+				{
+					seq: 4,
+					kind: 'hand_ended',
+					hand_no: 4,
+					who: null,
+					pots: ['Ann wins 1,200']
+				}
+			],
+			view(),
+			chips
+		);
+		expect(lines.map((l) => l.text)).toEqual([
+			'Ann wins 1,200',
+			'Turn: 4♥',
+			'Flop: A♠ K♦ 7♣',
+			'Hand #4 · Ann has the button'
+		]);
+	});
+
+	it('produces transient seat action badges and time-bank reserve labels (P13.2)', () => {
+		expect(actionBadge({ seq: 1, kind: 'action', seat: 0, action: 'check' })).toEqual({
+			label: 'Check',
+			kind: 'check'
+		});
+		expect(actionBadge({ seq: 2, kind: 'action', seat: 0, action: 'call', added: 100 })).toEqual({
+			label: 'Call',
+			kind: 'call'
+		});
+		expect(actionBadge({ seq: 3, kind: 'action', seat: 0, action: 'bet', amount: 200 })).toEqual({
+			label: 'Bet',
+			kind: 'bet'
+		});
+		expect(actionBadge({ seq: 4, kind: 'action', seat: 0, action: 'raise', amount: 600 })).toEqual({
+			label: 'Raise',
+			kind: 'raise'
+		});
+		expect(actionBadge({ seq: 5, kind: 'action', seat: 0, action: 'fold' })).toEqual({
+			label: 'Fold',
+			kind: 'fold'
+		});
+		expect(
+			actionBadge({ seq: 6, kind: 'action', seat: 0, action: 'raise', amount: 4000, all_in: true })
+		).toEqual({
+			label: 'All-in',
+			kind: 'all_in'
+		});
+		expect(actionBadge({ seq: 7, kind: 'board', street: 'flop' })).toBeNull();
+
+		expect(timeBankText(view())).toBe('Bank 30s');
+		expect(timeBankText(view({ you: { ...view().you, time_bank: 12.2 } }))).toBe('Bank 13s');
+		expect(timeBankText(view({ you: { ...view().you, time_bank: 0 } }))).toBe('Bank 0s');
+		expect(
+			timeBankText(view({ settings: { ...view().settings, time_bank_seconds: 0 } }))
+		).toBeNull();
+		expect(timeBankText(view({ you: { ...view().you, seat: null } }))).toBeNull();
 	});
 });

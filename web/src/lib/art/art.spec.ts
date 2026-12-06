@@ -21,7 +21,9 @@ import { SOCIAL_CARD } from '../nl/pages.ts';
 
 type Deck = {
 	renderDeck: () => Map<string, string>;
+	renderThemeArt: () => Map<string, string>;
 	readPalette: () => Map<string, string>;
+	readFeltPalettes: () => Map<string, Map<string, string>>;
 	printed: (rank: number) => string;
 	cardTitle: (rank: number, suit: string) => string;
 	rankWidth: (rank: number) => number;
@@ -29,6 +31,7 @@ type Deck = {
 	CARD_H: number;
 	BACKS: string[];
 	DIR: string;
+	THEME_DIR: string;
 	PIPS: Record<Suit, string>;
 	GLYPHS: Record<string, [number, string]>;
 	LAYOUT: { rank: { x: number } };
@@ -83,8 +86,11 @@ function checkXml(text: string): string[] {
 
 test('the committed art matches its generators, and holds nothing else', () => {
 	expect(files.size).toBe(52 + deck.BACKS.length + 1);
+	const themeArt = deck.renderThemeArt();
+	expect(themeArt.size).toBe(26 + 3);
 	for (const [dir, made] of [
 		[deck.DIR, files],
+		[deck.THEME_DIR, themeArt],
 		[ui.DIR, sprites]
 	] as const) {
 		for (const [path, svg] of made) expect(read(path), path).toBe(svg);
@@ -167,6 +173,43 @@ test('every face shows its own rank and suit', () => {
 	}
 	expect(deck.printed(10)).toBe('10');
 	expect(deck.printed(14)).toBe('A');
+});
+
+test('two-colour faces and alternate felt slots are valid SVG on their palettes (P13.2)', () => {
+	const themeArt = deck.renderThemeArt();
+	const felts = deck.readFeltPalettes();
+	const allowed = new Set(['svg', 'title', 'g', 'path', 'rect', 'circle', 'ellipse']);
+	const colours = new Set([
+		...palette.values(),
+		...[...felts.values()].flatMap((m) => [...m.values()])
+	]);
+	for (const [path, svg] of themeArt) {
+		const names = checkXml(svg);
+		expect(names[0], path).toBe('svg');
+		for (const name of names) expect(allowed.has(name), `${path}: <${name}>`).toBe(true);
+		expect(svg, path).not.toMatch(/<script|<style|style=|href|url\(|@import|<image|foreignObject/i);
+		expect(svg, path).not.toMatch(/\son\w+=/i);
+		expect(svg.match(/https?:\/\/[^"]*/g), path).toEqual(['http://www.w3.org/2000/svg']);
+		for (const hex of svg.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [])
+			expect(colours.has(hex), `${path}: ${hex} is off the palette`).toBe(true);
+		expect(svg, path).toContain(
+			`width="${CARD_SIZE.width}" height="${CARD_SIZE.height}" viewBox="0 0 ${CARD_SIZE.width} ${CARD_SIZE.height}"`
+		);
+	}
+	// Diamonds use suit-hearts red; clubs use suit-spades black.
+	for (const rank of CARD_RANKS) {
+		const diamondSvg = themeArt.get(`${deck.THEME_DIR}/faces/${rank}-diamonds.svg`) ?? '';
+		expect(diamondSvg).toContain(palette.get('suit-hearts')!);
+		expect(diamondSvg).not.toContain(palette.get('suit-diamonds')!);
+		const clubSvg = themeArt.get(`${deck.THEME_DIR}/faces/${rank}-clubs.svg`) ?? '';
+		expect(clubSvg).toContain(palette.get('suit-spades')!);
+		expect(clubSvg).not.toContain(palette.get('suit-clubs')!);
+	}
+	for (const name of ['navy', 'slate', 'burgundy']) {
+		const slotSvg = themeArt.get(`${deck.THEME_DIR}/slots/${name}.svg`) ?? '';
+		expect(slotSvg).toContain(felts.get(name)!.get('felt-deep')!);
+		expect(slotSvg).toContain(felts.get(name)!.get('felt-glow')!);
+	}
 });
 
 test('the ten keeps its two digits clear of the edge and of the large pip', () => {
