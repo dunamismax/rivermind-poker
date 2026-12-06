@@ -30,6 +30,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use memmap2::{MmapMut, MmapOptions};
+use rivermind_core::coach_solver;
 use rivermind_core::serve::{ServedLifelike, ServedMultiwaySearch, ServedSearch};
 
 /// Default upper cap on worker threads in the addon pool, kept well below
@@ -247,12 +248,44 @@ pub fn decide_multiway_search(bot: &Mutex<ServedMultiwaySearch>, request: &str) 
     }
 }
 
+/// Bounded exact post-hand postflop coaching solve via `feltprep-engine` (P15.3),
+/// with panics isolated from Node.
+pub fn coach_solve_postflop(request: &str) -> Result<String, String> {
+    match catch_unwind(AssertUnwindSafe(|| coach_solver::solve_postflop_json(request))) {
+        Ok(answer) => answer,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".into());
+            Err(format!("postflop coach solve failed: {what}"))
+        }
+    }
+}
+
+/// PHH / PokerStars hand history parser via `feltprep-engine` (P15.3),
+/// with panics isolated from Node.
+pub fn parse_hand_history(input: &str) -> Result<String, String> {
+    match catch_unwind(AssertUnwindSafe(|| coach_solver::parse_hand_history_json(input))) {
+        Ok(answer) => answer,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".into());
+            Err(format!("hand history parse failed: {what}"))
+        }
+    }
+}
+
 // The Node-API binding. Left out of the test build, which has no Node to link against.
 #[cfg(not(test))]
 mod node {
     use super::{
-        ServedLifelike, ServedMultiwaySearch, ServedSearch, decide, decide_lifelike, decide_multiway_search, map_file,
-        shared_worker_pool,
+        ServedLifelike, ServedMultiwaySearch, ServedSearch, coach_solve_postflop, decide, decide_lifelike,
+        decide_multiway_search, map_file, parse_hand_history, shared_worker_pool,
     };
     use memmap2::MmapMut;
     use std::ffi::{CString, c_char, c_void};
@@ -816,6 +849,28 @@ mod node {
         unsafe { dispatch_async(env, "rivermind-multiway-search", move || decide_multiway_search(&bot, &request)) }
     }
 
+    /// `coachSolvePostflop(requestJson: string): Promise<string>`, solved on the bounded worker pool (P15.3).
+    unsafe extern "C" fn coach_solve_postflop_js(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let request = match unsafe { arguments::<1>(env, info) }.and_then(|[r]| unsafe { string_value(env, r) }) {
+            Ok(request) => request,
+            Err(message) => return unsafe { throw(env, &format!("coachSolvePostflop(request): {message}")) },
+        };
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-coach-solve", move || coach_solve_postflop(&request)) }
+    }
+
+    /// `parseHandHistory(input: string): Promise<string>`, parsed on the bounded worker pool (P15.3).
+    unsafe extern "C" fn parse_hand_history_js(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let input = match unsafe { arguments::<1>(env, info) }.and_then(|[r]| unsafe { string_value(env, r) }) {
+            Ok(input) => input,
+            Err(message) => return unsafe { throw(env, &format!("parseHandHistory(input): {message}")) },
+        };
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-parse-hh", move || parse_hand_history(&input)) }
+    }
+
     /// Node-API's entry point: the module's exports get the functions.
     ///
     /// # Safety
@@ -824,7 +879,7 @@ mod node {
     /// exports object.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn napi_register_module_v1(env: Env, exports: Value) -> Value {
-        let functions: [(&std::ffi::CStr, Callback); 13] = [
+        let functions: [(&std::ffi::CStr, Callback); 15] = [
             (c"map", map),
             (c"searchOpen", search_open),
             (c"searchDescribe", search_describe),
@@ -838,6 +893,8 @@ mod node {
             (c"multiwaySearchDescribe", multiway_search_describe),
             (c"multiwaySearchNewHand", multiway_search_new_hand),
             (c"multiwaySearchAct", multiway_search_act),
+            (c"coachSolvePostflop", coach_solve_postflop_js),
+            (c"parseHandHistory", parse_hand_history_js),
         ];
         for (name, callback) in functions {
             let mut function: Value = ptr::null_mut();
@@ -1054,6 +1111,23 @@ mod tests {
         drop(tiny);
         assert_eq!(err, Err(SubmitError::Full));
         assert!(dropped_now, "rejected job must drop its guard immediately");
+    }
+
+    #[test]
+    fn coach_solve_and_hand_history_parse_work_or_report_errors() {
+        assert!(coach_solve_postflop("not json").unwrap_err().contains("invalid postflop coach request"));
+        let req = r#"{"board":"Ks 7d 2c 8h 3d","oop_range":"KK,A4s,A5s","ip_range":"TT,JJ","starting_pot":100,"effective_stack":100,"big_blind":10,"hero_cards":"KhKc","hero_action":"allin","bet_sizes":[100],"raise_cap":0,"max_iterations":120}"#;
+        let solved = coach_solve_postflop(req).unwrap();
+        assert!(solved.contains("\"range_matrix\""), "{solved}");
+        assert!(solved.contains("\"hero_ev_loss_bb\""), "{solved}");
+        assert!(solved.contains("\"range_equity\""), "{solved}");
+
+        assert!(parse_hand_history("").is_err());
+        let phh = "variant = \"NT\"\nblinds_or_straddles = [0.5, 1.0]\nstarting_stacks = [100.0, 100.0]\nplayers = [\"A\", \"B\"]\nactions = [\"d dh p1 AsKs\", \"d dh p2 QdQc\", \"p2 cbr 2.5\", \"p1 cc\", \"d db Jh7d2c\", \"p1 cc\", \"p2 cc\"]\n";
+        let parsed = parse_hand_history(phh).unwrap();
+        assert!(parsed.contains("\"format\":\"phh\""), "{parsed}");
+        assert!(parsed.contains("\"spots\""), "{parsed}");
+        assert!(parsed.contains("\"actions\""), "{parsed}");
     }
 
     fn serde_json_str(s: &str) -> String {
