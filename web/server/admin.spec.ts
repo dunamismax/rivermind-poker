@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../src/lib/protocol-v2.ts';
-import { tableCounts, type SiteCounts } from '../src/lib/server/api/counts.ts';
+import { tableCounts, withClients, type SiteCounts } from '../src/lib/server/api/counts.ts';
 import { tableCommand, type AdminAnswer } from '../src/lib/server/api/moderation.ts';
 import { OWNER_CLOSED, type OwnerTable } from '../src/lib/server/api/tables.ts';
 import { Player, TestServer } from '../src/lib/server/api/tables.testing.ts';
@@ -166,5 +166,49 @@ describe("the owner's admin socket (P6A.18)", () => {
 		await listenAdmin(again, socket);
 		cleanups.push(() => new Promise<void>((resolve) => again.close(() => resolve())));
 		expect((await ask(socket, 'GET', '/tables')).status).toBe(200);
+	});
+
+	it('invalidates Site.known via POST /players/:id/forget and reports client funnel counts (P12.3)', async () => {
+		const server = await new TestServer().start();
+		cleanups.push(() => server.stop());
+		const dir = mkdtempSync(join(tmpdir(), 'rivermind-admin-p123-'));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const socket = join(dir, 'admin.sock');
+		const counts = async (): Promise<SiteCounts> =>
+			withClients(
+				{
+					since: 1_796_000_000,
+					now: 1_796_003_900,
+					tables: tableCounts(server.tables.ownerList()),
+					stored: null,
+					errors: 0,
+					voice: null
+				},
+				server.site.counts.snapshot()
+			);
+		const admin = createAdmin(server.tables, counts, {
+			forgetPlayer: (id) => server.site.forget(id)
+		});
+		await listenAdmin(admin, socket);
+		cleanups.push(() => new Promise<void>((resolve) => admin.close(() => resolve())));
+
+		const alice = await Player.create(server);
+		expect((await server.site.player(alice.playerId))?.handle).toBe(alice.name);
+		const renamed = await server.site.players.rename(alice.playerId);
+		// Still cached until admin socket invalidates it.
+		expect((await server.site.player(alice.playerId))?.handle).toBe(alice.name);
+		expect((await ask(socket, 'GET', `/players/${alice.playerId}/forget`)).status).toBe(405);
+		const forgot = await ask(
+			socket,
+			'POST',
+			`/players/${encodeURIComponent(alice.playerId)}/forget`
+		);
+		expect(forgot).toEqual({ status: 200, body: { forgotten: alice.playerId } });
+		expect((await server.site.player(alice.playerId))?.handle).toBe(renamed.handle);
+
+		const lines = await tableCommand(['counts'], (method, path) => ask(socket, method, path));
+		expect(
+			lines.some((line) => line.startsWith('Clients since start (web / iOS): 1 / 0 guests made,'))
+		).toBe(true);
 	});
 });

@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import type { VoiceTally } from '../voice/service.ts';
-import { countErrors, errorCount, voiceTally } from './counts.ts';
+import { ClientCounts } from './clients.ts';
+import { countErrors, errorCount, voiceTally, withClients } from './counts.ts';
 import { countLines } from './moderation.ts';
 
 describe("the owner's counts (P7.1)", () => {
@@ -85,5 +86,41 @@ describe("the owner's counts (P7.1)", () => {
 			'Voice failures since start: refused bad-token 2, not-seated 1; 1 sockets dropped, 0 requests failed, ' +
 				'2 paths lost, 1 ICE restarts, 0 DTLS failures, 0 media worker deaths.'
 		]);
+	});
+
+	it('includes the web vs iOS client funnel when attached via withClients (P12.3)', () => {
+		const clients = new ClientCounts();
+		clients.add('guest_made', 'site');
+		clients.add('guest_made', 'site');
+		clients.add('guest_made', 'ios');
+		clients.add('session', 'site');
+		clients.add('socket', 'ios');
+		clients.add('signed_in', 'ios');
+		clients.add('reloaded', 'site');
+		const lines = countLines(
+			withClients(
+				{
+					since: 1_796_000_000,
+					now: 1_796_000_100,
+					tables: {
+						public: 0,
+						private: 0,
+						practice: 0,
+						in_hand: 0,
+						people: 0,
+						connected: 0,
+						bots: 0,
+						following: 0
+					},
+					stored: null,
+					errors: 0,
+					voice: null
+				},
+				clients.snapshot()
+			)
+		);
+		expect(lines).toContain(
+			'Clients since start (web / iOS): 2 / 1 guests made, 1 / 0 sessions, 0 / 1 sockets, 0 / 1 sign-ins, 1 / 0 reloads, 0 / 0 deleted.'
+		);
 	});
 });

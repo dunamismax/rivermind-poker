@@ -7,9 +7,10 @@
 // (0600, under the unit's RuntimeDirectory), which only root and the server's user
 // may open. A release candidate never opens one (server/index.ts).
 //
-//   GET  /tables                  the open tables (`Tables.ownerList`)
-//   POST /tables/TABLE_ID/close   close one as every close does, paying its people back
-//   GET  /counts                  the owner's counts (P7.1, `SiteCounts`): numbers, never who
+//   GET  /tables                    the open tables (`Tables.ownerList`)
+//   POST /tables/TABLE_ID/close     close one as every close does, paying its people back
+//   GET  /counts                    the owner's counts (P7.1, `SiteCounts`): numbers, never who
+//   POST /players/PLAYER_ID/forget  drop a player's cached record after `moderation rename` (P12.3)
 
 import { chmodSync, existsSync, lstatSync, unlinkSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -21,6 +22,11 @@ export type AdminTables = Pick<Tables, 'ownerList' | 'close' | 'manager'>;
 /** What the admin socket counts with: the runtime's `counts` (P7.1). */
 export type AdminCounts = () => Promise<SiteCounts>;
 
+export interface AdminOptions {
+	/** Drop a renamed player's cached record from `Site.known` (P12.3). */
+	forgetPlayer?: (playerId: string) => void;
+}
+
 function send(response: ServerResponse, status: number, body: unknown): void {
 	const text = JSON.stringify(body);
 	response.writeHead(status, {
@@ -31,7 +37,7 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 }
 
 /** The owner's HTTP handler over `tables`. */
-export function adminHandler(tables: AdminTables, counts?: AdminCounts) {
+export function adminHandler(tables: AdminTables, counts?: AdminCounts, options?: AdminOptions) {
 	return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
 		// Nothing here takes a body: a request that sends one is not the owner's command.
 		request.resume();
@@ -55,6 +61,13 @@ export function adminHandler(tables: AdminTables, counts?: AdminCounts) {
 				await tables.close(tableId, OWNER_CLOSED);
 				return send(response, 200, { closed: tableId });
 			}
+			const forget = /^\/players\/([^/]+)\/forget$/.exec(path);
+			if (forget && options?.forgetPlayer) {
+				if (request.method !== 'POST') return send(response, 405, { detail: 'Use POST.' });
+				const playerId = decodeURIComponent(forget[1]);
+				options.forgetPlayer(playerId);
+				return send(response, 200, { forgotten: playerId });
+			}
 			send(response, 404, { detail: 'Not found.' });
 		} catch (error) {
 			console.error('The owner’s request failed', error);
@@ -63,8 +76,12 @@ export function adminHandler(tables: AdminTables, counts?: AdminCounts) {
 	};
 }
 
-export function createAdmin(tables: AdminTables, counts?: AdminCounts): Server {
-	const handler = adminHandler(tables, counts);
+export function createAdmin(
+	tables: AdminTables,
+	counts?: AdminCounts,
+	options?: AdminOptions
+): Server {
+	const handler = adminHandler(tables, counts, options);
 	return createServer((request, response) => void handler(request, response));
 }
 

@@ -34,8 +34,10 @@ ExecStart=/opt/node-26/bin/node /srv/rivermindpoker.com/current/build/start.js
 # name wss://rivermindpoker.com in their connect-src.
 Environment=NODE_ENV=production HOST=127.0.0.1 PORT=4320 ORIGIN=https://rivermindpoker.com
 Environment=SHUTDOWN_TIMEOUT=10
-# The TypeScript API and table server (P4B.5a, P4B.5b). Hand pause, bot delay
-# and the table limit keep their defaults (3 s, 0.6 s, 200).
+# The TypeScript API and table server (P4B.5a, P4B.5b). Hand pause and bot
+# pacing keep their natural defaults (P6A.16, P10.3: NATURAL_HAND_PAUSE and
+# NATURAL_BOT_PACE), and open-table limits keep their defaults (200 shared,
+# 300 practice).
 Environment=RIVERMIND_API=1
 # Table voice (P4C.5): seated people get voice tokens, and each table's list of
 # who is in voice goes to rivermind-poker-voice on loopback as it changes.
@@ -45,24 +47,26 @@ Environment=RIVERMIND_VOICE_URL=http://127.0.0.1:4323
 # (deploy/rivermindpoker.com.caddy). Never RIVERMIND_VOICE_PROXY here: a deploy
 # of this server would then cut every conversation.
 Environment=RIVERMIND_VOICE_OFFER=1
-# The promoted models (P5.7a, P5.7, docs/models.md). The heads-up and six-seat
-# champions play as RiverMind Hard and Medium once every file of their bundles
-# here matches the registry this release was built with; deploy/update.sh checks
-# that before the site changes. The files are root-owned and world-readable, and
-# ProtectSystem=strict keeps them read-only to this service.
+# The promoted models (P5.7a, P5.7, D-38, D-40, docs/models.md). The heads-up
+# (2-seat, with river search), six-seat (3-6 seats) and native nine-seat
+# (7-9 seats) champions play as RiverMind Hard, Medium and Lifelike once every
+# file of their bundles here matches the registry this release was built with;
+# deploy/update.sh checks that before the site changes. The files are root-owned
+# and world-readable, and ProtectSystem=strict keeps them read-only to this service.
 Environment=RIVERMIND_MODELS=/srv/rivermind-poker/models/champions
-# The bundles' files (about 1.35 GB) are mapped from the page cache by the
-# release's Rust addon (P9.3a, `pnpm native`), not read into this service's own
-# memory: a release candidate and the next restart share the same pages, and
-# under pressure the kernel drops them rather than throttle the service. The
-# addon must load; if it does not, the champions are left out, and a candidate
-# fails its champions check, so the deploy stops before the switch.
+# The bundles' files (about 1.9 GB across the 2-, 6- and 9-seat v2 champions)
+# are mapped from the page cache by the release's Rust addon (P9.3a, `pnpm native`),
+# not read into this service's own memory: a release candidate and the next restart
+# share the same pages, and under pressure the kernel drops them rather than
+# throttle the service. The addon must load; if it does not, the champions are left
+# out, and a candidate fails its champions check, so the deploy stops before the switch.
 Environment=RIVERMIND_NATIVE=/srv/rivermindpoker.com/current/build/native/rivermind.node
 # The iPhone app (P5D.8a): /.well-known/apple-app-site-association names it, so an
 # invite (/?invite=) opens the app where it is installed. The team is the owner's (D-20).
 Environment=RIVERMIND_APPLE_APP_IDS=D9QMP3LP8H.com.rivermindpoker.app
-# The owner's table commands (P6A.18): `moderation.js tables` and `close TABLE_ID`,
-# run as root, reach the tables on this Unix socket, which no guest can reach. The
+# The owner's admin commands (P6A.18, P7.1, P12.3): `moderation.js tables`,
+# `close TABLE_ID`, `counts` and `rename` cache invalidation, run as root,
+# reach the live server on this Unix socket, which no guest can reach. The
 # directory is named for the unit, so a release candidate (a copy of this unit) has
 # its own and never removes this one's; a candidate opens no socket anyway.
 RuntimeDirectory=%N
@@ -112,10 +116,11 @@ LockPersonality=true
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
-# Measured, not the platform default of 256M/512M: the heads-up champion's
-# bundle is about 0.45 GB in memory and the six-seat one's 0.87 GB, and both
-# loaded peaked at 1.5 GB in a unit with this sandbox (P5.7). Raised from
-# 2G/3G by the owner's decision of 2026-11-22; the host has 15 GB.
+# Measured, not the platform default of 256M/512M: raised to 3G/4G by D-17 on
+# the 16 GB host; since P9.3a the 2-, 6- and 9-seat v2 bundles are memory-mapped
+# via rivermind.node (measured peak ~0.96 GB on D-40), leaving ample headroom for
+# page cache and traffic bursts. TasksMax=128 caps OS threads (including the
+# bounded N-API search pool, P12.3).
 MemoryHigh=3G
 MemoryMax=4G
 TasksMax=128

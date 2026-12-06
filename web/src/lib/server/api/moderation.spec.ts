@@ -66,13 +66,21 @@ describe('moderation', () => {
 		]);
 	});
 
-	it('gives a player a new handle that passes the filter, and says so', async () => {
-		const { players, bob, run } = await site();
-		const [line] = await run('rename', bob.playerId);
+	it('gives a player a new handle that passes the filter, notifies cache invalidation, and says so', async () => {
+		const { players, safety, bob, run } = await site();
+		const forgotten: string[] = [];
+		const [line] = await moderate(['rename', bob.playerId], {
+			players,
+			safety,
+			forget: async (id) => {
+				forgotten.push(id);
+			}
+		});
 		const renamed = await players.get(bob.playerId);
 		expect(renamed!.handle).not.toBe(bob.handle);
 		expect(handleAllowed(renamed!.handle)).toBe(true);
 		expect(line).toBe(`${bob.playerId}: ${bob.handle} -> ${renamed!.handle}`);
+		expect(forgotten).toEqual([bob.playerId]);
 		await expect(run('rename', 'p_nobody')).rejects.toThrow('No player p_nobody.');
 	});
 

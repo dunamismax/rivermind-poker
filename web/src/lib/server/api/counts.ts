@@ -11,6 +11,7 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from '../db/index.ts';
 import type { VoiceTally } from '../voice/service.ts';
+import type { CountsByClient } from './clients.ts';
 import { DELETED_PLAYER } from './hands.ts';
 import type { OwnerTable } from './tables.ts';
 
@@ -56,8 +57,15 @@ export interface SiteCounts {
 	stored: StoredCounts | null;
 	/** Errors this process has logged since it started. */
 	errors: number;
+	/** Web vs iOS client funnel counts since start (`Site.counts`, P5D.11 / P12.3). */
+	clients?: CountsByClient;
 	/** The voice service's tally; null without one, `unreachable` when it did not answer. */
 	voice: VoiceTally | null | 'unreachable';
+}
+
+/** Attach the process's web vs iOS client funnel counts to a {@link SiteCounts} snapshot. */
+export function withClients(counts: SiteCounts, clients: CountsByClient): SiteCounts {
+	return { ...counts, clients };
 }
 
 /** The open tables as `Tables.ownerList` lists them, counted. */

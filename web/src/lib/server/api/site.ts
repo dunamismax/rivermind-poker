@@ -109,6 +109,115 @@ export const OLDEST_APP_BUILD = 12;
 /** How long a leaderboard's standings are kept before they are worked out again (P11.3), in seconds. */
 export const BOARD_SECONDS = 60;
 
+/** Default bounds for the site's in-memory player, address and relation caches (P12.3). */
+export const KNOWN_MAX = 10_000;
+export const KNOWN_TTL_SECONDS = 30 * 60;
+export const ADDRESSES_MAX = 10_000;
+export const ADDRESSES_TTL_SECONDS = 24 * 3600;
+export const RELATED_MAX = 5_000;
+export const RELATED_TTL_SECONDS = 30 * 60;
+
+export interface SiteCacheBounds {
+	knownMax?: number;
+	knownTtlSeconds?: number;
+	addressesMax?: number;
+	addressesTtlSeconds?: number;
+	relatedMax?: number;
+	relatedTtlSeconds?: number;
+}
+
+/**
+ * A `Map` with both an LRU entry cap and a per-entry TTL measured in seconds on `clock`
+ * (P12.3). Reads refresh LRU order without extending the write TTL, so stale entries expire
+ * even under steady reads while hot entries stay ahead of eviction.
+ */
+export class BoundedMap<K, V> extends Map<K, V> {
+	readonly maxSize: number;
+	readonly ttlSeconds: number;
+	private readonly clock: () => number;
+	/** Keys in ascending write-time order, so expired entries sit at the front. */
+	private readonly written = new Map<K, number>();
+
+	constructor(maxSize: number, ttlSeconds: number, clock: () => number) {
+		super();
+		if (!Number.isSafeInteger(maxSize) || maxSize < 0) {
+			throw new RangeError(`maxSize must be a non-negative integer, not ${maxSize}`);
+		}
+		if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+			throw new RangeError(`ttlSeconds must be positive, not ${ttlSeconds}`);
+		}
+		this.maxSize = maxSize;
+		this.ttlSeconds = ttlSeconds;
+		this.clock = clock;
+	}
+
+	private isExpired(key: K, now: number): boolean {
+		const at = this.written.get(key);
+		return at !== undefined && now - at >= this.ttlSeconds;
+	}
+
+	/** Drop every entry whose TTL has elapsed; returns how many were removed. */
+	prune(): number {
+		const now = this.clock();
+		let removed = 0;
+		for (const [key, at] of this.written) {
+			if (now - at < this.ttlSeconds) break;
+			this.written.delete(key);
+			super.delete(key);
+			removed += 1;
+		}
+		return removed;
+	}
+
+	override has(key: K): boolean {
+		if (!super.has(key)) return false;
+		if (this.isExpired(key, this.clock())) {
+			this.delete(key);
+			return false;
+		}
+		return true;
+	}
+
+	override get(key: K): V | undefined {
+		if (!super.has(key)) return undefined;
+		if (this.isExpired(key, this.clock())) {
+			this.delete(key);
+			return undefined;
+		}
+		const value = super.get(key)!;
+		super.delete(key);
+		super.set(key, value);
+		return value;
+	}
+
+	override set(key: K, value: V): this {
+		this.prune();
+		if (this.maxSize === 0) return this;
+		const now = this.clock();
+		super.delete(key);
+		super.set(key, value);
+		this.written.delete(key);
+		this.written.set(key, now);
+		while (super.size > this.maxSize) {
+			const oldest = super.keys().next();
+			if (oldest.done) break;
+			super.delete(oldest.value);
+			this.written.delete(oldest.value);
+		}
+		return this;
+	}
+
+	override delete(key: K): boolean {
+		this.written.delete(key);
+		return super.delete(key);
+	}
+
+	override clear(): void {
+		this.written.clear();
+		super.clear();
+	}
+}
+
 export interface SiteOptions {
 	/** Signs session cookies. Keep it private and stable: changing it signs everyone out. */
 	secret: Secret;
@@ -139,6 +248,8 @@ export interface SiteOptions {
 	oldestAppBuild?: number;
 	/** The wall clock in seconds since the epoch. */
 	clock?: () => number;
+	/** Optional LRU/TTL overrides for the in-memory caches (P12.3). */
+	cache?: SiteCacheBounds;
 }
 
 export class Site {
@@ -163,12 +274,12 @@ export class Site {
 	readonly clock: () => number;
 	/** What sites and apps did, by kind of client and nothing else (P5D.11, for P7.1). */
 	readonly counts = new ClientCounts();
-	/** Player id -> a keyed hash of the address they last came from (P4.5). */
-	readonly addresses = new Map<string, string>();
-	/** Player id -> the people they muted or blocked, by id, loaded on first use. */
-	private readonly related = new Map<string, Map<string, Relation>>();
-	/** Handles never change except by moderation, so player records are cached. */
-	private readonly known = new Map<string, PlayerRecord>();
+	/** Player id -> a keyed hash of the address they last came from (P4.5), bounded by LRU/TTL (P12.3). */
+	readonly addresses: BoundedMap<string, string>;
+	/** Player id -> the people they muted or blocked, by id, loaded on first use and bounded (P12.3). */
+	private readonly related: BoundedMap<string, Map<string, Relation>>;
+	/** Cached player records, bounded by LRU/TTL and invalidated by {@link forget} on moderation rename (P12.3). */
+	private readonly known: BoundedMap<string, PlayerRecord>;
 	/** Each leaderboard period's standings, and when they were worked out (P11.3). */
 	private readonly boards = new Map<LeaderboardPeriod, { at: number; found: Standing[] }>();
 
@@ -184,6 +295,22 @@ export class Site {
 		const memoryPlayers = db ? null : new MemoryPlayers();
 		this.players = options.players ?? (db ? new DatabasePlayers(db) : memoryPlayers!);
 		const clock = options.clock ?? wallClock;
+		const cache = options.cache ?? {};
+		this.addresses = new BoundedMap(
+			cache.addressesMax ?? ADDRESSES_MAX,
+			cache.addressesTtlSeconds ?? ADDRESSES_TTL_SECONDS,
+			clock
+		);
+		this.related = new BoundedMap(
+			cache.relatedMax ?? RELATED_MAX,
+			cache.relatedTtlSeconds ?? RELATED_TTL_SECONDS,
+			clock
+		);
+		this.known = new BoundedMap(
+			cache.knownMax ?? KNOWN_MAX,
+			cache.knownTtlSeconds ?? KNOWN_TTL_SECONDS,
+			clock
+		);
 		this.accounts = options.accounts ?? (db ? new DatabaseAccounts(db) : new MemoryAccounts(clock));
 		this.google = options.google ?? null;
 		this.wallet = options.wallet ?? (db ? new DatabaseWallet(db) : new MemoryWallet(clock));
@@ -238,6 +365,27 @@ export class Site {
 			if (record) this.known.set(playerId, record);
 		}
 		return record;
+	}
+
+	/**
+	 * Drop a player's cached record and leaderboard snapshots so the next lookup reloads
+	 * their current handle/username from the store (P12.3, called on moderation rename).
+	 */
+	forget(playerId: string): void {
+		this.known.delete(playerId);
+		this.boards.clear();
+	}
+
+	/** Current entry counts of the bounded in-memory caches, after pruning expired items. */
+	cacheSizes(): { known: number; addresses: number; related: number } {
+		this.known.prune();
+		this.addresses.prune();
+		this.related.prune();
+		return {
+			known: this.known.size,
+			addresses: this.addresses.size,
+			related: this.related.size
+		};
 	}
 
 	/** The player a genuine, unexpired session cookie belongs to, and when it was issued. */
@@ -427,6 +575,7 @@ export class Site {
 		this.boards.clear();
 		this.addresses.delete(playerId);
 		this.related.delete(playerId);
+		this.push.forget(playerId);
 		for (const mine of this.related.values()) mine.delete(playerId);
 	}
 

@@ -33,6 +33,7 @@
 // "rooms":0,"people":0}, and 503 while the media worker is gone or when the
 // announced name never resolved.
 // GET /counts answers what the service has seen since it started (`VoiceTally`, P7.1).
+// GET /metrics answers loopback-only OpenMetrics 1.0 text (P12.3, Q-6).
 // POST /seats takes the table server's list of who may be in a table's room,
 // signed with the voice key (src/lib/server/voice/seats.ts, P4C.5): 204, or 401.
 import { existsSync, readFileSync } from 'node:fs';
@@ -42,17 +43,24 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { AddressWatch } from '../src/lib/server/voice/address.ts';
 import { ADDRESS_SOCKETS, Buckets, addressKey, addressOf } from '../src/lib/server/voice/limits.ts';
-import { consoleLog } from '../src/lib/server/voice/log.ts';
+import type { Log } from '../src/lib/server/voice/log.ts';
 import { Media } from '../src/lib/server/voice/media.ts';
 import { originsOf } from '../src/lib/server/voice/origins.ts';
 import { MAX_SEATS_BYTES, SEATS_PATH, readSeats } from '../src/lib/server/voice/seats.ts';
-import { VoiceService } from '../src/lib/server/voice/service.ts';
+import {
+	VOICE_OPENMETRICS_CONTENT_TYPE,
+	VoiceService,
+	formatVoiceJsonLog,
+	formatVoiceMetrics,
+	isVoiceLoopbackMetricsRequest
+} from '../src/lib/server/voice/service.ts';
 import { voiceKey } from '../src/lib/server/voice/tokens.ts';
 import { CLOSE, MAX_MESSAGE_BYTES, VOICE_PATH } from '../src/lib/voice/signalling.ts';
 
 const here = import.meta.dirname;
 const env = process.env;
-const log = consoleLog;
+// Structured zero-PII JSON logs to stdout/journald (P12.3, Q-6).
+const log: Log = (line) => console.log(formatVoiceJsonLog(line));
 
 function siteSecret(text: string): Uint8Array {
 	const secret = Buffer.from(text.trim(), 'utf8');
@@ -193,8 +201,65 @@ function seats(request: IncomingMessage, response: ServerResponse): void {
 	});
 }
 
+const httpByStatus: Record<'2xx' | '3xx' | '4xx' | '5xx', number> = {
+	'2xx': 0,
+	'3xx': 0,
+	'4xx': 0,
+	'5xx': 0
+};
+const httpSamples = new Float64Array(512);
+let httpFilled = 0;
+let httpCursor = 0;
+function observeVoiceHttp(status: number, ms: number): void {
+	const bucket = status >= 500 ? '5xx' : status >= 400 ? '4xx' : status >= 300 ? '3xx' : '2xx';
+	httpByStatus[bucket] += 1;
+	if (!Number.isFinite(ms)) return;
+	httpSamples[httpCursor] = ms < 0 ? 0 : ms;
+	httpCursor = (httpCursor + 1) % httpSamples.length;
+	if (httpFilled < httpSamples.length) httpFilled += 1;
+}
+function voiceHttpP95(): number {
+	if (httpFilled === 0) return 0;
+	const sorted = Array.from(httpSamples.subarray(0, httpFilled)).sort((a, b) => a - b);
+	const rank = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+	return sorted[rank];
+}
+
 const http = createServer((request, response) => {
 	const path = (request.url ?? '/').split('?')[0];
+	if (path === '/metrics') {
+		if (!isVoiceLoopbackMetricsRequest(request)) {
+			response
+				.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+				.end('{"detail":"Forbidden"}\n');
+			return;
+		}
+		if (request.method !== 'GET' && request.method !== 'HEAD') {
+			response
+				.writeHead(405, {
+					'content-type': 'application/json',
+					allow: 'GET, HEAD',
+					'cache-control': 'no-store'
+				})
+				.end('{"detail":"Method Not Allowed"}\n');
+			return;
+		}
+		const text = formatVoiceMetrics(service.metrics, {
+			mediaAlive: media.alive,
+			httpByStatus,
+			httpLatencyP95Ms: voiceHttpP95()
+		});
+		response
+			.writeHead(200, {
+				'content-type': VOICE_OPENMETRICS_CONTENT_TYPE,
+				'cache-control': 'no-store',
+				'content-length': Buffer.byteLength(text)
+			})
+			.end(request.method === 'HEAD' ? undefined : text);
+		return;
+	}
+	const started = performance.now();
+	response.once('finish', () => observeVoiceHttp(response.statusCode, performance.now() - started));
 	if (path === SEATS_PATH && request.method === 'POST') {
 		seats(request, response);
 		return;

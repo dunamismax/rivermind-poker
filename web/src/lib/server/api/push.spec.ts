@@ -430,4 +430,40 @@ describe('APNs: the owner’s key, production and sandbox tokens', () => {
 			['apns_dev', 'ab'.repeat(32)]
 		]);
 	});
+
+	it('bounds rate-limit maps by LRU/TTL and drops state on forget (P12.3)', async () => {
+		const service = pushService();
+		const keys = newVapidKeys();
+		const web = new WebPushSender(keys, 'https://rivermindpoker.com', {
+			fetcher: service.fetcher,
+			extraHosts: TEST_HOSTS
+		});
+		let now = 5000;
+		const store = new MemoryPushStore();
+		const notifier = new Notifier(store, { web }, () => now, quietLog(), { maxRateEntries: 2 });
+		for (const id of ['p1', 'p2', 'p3']) {
+			const b = browser();
+			await store.add({
+				playerId: id,
+				kind: 'web',
+				endpoint: `https://push.test/${id}`,
+				...b.keys
+			});
+		}
+		expect(await notifier.notify('p1', notice())).toBe(1);
+		expect(await notifier.notify('p2', notice())).toBe(1);
+		expect(await notifier.notify('p3', notice())).toBe(1);
+		// Capacity cap evicts oldest entry so both maps stay <= 2.
+		expect(notifier.rateMapSizes()).toEqual({ last: 2, hour: 2 });
+
+		// Forget removes a player's rate entries immediately.
+		notifier.forget('p2');
+		expect(notifier.rateMapSizes()).toEqual({ last: 1, hour: 1 });
+
+		// Advancing past the kind gap prunes `last`; advancing past the hour prunes `hour`.
+		now += 31;
+		expect(notifier.rateMapSizes()).toEqual({ last: 0, hour: 1 });
+		now += 3600;
+		expect(notifier.rateMapSizes()).toEqual({ last: 0, hour: 0 });
+	});
 });

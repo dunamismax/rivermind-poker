@@ -2,15 +2,20 @@
 // runs them: `node scripts/moderation.ts` with DATABASE_URL, reading what the
 // site's own stores wrote.
 import { execFile } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createAdmin, listenAdmin } from '../../../../server/admin.ts';
 import { createDatabase, createPool, type Database } from '../db/index.ts';
 import { migrate } from '../db/migrate.ts';
 import { resetDatabase, testDatabaseUrl } from '../db/testing.ts';
 import { USAGE, when } from './moderation.ts';
 import { DatabasePlayers } from './players.ts';
 import { DatabaseSafety, handleAllowed, suspendIfDue } from './safety.ts';
+import { Site } from './site.ts';
+import { Tables } from './tables.ts';
 
 const url = testDatabaseUrl();
 const SCRIPT = resolve(import.meta.dirname, '../../../../scripts/moderation.ts');
@@ -18,9 +23,10 @@ const SCRIPT = resolve(import.meta.dirname, '../../../../scripts/moderation.ts')
 /** Run the script, and return how it exited and what it printed. */
 function run(
 	args: string[],
-	databaseUrl: string | undefined
+	databaseUrl: string | undefined,
+	extraEnv: Record<string, string> = {}
 ): Promise<{ code: number; out: string; err: string }> {
-	const env = { ...process.env, DATABASE_URL: databaseUrl ?? '' };
+	const env = { ...process.env, DATABASE_URL: databaseUrl ?? '', ...extraEnv };
 	return new Promise((done) => {
 		execFile(process.execPath, [SCRIPT, ...args], { env }, (error, out, err) => {
 			done({ code: error ? Number(error.code ?? 1) : 0, out, err });
@@ -166,5 +172,32 @@ describe.skipIf(!url)('moderation on PostgreSQL', () => {
 		const noDatabase = await run(['reports'], undefined);
 		expect(noDatabase.code).toBe(1);
 		expect(noDatabase.err).toContain('DATABASE_URL');
+	}, 60_000);
+
+	it('invalidates the live server Site.known cache via RIVERMIND_ADMIN_SOCKET on rename (P12.3)', async () => {
+		const site = new Site({ secret: Buffer.from('mod-rename-secret'), db });
+		const tables = new Tables(site);
+		const dir = mkdtempSync(join(tmpdir(), 'rivermind-mod-'));
+		const socket = join(dir, 'admin.sock');
+		const admin = createAdmin(tables, undefined, {
+			forgetPlayer: (id) => site.forget(id)
+		});
+		await listenAdmin(admin, socket);
+		try {
+			const player = await site.players.create();
+			// Warm Site.known cache.
+			expect((await site.player(player.playerId))?.handle).toBe(player.handle);
+			const renamed = await run(['rename', player.playerId], database, {
+				RIVERMIND_ADMIN_SOCKET: socket
+			});
+			expect(renamed).toMatchObject({ code: 0, err: '' });
+			const reloaded = await site.player(player.playerId);
+			expect(reloaded!.handle).not.toBe(player.handle);
+			expect(renamed.out).toBe(`${player.playerId}: ${player.handle} -> ${reloaded!.handle}\n`);
+		} finally {
+			await new Promise<void>((resolve) => admin.close(() => resolve()));
+			await tables.stop();
+			rmSync(dir, { recursive: true, force: true });
+		}
 	}, 60_000);
 });

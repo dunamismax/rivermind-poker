@@ -37,8 +37,9 @@ rivermindpoker.com {
 		max_size 16KB
 	}
 
-	# New players (made by POST /api/session on a first visit), tables and
-	# practice tables (P6.0b) are cheap but stored; slow down scripted creation.
+	# New players (made by POST /api/session on a first visit), tables,
+	# practice tables/setups (P6.0b, P10.6) and tournaments (P11.6) are cheap
+	# but stored; slow down scripted creation.
 	# Each zone counts an address whole. The app counts IPv6 by /64 (P6A.7);
 	# these could too with `ipv6_prefix 64`, but the host's caddy-ratelimit
 	# (v0.1.0) drops that option, so add it when the host's Caddy moves on.
@@ -46,18 +47,40 @@ rivermindpoker.com {
 		zone new_tables {
 			match {
 				method POST
-				path /api/tables /api/session /api/practice
+				path /api/tables /api/session /api/practice /api/practice/setup /api/tournaments
 			}
 			key {remote_host}
 			events 30
 			window 1m
 		}
-		# The lobby (P4.3): quick seat can start a table; seats and the
-		# waitlist change tables other people are at.
+		# The lobby (P4.3) and tournaments (P11.6): quick seat can start a table;
+		# seats, waitlists and tournament registration change shared state.
 		zone seating {
 			match {
 				method POST DELETE
-				path /api/quick-seat /api/tables/*
+				path /api/quick-seat /api/tables/* /api/tournaments/*
+			}
+			key {remote_host}
+			events 60
+			window 1m
+		}
+		# Strategy Trainer coaching (P10.6) evaluates decisions against the
+		# loaded blueprints; bound CPU work per address (P12.3).
+		zone coach {
+			match {
+				method GET POST
+				path /api/practice/coach /api/hands/*/coach
+			}
+			key {remote_host}
+			events 60
+			window 1m
+		}
+		# Account, reload, social and push writes (P11.1-P11.5); the app also
+		# enforces per-player limits and cooldowns.
+		zone account {
+			match {
+				method POST PUT DELETE
+				path /api/account/* /api/wallet/reload /api/friends /api/friends/* /api/push/*
 			}
 			key {remote_host}
 			events 60
@@ -85,12 +108,13 @@ rivermindpoker.com {
 			events 30
 			window 1m
 		}
-		# A guest's stats and hands (P6A.4) read the database; the app limits them
-		# per player too. Generous for a household behind one address.
+		# Database-backed reads: stats, hands, analytics, leaderboards and
+		# profiles (P6A.4, P11.3, P11.6, P12.3). Generous for a household behind
+		# one address.
 		zone reads {
 			match {
 				method GET
-				path /api/stats /api/hands /api/hands/*
+				path /api/stats /api/hands /api/hands/* /api/analytics /api/leaderboard /api/tournaments/leaderboard /api/tournaments/history /api/players/*
 			}
 			key {remote_host}
 			events 300
@@ -117,7 +141,7 @@ rivermindpoker.com {
 		}
 	}
 
-	# Table voice's signalling (P4C.9): voice signalling v1 on a WebSocket, to the
+	# Table voice's signalling (P4C.9): voice signalling v2 on a WebSocket, to the
 	# voice service, which checks the Origin itself and reads the client's
 	# address from X-Forwarded-For for its own limits. Matched by path alone, as
 	# /ws is: a handshake over HTTP/2 carries no Upgrade header to match on.
@@ -127,6 +151,11 @@ rivermindpoker.com {
 			# A config reload would otherwise end every conversation's signalling.
 			stream_close_delay 5m
 		}
+	}
+
+	# OpenMetrics scraping is loopback-only on the host (P12.3); never proxy it publicly.
+	handle /metrics {
+		respond 404
 	}
 
 	handle {

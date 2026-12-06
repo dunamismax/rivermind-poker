@@ -90,9 +90,23 @@ if (args.length === 0 || args[0] === '--help' || args[0] === '-h' || args[0] ===
 	try {
 		pool = createPool(databaseUrl(), { max: 1 });
 		const db = createDatabase(pool);
+		const socketPath = process.env.RIVERMIND_ADMIN_SOCKET || ADMIN_SOCKET;
+		const sendAdmin = admin(socketPath);
 		const lines = await moderate(args, {
 			players: new DatabasePlayers(db),
-			safety: new DatabaseSafety(db)
+			safety: new DatabaseSafety(db),
+			forget: async (playerId) => {
+				try {
+					const answer = await sendAdmin('POST', `/players/${encodeURIComponent(playerId)}/forget`);
+					if (answer.status !== 200) {
+						console.error(
+							`Warning: player renamed in database, but cache invalidation answered ${answer.status}.`
+						);
+					}
+				} catch {
+					// Live server not running or admin socket not reachable from this context.
+				}
+			}
 		});
 		for (const line of lines) console.log(line);
 	} catch (error) {

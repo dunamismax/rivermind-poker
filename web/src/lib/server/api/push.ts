@@ -66,6 +66,11 @@ export const KIND_GAP_SECONDS: Readonly<Record<PushKind, number>> = {
 };
 /** The most notifications to one player in an hour. */
 export const HOURLY_LIMIT = 30;
+/** Window length for the per-player hourly push cap, in seconds. */
+export const HOUR_SECONDS = 3600;
+/** Upper bound on tracked entries in each notifier rate-limit map (P12.3). */
+export const MAX_RATE_ENTRIES = 10_000;
+const MAX_KIND_GAP_SECONDS = Math.max(...Object.values(KIND_GAP_SECONDS));
 
 /**
  * Push services a Web Push endpoint may be at: the browsers' own. Any other host is
@@ -472,6 +477,7 @@ export class Notifier {
 	readonly extraHosts: readonly RegExp[];
 	private readonly clock: () => number;
 	private readonly log: Log;
+	private readonly maxRateEntries: number;
 	/** (player, kind) -> when one was last sent; player -> the sends in the last hour. */
 	private readonly last = new Map<string, number>();
 	private readonly hour = new Map<string, number[]>();
@@ -480,7 +486,8 @@ export class Notifier {
 		store: PushStore,
 		senders: { web?: WebPushSender | null; apns?: ApnsSender | null },
 		clock: () => number,
-		log: Log
+		log: Log,
+		options: { maxRateEntries?: number } = {}
 	) {
 		this.store = store;
 		this.web = senders.web ?? null;
@@ -488,18 +495,63 @@ export class Notifier {
 		this.apns = senders.apns ?? null;
 		this.clock = clock;
 		this.log = log;
+		const maxRateEntries = options.maxRateEntries ?? MAX_RATE_ENTRIES;
+		if (!Number.isSafeInteger(maxRateEntries) || maxRateEntries < 1) {
+			throw new RangeError(`maxRateEntries must be a positive integer, not ${maxRateEntries}`);
+		}
+		this.maxRateEntries = maxRateEntries;
+	}
+
+	/** Drop rate-limit history for a player (e.g. when erased). */
+	forget(playerId: string): void {
+		this.hour.delete(playerId);
+		for (const kind of ['turn', 'friend', 'invite'] as const) {
+			this.last.delete(`${playerId}\n${kind}`);
+		}
+	}
+
+	/** Remove expired rate-limit entries whose windows have passed (P12.3). */
+	pruneRateMaps(now: number = this.clock()): void {
+		for (const [key, at] of this.last) {
+			if (now - at < MAX_KIND_GAP_SECONDS) break;
+			this.last.delete(key);
+		}
+		for (const [playerId, times] of this.hour) {
+			const newest = times[times.length - 1];
+			if (newest !== undefined && now - newest < HOUR_SECONDS) break;
+			this.hour.delete(playerId);
+		}
+	}
+
+	/** Current entry counts of the bounded rate-limit maps, after pruning expired windows. */
+	rateMapSizes(): { last: number; hour: number } {
+		this.pruneRateMaps();
+		return { last: this.last.size, hour: this.hour.size };
 	}
 
 	/** Whether the rate limits let one more of `kind` go to the player now; counts it if so. */
 	private allowed(playerId: string, kind: PushKind, now: number): boolean {
+		this.pruneRateMaps(now);
 		const key = `${playerId}\n${kind}`;
 		const last = this.last.get(key);
 		if (last !== undefined && now - last < KIND_GAP_SECONDS[kind]) return false;
-		const recent = (this.hour.get(playerId) ?? []).filter((t) => now - t < 3600);
+		const recent = (this.hour.get(playerId) ?? []).filter((t) => now - t < HOUR_SECONDS);
 		if (recent.length >= HOURLY_LIMIT) return false;
 		recent.push(now);
+		this.hour.delete(playerId);
 		this.hour.set(playerId, recent);
+		while (this.hour.size > this.maxRateEntries) {
+			const oldest = this.hour.keys().next();
+			if (oldest.done) break;
+			this.hour.delete(oldest.value);
+		}
+		this.last.delete(key);
 		this.last.set(key, now);
+		while (this.last.size > this.maxRateEntries) {
+			const oldest = this.last.keys().next();
+			if (oldest.done) break;
+			this.last.delete(oldest.value);
+		}
 		return true;
 	}
 

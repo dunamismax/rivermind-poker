@@ -31,10 +31,11 @@ export const USAGE = `Usage: moderation <command>
   close [--] TABLE_ID   close a table: its people get their chips back
   counts                what the server and voice have seen: numbers, never who
 
-Reads DATABASE_URL. Tables a renamed player sits at show the new handle after
-they sit down again. A lifted player speaks again when they next join voice.
-tables, close and counts talk to the running server through RIVERMIND_ADMIN_SOCKET
-(${ADMIN_SOCKET} by default) and need no database.`;
+Reads DATABASE_URL. When the live server's admin socket is reachable, rename
+also drops the player's cached handle immediately; tables they sit at show the
+new handle after they sit down again. A lifted player speaks again when they
+next join voice. tables, close and counts talk to the running server through
+RIVERMIND_ADMIN_SOCKET (${ADMIN_SOCKET} by default) and need no database.`;
 
 /** A table's id: 9 random bytes in base64url (`runner.ts`). */
 const TABLE_ID = /^[A-Za-z0-9_-]{12}$/;
@@ -51,6 +52,8 @@ export class ModerationError extends Error {}
 export interface ModerationStores {
 	players: PlayerStore;
 	safety: SafetyStore;
+	/** Optional live-server callback to evict a renamed player from `Site.known` (P12.3). */
+	forget?: (playerId: string) => Promise<void>;
 }
 
 /** “2026-11-21 16:05 UTC”. */
@@ -72,7 +75,7 @@ function limitOf(args: readonly string[]): number {
 /** Run one command and return the lines to print. */
 export async function moderate(
 	args: readonly string[],
-	{ players, safety }: ModerationStores
+	{ players, safety, forget }: ModerationStores
 ): Promise<string[]> {
 	const [command, ...rest] = args;
 	switch (command) {
@@ -105,6 +108,7 @@ export async function moderate(
 			const before = await players.get(playerId);
 			if (!before) throw new ModerationError(`No player ${playerId}.`);
 			const after = await players.rename(playerId);
+			await forget?.(playerId);
 			return [`${playerId}: ${before.handle} -> ${after.handle}`];
 		}
 		case 'suspensions': {
@@ -181,6 +185,17 @@ export function countLines(counts: SiteCounts): string[] {
 			`Guests who played a hand: ${n(s.guests_played)}; of them, ${n(s.guests_returned)} played on two days or more.`
 		);
 	lines.push(`Errors logged since start: ${n(counts.errors)}.`);
+	const c = counts.clients;
+	if (c) {
+		lines.push(
+			`Clients since start (web / iOS): ${n(c.guest_made.site)} / ${n(c.guest_made.ios)} guests made, ` +
+				`${n(c.session.site)} / ${n(c.session.ios)} sessions, ` +
+				`${n(c.socket.site)} / ${n(c.socket.ios)} sockets, ` +
+				`${n(c.signed_in.site)} / ${n(c.signed_in.ios)} sign-ins, ` +
+				`${n(c.reloaded.site)} / ${n(c.reloaded.ios)} reloads, ` +
+				`${n(c.guest_deleted.site)} / ${n(c.guest_deleted.ios)} deleted.`
+		);
+	}
 	const v = counts.voice;
 	if (v === null) lines.push('Voice: no voice service.');
 	else if (v === 'unreachable') lines.push('Voice: the voice service did not answer.');

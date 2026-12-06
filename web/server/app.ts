@@ -14,6 +14,14 @@ import { connect } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { serveApi, type ApiHandler } from './api.ts';
+import {
+	isLoopbackMetricsRequest,
+	normalizeRoute,
+	OPENMETRICS_CONTENT_TYPE,
+	type LogFields,
+	type LogLevel,
+	type WebMetrics
+} from './metrics.ts';
 
 export type Handler = (req: IncomingMessage, res: ServerResponse, next?: () => void) => void;
 
@@ -59,6 +67,10 @@ export interface Options {
 	 * socket does: a phone that lost its signal without closing is let go.
 	 */
 	pingMs?: number;
+	/** Optional in-process metrics collector enabling loopback-only GET /metrics (P12.3). */
+	metrics?: WebMetrics | null;
+	/** Optional zero-PII structured JSON log sink for slow/failed requests (P12.3, Q-6). */
+	log?: ((level: LogLevel, event: string, fields?: LogFields) => void) | null;
 }
 
 /** How often /ws pings: as the voice service does (`web/voice/server.ts`). */
@@ -172,7 +184,9 @@ export function createApp({
 	voiceProxy = null,
 	voiceFiles = null,
 	appIds = [],
-	pingMs = PING_MS
+	pingMs = PING_MS,
+	metrics = null,
+	log = null
 }: Options): App {
 	const association = appIds.length ? appSiteAssociation(appIds) : null;
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
@@ -212,9 +226,60 @@ export function createApp({
 		res.end(JSON.stringify(body) + '\n');
 	}
 
+	async function serveMetrics(req: IncomingMessage, res: ServerResponse): Promise<void> {
+		if (!isLoopbackMetricsRequest(req)) {
+			res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+			res.end('{"detail":"Forbidden"}\n');
+			return;
+		}
+		if (req.method !== 'GET' && req.method !== 'HEAD') {
+			res.writeHead(405, {
+				'content-type': 'application/json',
+				allow: 'GET, HEAD',
+				'cache-control': 'no-store'
+			});
+			res.end('{"detail":"Method Not Allowed"}\n');
+			return;
+		}
+		try {
+			const text = await metrics!.render();
+			res.writeHead(200, {
+				'content-type': OPENMETRICS_CONTENT_TYPE,
+				'cache-control': 'no-store',
+				'content-length': Buffer.byteLength(text)
+			});
+			res.end(req.method === 'HEAD' ? undefined : text);
+		} catch (error) {
+			log?.('error', 'metrics_failed', {
+				error: error instanceof Error ? error.name : 'Error'
+			});
+			res.writeHead(500, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+			res.end('metrics unavailable\n');
+		}
+	}
+
 	const server = createServer((req, res) => {
 		const path = pathOf(req);
 		if (closing) res.setHeader('connection', 'close');
+		if (metrics && path === '/metrics') {
+			void serveMetrics(req, res);
+			return;
+		}
+		if (metrics || log) {
+			const started = performance.now();
+			res.once('finish', () => {
+				const durationMs = performance.now() - started;
+				metrics?.observeHttp(res.statusCode, durationMs);
+				if (log && (res.statusCode >= 500 || durationMs >= 1000)) {
+					log(res.statusCode >= 500 ? 'error' : 'warn', 'http_request', {
+						method: req.method ?? 'GET',
+						route: normalizeRoute(path),
+						status: res.statusCode,
+						duration_ms: Math.round(durationMs * 100) / 100
+					});
+				}
+			});
+		}
 		if (path === '/healthz') {
 			void health(res);
 			return;
@@ -276,6 +341,7 @@ export function createApp({
 		}
 		sockets.handleUpgrade(req, socket, head, (ws) => {
 			alive.add(ws);
+			metrics?.wsOpened();
 			ws.on('pong', () => alive.add(ws));
 			const forwardedFor = req.headers['x-forwarded-for'];
 			const session = tables.open(
@@ -291,10 +357,28 @@ export function createApp({
 				}
 			);
 			ws.on('message', (data, isBinary) => {
-				if (isBinary) ws.close(UNSUPPORTED_DATA);
-				else session.receive(data.toString());
+				if (isBinary) {
+					ws.close(UNSUPPORTED_DATA);
+					return;
+				}
+				const started = metrics ? performance.now() : 0;
+				let failed = false;
+				try {
+					session.receive(data.toString());
+				} catch (error) {
+					failed = true;
+					log?.('error', 'ws_message_failed', {
+						error: error instanceof Error ? error.name : 'Error'
+					});
+					throw error;
+				} finally {
+					if (metrics) metrics.observeWsMessage(performance.now() - started, failed);
+				}
 			});
-			ws.on('close', () => session.closed());
+			ws.on('close', () => {
+				metrics?.wsClosed();
+				session.closed();
+			});
 			// A frame over the limit or a broken connection: ws closes the socket itself.
 			ws.on('error', () => {});
 		});

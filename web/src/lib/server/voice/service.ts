@@ -11,6 +11,7 @@
 // The service keeps everything in memory and nothing after a room empties. It
 // logs counts, durations and errors (log.ts), never who.
 import { randomBytes } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import type { types as ms } from 'mediasoup';
 import { Delivery, type Outcome } from '../../voice/delivery.ts';
 import type { Identity } from '../../voice/group.ts';
@@ -230,6 +231,194 @@ export type VoiceTally = Tally & {
 	rooms_opened: number;
 };
 
+/** OpenMetrics 1.0 media type for the voice service's loopback `/metrics` endpoint (P12.3). */
+export const VOICE_OPENMETRICS_CONTENT_TYPE =
+	'application/openmetrics-text; version=1.0.0; charset=utf-8';
+
+/** Point-in-time metrics snapshot exported by {@link VoiceService.metrics}. */
+export interface VoiceMetricsSnapshot {
+	tally: VoiceTally;
+	sockets: number;
+	wsMessages: number;
+	wsLatencyP95Ms: number;
+	uptimeSeconds: number;
+}
+
+const VOICE_LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const VOICE_PROXY_HEADERS = [
+	'x-forwarded-for',
+	'x-forwarded-host',
+	'x-real-ip',
+	'forwarded'
+] as const;
+
+/** Only direct loopback requests without proxy forwarding headers may scrape `/metrics`. */
+export function isVoiceLoopbackMetricsRequest(req: IncomingMessage): boolean {
+	const remote = req.socket?.remoteAddress;
+	if (!remote || !VOICE_LOOPBACK.has(remote)) return false;
+	for (const name of VOICE_PROXY_HEADERS) {
+		if (req.headers[name] !== undefined) return false;
+	}
+	return true;
+}
+
+/** Build one PII-redacted structured JSON log line for `rivermind-poker-voice` (P12.3, Q-6). */
+export function formatVoiceJsonLog(
+	line: string,
+	level: 'info' | 'warn' | 'error' = 'info',
+	event = 'voice'
+): string {
+	const clean = redact(line)
+		.replace(/\bs1\.[A-Za-z0-9._-]+\b/g, '[redacted]')
+		.replace(/\bp_[A-Za-z0-9_-]{4,}\b/g, '[player]');
+	return JSON.stringify({
+		ts: new Date().toISOString(),
+		level,
+		service: 'rivermind-poker-voice',
+		event,
+		message: clean
+	});
+}
+
+function voiceMetricNumber(value: number): string {
+	if (!Number.isFinite(value)) return '0';
+	return Number.isInteger(value) ? String(value) : value.toFixed(3).replace(/\.?0+$/, '');
+}
+
+function escapeVoiceLabel(value: string): string {
+	return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/"/g, '\\"');
+}
+
+/** Render the voice service's live state and rolling latencies in OpenMetrics 1.0 format (P12.3). */
+export function formatVoiceMetrics(
+	snapshot: VoiceMetricsSnapshot,
+	extra: {
+		mediaAlive?: boolean;
+		httpByStatus?: Readonly<Record<'2xx' | '3xx' | '4xx' | '5xx', number>>;
+		httpLatencyP95Ms?: number;
+	} = {}
+): string {
+	const lines: string[] = [];
+	const gauge = (name: string, help: string, value: number) => {
+		lines.push(
+			`# HELP ${name} ${help}`,
+			`# TYPE ${name} gauge`,
+			`${name} ${voiceMetricNumber(value)}`
+		);
+	};
+	const counter = (name: string, help: string, value: number) => {
+		lines.push(
+			`# HELP ${name} ${help}`,
+			`# TYPE ${name} counter`,
+			`${name} ${voiceMetricNumber(value)}`
+		);
+	};
+
+	const { tally } = snapshot;
+	const mem = process.memoryUsage();
+	gauge('rivermind_voice_up', 'Whether rivermind-poker-voice is serving.', 1);
+	gauge(
+		'rivermind_voice_uptime_seconds',
+		'Voice service uptime in seconds.',
+		Math.max(0, snapshot.uptimeSeconds)
+	);
+	gauge(
+		'rivermind_voice_process_resident_memory_bytes',
+		'Voice service resident set size in bytes.',
+		mem.rss
+	);
+	if (extra.mediaAlive !== undefined) {
+		gauge(
+			'rivermind_voice_media_alive',
+			'Whether the mediasoup worker is alive (1) or down (0).',
+			extra.mediaAlive ? 1 : 0
+		);
+	}
+	gauge('rivermind_voice_rooms_active', 'Open voice rooms.', tally.rooms);
+	gauge('rivermind_voice_people_active', 'People currently in voice rooms.', tally.people);
+	gauge('rivermind_voice_sockets_active', 'Open /voice WebSocket connections.', snapshot.sockets);
+	counter(
+		'rivermind_voice_rooms_opened_total',
+		'Voice rooms opened since start.',
+		tally.rooms_opened
+	);
+	counter('rivermind_voice_joins_total', 'People let into voice rooms since start.', tally.joins);
+
+	const refusedEntries = Object.entries(tally.refused).sort(([a], [b]) => a.localeCompare(b));
+	if (refusedEntries.length > 0) {
+		lines.push(
+			'# HELP rivermind_voice_refused_total Hellos refused by reason.',
+			'# TYPE rivermind_voice_refused_total counter'
+		);
+		for (const [code, count] of refusedEntries) {
+			lines.push(`rivermind_voice_refused_total{reason="${escapeVoiceLabel(code)}"} ${count}`);
+		}
+	}
+
+	counter(
+		'rivermind_voice_dropped_total',
+		'Voice sockets dropped for protocol or rate errors.',
+		tally.dropped
+	);
+	counter(
+		'rivermind_voice_failed_requests_total',
+		'Internal voice signalling request failures.',
+		tally.failed_requests
+	);
+	counter(
+		'rivermind_voice_paths_lost_total',
+		'Media transports that lost ICE connectivity.',
+		tally.paths_lost
+	);
+	counter(
+		'rivermind_voice_ice_restarts_total',
+		'ICE restart requests handled.',
+		tally.ice_restarts
+	);
+	counter('rivermind_voice_dtls_failed_total', 'DTLS handshake failures.', tally.dtls_failed);
+	counter(
+		'rivermind_voice_media_deaths_total',
+		'Media worker deaths replaced since start.',
+		tally.media_deaths
+	);
+	counter(
+		'rivermind_voice_errors_total',
+		'Total voice errors (dropped sockets, failed requests, DTLS failures and media deaths).',
+		tally.dropped + tally.failed_requests + tally.dtls_failed + tally.media_deaths
+	);
+	counter(
+		'rivermind_voice_ws_messages_total',
+		'Voice signalling messages processed since start.',
+		snapshot.wsMessages
+	);
+	gauge(
+		'rivermind_voice_ws_latency_p95_ms',
+		'Rolling p95 voice signalling message latency in milliseconds.',
+		snapshot.wsLatencyP95Ms
+	);
+
+	if (extra.httpByStatus) {
+		lines.push(
+			'# HELP rivermind_voice_http_requests_total Voice loopback HTTP responses by status class.',
+			'# TYPE rivermind_voice_http_requests_total counter',
+			`rivermind_voice_http_requests_total{status="2xx"} ${extra.httpByStatus['2xx']}`,
+			`rivermind_voice_http_requests_total{status="3xx"} ${extra.httpByStatus['3xx']}`,
+			`rivermind_voice_http_requests_total{status="4xx"} ${extra.httpByStatus['4xx']}`,
+			`rivermind_voice_http_requests_total{status="5xx"} ${extra.httpByStatus['5xx']}`
+		);
+	}
+	if (extra.httpLatencyP95Ms !== undefined) {
+		gauge(
+			'rivermind_voice_http_latency_p95_ms',
+			'Rolling p95 voice loopback HTTP latency in milliseconds.',
+			extra.httpLatencyP95Ms
+		);
+	}
+
+	lines.push('# EOF');
+	return `${lines.join('\n')}\n`;
+}
+
 export class VoiceService {
 	#key: Uint8Array;
 	#media: Media;
@@ -260,6 +449,11 @@ export class VoiceService {
 	#maxPeople: number;
 	// Each suspended person's timer, which lets them speak again when it ends.
 	#lifts = new Map<Peer, ReturnType<typeof setTimeout>>();
+	#sockets = 0;
+	#wsMessages = 0;
+	#wsSamples = new Float64Array(512);
+	#wsFilled = 0;
+	#wsCursor = 0;
 
 	constructor({
 		key,
@@ -300,6 +494,32 @@ export class VoiceService {
 		};
 	}
 
+	#observeWsLatency(ms: number): void {
+		this.#wsMessages += 1;
+		if (!Number.isFinite(ms)) return;
+		this.#wsSamples[this.#wsCursor] = ms < 0 ? 0 : ms;
+		this.#wsCursor = (this.#wsCursor + 1) % this.#wsSamples.length;
+		if (this.#wsFilled < this.#wsSamples.length) this.#wsFilled += 1;
+	}
+
+	#wsLatencyP95(): number {
+		if (this.#wsFilled === 0) return 0;
+		const sorted = Array.from(this.#wsSamples.subarray(0, this.#wsFilled)).sort((a, b) => a - b);
+		const rank = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+		return sorted[rank];
+	}
+
+	/** Live counts and bounded p95 signalling latency for OpenMetrics scraping (P12.3). */
+	get metrics(): VoiceMetricsSnapshot {
+		return {
+			tally: this.tally,
+			sockets: this.#sockets,
+			wsMessages: this.#wsMessages,
+			wsLatencyP95Ms: this.#wsLatencyP95(),
+			uptimeSeconds: Math.max(0, this.#now() - this.#since)
+		};
+	}
+
 	#count(name: Exclude<keyof Tally, 'refused'>): void {
 		this.#tally[name]++;
 	}
@@ -319,6 +539,7 @@ export class VoiceService {
 		let gone = false;
 		let departed = false;
 		let queue: Promise<void> = Promise.resolve();
+		this.#sockets += 1;
 
 		const answer = (message: Answer) => {
 			if (!gone) transport.send(JSON.stringify(message));
@@ -339,6 +560,7 @@ export class VoiceService {
 			gone = true;
 			if (departed) return;
 			departed = true;
+			if (this.#sockets > 0) this.#sockets -= 1;
 			await hello;
 			if (joined) {
 				const { room, peer } = joined;
@@ -363,57 +585,62 @@ export class VoiceService {
 
 		const handle = async (message: ClientMessage) => {
 			if (gone) return;
-			if (message.type === 'hello') {
-				if (joined) {
+			const started = performance.now();
+			try {
+				if (message.type === 'hello') {
+					if (joined) {
+						answer({ id: message.id, ok: false, error: 'bad-request' });
+						return;
+					}
+					try {
+						const { room, peer, welcome } = await this.#hello(message, transport);
+						joined = { room, peer };
+						clearTimeout(deadline);
+						answer({ ...welcome, id: message.id, ok: true });
+					} catch (error) {
+						refuse(message.id, error);
+						const code = error instanceof Failure ? error.code : 'failed';
+						this.#tally.refused[code] = (this.#tally.refused[code] ?? 0) + 1;
+						shut(
+							code === 'bad-token'
+								? CLOSE.unauthorised
+								: code === 'not-seated'
+									? CLOSE.unseated
+									: code === 'too-many'
+										? CLOSE.rate
+										: code === 'full'
+											? CLOSE.full
+											: CLOSE.protocol,
+							'hello refused'
+						);
+					}
+					return;
+				}
+				if (!joined) {
 					answer({ id: message.id, ok: false, error: 'bad-request' });
 					return;
 				}
-				try {
-					const { room, peer, welcome } = await this.#hello(message, transport);
-					joined = { room, peer };
-					clearTimeout(deadline);
-					answer({ ...welcome, id: message.id, ok: true });
-				} catch (error) {
-					refuse(message.id, error);
-					const code = error instanceof Failure ? error.code : 'failed';
-					this.#tally.refused[code] = (this.#tally.refused[code] ?? 0) + 1;
-					shut(
-						code === 'bad-token'
-							? CLOSE.unauthorised
-							: code === 'not-seated'
-								? CLOSE.unseated
-								: code === 'too-many'
-									? CLOSE.rate
-									: code === 'full'
-										? CLOSE.full
-										: CLOSE.protocol,
-						'hello refused'
-					);
-				}
-				return;
-			}
-			if (!joined) {
-				answer({ id: message.id, ok: false, error: 'bad-request' });
-				return;
-			}
-			const { room, peer } = joined;
-			await room.serial(async () => {
-				let replied = false;
-				const reply: Reply = (result) => {
-					replied = true;
-					answer({ ...result, id: message.id, ok: true } as Answer);
-				};
-				try {
-					if (room.peers.get(peer.id) !== peer) fail('failed');
-					await this.#request(room, peer, message, reply);
-				} catch (error) {
-					if (!(error instanceof Failure)) {
-						this.#log(`room ${room.number}: ${message.type} failed: ${reason(error)}`);
-						this.#count('failed_requests');
+				const { room, peer } = joined;
+				await room.serial(async () => {
+					let replied = false;
+					const reply: Reply = (result) => {
+						replied = true;
+						answer({ ...result, id: message.id, ok: true } as Answer);
+					};
+					try {
+						if (room.peers.get(peer.id) !== peer) fail('failed');
+						await this.#request(room, peer, message, reply);
+					} catch (error) {
+						if (!(error instanceof Failure)) {
+							this.#log(`room ${room.number}: ${message.type} failed: ${reason(error)}`);
+							this.#count('failed_requests');
+						}
+						if (!replied) refuse(message.id, error);
 					}
-					if (!replied) refuse(message.id, error);
-				}
-			});
+				});
+			} finally {
+				this.#observeWsLatency(performance.now() - started);
+			}
 		};
 
 		return {

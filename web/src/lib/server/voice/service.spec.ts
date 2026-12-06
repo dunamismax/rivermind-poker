@@ -19,7 +19,15 @@ import {
 	type ServerMessage
 } from '../../voice/signalling.ts';
 import { Media, AUDIO_LEVEL_URI } from './media.ts';
-import { MAX_PEERS, VoiceService, type Session } from './service.ts';
+import {
+	MAX_PEERS,
+	VOICE_OPENMETRICS_CONTENT_TYPE,
+	VoiceService,
+	formatVoiceJsonLog,
+	formatVoiceMetrics,
+	isVoiceLoopbackMetricsRequest,
+	type Session
+} from './service.ts';
 import { issueToken, voiceKey } from './tokens.ts';
 
 const key = voiceKey(new TextEncoder().encode('the voice service tests'));
@@ -1207,5 +1215,66 @@ describe('what the voice service logs', () => {
 			'::1'
 		];
 		for (const secret of secrets) expect(log).not.toContain(secret);
+	});
+
+	it('emits structured zero-PII JSON logs and OpenMetrics /metrics output (P12.3)', async () => {
+		const voice = service();
+		const page = new Page(voice, 0);
+		await page.hello(page.token());
+		const snap = voice.metrics;
+		expect(snap.sockets).toBe(1);
+		expect(snap.wsMessages).toBeGreaterThanOrEqual(1);
+		expect(snap.tally.rooms).toBe(1);
+		expect(snap.tally.people).toBe(1);
+
+		const metrics = formatVoiceMetrics(snap, {
+			mediaAlive: true,
+			httpByStatus: { '2xx': 3, '3xx': 0, '4xx': 1, '5xx': 0 },
+			httpLatencyP95Ms: 4.5
+		});
+		expect(VOICE_OPENMETRICS_CONTENT_TYPE).toContain('application/openmetrics-text');
+		expect(metrics.endsWith('# EOF\n')).toBe(true);
+		expect(metrics).toContain('rivermind_voice_rooms_active 1');
+		expect(metrics).toContain('rivermind_voice_people_active 1');
+		expect(metrics).toContain('rivermind_voice_sockets_active 1');
+		expect(metrics).toContain('rivermind_voice_media_alive 1');
+		expect(metrics).toContain('rivermind_voice_http_latency_p95_ms 4.5');
+		expect(metrics).toContain('rivermind_voice_ws_latency_p95_ms');
+
+		const jsonLine = formatVoiceJsonLog(
+			'room 1 failed for p_abcdef1234 from 203.0.113.8 token s1.p_abcdef1234.deadbeef',
+			'error',
+			'voice_error'
+		);
+		const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
+		expect(parsed.service).toBe('rivermind-poker-voice');
+		expect(parsed.level).toBe('error');
+		expect(parsed.event).toBe('voice_error');
+		expect(String(parsed.message)).not.toContain('p_abcdef1234');
+		expect(String(parsed.message)).not.toContain('203.0.113.8');
+		expect(String(parsed.message)).not.toContain('s1.');
+
+		expect(
+			isVoiceLoopbackMetricsRequest({
+				socket: { remoteAddress: '127.0.0.1' },
+				headers: {}
+			} as never)
+		).toBe(true);
+		expect(
+			isVoiceLoopbackMetricsRequest({
+				socket: { remoteAddress: '127.0.0.1' },
+				headers: { 'x-forwarded-for': '203.0.113.5' }
+			} as never)
+		).toBe(false);
+		expect(
+			isVoiceLoopbackMetricsRequest({
+				socket: { remoteAddress: '198.51.100.2' },
+				headers: {}
+			} as never)
+		).toBe(false);
+
+		page.leave();
+		await settle();
+		expect(voice.metrics.sockets).toBe(0);
 	});
 });

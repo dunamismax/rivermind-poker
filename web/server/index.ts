@@ -36,10 +36,27 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { countErrors } from '../src/lib/server/api/counts.ts';
+import type pg from 'pg';
+import {
+	countErrors,
+	errorCount,
+	tableCounts,
+	voiceTally,
+	withClients
+} from '../src/lib/server/api/counts.ts';
+import { DatabasePushStore } from '../src/lib/server/api/push.ts';
 import { createRuntime } from '../src/lib/server/api/runtime.ts';
+import type { BotPolicy } from '../src/lib/server/table/runner.ts';
+import type { VoiceTally } from '../src/lib/server/voice/service.ts';
 import { createAdmin, listenAdmin } from './admin.ts';
 import { appIdsFrom, createApp, type Handler } from './app.ts';
+import {
+	instrumentBots,
+	instrumentPool,
+	WebMetrics,
+	writeJsonLog,
+	type DbPoolStats
+} from './metrics.ts';
 
 // Bundled as build/start.js the handler sits beside this file; run from the source
 // (node server/index.ts) it is in ../build.
@@ -61,9 +78,49 @@ function readRevision(file: string): string | null {
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '127.0.0.1';
 const candidate = process.env.RIVERMIND_CANDIDATE === '1';
+const SERVICE_NAME = 'rivermind-poker-web';
+const log = (
+	level: 'info' | 'warn' | 'error',
+	event: string,
+	fields?: Record<string, string | number | boolean | null | undefined>
+) => writeJsonLog(SERVICE_NAME, level, event, fields);
+
 // The owner's counts include the errors this server logs (P7.1).
 if (!candidate) countErrors();
 const runtime = process.env.RIVERMIND_API === '1' ? createRuntime() : null;
+
+// Self-hosted OpenMetrics collector (P12.3): loopback-only GET /metrics with zero PII.
+let readPoolStats: (() => DbPoolStats | null) | undefined;
+let voiceCache: { at: number; tally: VoiceTally | 'unreachable' } | null = null;
+const voiceUrl = process.env.RIVERMIND_VOICE_URL || null;
+const metrics = !candidate
+	? new WebMetrics({
+			tables: runtime ? () => tableCounts(runtime.tables.ownerList()) : undefined,
+			clients: runtime ? () => runtime.site.counts.snapshot() : undefined,
+			dbPool: () => readPoolStats?.() ?? null,
+			errors: errorCount,
+			voice: voiceUrl
+				? async () => {
+						const now = Date.now();
+						if (voiceCache && now - voiceCache.at < 5_000) return voiceCache.tally;
+						const tally = await voiceTally(voiceUrl);
+						voiceCache = { at: now, tally };
+						return tally;
+					}
+				: undefined
+		})
+	: null;
+
+if (runtime && metrics) {
+	instrumentBots(runtime.tables.bots as Record<string, BotPolicy>, metrics);
+	if (runtime.site.push.store instanceof DatabasePushStore) {
+		const client = (runtime.site.push.store.db as { $client?: pg.Pool }).$client;
+		if (client && typeof client.query === 'function' && typeof client.connect === 'function') {
+			readPoolStats = instrumentPool(client, metrics);
+		}
+	}
+}
+
 // Restore the open tables before taking a request, so nobody finds theirs missing.
 // A candidate never does: the live server owns them.
 if (!candidate) await runtime?.start();
@@ -82,30 +139,38 @@ const app = createApp({
 	voiceFiles: existsSync(resolve(build, 'client', 'voice-files.json'))
 		? readFileSync(resolve(build, 'client', 'voice-files.json'), 'utf8')
 		: null,
-	appIds: appIdsFrom(process.env.RIVERMIND_APPLE_APP_IDS)
+	appIds: appIdsFrom(process.env.RIVERMIND_APPLE_APP_IDS),
+	metrics,
+	log
 });
 
 app.server.listen(port, host, () => {
-	const serving = candidate
-		? ', as a release candidate (no tables)'
-		: runtime
-			? ', serving the TypeScript API and tables'
-			: '';
-	console.log(`RiverMind Poker listening on http://${host}:${port}${serving}`);
+	log('info', 'server_listen', {
+		port,
+		candidate,
+		api: Boolean(runtime && !candidate)
+	});
 });
 
 // The owner's commands reach the tables here, and only here (P6A.18).
 const adminSocket = process.env.RIVERMIND_ADMIN_SOCKET;
+const adminCounts = runtime
+	? async () => withClients(await runtime.counts(), runtime.site.counts.snapshot())
+	: undefined;
 const admin =
-	!candidate && runtime && adminSocket ? createAdmin(runtime.tables, runtime.counts) : null;
+	!candidate && runtime && adminSocket
+		? createAdmin(runtime.tables, adminCounts, {
+				forgetPlayer: (playerId) => runtime.site.forget(playerId)
+			})
+		: null;
 if (admin && adminSocket) {
 	await listenAdmin(admin, adminSocket);
-	console.log(`The owner's table commands listen on ${adminSocket}`);
+	log('info', 'admin_listen', { socket: 'configured' });
 }
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 	process.once(signal, () => {
-		console.log(`${signal}: finishing open requests`);
+		log('info', 'server_shutdown', { signal });
 		admin?.close();
 		app
 			.close()
@@ -113,7 +178,10 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 			.then(
 				() => process.exit(0),
 				(error: unknown) => {
-					console.error(error);
+					log('error', 'server_shutdown_failed', {
+						error: error instanceof Error ? error.name : 'Error',
+						message: error instanceof Error ? error.message : String(error)
+					});
 					process.exit(1);
 				}
 			);
