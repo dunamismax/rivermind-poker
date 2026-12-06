@@ -15,6 +15,12 @@ BUILD.md tracks whatever is still open. Commit hashes refer to `main`.
 
 <!-- newest entries go directly below this line -->
 
+**2026-12-05 · run 8 (Track B): native `9max-s2-s0-6000m` failed the gate head to head and `6max-s2`'s multiway search level is inconclusive; both recorded; the owner answered D-39 (train `9max-s2` longer, keep 6-max on the blueprint); does not change what is deployed.**
+- **`P9.13` nine seats:** exported and parity-checked the 6B checkpoint; Easy `+52.02`, calling station `+259.63`, LBR `+45.35` against `+56.53` (passes), but `−9.47` (`−16.70 to −2.24`) against `9max-o1-e50-s0`, lost in the blinds to the early table's shoves; `blueprint promote` recorded it failed ([audit](docs/evaluations/9max-s2-s0-6000m-audit.md)).
+- **`P9.14` six seats:** 10,000-deal `multiway-search` on `6max-s2-s0-6000m`: Easy `+106.97`, calling station `+754.25`, LBR `+58.95` (passes), but `+2.21` (`−4.64 to +9.06`) against its blueprint, and `+2.86` (`−0.66 to +6.37`) over a planned 40,000-deal re-run; `blueprint level` recorded both inconclusive. On `9max-s2` search loses `−17.04` to the nine-seat champion.
+- **Tooling:** `bet-audit` reads a native nine-seat bundle and adds UTG open-shoves, opens by limpers, top-bucket river folds, `96s`/`32o` and `--seats`; `bots-parity.ts` skips its old nine-seat step for a nine-seat `--multiway-bundle`. Rust gate: `fmt`, `clippy`, 230 tests passed.
+- **Running (D-39):** `9max-s2-s0` resumed toward 12B (PID 89283, ETA about 00:30 on 2026-12-06), and `P9.6`'s retarget on 75,902 `hu-m2-s0-3500m` samples: held-out per-hand error `0.053` pots (`256×256×256`, from `0.077`), net leaves `+5.63` (`−22.26 to +33.51`) against continuation leaves over 2,000 deals; its 10,000-deal match runs (PID 4685). **Next:** gate the 12B checkpoint; record the 10k match; richer PBS inputs toward `0.04` pots.
+
 ### P11.2, P11.3 and P11.4 (closed 2026-12-05, run 10)
 
 - [x] **P11.2 · Play-chip reloads & bankroll tracking (strictly D-1 play-money only)** · Depends on: P11.1

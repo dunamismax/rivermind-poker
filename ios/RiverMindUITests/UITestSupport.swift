@@ -75,6 +75,7 @@ extension XCUIApplication {
     /// it is put; one far below is swiped up to.
     @discardableResult
     func reveal(_ element: XCUIElement, swipes: Int = 12) -> Bool {
+        var last: CGRect?
         for attempt in 0...swipes {
             let shown = element.exists && element.isHittable
             var offset: CGFloat?
@@ -87,6 +88,11 @@ extension XCUIApplication {
                 if frame.minY >= top && frame.maxY <= bottom { return true }
                 // Taller than the room between them: shown is as far as it goes.
                 if frame.height > bottom - top && frame.minY < bottom && frame.maxY > top { return true }
+                // A drag left it where it was: the list is at its end. Shown, if the middle of
+                // it, where a tap lands, is clear of the bar and the strip (CI's run 47589046476,
+                // where the tournament form's last button sat at the list's end on CI's simulator).
+                if frame == last && frame.midY > top && frame.midY < bottom { return true }
+                last = frame
                 // Up (negative) when it hangs below the bottom, down when it is under the bar.
                 offset = frame.maxY > bottom ? bottom - 24 - frame.maxY : top + 24 - frame.minY
             }
