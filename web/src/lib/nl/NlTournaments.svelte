@@ -14,6 +14,7 @@
 	import {
 		buyInChoice,
 		canStart,
+		fieldChoice,
 		lobbyAction,
 		prizeLine,
 		speedChoice,
@@ -43,10 +44,25 @@
 	let levelSeconds = $state(180);
 	let bots = $state('heuristic');
 	let privateGame = $state(false);
+	/** A Sit & Go at one table, or a multi-table tournament (MTT). */
+	let kind = $state<'sng' | 'mtt'>('sng');
+	let field = $state(12);
+	const MTT_SEATS = [6, 9];
+	/** Lifelike's personas belong to one table, so it fills Sit & Gos alone. */
+	const MTT_BOTS = new Set(['heuristic', 'medium', 'hard', 'random', 'calling_station']);
+	$effect(() => {
+		if (kind === 'mtt' && !MTT_SEATS.includes(seats)) seats = 9;
+	});
 
 	const buyIns = $derived(config?.tournament_buy_ins ?? [0, 1000, 5000, 10000]);
 	const speeds = $derived(config?.tournament_level_seconds ?? [180, 300]);
-	const offered = $derived(botsFor(config?.bots ?? [], seats));
+	const seatChoices = $derived(
+		kind === 'mtt' ? MTT_SEATS : (config?.seat_counts ?? [2, 3, 4, 5, 6, 7, 8, 9])
+	);
+	const fields = $derived(config?.tournament_fields ?? [12, 18, 27, 36]);
+	const offered = $derived(
+		botsFor(config?.bots ?? [], seats).filter((b) => kind === 'sng' || MTT_BOTS.has(b.kind))
+	);
 	$effect(() => {
 		if (config && bots !== 'none' && !offered.some((b) => b.kind === bots)) {
 			bots = offered.find((b) => b.kind === 'heuristic')?.kind ?? offered[0]?.kind ?? 'none';
@@ -66,6 +82,14 @@
 	async function refresh(): Promise<void> {
 		try {
 			list = await listTournaments();
+			// An MTT the player registered for has started: take them to their table.
+			const started = list.find(
+				(t) =>
+					t.tournament?.kind === 'mtt' &&
+					t.tournament.status === 'running' &&
+					t.tournament.your_table
+			);
+			if (started && connection.tableId === null) connection.watch(started.tournament!.your_table!);
 		} catch (e) {
 			error = `Could not load the tournaments: ${e instanceof Error ? e.message : String(e)}`;
 		}
@@ -98,7 +122,9 @@
 				buy_in: buyIn,
 				level_seconds: levelSeconds,
 				bots: bots === 'none' ? null : bots,
-				private: privateGame
+				private: privateGame,
+				kind,
+				field: kind === 'mtt' ? field : null
 			})
 		);
 	}
@@ -125,9 +151,26 @@
 	<form id="tournament-form" class="grid gap-6" hidden={!open} onsubmit={create}>
 		<div class="grid grid-cols-2 gap-6 lt-460:grid-cols-1">
 			<label>
-				<span class={fieldLabel}>Seats</span>
+				<span class={fieldLabel}>Kind</span>
+				<select class="ui-field w-full" name="kind" bind:value={kind}>
+					<option value="sng">Sit &amp; Go · one table</option>
+					<option value="mtt">Multi-table</option>
+				</select>
+			</label>
+			{#if kind === 'mtt'}
+				<label>
+					<span class={fieldLabel}>Players</span>
+					<select class="ui-field w-full" name="field" bind:value={field}>
+						{#each fields as players (players)}
+							<option value={players}>{fieldChoice(players, seats)}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			<label>
+				<span class={fieldLabel}>{kind === 'mtt' ? 'Seats a table' : 'Seats'}</span>
 				<select class="ui-field w-full" name="seats" bind:value={seats}>
-					{#each config?.seat_counts ?? [2, 3, 4, 5, 6, 7, 8, 9] as count (count)}
+					{#each seatChoices as count (count)}
 						<option value={count}>{count}</option>
 					{/each}
 				</select>
@@ -196,11 +239,16 @@
 							>
 								{info.buy_in ? `Register · ${buyInChoice(info.buy_in)}` : 'Register · free'}
 							</button>
-						{:else}
+						{:else if action === 'registered'}
+							<span class="registered text-s text-green-light">
+								Registered: your table opens at the start
+							</span>
+						{:else if info.kind !== 'mtt' || info.your_table || info.table_ids?.length}
 							<button
 								type="button"
 								class="ui-btn small open-table"
-								onclick={() => connection.watch(t.table_id)}
+								onclick={() =>
+									connection.watch(info.your_table ?? info.table_ids?.[0] ?? t.table_id)}
 							>
 								{action === 'open' ? 'Open the table' : 'Watch'}
 							</button>

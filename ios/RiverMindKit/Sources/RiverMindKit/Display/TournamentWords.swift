@@ -40,11 +40,16 @@ public enum TournamentWords {
 
     /// The first line about a tournament: where it stands.
     public static func status(_ info: TournamentInfo) -> String {
+        let mtt = info.kind == .mtt
         switch info.status {
         case .registering:
-            return "Registering · \(info.entrants) of \(info.seats) seats taken"
+            return mtt
+                ? "Registering · \(info.entrants) of \(info.field ?? info.entrants) players"
+                : "Registering · \(info.entrants) of \(info.seats) seats taken"
         case .running:
-            return "Level \(info.level) · \(blinds(info.smallBlind, info.bigBlind, info.ante)) · \(info.left) of \(info.entrants) left"
+            let count = info.tables ?? 0
+            let tables = mtt && count > 0 ? " at \(count) \(count == 1 ? "table" : "tables")" : ""
+            return "Level \(info.level) · \(blinds(info.smallBlind, info.bigBlind, info.ante)) · \(info.left) of \(info.entrants) left\(tables)"
         case .finished:
             return "Finished"
         default:
@@ -84,10 +89,16 @@ public enum TournamentWords {
         return "You finished \(ordinal(mine.place)) of \(info.entrants)\(prize)."
     }
 
-    public enum LobbyAction: String, Sendable { case register, open, watch }
+    public enum LobbyAction: String, Sendable { case register, open, watch, registered }
 
     /// The lobby's button for a tournament, by where it stands and the viewer's place in it.
     public static func lobbyAction(_ table: TableSummary) -> LobbyAction {
+        if let info = table.tournament, info.kind == .mtt {
+            if info.status == .registering {
+                return table.seated ? .registered : table.freeSeats > 0 ? .register : .watch
+            }
+            return table.seated && info.yourTable != nil ? .open : .watch
+        }
         if table.seated { return .open }
         return table.tournament?.status == .registering && table.freeSeats > 0 ? .register : .watch
     }
@@ -102,14 +113,30 @@ public enum TournamentWords {
 
     /// Whether the host may start now: two players, counting the bots that would fill the seats.
     public static func canStart(_ info: TournamentInfo) -> Bool {
-        info.status == .registering && info.host
-            && info.entrants + (info.fill != nil ? info.seats - info.entrants : 0) >= 2
+        guard info.status == .registering, info.host else { return false }
+        if info.kind == .mtt { return info.fill != nil || info.entrants >= 2 }
+        return info.entrants + (info.fill != nil ? info.seats - info.entrants : 0) >= 2
+    }
+
+    /// The table a player following a tournament should be at, if not the one shown (MTT moves).
+    public static func tableToFollow(_ info: TournamentInfo?, shown: String) -> String? {
+        guard let yours = info?.yourTable, yours != shown else { return nil }
+        return yours
+    }
+
+    /// A field size's label for an MTT.
+    public static func field(_ players: Int, seats: Int) -> String {
+        let tables = (players + seats - 1) / seats
+        return "\(players) players · \(tables) tables of \(seats)"
     }
 
     /// The table's button for its tournament.
     public static func tag(_ info: TournamentInfo) -> String {
         switch info.status {
         case .registering: return "Sit & Go · \(info.entrants)/\(info.seats)"
+        case .running where info.kind == .mtt:
+            let count = info.tables ?? 1
+            return "Level \(info.level) · \(count) \(count == 1 ? "table" : "tables")"
         case .running: return "Level \(info.level)"
         default: return "Results"
         }

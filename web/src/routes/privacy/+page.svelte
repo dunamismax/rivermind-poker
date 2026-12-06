@@ -138,6 +138,14 @@
 					it, and the tournament leaderboard, which lists accounts with a username alone, by what
 					tournaments won them less what they paid to enter.
 				</li>
+				<li>
+					Notifications, only if you turn them on in a browser's settings: the site keeps that
+					browser's push address and the keys to seal messages to it, and which notifications you
+					chose, until you turn them off there, sign out everywhere, the browser's push service says
+					the address is gone, or you delete your guest or account. Each message is sealed so that
+					only your browser can read it; its push service (your browser maker's) sees only that one
+					was sent.
+				</li>
 			</ul>
 		</section>
 

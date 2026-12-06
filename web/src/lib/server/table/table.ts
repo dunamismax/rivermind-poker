@@ -227,6 +227,16 @@ export function newPlayer(
 	};
 }
 
+/** A player taken out of a tournament table to sit at another (P11.6). */
+export interface MovedOut {
+	playerId: string;
+	name: string;
+	bot: string | null;
+	chips: number;
+	/** Sitting out when they left. */
+	away: boolean;
+}
+
 /** Who played a seat in a finished hand (P4.6). */
 export interface HandSeat {
 	readonly playerId: string;
@@ -329,6 +339,14 @@ export class Table {
 	config: TableConfig;
 	/** A tournament table (P11.6): see the rules at the top of this file. */
 	tournament = false;
+	/** At a multi-table tournament's table: players to move to another table when their hand ends. */
+	moving = new Set<string>();
+	/**
+	 * Players taken out to move to another table, with the chips they carry, until their
+	 * coordinator seats them there (P11.6). Saved with the table, in the save that took
+	 * them out, so a restart never loses them.
+	 */
+	movedOut: MovedOut[] = [];
 	readonly clock: () => number;
 	/** The clock of the player to act, while a hand is in progress. */
 	turn: Turn | null = null;
@@ -539,6 +557,71 @@ export class Table {
 		this.emit('seated', { seat, name, bot, stack: buyIn });
 	}
 
+	/**
+	 * At a tournament table (P11.6): seat a player who brings their tournament chips from
+	 * another table of the same tournament, or a bot of its field. No buy-in range applies.
+	 */
+	seatEntrant(
+		seat: number,
+		playerId: string,
+		name: string,
+		stack: number,
+		bot: string | null,
+		away = false
+	): void {
+		if (!this.tournament)
+			throw new TableError('bad_request', 'only a tournament table seats entrants');
+		if (!this.isSeat(seat))
+			throw new TableError('unknown_seat', `there is no seat ${String(seat)}`);
+		if (this.seatOf(playerId) !== null) {
+			throw new TableError('already_seated', `${playerId} already has a seat here`);
+		}
+		if (this.seats[seat] !== null) throw new TableError('seat_taken', `S${seat} is taken`);
+		if (!Number.isSafeInteger(stack) || stack <= 0) {
+			throw new TableError('bad_buy_in', 'an entrant brings a positive whole number of chips');
+		}
+		const player = newPlayer(playerId, name, stack, bot, this.config.timeBankSeconds);
+		// A person moved here sits out if they did there, and is away until their client
+		// follows this table (Tables.join marks them connected).
+		if (bot === null && away) player.sittingOut = true;
+		if (bot === null) player.connected = false;
+		this.seats[seat] = player;
+		this.emit('seated', { seat, name, bot, stack });
+	}
+
+	/**
+	 * At a tournament table (P11.6): take a player out between their hands, to seat them
+	 * at another table of the tournament. Returns their chips, or null while a hand they
+	 * are in is under way.
+	 */
+	takeOut(playerId: string): number | null {
+		const [seat, player] = this.seated(playerId);
+		if (this.inHand(seat)) {
+			this.moving.add(playerId);
+			return null;
+		}
+		this.moveOut(seat, player);
+		return player.stack;
+	}
+
+	private moveOut(seat: number, player: Player): void {
+		this.moving.delete(player.playerId);
+		this.seats[seat] = null;
+		this.movedOut.push({
+			playerId: player.playerId,
+			name: player.name,
+			bot: player.bot,
+			chips: player.stack,
+			away: player.sittingOut || player.sitOutNext
+		});
+		this.emit('left', { seat, stack: player.stack, reason: 'moved' });
+	}
+
+	/** A moved player is seated at their new table: forget them here. */
+	moved(playerId: string): void {
+		this.movedOut = this.movedOut.filter((m) => m.playerId !== playerId);
+	}
+
 	private checkBuyIn(amount: number, stack: number): void {
 		const { minBuyIn: low, maxBuyIn: high } = this.config;
 		if (!Number.isInteger(amount) || amount <= 0) {
@@ -574,6 +657,11 @@ export class Table {
 		if (this.inHand(seat)) {
 			player.sitOutNext = true;
 			this.emit('sitting_out_next', { seat });
+			// At a tournament the hand goes on without them: a turn they have now is folded.
+			if (this.tournament && this.turn?.seat === seat) {
+				this.turn = null;
+				this.foldAbsent();
+			}
 		} else {
 			player.sittingOut = true;
 			this.emit('sat_out', { seat, reason: 'asked' });
@@ -1290,9 +1378,17 @@ export class Table {
 			this.emit('eliminated', { seat, name: player.name, reason: 'busted' });
 			this.remove(seat);
 		}
+		for (const [seat, player] of this.players()) {
+			if (this.moving.has(player.playerId)) this.moveOut(seat, player);
+		}
 	}
 
 	// Events
+
+	/** A note for the table's people with no change to its seats or hand (P11.6). */
+	note(kind: 'tournament_finished' | 'tournament_moved', data: EventData): void {
+		this.emit(kind, data);
+	}
 
 	private emit(kind: string, data: EventData): void {
 		this.seq += 1;

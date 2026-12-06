@@ -45,6 +45,9 @@ import {
 	DeleteGuestRequest,
 	NewTableRequest,
 	NewTournamentRequest,
+	PushPreferencesRequest,
+	PushSubscribeRequest,
+	PushUnsubscribeRequest,
 	TournamentRegisterRequest,
 	PROTOCOL_VERSION,
 	PracticeCoachRequest,
@@ -64,6 +67,8 @@ import {
 	WaitlistRequest
 } from './protocol.ts';
 import { PERIODS, RANKS } from './leaderboard.ts';
+import { MTT_FIELDS, MTT_PREFIX } from './mtt.ts';
+import { endpointAllowed } from './push.ts';
 import {
 	BUY_INS as TOURNAMENT_BUY_INS,
 	LEVEL_SECONDS as TOURNAMENT_LEVEL_SECONDS
@@ -303,7 +308,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			oldest_app_build: site.oldestAppBuild ?? OLDEST_APP_BUILD,
 			sign_in: site.signInProviders(),
 			tournament_buy_ins: [...TOURNAMENT_BUY_INS],
-			tournament_level_seconds: [...TOURNAMENT_LEVEL_SECONDS]
+			tournament_level_seconds: [...TOURNAMENT_LEVEL_SECONDS],
+			tournament_fields: [...MTT_FIELDS]
 		};
 		return json(response);
 	};
@@ -403,7 +409,11 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		if (!(await site.accounts.of(player.playerId))) {
 			throw new HttpError(400, 'A guest has no account to sign out of.');
 		}
-		if (asked?.everywhere) await site.endSessions(player.playerId);
+		if (asked?.everywhere) {
+			await site.endSessions(player.playerId);
+			// Signed out everywhere, no device of theirs is told anything more (P11.5).
+			await site.push.store.removeAll(player.playerId);
+		}
 		const secure = cookieIsSecure(new URL(request.url), request.headers.get('host'));
 		return new Response(null, {
 			status: 204,
@@ -633,6 +643,76 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		);
 	};
 
+	// Push notifications (P11.5)
+
+	async function pushConfig(playerId: string): Promise<p.PushConfigResponse> {
+		const web = site.push.web;
+		return {
+			web_key: web?.keys.publicKey ?? null,
+			apns: site.push.apns !== null,
+			preferences: await site.push.store.preferences(playerId),
+			subscriptions: (await site.push.store.subscriptions(playerId)).length
+		};
+	}
+
+	const push: Route = async (request) => {
+		const player = await playerOf(request);
+		return json(await pushConfig(player.playerId), 200, { 'cache-control': 'no-store' });
+	};
+
+	/** Subscribe this device: a browser's Web Push subscription, or the app's device token. */
+	const subscribe: Route = async (request) => {
+		const asked = await body(request, PushSubscribeRequest);
+		const player = await playerOf(request);
+		if (asked.kind === 'web') {
+			if (site.push.web === null)
+				throw new HttpError(503, 'Notifications are not offered here yet.');
+			if (!endpointAllowed(asked.endpoint, site.push.extraHosts)) {
+				throw new HttpError(400, 'That is not a browser push service.');
+			}
+			const keys = { p256dh: asked.p256dh ?? '', auth: asked.auth ?? '' };
+			if (
+				Buffer.from(keys.p256dh, 'base64url').length !== 65 ||
+				Buffer.from(keys.auth, 'base64url').length !== 16
+			) {
+				throw new HttpError(400, 'The subscription keys are not a browser’s.');
+			}
+			await site.push.store.add({
+				playerId: player.playerId,
+				kind: 'web',
+				endpoint: asked.endpoint,
+				...keys
+			});
+		} else {
+			if (site.push.apns === null)
+				throw new HttpError(503, 'App notifications are not offered yet.');
+			if (!/^[0-9a-f]{64,200}$/i.test(asked.endpoint))
+				throw new HttpError(400, 'That is not a device token.');
+			await site.push.store.add({
+				playerId: player.playerId,
+				kind: 'apns',
+				endpoint: asked.endpoint.toLowerCase(),
+				p256dh: null,
+				auth: null
+			});
+		}
+		return json(await pushConfig(player.playerId), 201);
+	};
+
+	const unsubscribe: Route = async (request) => {
+		const asked = await body(request, PushUnsubscribeRequest);
+		const player = await playerOf(request);
+		await site.push.store.remove(player.playerId, asked.endpoint);
+		return json(await pushConfig(player.playerId));
+	};
+
+	const pushPreferences: Route = async (request) => {
+		const asked = await body(request, PushPreferencesRequest);
+		const player = await playerOf(request);
+		await site.push.store.setPreferences(player.playerId, asked);
+		return json(await pushConfig(player.playerId));
+	};
+
 	/** The player's tournament finishes and record (P11.6). */
 	const tournamentHistory: Route = async (request) => {
 		const player = await readerOf(request);
@@ -725,6 +805,15 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const outcome = await site.friends.request(player.playerId, other.playerId, site.clock());
 		if (outcome === 'full') {
 			throw new HttpError(409, 'One of you has too many friends or requests waiting.');
+		}
+		if (outcome === 'sent' && !(await mutedBy(other.playerId)).has(player.playerId)) {
+			void site.push.notify(other.playerId, {
+				kind: 'friend',
+				title: `${player.handle} wants to be friends`,
+				body: 'Open your friends to accept or decline.',
+				url: '/friends',
+				tag: 'friend-request'
+			});
 		}
 		return json(await friendsResponse(player), outcome === 'sent' ? 201 : 200);
 	};
@@ -902,6 +991,10 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/analytics$/, methods: { GET: analytics } },
 		{ pattern: /^\/api\/leaderboard$/, methods: { GET: leaderboard } },
 		{ pattern: /^\/api\/tournaments\/history$/, methods: { GET: tournamentHistory } },
+		{ pattern: /^\/api\/push$/, methods: { GET: push } },
+		{ pattern: /^\/api\/push\/subscriptions$/, methods: { POST: subscribe } },
+		{ pattern: /^\/api\/push\/unsubscribe$/, methods: { POST: unsubscribe } },
+		{ pattern: /^\/api\/push\/preferences$/, methods: { PUT: pushPreferences } },
 		{ pattern: /^\/api\/tournaments\/leaderboard$/, methods: { GET: tournamentBoard } },
 		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach } },
 		{ pattern: /^\/api\/hands\/([^/]+)$/, methods: { GET: hand } },
@@ -932,6 +1025,12 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const newTournament: Route = async (request) => {
 			const asked = await body(request, NewTournamentRequest);
 			const player = await playerOf(request);
+			if (asked.kind === 'mtt') {
+				// A multi-table tournament has no table till it starts (P11.6).
+				const mtt = await tables.mtts.create(player, asked);
+				const response: p.NewTableResponse = { table_id: mtt.id, seat: 0, invite: mtt.invite };
+				return json(response, 201);
+			}
 			const made = await tables.createTournament(player, asked);
 			const response: p.NewTableResponse = {
 				table_id: made.tableId,
@@ -953,6 +1052,11 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const register: Route = async (request, [tableId]) => {
 			const asked = await body(request, TournamentRegisterRequest);
 			const player = await playerOf(request);
+			if (tableId.startsWith(MTT_PREFIX)) {
+				await tables.mtts.register(player, tableId, asked.invite);
+				const response: p.NewTableResponse = { table_id: tableId, seat: 0, invite: asked.invite };
+				return json(response);
+			}
 			const runner = tables.tournamentRunner(tableId, player.playerId, asked.invite);
 			const seat = await tables.register(player, runner);
 			const response: p.NewTableResponse = { table_id: tableId, seat, invite: runner.invite };
@@ -961,16 +1065,21 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 
 		const unregister: Route = async (request, [tableId]) => {
 			const player = await playerOf(request);
-			await tables.unregister(player.playerId, tables.tournamentRunner(tableId, player.playerId));
+			if (tableId.startsWith(MTT_PREFIX)) await tables.mtts.unregister(player.playerId, tableId);
+			else
+				await tables.unregister(player.playerId, tables.tournamentRunner(tableId, player.playerId));
 			return new Response(null, { status: 204 });
 		};
 
 		const startTournament: Route = async (request, [tableId]) => {
 			const player = await playerOf(request);
-			await tables.startTournament(
-				player.playerId,
-				tables.tournamentRunner(tableId, player.playerId)
-			);
+			if (tableId.startsWith(MTT_PREFIX)) await tables.mtts.start(player.playerId, tableId);
+			else {
+				await tables.startTournament(
+					player.playerId,
+					tables.tournamentRunner(tableId, player.playerId)
+				);
+			}
 			return new Response(null, { status: 204 });
 		};
 
@@ -1121,13 +1230,20 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			if ((await mutedBy(link.otherId)).has(player.playerId)) {
 				return new Response(null, { status: 204 });
 			}
-			tables.inviteFriend(
+			const code = tables.inviteFriend(
 				player.playerId,
 				player.handle,
 				link.otherId,
 				asked.table_id,
 				site.clock()
 			);
+			void site.push.notify(link.otherId, {
+				kind: 'invite',
+				title: `${player.handle} invited you to a table`,
+				body: 'The invite lasts 15 minutes.',
+				url: `/?invite=${code}`,
+				tag: `invite-${code}`
+			});
 			return new Response(null, { status: 204 });
 		};
 

@@ -75,6 +75,12 @@ EnvironmentFile=/etc/web-apps/rivermind_poker/web.env
 # it the site offers no sign-in and guests play as always. The client's redirect URI is
 # https://rivermindpoker.com/api/auth/google/callback (ORIGIN above).
 EnvironmentFile=-/etc/web-apps/rivermind_poker/google.env
+# Push notifications (P11.5): RIVERMIND_VAPID_PUBLIC_KEY, RIVERMIND_VAPID_PRIVATE_KEY and
+# RIVERMIND_VAPID_SUBJECT for Web Push, in a root-only file of their own. Optional: without
+# it no browser is offered notifications. The app's (APNs) stay off until the owner's .p8
+# key is on the host: then add LoadCredential=apns:<its path> and set
+# RIVERMIND_APNS_KEY_FILE=%d/apns, RIVERMIND_APNS_KEY_ID and RIVERMIND_APNS_TEAM_ID here.
+EnvironmentFile=-/etc/web-apps/rivermind_poker/push.env
 # The secret that signs session cookies, made by the first table server, so
 # every guest stays signed in. It stays root-only where it is; systemd hands
 # this service a read-only copy that the dynamic user can read.

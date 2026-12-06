@@ -78,10 +78,13 @@ import { REACTIONS, type Reaction, type RelationKind } from './safety.ts';
 import { PRACTICE_BLINDS, sizes, STAKES, type Site } from './site.ts';
 import { commas } from './time.ts';
 import { tableEvents, tableSummary, tableView, yourHold } from './views.ts';
+import { Mtts } from './mtt.ts';
 import { creditsFor, InsufficientChips, type Credit } from './wallet.ts';
 import type { LedgerKind } from '../db/schema.ts';
 
 export const MAX_SUBSCRIPTIONS = 8;
+/** A turn's push notification goes this many seconds before it runs out (P11.5). */
+export const TURN_ALERT_SECONDS = 10;
 /** Messages a socket may have waiting to be written before it is dropped as not reading. */
 export const QUEUE_LIMIT = 512;
 export const LIST_LIMIT = 100;
@@ -147,6 +150,8 @@ export class Connection {
 	/** Table id -> the listener registered on that table's runner. */
 	readonly tables = new Map<string, Listener>();
 	closed = false;
+	/** The page or app said it is not on screen (P11.5, `visibility`). */
+	hidden = false;
 	private readonly transport: Transport;
 	private readonly log: Log;
 	private unsent = 0;
@@ -251,7 +256,9 @@ export class Tables {
 	private wakeStopped: () => void = () => {};
 	private readonly stopped = new Promise<void>((resolve) => (this.wakeStopped = resolve));
 	/** Set by {@link stop}, for the sweep's wait on the table clock. */
-	private readonly stopSignal = new Signal();
+	readonly stopSignal = new Signal();
+	/** Multi-table tournaments, coordinated over their tables (P11.6). */
+	readonly mtts: Mtts;
 	/** Guest id -> their practice table's id (P6.0b). */
 	readonly practice = new Map<string, string>();
 	/** Guest id -> the last request to start practice, which the next one waits for. */
@@ -286,6 +293,7 @@ export class Tables {
 		this.inviteCodes = options.inviteCodes ?? (() => randomBytes(12).toString('base64url'));
 		this.onTable = options.onTable ?? null;
 		this.voice = options.voice ?? null;
+		this.mtts = new Mtts(this, this.log);
 		this.manager = new TableManager(
 			this.bots,
 			this.options,
@@ -322,6 +330,53 @@ export class Tables {
 				this.log.error('Could not close the unused tables', error);
 			}
 		}
+	}
+
+	get isStopping(): boolean {
+		return this.stopping;
+	}
+
+	/**
+	 * A person's turn (P11.5): when about ten seconds of it are left and they are still to
+	 * act, and every socket of theirs at the table is gone or off screen, push them a
+	 * notification, if they asked for one.
+	 */
+	private watchTurn(runner: TableRunner, event: TableEvent): void {
+		const seat = event.data.seat as number;
+		const player = runner.table.seats[seat];
+		if (player === null || player.bot !== null || runner.practice !== null) return;
+		const final = event.data.final as number;
+		const clock = this.options.clock;
+		const at = final - TURN_ALERT_SECONDS;
+		if (at <= clock.now() + 1) return;
+		const seq = event.seq;
+		const playerId = player.playerId;
+		void clock.wait(this.stopSignal, at).then(() => {
+			if (this.stopping || runner.closed) return;
+			const turn = runner.table.turn;
+			if (turn === null || turn.seq !== seq || runner.table.seatOf(playerId) !== seat) return;
+			if (!this.away(runner.tableId, playerId)) return;
+			void this.site.push.notify(playerId, {
+				kind: 'turn',
+				title: `Your turn at ${runner.name}`,
+				body: `About ${TURN_ALERT_SECONDS} seconds left to act.`,
+				url: '/',
+				tag: `turn-${runner.tableId}`
+			});
+		});
+	}
+
+	/** Whether a player has no socket on screen following the table (P11.5). */
+	away(tableId: string, playerId: string): boolean {
+		const following = [...this.connections].filter(
+			(c) => c.playerId === playerId && !c.closed && c.tables.has(tableId)
+		);
+		return following.every((c) => c.hidden);
+	}
+
+	/** Close a table of a multi-table tournament its coordinator broke or finished (P11.6). */
+	closeMttTable(tableId: string, message: string): void {
+		if (this.manager.get(tableId) !== null) this.scheduleClose(tableId, message);
 	}
 
 	/** A person used the table: followed it, acted at it or asked for its voice (P6A.18). */
@@ -582,6 +637,7 @@ export class Tables {
 			}
 			restored += 1;
 			if (runner.practice !== null) this.practice.set(runner.practice, saved.tableId);
+			if (runner.tournament?.mtt !== undefined) continue; // its coordinator takes it back below
 			if (runner.tournament?.status === 'finished') {
 				this.closeFinished(runner);
 				continue;
@@ -597,6 +653,7 @@ export class Tables {
 			}
 		}
 		if (restored) this.log.info(`Restored ${restored} table(s) from the database`);
+		await this.mtts.restore();
 	}
 
 	// Safety (P4.5)
@@ -709,6 +766,7 @@ export class Tables {
 		const now = this.options.clock.now();
 		for (const [tableId, runner] of [...this.manager.tables]) {
 			if (this.closing.has(tableId)) continue;
+			if (runner.tournament?.mtt !== undefined) continue; // closed by its coordinator
 			if (this.isWatched(tableId)) {
 				runner.humanAt = now;
 				continue;
@@ -966,7 +1024,7 @@ export class Tables {
 		const summaries: p.TableSummary[] = [];
 		for (const runner of this.openTables()) {
 			const state = runner.tournament;
-			if (state === null) continue;
+			if (state === null || state.mtt !== undefined) continue; // an MTT is listed once, below
 			if (runner.private && !runner.isMember(playerId)) continue;
 			if (
 				state.status !== 'registering' &&
@@ -977,6 +1035,7 @@ export class Tables {
 			}
 			summaries.push(tableSummary(runner, playerId, blocks));
 		}
+		summaries.push(...this.mtts.list(playerId));
 		const order = (t: p.TableSummary) => (t.tournament?.status === 'registering' ? 0 : 1);
 		summaries.sort(
 			(a, b) =>
@@ -1555,6 +1614,12 @@ export class Tables {
 		// A departing seat's chips are saved and paid before listeners hear of it, so a
 		// deleted guest who has now left their last table can go (P5D.11).
 		if (this.deleting.size && events.some((e) => e.kind === 'left')) this.eraseFreed();
+		for (const event of events) if (event.kind === 'turn') this.watchTurn(runner, event);
+		if (runner.tournament?.mtt !== undefined) {
+			// Its coordinator places, balances and closes its tables (P11.6).
+			this.mtts.changed(runner);
+			return;
+		}
 		if (runner.tournament?.status === 'finished') {
 			this.closeFinished(runner);
 			return;
@@ -1813,6 +1878,10 @@ export class Tables {
 		const tableId = message.table_id;
 		if (message.type === 'join_table') {
 			await this.join(connection, tableId);
+			return;
+		}
+		if (message.type === 'visibility') {
+			connection.hidden = !message.visible;
 			return;
 		}
 		const runner = this.runner(tableId);

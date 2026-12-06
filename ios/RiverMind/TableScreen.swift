@@ -655,6 +655,10 @@ struct TableZone: View {
                 }
             }
         }
+        // A multi-table tournament moved the guest to another of its tables: follow them there.
+        .onChange(of: TournamentWords.tableToFollow(view.tournament, shown: view.tableID)) { _, next in
+            if let next { table.follow(next) }
+        }
         .sheet(isPresented: $showingTournament) {
             if let info = view.tournament {
                 TournamentSheet(

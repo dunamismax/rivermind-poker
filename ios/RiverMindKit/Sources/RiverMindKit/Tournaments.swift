@@ -57,6 +57,10 @@ public final class TournamentsModel {
     /// A bot kind for the empty seats at an early start, or nil to wait for people.
     public var bots: String? = "heuristic"
     public var isPrivate = false
+    /// A Sit & Go at one table, or a multi-table tournament (MTT).
+    public var kind: TournamentKind = .sng
+    /// An MTT's field, made up with bots at the start.
+    public var field = 12
     /// What a finished action says, shown once.
     public private(set) var notice: String?
     public private(set) var busy = false
@@ -88,17 +92,26 @@ public final class TournamentsModel {
         }
     }
 
-    /// Make a tournament; resolves to its table, where this player has a seat.
+    /// Make a tournament; resolves to its table, where this player has a seat, or nil for an
+    /// MTT, whose tables open at its start.
     public func create() async -> String? {
+        let mtt = kind == .mtt
         let request = NewTournamentRequest(
             seats: seats, buyIn: buyIn, levelSeconds: levelSeconds, bots: bots, isPrivate: isPrivate,
-            nulls: bots == nil ? [.bots] : [])
-        return await act { try await client.newTournament(request).tableID }
+            kind: kind, field: mtt ? field : nil, nulls: bots == nil ? [.bots] : [])
+        return await act {
+            let made = try await client.newTournament(request)
+            return mtt ? nil : made.tableID
+        }
     }
 
-    /// Register for a tournament; resolves to its table.
+    /// Register for a tournament; resolves to its table, or nil for an MTT not yet started.
     public func register(_ table: TableSummary) async -> String? {
-        await act { try await client.registerTournament(table: table.tableID).tableID }
+        let mtt = table.tournament?.kind == .mtt
+        return await act {
+            let id = try await client.registerTournament(table: table.tableID).tableID
+            return mtt ? nil : id
+        }
     }
 
     public func unregister(_ table: TableSummary) async {

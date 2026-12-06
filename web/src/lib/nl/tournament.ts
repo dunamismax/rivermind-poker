@@ -39,11 +39,17 @@ export function clockText(at: number, now: number): string {
 
 /** The first line about a tournament: where it stands. */
 export function statusLine(info: TournamentInfo): string {
+	const mtt = info.kind === 'mtt';
 	switch (info.status) {
 		case 'registering':
-			return `Registering · ${info.entrants} of ${info.seats} seats taken`;
-		case 'running':
-			return `Level ${info.level} · ${blindsText(info.small_blind, info.big_blind, info.ante)} · ${info.left} of ${info.entrants} left`;
+			return mtt
+				? `Registering · ${info.entrants} of ${info.field ?? info.entrants} players`
+				: `Registering · ${info.entrants} of ${info.seats} seats taken`;
+		case 'running': {
+			const tables =
+				mtt && info.tables ? ` at ${info.tables} ${info.tables === 1 ? 'table' : 'tables'}` : '';
+			return `Level ${info.level} · ${blindsText(info.small_blind, info.big_blind, info.ante)} · ${info.left} of ${info.entrants} left${tables}`;
+		}
 		case 'finished':
 			return 'Finished';
 		default:
@@ -84,7 +90,13 @@ export function yourResult(info: TournamentInfo): string | null {
 }
 
 /** The lobby's button for a tournament, by where it stands and the viewer's place in it. */
-export function lobbyAction(t: TableSummary): 'register' | 'open' | 'watch' {
+export function lobbyAction(t: TableSummary): 'register' | 'open' | 'watch' | 'registered' {
+	const info = t.tournament;
+	if (info?.kind === 'mtt') {
+		if (info.status === 'registering')
+			return t.seated ? 'registered' : t.free_seats > 0 ? 'register' : 'watch';
+		return t.seated && info.your_table ? 'open' : 'watch';
+	}
 	if (t.seated) return 'open';
 	return t.tournament?.status === 'registering' && t.free_seats > 0 ? 'register' : 'watch';
 }
@@ -103,16 +115,32 @@ export function speedChoice(seconds: number): string {
 
 /** Whether the host may start now: two players, counting the bots that would fill the seats. */
 export function canStart(info: TournamentInfo): boolean {
-	return (
-		info.status === 'registering' &&
-		info.host &&
-		info.entrants + (info.fill ? info.seats - info.entrants : 0) >= 2
-	);
+	if (info.status !== 'registering' || !info.host) return false;
+	if (info.kind === 'mtt') return info.fill !== null || info.entrants >= 2;
+	return info.entrants + (info.fill ? info.seats - info.entrants : 0) >= 2;
+}
+
+/** The table a player following a tournament should be at, if not the one shown (MTT moves). */
+export function tableToFollow(
+	info: TournamentInfo | null | undefined,
+	shown: string
+): string | null {
+	const yours = info?.your_table ?? null;
+	return yours !== null && yours !== shown ? yours : null;
+}
+
+/** A field size's label for an MTT. */
+export function fieldChoice(players: number, seats: number): string {
+	const tables = Math.ceil(players / seats);
+	return `${players} players · ${tables} tables of ${seats}`;
 }
 
 /** The table's button for its tournament. */
 export function tournamentTag(info: TournamentInfo): string {
 	if (info.status === 'registering') return `Sit & Go · ${info.entrants}/${info.seats}`;
+	if (info.status === 'running' && info.kind === 'mtt') {
+		return `Level ${info.level} · ${info.tables ?? 1} ${info.tables === 1 ? 'table' : 'tables'}`;
+	}
 	if (info.status === 'running') return `Level ${info.level}`;
 	return 'Results';
 }

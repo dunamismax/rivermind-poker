@@ -48,6 +48,9 @@ export default defineConfig({
 			},
 			// The Node build: server/index.ts mounts its handler.js beside the /ws socket.
 			adapter: adapter(),
+			// The push-only service worker (P11.5) is registered when a player turns
+			// notifications on, never on its own.
+			serviceWorker: { register: false },
 			// The same policy Caddy and serve-nl send. SvelteKit adds the hash of the
 			// inline script that starts the app, and src/hooks.server.ts adds the
 			// page's own WebSocket origin to connect-src.

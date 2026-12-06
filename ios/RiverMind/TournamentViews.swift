@@ -21,7 +21,14 @@ struct TournamentsView: View {
         _model = State(initialValue: TournamentsModel(client: lobby.client))
     }
 
-    private var bots: [BotOption] { config.bots.filter { $0.seats?.contains(model.seats) ?? true } }
+    private static let mttSeats = [6, 9]
+    /// Lifelike's personas belong to one table, so it fills Sit & Gos alone.
+    private static let mttBots: Set<String> = ["heuristic", "medium", "hard", "random", "calling_station"]
+    private var bots: [BotOption] {
+        config.bots.filter {
+            ($0.seats?.contains(model.seats) ?? true) && (model.kind == .sng || Self.mttBots.contains($0.kind))
+        }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -52,8 +59,24 @@ struct TournamentsView: View {
                 ProgressView()
             }
             Section {
-                Picker("Seats", selection: $model.seats) {
-                    ForEach(config.seatCounts, id: \.self) { Text("\($0)").tag($0) }
+                Picker("Kind", selection: $model.kind) {
+                    Text("Sit & Go · one table").tag(TournamentKind.sng)
+                    Text("Multi-table").tag(TournamentKind.mtt)
+                }
+                .accessibilityIdentifier("tournaments.kind")
+                .onChange(of: model.kind) {
+                    if model.kind == .mtt && !Self.mttSeats.contains(model.seats) { model.seats = 9 }
+                }
+                if model.kind == .mtt {
+                    Picker("Players", selection: $model.field) {
+                        ForEach(config.tournamentFields ?? [12, 18, 27, 36], id: \.self) {
+                            Text(TournamentWords.field($0, seats: model.seats)).tag($0)
+                        }
+                    }
+                    .accessibilityIdentifier("tournaments.field")
+                }
+                Picker(model.kind == .mtt ? "Seats a table" : "Seats", selection: $model.seats) {
+                    ForEach(model.kind == .mtt ? Self.mttSeats : config.seatCounts, id: \.self) { Text("\($0)").tag($0) }
                 }
                 .accessibilityIdentifier("tournaments.seats")
                 Picker("Buy-in", selection: $model.buyIn) {
@@ -74,9 +97,10 @@ struct TournamentsView: View {
                 Toggle("Private", isOn: $model.isPrivate)
                 Button(model.busy ? "Making it…" : "Make it and take a seat") {
                     Task {
-                        if let id = await model.create() {
+                        let id = await model.create()
+                        await lobby.refreshWallet()
+                        if let id {
                             table.follow(id)
-                            await lobby.refreshWallet()
                             dismiss()
                         }
                     }
@@ -130,21 +154,27 @@ struct TournamentsView: View {
                     case .register:
                         Button(info.buyIn > 0 ? "Register · \(TournamentWords.buyIn(info.buyIn))" : "Register · free") {
                             Task {
-                                if let id = await model.register(t) {
+                                let id = await model.register(t)
+                                await lobby.refreshWallet()
+                                if let id {
                                     table.follow(id)
-                                    await lobby.refreshWallet()
                                     dismiss()
                                 }
                             }
                         }
                         .disabled(model.busy)
                         .accessibilityIdentifier("tournaments.register")
+                    case .registered:
+                        Text("Registered: your table opens at the start").font(.footnote)
+                            .foregroundStyle(Palette.greenLight.color)
                     case .open, .watch:
-                        Button(TournamentWords.lobbyAction(t) == .open ? "Open the table" : "Watch") {
-                            table.follow(t.tableID)
-                            dismiss()
+                        if let id = info.yourTable ?? info.tableIds?.first ?? (info.kind == .mtt ? nil : t.tableID) {
+                            Button(TournamentWords.lobbyAction(t) == .open ? "Open the table" : "Watch") {
+                                table.follow(id)
+                                dismiss()
+                            }
+                            .accessibilityIdentifier("tournaments.open")
                         }
-                        .accessibilityIdentifier("tournaments.open")
                     }
                     Spacer()
                     if t.seated && info.status == .registering {

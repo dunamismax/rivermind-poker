@@ -9,6 +9,7 @@
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import { turnOff } from './push.ts';
 	import PolicyLinks from '#lib/components/PolicyLinks.svelte';
 	import {
 		deleteGuest,
@@ -120,6 +121,8 @@
 		signingOut = true;
 		error = null;
 		try {
+			// Signed out, this browser is told nothing more for the account (P11.5).
+			await turnOff().catch(() => null);
 			await signOut(everywhere);
 			notice = everywhere
 				? 'You are signed out on every device. This browser now plays as a new guest.'
@@ -137,6 +140,7 @@
 		error = null;
 		try {
 			const wasAccount = signedIn;
+			await turnOff().catch(() => null);
 			done = { ...(await deleteGuest()), account: wasAccount };
 			guest = null;
 			account = null;

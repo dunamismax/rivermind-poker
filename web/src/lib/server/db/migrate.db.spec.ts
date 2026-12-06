@@ -64,13 +64,17 @@ const BASELINE_TABLES = [
 	'seats'
 ];
 // Added since the baseline: voice suspensions (0001, P4C.8), accounts (0004, P11.1),
-// friendships (0007, P11.4) and tournament finishes (0008, P11.6).
+// friendships (0007, P11.4), tournament finishes (0008) and MTTs (0009, P11.6), and push
+// subscriptions and settings (0009, P11.5).
 const TABLES = [
 	...BASELINE_TABLES,
 	'voice_suspensions',
 	'player_accounts',
 	'friendships',
-	'tournament_results'
+	'tournament_results',
+	'tournaments',
+	'push_subscriptions',
+	'push_settings'
 ].sort();
 
 describe.skipIf(!url)('migrations against PostgreSQL', () => {

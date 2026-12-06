@@ -59,7 +59,9 @@ export const LEVELS: readonly (readonly [number, number, number])[] = [
 export function payoutsFor(entrants: number): number[] {
 	if (entrants <= 3) return [100];
 	if (entrants <= 6) return [65, 35];
-	return [50, 30, 20];
+	if (entrants <= 9) return [50, 30, 20];
+	if (entrants <= 18) return [40, 25, 15, 12, 8];
+	return [35, 22, 15, 11, 9, 8];
 }
 
 export type TournamentStatus = 'registering' | 'running' | 'finished' | 'cancelled';
@@ -103,6 +105,11 @@ export interface TournamentState {
 	pool: number;
 	/** The pool's split in percent, from first place. */
 	payouts: number[];
+	/**
+	 * At a table of a multi-table tournament (P11.6), its id: the tournament's coordinator
+	 * (mtt.ts) places, balances and pays, and this copy of its state only follows it.
+	 */
+	mtt?: string;
 }
 
 export function newTournament(options: {
@@ -168,7 +175,7 @@ export function startTournament(state: TournamentState, table: Table, now: numbe
 }
 
 /** The prize for a place, the pool's remainder going to first. */
-export function prizeFor(state: TournamentState, place: number): number {
+export function prizeFor(state: Pick<TournamentState, 'payouts' | 'pool'>, place: number): number {
 	const share = state.payouts[place - 1];
 	if (share === undefined || state.pool === 0) return 0;
 	let prize = Math.floor((state.pool * share) / 100);
@@ -179,13 +186,17 @@ export function prizeFor(state: TournamentState, place: number): number {
 	return prize;
 }
 
-function placed(state: TournamentState, entrant: Entrant, place: number): Placed {
+export function placed(
+	state: Pick<TournamentState, 'payouts' | 'pool'>,
+	entrant: Entrant,
+	place: number
+): Placed {
 	const prize = entrant.bot === null ? prizeFor(state, place) : 0;
 	return { ...entrant, place, prize };
 }
 
 /** The entrants still in: not yet placed. */
-export function remaining(state: TournamentState): Entrant[] {
+export function remaining(state: Pick<TournamentState, 'entrants' | 'places'>): Entrant[] {
 	const out = new Set(state.places.map((p) => p.player_id));
 	return state.entrants.filter((e) => !out.has(e.player_id));
 }
@@ -296,7 +307,8 @@ export function tournamentFromJson(value: unknown): TournamentState {
 				return { ...base, place: int(r.place, 'place', 1), prize: int(r.prize, 'prize') };
 			}),
 			pool: int(t.pool, 'pool'),
-			payouts: t.payouts.map((p) => int(p, 'payouts'))
+			payouts: t.payouts.map((p) => int(p, 'payouts')),
+			...(typeof t.mtt === 'string' ? { mtt: t.mtt } : {})
 		};
 	} catch (error) {
 		if (error instanceof Bad) {

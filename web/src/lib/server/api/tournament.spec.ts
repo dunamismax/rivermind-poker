@@ -146,6 +146,16 @@ describe("the table's tournament mode", () => {
 		expect([back.config.smallBlind, back.config.bigBlind, back.config.ante]).toEqual([50, 100, 10]);
 		const cash = table(2);
 		expect(tableFromDict(tableToDict(cash)).tournament).toBe(false);
+		// A player taken out to move to another table is saved with the chips they carry.
+		const moving = table(3);
+		moving.tournament = true;
+		expect(moving.takeOut('p1')).toBe(START_STACK);
+		moving.drainEvents();
+		const again = tableFromDict(JSON.parse(JSON.stringify(tableToDict(moving))));
+		expect(again.movedOut).toEqual([
+			{ playerId: 'p1', name: 'P1', bot: 'heuristic', chips: START_STACK, away: false }
+		]);
+		expect(again.seatOf('p1')).toBeNull();
 	});
 });
 

@@ -10,6 +10,9 @@ struct RiverMindApp: App {
     /// What the guest chose in the settings (P5D.13).
     @State private var preferences = Preferences()
     @Environment(\.scenePhase) private var scenePhase
+    /// Push notifications (P11.5), off until the server offers APNs.
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
+    @State private var push = AppPush(client: RiverMindApp.client, permission: PhonePushPermission())
 
     init() {
         #if DEBUG
@@ -28,6 +31,8 @@ struct RiverMindApp: App {
                 .task {
                     table.watchNetwork()
                     table.start()
+                    PushDelegate.push = push
+                    await push.start()
                 }
         }
         .onChange(of: scenePhase) { _, phase in

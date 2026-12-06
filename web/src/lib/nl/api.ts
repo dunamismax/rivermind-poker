@@ -47,7 +47,10 @@ import type {
 	NewTournamentRequest,
 	TournamentBoardResponse,
 	TournamentHistoryResponse,
-	TournamentListResponse
+	TournamentListResponse,
+	PushConfigResponse,
+	PushPreferences,
+	PushSubscribeRequest
 } from '../protocol-v2.ts';
 import type { VoiceTokenResponse } from '../voice/signalling.ts';
 
@@ -766,4 +769,51 @@ export async function fetchTournamentBoard(
 		throw new ApiError('Unexpected /api/tournaments/leaderboard response', 200);
 	}
 	return value as unknown as TournamentBoardResponse;
+}
+
+// Push notifications (P11.5)
+
+function isPushConfig(value: unknown): value is PushConfigResponse {
+	return isRecord(value) && 'web_key' in value && isRecord(value.preferences);
+}
+
+/** What the server offers, and what this player chose. */
+export async function fetchPush(fetcher: typeof fetch = fetch): Promise<PushConfigResponse> {
+	const value = await body(await fetcher('/api/push', { credentials: 'same-origin' }));
+	if (!isPushConfig(value)) throw new ApiError('Unexpected /api/push response', 200);
+	return value;
+}
+
+export async function pushSubscribe(
+	request: PushSubscribeRequest,
+	fetcher: typeof fetch = fetch
+): Promise<PushConfigResponse> {
+	const value = await post('/api/push/subscriptions', request, fetcher);
+	if (!isPushConfig(value)) throw new ApiError('Unexpected subscribe response', 201);
+	return value;
+}
+
+export async function pushUnsubscribe(
+	endpoint: string,
+	fetcher: typeof fetch = fetch
+): Promise<PushConfigResponse> {
+	const value = await post('/api/push/unsubscribe', { endpoint }, fetcher);
+	if (!isPushConfig(value)) throw new ApiError('Unexpected unsubscribe response', 200);
+	return value;
+}
+
+export async function setPushPreferences(
+	preferences: PushPreferences,
+	fetcher: typeof fetch = fetch
+): Promise<PushConfigResponse> {
+	const value = await body(
+		await fetcher('/api/push/preferences', {
+			method: 'PUT',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(preferences)
+		})
+	);
+	if (!isPushConfig(value)) throw new ApiError('Unexpected preferences response', 200);
+	return value;
 }

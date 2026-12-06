@@ -545,3 +545,81 @@ export const tournamentResults = pgTable(
 		check('ck_tournament_results_buy_in', sql`buy_in >= 0`)
 	]
 );
+
+/**
+ * A multi-table tournament's coordinator state (P11.6): saved before every move between
+ * its tables, and with the prizes it pays, so a restart carries on where it was. The
+ * tables keep their own snapshots in `poker_tables`. Names no player but in its JSON,
+ * and is dropped once the tournament is over and its tables closed.
+ */
+export const tournaments = pgTable(
+	'tournaments',
+	{
+		id: varchar('id', { length: 64 }).notNull(),
+		status: varchar('status', { length: 16 }).notNull(),
+		state: jsonb('state').$type<Record<string, unknown>>().notNull(),
+		createdAt: now('created_at'),
+		updatedAt: now('updated_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_tournaments', columns: [t.id] }),
+		index('ix_tournaments_status').on(t.status),
+		check(
+			'ck_tournaments_status',
+			sql`status IN ('registering', 'running', 'finished', 'cancelled')`
+		)
+	]
+);
+
+/**
+ * Where a player asked for push notifications (P11.5): a browser's Web Push subscription
+ * (its push service's endpoint and the keys to seal messages to it) or, with the owner's
+ * APNs key, the app's device token. Dropped when the push service says it is gone, when
+ * the player turns notifications off there, signs out everywhere, or is deleted.
+ */
+export const pushSubscriptions = pgTable(
+	'push_subscriptions',
+	{
+		id: identity('id'),
+		playerId: varchar('player_id', { length: 64 }).notNull(),
+		kind: varchar('kind', { length: 8 }).$type<'web' | 'apns'>().notNull(),
+		endpoint: text('endpoint').notNull(),
+		p256dh: varchar('p256dh', { length: 128 }),
+		auth: varchar('auth', { length: 64 }),
+		createdAt: now('created_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_push_subscriptions', columns: [t.id] }),
+		foreignKey({
+			name: 'fk_push_subscriptions_player_id_players',
+			columns: [t.playerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		index('ix_push_subscriptions_player_id').on(t.playerId),
+		uniqueIndex('uq_push_subscriptions_endpoint').on(t.endpoint),
+		check('ck_push_subscriptions_kind', sql`kind IN ('web', 'apns')`),
+		check(
+			'ck_push_subscriptions_keys',
+			sql`(kind = 'web') = (p256dh IS NOT NULL AND auth IS NOT NULL)`
+		)
+	]
+);
+
+/** Which notifications a player wants (P11.5); all of them until they choose. */
+export const pushSettings = pgTable(
+	'push_settings',
+	{
+		playerId: varchar('player_id', { length: 64 }).notNull(),
+		turn: boolean('turn').default(true).notNull(),
+		friends: boolean('friends').default(true).notNull(),
+		invites: boolean('invites').default(true).notNull()
+	},
+	(t) => [
+		primaryKey({ name: 'pk_push_settings', columns: [t.playerId] }),
+		foreignKey({
+			name: 'fk_push_settings_player_id_players',
+			columns: [t.playerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade')
+	]
+);

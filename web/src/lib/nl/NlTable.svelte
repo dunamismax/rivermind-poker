@@ -73,7 +73,7 @@
 	import { preferences } from './preferences.svelte.ts';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import TournamentPanel from './TournamentPanel.svelte';
-	import { tournamentTag } from './tournament.ts';
+	import { tableToFollow, tournamentTag } from './tournament.ts';
 	import { play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
 	import { TableVoice } from './voice.svelte.ts';
@@ -158,6 +158,11 @@
 			resultsShown = view.table_id;
 			tournamentOpen = true;
 		}
+	});
+	// A multi-table tournament moved the player to another of its tables: follow them there.
+	$effect(() => {
+		const next = tableToFollow(view.tournament, view.table_id);
+		if (next !== null) connection.watch(next);
 	});
 	function toggleTournament() {
 		tournamentOpen = !tournamentOpen;

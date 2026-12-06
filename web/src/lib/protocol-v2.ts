@@ -82,7 +82,7 @@ export interface Card {
 }
 
 /** Any message after the hello. */
-export type ClientMessage = JoinTableMessage | LeaveTableMessage | SitMessage | SitOutMessage | SitInMessage | RebuyMessage | ActMessage | RefreshMessage | ReactMessage | ShowCardsMessage | MuckCardsMessage;
+export type ClientMessage = JoinTableMessage | LeaveTableMessage | SitMessage | SitOutMessage | SitInMessage | RebuyMessage | ActMessage | RefreshMessage | ReactMessage | ShowCardsMessage | MuckCardsMessage | VisibilityMessage;
 
 /** A focused basic-strategy drill category (P10.6). */
 export type DrillKind = 'preflop_open' | 'facing_3bet' | 'short_stack' | 'river_bluff_catch';
@@ -232,6 +232,8 @@ export interface ConfigResponse {
 	tournament_buy_ins?: number[];
 	/** Level lengths a Sit-and-Go may have, in seconds (P11.6). */
 	tournament_level_seconds?: number[];
+	/** Field sizes a multi-table tournament may have (P11.6). */
+	tournament_fields?: number[];
 }
 
 /** A way to sign in (P11.1). */
@@ -269,7 +271,7 @@ export interface ErrorMessage {
 }
 
 /** What a `TableEvent` reports. The fields it sets are listed per kind. */
-export type EventKind = 'seated' | 'left' | 'leaving' | 'sat_out' | 'sitting_out_next' | 'sat_in' | 'rebuy_pending' | 'rebought' | 'rebuy_dropped' | 'connected' | 'disconnected' | 'hand_started' | 'turn' | 'timed_out' | 'action' | 'board' | 'hand_ended' | 'reserved' | 'reservation_ended' | 'waitlist' | 'cards_shown' | 'cards_mucked' | 'level' | 'eliminated';
+export type EventKind = 'seated' | 'left' | 'leaving' | 'sat_out' | 'sitting_out_next' | 'sat_in' | 'rebuy_pending' | 'rebought' | 'rebuy_dropped' | 'connected' | 'disconnected' | 'hand_started' | 'turn' | 'timed_out' | 'action' | 'board' | 'hand_ended' | 'reserved' | 'reservation_ended' | 'waitlist' | 'cards_shown' | 'cards_mucked' | 'level' | 'eliminated' | 'tournament_finished' | 'tournament_moved';
 
 /** `GET /api/hands/{hand_id}`: a hand the viewer played, with every card they may see. */
 export interface HandDetail {
@@ -813,6 +815,17 @@ export interface MuckCardsMessage {
 	table_id: string;
 }
 
+/**
+ * Whether the page or app is on screen (P11.5): a player whose every socket at a table
+ * says it is not gets a push notification when about 10 seconds of their turn are left.
+ * Optional to send; a client that never sends it counts as on screen while connected.
+ */
+export interface VisibilityMessage {
+	type: 'visibility';
+	table_id: string;
+	visible: boolean;
+}
+
 export interface RelationItem {
 	ref: string;
 	name: string;
@@ -1310,7 +1323,19 @@ export interface TournamentInfo {
 	host: boolean;
 	/** The bots that fill the empty seats at an early start; null for none. */
 	fill: string | null;
+	/** `mtt` for a multi-table tournament; absent (a Sit & Go) before P11.6's MTT. */
+	kind?: TournamentKind;
+	/** An MTT's field: the entrants the bots make it up to at the start. */
+	field?: number | null;
+	/** An MTT's tables still open. */
+	tables?: number | null;
+	/** The MTT table the viewer sits at; a client following another of its tables moves there. */
+	your_table?: string | null;
+	/** An MTT's open tables, to watch one. */
+	table_ids?: string[] | null;
 }
+
+export type TournamentKind = 'sng' | 'mtt';
 
 /** `POST /api/tournaments`: make a Sit-and-Go and take a seat in it. Answers like `POST /api/tables`. */
 export interface NewTournamentRequest {
@@ -1324,6 +1349,10 @@ export interface NewTournamentRequest {
 	bots?: string | null;
 	/** Unlisted; people register with the invite code. */
 	private?: boolean;
+	/** `mtt` for a multi-table tournament (its id starts `mtt_`); a Sit & Go by default. */
+	kind?: TournamentKind;
+	/** An MTT's field, one of the config's `tournament_fields`; bots make it up at the start. */
+	field?: number | null;
 }
 
 /** `POST /api/tournaments/{table_id}/register`: take a seat, paying the buy-in. */
@@ -1388,4 +1417,44 @@ export interface TournamentBoardResponse {
 	entries: TournamentBoardEntry[];
 	/** Whether the viewer can be listed (an account with a username, not hidden). */
 	listed: boolean;
+}
+
+// Push notifications (P11.5): opt-in, per device; nothing is sent without a subscription.
+
+/** Which notifications a player wants. */
+export interface PushPreferences {
+	/** About 10 seconds left on a turn while away from the table. */
+	turn: boolean;
+	/** A friend request. */
+	friends: boolean;
+	/** A friend's invite to a table. */
+	invites: boolean;
+}
+
+/** `GET /api/push`: what this server sends and what the player chose. */
+export interface PushConfigResponse {
+	/** The VAPID public key a browser subscribes with; null when Web Push is not offered. */
+	web_key: string | null;
+	/** Whether the app's notifications (APNs) are offered. */
+	apns: boolean;
+	preferences: PushPreferences;
+	/** How many devices the player subscribed. */
+	subscriptions: number;
+}
+
+export type PushSubscriptionKind = 'web' | 'apns';
+
+/** `POST /api/push/subscriptions`: a browser's subscription, or the app's device token. */
+export interface PushSubscribeRequest {
+	kind: PushSubscriptionKind;
+	/** A Web Push endpoint, or an APNs device token in hex. */
+	endpoint: string;
+	/** For Web Push: the subscription's keys, base64url. */
+	p256dh?: string | null;
+	auth?: string | null;
+}
+
+/** `POST /api/push/unsubscribe`: forget one device's subscription. */
+export interface PushUnsubscribeRequest {
+	endpoint: string;
 }

@@ -37,11 +37,12 @@ import {
 	hands,
 	pokerTables,
 	seats,
-	tournamentResults
+	tournamentResults,
+	tournaments
 } from '../db/schema.ts';
 import { FORMAT as HISTORY_FORMAT, handRecord, type JsonObject } from '../engine/history.ts';
 import { withDeal } from './deal.ts';
-import type { Log, TableRunner, TournamentResult } from './runner.ts';
+import type { Log, TableRunner, TournamentCredit, TournamentResult } from './runner.ts';
 import { consoleLog } from './runner.ts';
 import { FORMAT as SNAPSHOT_FORMAT, READABLE, tableToDict } from './snapshot.ts';
 import type { HandReveal, Table } from './table.ts';
@@ -247,6 +248,45 @@ export class TableStore implements TableStorage {
 			saved.push({ tableId: row.id, name: row.name, state: row.state });
 		}
 		return saved;
+	}
+
+	/**
+	 * Save a multi-table tournament's coordinator state (P11.6), paying its prizes or
+	 * refunds and storing its finishes in the same transaction. A cancelled one's row goes.
+	 */
+	async saveTournament(
+		state: { id: string; status: string },
+		credits: readonly TournamentCredit[],
+		results: readonly TournamentResult[]
+	): Promise<void> {
+		await this.db.transaction(async (tx) => {
+			await this.pay(tx, credits);
+			await this.storeResults(tx, results);
+			if (state.status === 'cancelled') {
+				await tx.delete(tournaments).where(eq(tournaments.id, state.id));
+				return;
+			}
+			const json = state as unknown as Record<string, unknown>;
+			await tx
+				.insert(tournaments)
+				.values({ id: state.id, status: state.status, state: json })
+				.onConflictDoUpdate({
+					target: tournaments.id,
+					set: { status: state.status, state: json, updatedAt: sql`now()` }
+				});
+		});
+	}
+
+	/** The tournaments still registering or running, and finished ones less than a day old. */
+	async loadTournaments(): Promise<unknown[]> {
+		const rows = await this.db
+			.select({ state: tournaments.state })
+			.from(tournaments)
+			.where(
+				sql`${tournaments.status} IN ('registering', 'running') OR (${tournaments.status} = 'finished' AND ${tournaments.updatedAt} > now() - interval '1 day')`
+			)
+			.orderBy(asc(tournaments.createdAt));
+		return rows.map((row) => row.state);
 	}
 
 	/** The stored history document of a finished hand. */

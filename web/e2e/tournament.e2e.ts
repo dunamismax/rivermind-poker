@@ -57,3 +57,32 @@ test('unregistering before the start gives the buy-in back', async ({ page }) =>
 	// Nobody else was in it: its table closes, and the lobby shows the wallet whole again.
 	await expect(wallet).toContainText('20,000');
 });
+
+test('a guest makes a multi-table tournament, starts it with bots and is taken to their table', async ({
+	page,
+	cspViolations
+}) => {
+	await page.goto('/');
+	const section = page.getByRole('region', { name: 'Sit & Go' });
+	await section.getByRole('button', { name: 'New tournament' }).click();
+	await section.getByLabel('Kind').selectOption('mtt');
+	await section.getByLabel('Players').selectOption({ label: '12 players · 2 tables of 6' });
+	await section.getByLabel('Seats a table').selectOption('6');
+	await section.getByRole('button', { name: 'Make it and take a seat' }).click();
+
+	const entry = section.getByRole('listitem').filter({ hasText: 'Free 12-player tournament' });
+	await expect(entry).toContainText('Registering · 1 of 12 players');
+	await expect(entry).toContainText('Registered: your table opens at the start');
+	await entry.getByRole('button', { name: 'Start now' }).click();
+
+	// The lobby takes the player to the table the start dealt them at.
+	const table = page.getByRole('region', { name: 'Table' });
+	await expect(table.getByRole('button', { name: 'Level 1 · 2 tables' })).toBeVisible({
+		timeout: 15_000
+	});
+	await table.getByRole('button', { name: 'Level 1 · 2 tables' }).click();
+	const panel = page.getByRole('dialog', { name: 'Tournament' });
+	await expect(panel).toContainText(/Level 1 · 10\/20 · 12 of 12 left at 2 tables/);
+	await noOverflow(page);
+	expect(cspViolations).toEqual([]);
+});

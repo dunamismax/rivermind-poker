@@ -55,6 +55,12 @@
  *                              /api/auth/google/callback; without them the site offers no
  *                              sign-in and guests play as always. google.ts names the
  *                              variables that point it at another provider, for tests.
+ *   RIVERMIND_VAPID_PUBLIC_KEY, RIVERMIND_VAPID_PRIVATE_KEY, RIVERMIND_VAPID_SUBJECT
+ *                              Web Push's keys (P11.5, push.env on the host); without them
+ *                              no browser is offered notifications.
+ *   RIVERMIND_APNS_KEY_FILE, RIVERMIND_APNS_KEY_ID, RIVERMIND_APNS_TEAM_ID
+ *                              the owner's APNs key (P11.5); the app's notifications stay
+ *                              off until the file exists.
  *   RIVERMIND_CHAMPIONS        a registry extract to check bundles against instead of
  *                              the one this build was made with; for tests that serve
  *                              a synthetic bundle.
@@ -66,6 +72,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { googleFromEnv } from './google.ts';
+import { ApnsSender, apnsConfigFrom, WebPushSender } from './push.ts';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
@@ -806,6 +813,31 @@ function trainedBot(
 	return bot;
 }
 
+/**
+ * Push senders from the environment (P11.5): Web Push with the VAPID keys of the host's
+ * root-only push.env (`RIVERMIND_VAPID_PUBLIC_KEY`, `RIVERMIND_VAPID_PRIVATE_KEY`,
+ * `RIVERMIND_VAPID_SUBJECT`), and APNs only once the owner's key file is there
+ * (`RIVERMIND_APNS_KEY_FILE`, `_KEY_ID`, `_TEAM_ID`): the switch that keeps the app's
+ * notifications off until then. Bad keys leave a sender off, never stop the server.
+ */
+export function pushFromEnv(env: Env): { web: WebPushSender | null; apns: ApnsSender | null } {
+	let web: WebPushSender | null = null;
+	const publicKey = env.RIVERMIND_VAPID_PUBLIC_KEY;
+	const privateKey = env.RIVERMIND_VAPID_PRIVATE_KEY;
+	if (publicKey && privateKey) {
+		try {
+			web = new WebPushSender(
+				{ publicKey, privateKey },
+				env.RIVERMIND_VAPID_SUBJECT || 'https://rivermindpoker.com'
+			);
+		} catch {
+			web = null;
+		}
+	}
+	const apnsConfig = apnsConfigFrom(env);
+	return { web, apns: apnsConfig ? new ApnsSender(apnsConfig) : null };
+}
+
 export function createRuntime(env: Env = process.env): Runtime {
 	const since = Date.now() / 1000;
 	let secret = loadSecret(env);
@@ -823,7 +855,15 @@ export function createRuntime(env: Env = process.env): Runtime {
 	console.log(
 		google ? 'Sign in with Google is offered' : 'No Google client: sign-in is not offered'
 	);
+	const push = pushFromEnv(env);
+	console.log(
+		push.web ? 'Web Push notifications are offered' : 'No VAPID keys: Web Push is not offered'
+	);
+	console.log(
+		push.apns ? 'App notifications (APNs) are on' : 'No APNs key: app notifications are off'
+	);
 	const site = new Site({
+		push,
 		secret,
 		db,
 		google,

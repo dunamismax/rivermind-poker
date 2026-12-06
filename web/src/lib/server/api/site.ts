@@ -19,7 +19,7 @@ import {
 import type { LeaderboardPeriod, LeaderboardRank, LeaderboardResponse } from '../../protocol-v2.ts';
 import type { Database } from '../db/index.ts';
 import type * as p from '../../protocol-v2.ts';
-import { BOT_LABELS } from '../table/runner.ts';
+import { BOT_LABELS, consoleLog } from '../table/runner.ts';
 import {
 	DatabaseAccounts,
 	MemoryAccounts,
@@ -31,6 +31,14 @@ import { publicRef, readSession, type Secret } from './auth.ts';
 import type { GoogleConfig } from './google.ts';
 import { ClientCounts } from './clients.ts';
 import { DatabaseFriends, MemoryFriends, type FriendStore } from './friends.ts';
+import {
+	DatabasePushStore,
+	MemoryPushStore,
+	Notifier,
+	type ApnsSender,
+	type PushStore,
+	type WebPushSender
+} from './push.ts';
 import {
 	boardOrder,
 	DatabaseTournaments,
@@ -118,6 +126,8 @@ export interface SiteOptions {
 	friends?: FriendStore;
 	/** People's tournament finishes (P11.6). */
 	tournaments?: TournamentStore;
+	/** Push notifications (P11.5): where they are kept and how they are sent; none by default. */
+	push?: { store?: PushStore; web?: WebPushSender | null; apns?: ApnsSender | null };
 	/** The app's rate limits; {@link DEFAULT_LIMITS} unless tests turn them off with `UNLIMITED`. */
 	limits?: Readonly<Limits>;
 	/** The bot kinds offered, in order; the simple bots, then the trained ones, by default. */
@@ -141,6 +151,8 @@ export class Site {
 	readonly hands: HandArchive;
 	readonly friends: FriendStore;
 	readonly tournaments: TournamentStore;
+	/** Push notifications (P11.5); sends nothing without a Web Push or APNs sender. */
+	readonly push: Notifier;
 	/** The in-memory archive, when there is no database: tables add their hands to it. */
 	readonly memoryHands: MemoryHands | null;
 	readonly limiters: Limiters;
@@ -185,6 +197,12 @@ export class Site {
 		this.friends = options.friends ?? (db ? new DatabaseFriends(db) : new MemoryFriends());
 		this.tournaments =
 			options.tournaments ?? (db ? new DatabaseTournaments(db) : new MemoryTournaments());
+		this.push = new Notifier(
+			options.push?.store ?? (db ? new DatabasePushStore(db) : new MemoryPushStore()),
+			{ web: options.push?.web ?? null, apns: options.push?.apns ?? null },
+			clock,
+			consoleLog
+		);
 		this.limiters = new Limiters(options.limits ?? DEFAULT_LIMITS);
 		this.trained = options.trained ?? {};
 		this.bots = options.bots ?? [...SIMPLE_BOTS, ...Object.keys(this.trained)];
@@ -402,6 +420,7 @@ export class Site {
 		await this.safety.erase(playerId);
 		await this.friends.erase(playerId);
 		await this.tournaments.erase(playerId);
+		await this.push.store.erase(playerId);
 		await this.wallet.erase(playerId);
 		await this.players.erase(playerId);
 		this.known.delete(playerId);

@@ -17,7 +17,8 @@
 // before them, still load, with neither. Optional keys added since, which an
 // older document lacks: `deal_salts` (P7.9), `voluntary_shown` and
 // `voluntary_mucked` (P8.1), and `tournament` (P11.6), true at a tournament
-// table, whose current blinds are its config's.
+// table, whose current blinds are its config's, and `moved_out`, players on their
+// way to another table of a multi-table tournament with the chips they carry.
 
 import { FormatError, stateFromDict, stateToDict, type JsonObject } from '../engine/history.ts';
 import { dealCommitment, parseSalts } from './deal.ts';
@@ -172,7 +173,8 @@ export function tableToDict(table: Table): JsonObject {
 		...(table.voluntaryMucked.size
 			? { voluntary_mucked: [...table.voluntaryMucked].sort((a, b) => a - b) }
 			: {}),
-		...(table.tournament ? { tournament: true } : {})
+		...(table.tournament ? { tournament: true } : {}),
+		...(table.movedOut.length ? { moved_out: table.movedOut.map((m) => ({ ...m })) } : {})
 	};
 }
 
@@ -265,6 +267,20 @@ export function tableFromDict(data: unknown, clock?: () => number): Table {
 			});
 		}
 		table.tournament = data.tournament === true;
+		if (Array.isArray(data.moved_out)) {
+			table.movedOut = data.moved_out.map((m) => {
+				if (!isObject(m) || typeof m.playerId !== 'string' || typeof m.name !== 'string') {
+					throw new Bad('a moved-out player must name who');
+				}
+				return {
+					playerId: m.playerId,
+					name: m.name,
+					bot: typeof m.bot === 'string' ? m.bot : null,
+					chips: int(m.chips, 'moved_out chips'),
+					away: m.away === true
+				};
+			});
+		}
 		if (Array.isArray(data.voluntary_shown)) {
 			for (const s of data.voluntary_shown) {
 				const seat = int(s, 'voluntary_shown');

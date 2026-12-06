@@ -312,6 +312,11 @@ export class TableRunner {
 	 * {@link takeTournamentCredits}.
 	 */
 	readonly tournament: TournamentState | null;
+	/**
+	 * At a multi-table tournament's table (P11.6): where a player sits in the tournament and
+	 * its tables, from its coordinator, for the views. Not saved: the coordinator sets it.
+	 */
+	mttLookup: ((playerId: string) => { yourTable: string | null; tables: string[] }) | null = null;
 	/** Prizes and refunds not yet taken by a hook, which pays them with the next save. */
 	private tournamentCredits: TournamentCredit[] = [];
 	/** Finishes not yet taken by a hook, which stores them with the next save. */
@@ -406,7 +411,7 @@ export class TableRunner {
 	 */
 	private tournamentStep(): void {
 		const state = this.tournament;
-		if (state === null) return;
+		if (state === null || state.mtt !== undefined) return; // an MTT's coordinator does the rest
 		const table = this.table;
 		const now = this.options.clock.now();
 		if (state.status === 'registering') {
@@ -484,6 +489,51 @@ export class TableRunner {
 		});
 	}
 
+	/** The table's multi-table tournament is over (P11.6): no more hands, and its people are told. */
+	tournamentOver(): Promise<void> {
+		return this.change(() => {
+			if (this.isClosed) return;
+			this.table.tournament = false;
+			this.table.note('tournament_finished', {});
+		});
+	}
+
+	/** Seat an entrant of this table's multi-table tournament, with the chips they bring (P11.6). */
+	seatEntrant(
+		seat: number,
+		playerId: string,
+		name: string,
+		stack: number,
+		bot: string | null,
+		away = false
+	): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			this.table.seatEntrant(seat, playerId, name, stack, bot, away);
+		});
+	}
+
+	/**
+	 * Take an entrant out to move them (P11.6): at once between their hands, or when the
+	 * hand they are in ends (null then). Either way they wait in `table.movedOut`.
+	 */
+	takeOut(playerId: string): Promise<number | null> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			if (this.table.seatOf(playerId) === null) return null;
+			return this.table.takeOut(playerId);
+		});
+	}
+
+	/** A moved entrant is seated at their new table: forget them here (P11.6). */
+	moved(playerId: string): Promise<void> {
+		return this.change(() => {
+			if (this.isClosed) return;
+			this.table.moved(playerId);
+			this.table.note('tournament_moved', {});
+		});
+	}
+
 	/** Prizes and refunds owed since the last take; a hook pays them with its save. */
 	takeTournamentCredits(): TournamentCredit[] {
 		return this.tournamentCredits.splice(0);
@@ -502,6 +552,7 @@ export class TableRunner {
 	tournamentRefunds(): TournamentCredit[] {
 		const state = this.tournament;
 		if (state === null || state.status === 'finished' || state.status === 'cancelled') return [];
+		if (state.mtt !== undefined) return []; // the coordinator gives an MTT's entries back
 		const people =
 			state.status === 'running'
 				? state.entrants.filter((e) => e.bot === null).map((e) => e.player_id)
@@ -836,7 +887,9 @@ export class TableRunner {
 		const table = this.table;
 		if (this.tournament !== null && this.tournament.status !== 'running') return false;
 		if (!table.canStart()) return false;
-		if (!this.options.requirePerson) return true;
+		// A multi-table tournament's tables deal with bots alone (P11.6): its people may all
+		// be at other tables, and the field must play on.
+		if (!this.options.requirePerson || this.tournament?.mtt !== undefined) return true;
 		return table.dealtInNext().some((seat) => !this.isBot(seat));
 	}
 

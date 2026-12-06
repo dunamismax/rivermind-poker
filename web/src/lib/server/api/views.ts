@@ -216,7 +216,20 @@ export function tournamentInfo(runner: TableRunner, playerId: string): p.Tournam
 			you: place.player_id === playerId
 		})),
 		host: state.host === playerId,
-		fill: state.fill
+		fill: state.fill,
+		...(state.mtt !== undefined ? mttFields(runner, playerId) : {})
+	};
+}
+
+/** What a multi-table tournament's table adds for the viewer (P11.6). */
+function mttFields(runner: TableRunner, playerId: string): Partial<p.TournamentInfo> {
+	const where = runner.mttLookup?.(playerId) ?? { yourTable: null, tables: [runner.tableId] };
+	return {
+		kind: 'mtt',
+		field: runner.tournament!.entrants.length,
+		tables: where.tables.length,
+		your_table: where.yourTable,
+		table_ids: where.tables
 	};
 }
 

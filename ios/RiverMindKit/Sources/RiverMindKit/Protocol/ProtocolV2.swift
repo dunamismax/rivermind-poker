@@ -403,6 +403,7 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case react(ReactMessage)
     case showCards(ShowCardsMessage)
     case muckCards(MuckCardsMessage)
+    case visibility(VisibilityMessage)
 
     /// The `type` that names the message.
     public var type: String {
@@ -418,6 +419,7 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case .react: "react"
         case .showCards: "show_cards"
         case .muckCards: "muck_cards"
+        case .visibility: "visibility"
         }
     }
 
@@ -439,6 +441,7 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case "react": self = .react(try ReactMessage(from: decoder))
         case "show_cards": self = .showCards(try ShowCardsMessage(from: decoder))
         case "muck_cards": self = .muckCards(try MuckCardsMessage(from: decoder))
+        case "visibility": self = .visibility(try VisibilityMessage(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .tag, in: try decoder.container(keyedBy: TagKey.self),
@@ -459,6 +462,7 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case let .react(message): try message.encode(to: encoder)
         case let .showCards(message): try message.encode(to: encoder)
         case let .muckCards(message): try message.encode(to: encoder)
+        case let .visibility(message): try message.encode(to: encoder)
         }
     }
 }
@@ -1120,6 +1124,8 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
     public var tournamentBuyIns: [Int]?
     /// Level lengths a Sit-and-Go may have, in seconds (P11.6).
     public var tournamentLevelSeconds: [Int]?
+    /// Field sizes a multi-table tournament may have (P11.6).
+    public var tournamentFields: [Int]?
 
     public init(
         protocolVersion: Int,
@@ -1131,7 +1137,8 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         oldestAppBuild: Int? = nil,
         signIn: [SignInProvider]? = nil,
         tournamentBuyIns: [Int]? = nil,
-        tournamentLevelSeconds: [Int]? = nil
+        tournamentLevelSeconds: [Int]? = nil,
+        tournamentFields: [Int]? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.bots = bots
@@ -1143,6 +1150,7 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         self.signIn = signIn
         self.tournamentBuyIns = tournamentBuyIns
         self.tournamentLevelSeconds = tournamentLevelSeconds
+        self.tournamentFields = tournamentFields
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1156,6 +1164,7 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         case signIn = "sign_in"
         case tournamentBuyIns = "tournament_buy_ins"
         case tournamentLevelSeconds = "tournament_level_seconds"
+        case tournamentFields = "tournament_fields"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1170,6 +1179,7 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         signIn = try container.decodeIfPresent([SignInProvider].self, forKey: .signIn)
         tournamentBuyIns = try container.decodeIfPresent([Int].self, forKey: .tournamentBuyIns)
         tournamentLevelSeconds = try container.decodeIfPresent([Int].self, forKey: .tournamentLevelSeconds)
+        tournamentFields = try container.decodeIfPresent([Int].self, forKey: .tournamentFields)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1184,6 +1194,7 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
         try container.encodeIfPresent(signIn, forKey: .signIn)
         try container.encodeIfPresent(tournamentBuyIns, forKey: .tournamentBuyIns)
         try container.encodeIfPresent(tournamentLevelSeconds, forKey: .tournamentLevelSeconds)
+        try container.encodeIfPresent(tournamentFields, forKey: .tournamentFields)
     }
 }
 
@@ -1439,6 +1450,8 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
     public static let cardsMucked = EventKind(rawValue: "cards_mucked")
     public static let level = EventKind(rawValue: "level")
     public static let eliminated = EventKind(rawValue: "eliminated")
+    public static let tournamentFinished = EventKind(rawValue: "tournament_finished")
+    public static let tournamentMoved = EventKind(rawValue: "tournament_moved")
 
     /// The values this build knows, in the protocol's order.
     public static let known: [EventKind] = [
@@ -1466,6 +1479,8 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
         .cardsMucked,
         .level,
         .eliminated,
+        .tournamentFinished,
+        .tournamentMoved,
     ]
 
     /// Whether this build knows the value.
@@ -4170,6 +4185,43 @@ public struct MuckCardsMessage: Codable, Sendable, Hashable {
     }
 }
 
+/// Whether the page or app is on screen (P11.5): a player whose every socket at a table
+/// says it is not gets a push notification when about 10 seconds of their turn are left.
+/// Optional to send; a client that never sends it counts as on screen while connected.
+public struct VisibilityMessage: Codable, Sendable, Hashable {
+    public static let type = "visibility"
+
+    public var tableID: String
+    public var visible: Bool
+
+    public init(
+        tableID: String,
+        visible: Bool
+    ) {
+        self.tableID = tableID
+        self.visible = visible
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+        case visible
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        visible = try container.decode(Bool.self, forKey: .visible)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+        try container.encode(visible, forKey: .visible)
+    }
+}
+
 public struct RelationItem: Codable, Sendable, Hashable {
     public var ref: String
     public var name: String
@@ -6530,6 +6582,27 @@ public struct TournamentInfo: Codable, Sendable, Hashable {
     public var host: Bool
     /// The bots that fill the empty seats at an early start; null for none.
     public var fill: String?
+    /// `mtt` for a multi-table tournament; absent (a Sit & Go) before P11.6's MTT.
+    public var kind: TournamentKind?
+    /// An MTT's field: the entrants the bots make it up to at the start.
+    public var field: Int?
+    /// An MTT's tables still open.
+    public var tables: Int?
+    /// The MTT table the viewer sits at; a client following another of its tables moves there.
+    public var yourTable: String?
+    /// An MTT's open tables, to watch one.
+    public var tableIds: [String]?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case field
+        case tables
+        case yourTable
+        case tableIds
+    }
 
     public init(
         status: TournamentStatus,
@@ -6551,7 +6624,13 @@ public struct TournamentInfo: Codable, Sendable, Hashable {
         payouts: [Int],
         places: [TournamentPlace],
         host: Bool,
-        fill: String? = nil
+        fill: String? = nil,
+        kind: TournamentKind? = nil,
+        field: Int? = nil,
+        tables: Int? = nil,
+        yourTable: String? = nil,
+        tableIds: [String]? = nil,
+        nulls: Set<Null> = []
     ) {
         self.status = status
         self.buyIn = buyIn
@@ -6573,6 +6652,12 @@ public struct TournamentInfo: Codable, Sendable, Hashable {
         self.places = places
         self.host = host
         self.fill = fill
+        self.kind = kind
+        self.field = field
+        self.tables = tables
+        self.yourTable = yourTable
+        self.tableIds = tableIds
+        self.nulls = nulls
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6596,6 +6681,11 @@ public struct TournamentInfo: Codable, Sendable, Hashable {
         case places
         case host
         case fill
+        case kind
+        case field
+        case tables
+        case yourTable = "your_table"
+        case tableIds = "table_ids"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -6620,6 +6710,15 @@ public struct TournamentInfo: Codable, Sendable, Hashable {
         places = try container.decode([TournamentPlace].self, forKey: .places)
         host = try container.decode(Bool.self, forKey: .host)
         fill = try container.decodeIfPresent(String.self, forKey: .fill)
+        kind = try container.decodeIfPresent(TournamentKind.self, forKey: .kind)
+        field = try container.decodeIfPresent(Int.self, forKey: .field)
+        tables = try container.decodeIfPresent(Int.self, forKey: .tables)
+        yourTable = try container.decodeIfPresent(String.self, forKey: .yourTable)
+        tableIds = try container.decodeIfPresent([String].self, forKey: .tableIds)
+        if container.contains(.field), try container.decodeNil(forKey: .field) { nulls.insert(.field) }
+        if container.contains(.tables), try container.decodeNil(forKey: .tables) { nulls.insert(.tables) }
+        if container.contains(.yourTable), try container.decodeNil(forKey: .yourTable) { nulls.insert(.yourTable) }
+        if container.contains(.tableIds), try container.decodeNil(forKey: .tableIds) { nulls.insert(.tableIds) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -6644,7 +6743,42 @@ public struct TournamentInfo: Codable, Sendable, Hashable {
         try container.encode(places, forKey: .places)
         try container.encode(host, forKey: .host)
         if let fill { try container.encode(fill, forKey: .fill) } else { try container.encodeNil(forKey: .fill) }
+        try container.encodeIfPresent(kind, forKey: .kind)
+        if let field { try container.encode(field, forKey: .field) } else if nulls.contains(.field) { try container.encodeNil(forKey: .field) }
+        if let tables { try container.encode(tables, forKey: .tables) } else if nulls.contains(.tables) { try container.encodeNil(forKey: .tables) }
+        if let yourTable { try container.encode(yourTable, forKey: .yourTable) } else if nulls.contains(.yourTable) { try container.encodeNil(forKey: .yourTable) }
+        if let tableIds { try container.encode(tableIds, forKey: .tableIds) } else if nulls.contains(.tableIds) { try container.encodeNil(forKey: .tableIds) }
     }
+}
+
+/// A value this build does not know decodes as itself.
+public struct TournamentKind: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let sng = TournamentKind(rawValue: "sng")
+    public static let mtt = TournamentKind(rawValue: "mtt")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [TournamentKind] = [
+        .sng,
+        .mtt,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
 }
 
 /// `POST /api/tournaments`: make a Sit-and-Go and take a seat in it. Answers like `POST /api/tables`.
@@ -6659,6 +6793,10 @@ public struct NewTournamentRequest: Codable, Sendable, Hashable {
     public var bots: String?
     /// Unlisted; people register with the invite code.
     public var isPrivate: Bool?
+    /// `mtt` for a multi-table tournament (its id starts `mtt_`); a Sit & Go by default.
+    public var kind: TournamentKind?
+    /// An MTT's field, one of the config's `tournament_fields`; bots make it up at the start.
+    public var field: Int?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -6666,6 +6804,7 @@ public struct NewTournamentRequest: Codable, Sendable, Hashable {
     /// An optional field that may be written as null.
     public enum Null: Sendable, Hashable {
         case bots
+        case field
     }
 
     public init(
@@ -6674,6 +6813,8 @@ public struct NewTournamentRequest: Codable, Sendable, Hashable {
         levelSeconds: Int? = nil,
         bots: String? = nil,
         isPrivate: Bool? = nil,
+        kind: TournamentKind? = nil,
+        field: Int? = nil,
         nulls: Set<Null> = []
     ) {
         self.seats = seats
@@ -6681,6 +6822,8 @@ public struct NewTournamentRequest: Codable, Sendable, Hashable {
         self.levelSeconds = levelSeconds
         self.bots = bots
         self.isPrivate = isPrivate
+        self.kind = kind
+        self.field = field
         self.nulls = nulls
     }
 
@@ -6690,6 +6833,8 @@ public struct NewTournamentRequest: Codable, Sendable, Hashable {
         case levelSeconds = "level_seconds"
         case bots
         case isPrivate = "private"
+        case kind
+        case field
     }
 
     public init(from decoder: any Decoder) throws {
@@ -6699,7 +6844,10 @@ public struct NewTournamentRequest: Codable, Sendable, Hashable {
         levelSeconds = try container.decodeIfPresent(Int.self, forKey: .levelSeconds)
         bots = try container.decodeIfPresent(String.self, forKey: .bots)
         isPrivate = try container.decodeIfPresent(Bool.self, forKey: .isPrivate)
+        kind = try container.decodeIfPresent(TournamentKind.self, forKey: .kind)
+        field = try container.decodeIfPresent(Int.self, forKey: .field)
         if container.contains(.bots), try container.decodeNil(forKey: .bots) { nulls.insert(.bots) }
+        if container.contains(.field), try container.decodeNil(forKey: .field) { nulls.insert(.field) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -6709,6 +6857,8 @@ public struct NewTournamentRequest: Codable, Sendable, Hashable {
         try container.encodeIfPresent(levelSeconds, forKey: .levelSeconds)
         if let bots { try container.encode(bots, forKey: .bots) } else if nulls.contains(.bots) { try container.encodeNil(forKey: .bots) }
         try container.encodeIfPresent(isPrivate, forKey: .isPrivate)
+        try container.encodeIfPresent(kind, forKey: .kind)
+        if let field { try container.encode(field, forKey: .field) } else if nulls.contains(.field) { try container.encodeNil(forKey: .field) }
     }
 }
 
@@ -7012,5 +7162,204 @@ public struct TournamentBoardResponse: Codable, Sendable, Hashable {
         try container.encode(period, forKey: .period)
         try container.encode(entries, forKey: .entries)
         try container.encode(listed, forKey: .listed)
+    }
+}
+
+/// Which notifications a player wants.
+public struct PushPreferences: Codable, Sendable, Hashable {
+    /// About 10 seconds left on a turn while away from the table.
+    public var turn: Bool
+    /// A friend request.
+    public var friends: Bool
+    /// A friend's invite to a table.
+    public var invites: Bool
+
+    public init(
+        turn: Bool,
+        friends: Bool,
+        invites: Bool
+    ) {
+        self.turn = turn
+        self.friends = friends
+        self.invites = invites
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case turn
+        case friends
+        case invites
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        turn = try container.decode(Bool.self, forKey: .turn)
+        friends = try container.decode(Bool.self, forKey: .friends)
+        invites = try container.decode(Bool.self, forKey: .invites)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(turn, forKey: .turn)
+        try container.encode(friends, forKey: .friends)
+        try container.encode(invites, forKey: .invites)
+    }
+}
+
+/// `GET /api/push`: what this server sends and what the player chose.
+public struct PushConfigResponse: Codable, Sendable, Hashable {
+    /// The VAPID public key a browser subscribes with; null when Web Push is not offered.
+    public var webKey: String?
+    /// Whether the app's notifications (APNs) are offered.
+    public var apns: Bool
+    public var preferences: PushPreferences
+    /// How many devices the player subscribed.
+    public var subscriptions: Int
+
+    public init(
+        webKey: String? = nil,
+        apns: Bool,
+        preferences: PushPreferences,
+        subscriptions: Int
+    ) {
+        self.webKey = webKey
+        self.apns = apns
+        self.preferences = preferences
+        self.subscriptions = subscriptions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case webKey = "web_key"
+        case apns
+        case preferences
+        case subscriptions
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        webKey = try container.decodeIfPresent(String.self, forKey: .webKey)
+        apns = try container.decode(Bool.self, forKey: .apns)
+        preferences = try container.decode(PushPreferences.self, forKey: .preferences)
+        subscriptions = try container.decode(Int.self, forKey: .subscriptions)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let webKey { try container.encode(webKey, forKey: .webKey) } else { try container.encodeNil(forKey: .webKey) }
+        try container.encode(apns, forKey: .apns)
+        try container.encode(preferences, forKey: .preferences)
+        try container.encode(subscriptions, forKey: .subscriptions)
+    }
+}
+
+/// A value this build does not know decodes as itself.
+public struct PushSubscriptionKind: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let web = PushSubscriptionKind(rawValue: "web")
+    public static let apns = PushSubscriptionKind(rawValue: "apns")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [PushSubscriptionKind] = [
+        .web,
+        .apns,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// `POST /api/push/subscriptions`: a browser's subscription, or the app's device token.
+public struct PushSubscribeRequest: Codable, Sendable, Hashable {
+    public var kind: PushSubscriptionKind
+    /// A Web Push endpoint, or an APNs device token in hex.
+    public var endpoint: String
+    /// For Web Push: the subscription's keys, base64url.
+    public var p256dh: String?
+    public var auth: String?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case p256dh
+        case auth
+    }
+
+    public init(
+        kind: PushSubscriptionKind,
+        endpoint: String,
+        p256dh: String? = nil,
+        auth: String? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.kind = kind
+        self.endpoint = endpoint
+        self.p256dh = p256dh
+        self.auth = auth
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case endpoint
+        case p256dh
+        case auth
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(PushSubscriptionKind.self, forKey: .kind)
+        endpoint = try container.decode(String.self, forKey: .endpoint)
+        p256dh = try container.decodeIfPresent(String.self, forKey: .p256dh)
+        auth = try container.decodeIfPresent(String.self, forKey: .auth)
+        if container.contains(.p256dh), try container.decodeNil(forKey: .p256dh) { nulls.insert(.p256dh) }
+        if container.contains(.auth), try container.decodeNil(forKey: .auth) { nulls.insert(.auth) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(endpoint, forKey: .endpoint)
+        if let p256dh { try container.encode(p256dh, forKey: .p256dh) } else if nulls.contains(.p256dh) { try container.encodeNil(forKey: .p256dh) }
+        if let auth { try container.encode(auth, forKey: .auth) } else if nulls.contains(.auth) { try container.encodeNil(forKey: .auth) }
+    }
+}
+
+/// `POST /api/push/unsubscribe`: forget one device's subscription.
+public struct PushUnsubscribeRequest: Codable, Sendable, Hashable {
+    public var endpoint: String
+
+    public init(
+        endpoint: String
+    ) {
+        self.endpoint = endpoint
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case endpoint
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        endpoint = try container.decode(String.self, forKey: .endpoint)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(endpoint, forKey: .endpoint)
     }
 }

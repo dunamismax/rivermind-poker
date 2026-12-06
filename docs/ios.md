@@ -276,6 +276,7 @@ App Store Connect asks for a privacy label, an age rating and the app's use of e
 | Hiding an account from the leaderboards (P11.3) | `PUT /api/account/listed` | one yes or no on the player |
 | Friend requests by username, and invites to tables (P11.4) | the API | who asked whom and when, until either removes it; an invite only in the server's memory, for 15 minutes |
 | Registering for a Sit & Go (P11.6) | the API | the entry and prize in the ledger, and each finish: the place, how many played, the buy-in and the prize, in play chips |
+| Notifications (P11.5), only once the server offers APNs (the owner's key on the host; off today) and the person allows them | `POST /api/push/subscriptions` | the phone's APNs device token and which notifications the person chose, until they are turned off, the account signs out everywhere or is deleted |
 | Voice: MLS handshakes, mediasoup's requests and each Opus frame sealed with SFrame | `/voice` and the media port | nothing: the service relays frames it cannot open and logs counts, durations and errors |
 | The network address, with every request | by the connection itself | Caddy's access log, deleted after seven days; keyed hashes in safety signals and reports |
 

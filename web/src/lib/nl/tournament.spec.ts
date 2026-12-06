@@ -4,6 +4,7 @@ import type { TableSummary, TournamentInfo } from '../protocol-v2.ts';
 import {
 	canStart,
 	clockText,
+	fieldChoice,
 	lobbyAction,
 	nextLevelLine,
 	ordinal,
@@ -11,6 +12,7 @@ import {
 	prizeLine,
 	speedChoice,
 	statusLine,
+	tableToFollow,
 	tournamentTag,
 	yourResult
 } from './tournament.ts';
@@ -81,6 +83,34 @@ describe('tournament words', () => {
 			'You finished 3rd of 6.'
 		);
 		expect(yourResult(info())).toBeNull();
+	});
+
+	it('says where a multi-table tournament stands, and which table to follow', () => {
+		const mtt = (over: Partial<TournamentInfo> = {}) =>
+			info({ kind: 'mtt', field: 18, tables: 2, seats: 9, entrants: 18, left: 11, ...over });
+		expect(statusLine(mtt())).toBe('Level 3 · 25/50 · 11 of 18 left at 2 tables');
+		expect(statusLine(mtt({ tables: 1 }))).toBe('Level 3 · 25/50 · 11 of 18 left at 1 table');
+		expect(statusLine(mtt({ status: 'registering', entrants: 4 }))).toBe(
+			'Registering · 4 of 18 players'
+		);
+		expect(tournamentTag(mtt())).toBe('Level 3 · 2 tables');
+		expect(fieldChoice(18, 9)).toBe('18 players · 2 tables of 9');
+		expect(tableToFollow(mtt({ your_table: 'b' }), 'a')).toBe('b');
+		expect(tableToFollow(mtt({ your_table: 'a' }), 'a')).toBeNull();
+		expect(tableToFollow(mtt({ your_table: null }), 'a')).toBeNull();
+		expect(canStart(mtt({ status: 'registering', host: true, entrants: 1 }))).toBe(true);
+		expect(canStart(mtt({ status: 'registering', host: true, entrants: 1, fill: null }))).toBe(
+			false
+		);
+		const summary = (over: Partial<TableSummary>) =>
+			({ seated: false, free_seats: 5, ...over }) as TableSummary;
+		expect(lobbyAction(summary({ tournament: mtt({ status: 'registering' }) }))).toBe('register');
+		expect(lobbyAction(summary({ seated: true, tournament: mtt({ status: 'registering' }) }))).toBe(
+			'registered'
+		);
+		expect(lobbyAction(summary({ seated: true, tournament: mtt({ your_table: 't' }) }))).toBe(
+			'open'
+		);
 	});
 
 	it('offers the host an early start, and the lobby the right button', () => {

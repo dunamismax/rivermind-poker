@@ -196,6 +196,19 @@ export class NlConnection {
 		this.#clearTimer =
 			options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 		this.#now = options.now ?? (() => Date.now() / 1000);
+		// Whether the page is on screen (P11.5): a player away from the tab is pushed a
+		// notification when their turn is about to run out, if they asked for that.
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', () => this.#sendVisibility());
+		}
+	}
+
+	#sendVisibility(): void {
+		const socket = this.#socket;
+		const tableId = this.tableId;
+		if (!socket || !tableId || !this.connected || typeof document === 'undefined') return;
+		const visible = document.visibilityState !== 'hidden';
+		socket.send(JSON.stringify({ type: 'visibility', table_id: tableId, visible }));
 	}
 
 	/**
@@ -231,18 +244,21 @@ export class NlConnection {
 	/** Make a Sit-and-Go and follow its table, where the player has a seat (P11.6). */
 	async newTournament(request: NewTournamentRequest): Promise<void> {
 		const created = await this.#withSession(() => createTournament(request, this.#fetch));
+		void this.refreshBalance();
+		// A multi-table tournament has no table till it starts; the lobby takes the player there.
+		if (request.kind === 'mtt') return;
 		this.#autoSit = null;
 		this.madePrivate = request.private ? created.table_id : null;
 		this.#follow(created.table_id);
-		void this.refreshBalance();
 	}
 
 	/** Register for a tournament and follow its table (P11.6). */
 	async registerTournament(tableId: string, invite: string | null = null): Promise<void> {
 		await this.#withSession(() => registerTournament(tableId, invite, this.#fetch));
+		void this.refreshBalance();
+		if (tableId.startsWith('mtt_')) return; // its table opens at the start
 		this.#autoSit = null;
 		this.#follow(tableId);
-		void this.refreshBalance();
 	}
 
 	/**
@@ -502,6 +518,9 @@ export class NlConnection {
 			this.connected = true;
 			socket.send(JSON.stringify({ type: 'hello', protocol: 2 }));
 			socket.send(JSON.stringify({ type: 'join_table', table_id: tableId }));
+			if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+				this.#sendVisibility();
+			}
 		};
 		socket.onmessage = (event) => {
 			if (this.#socket === socket) this.#receive(event.data);

@@ -53,6 +53,30 @@ import Testing
         #expect(TournamentWords.yourResult(info()) == nil)
     }
 
+    @Test func saysWhereAMultiTableTournamentStands() {
+        func mtt(_ status: TournamentStatus = .running, entrants: Int = 18, tables: Int = 2,
+                 host: Bool = false, fill: String? = "heuristic", yourTable: String? = nil) -> TournamentInfo {
+            var info = info(status: status, entrants: entrants, host: host, fill: fill)
+            info.kind = .mtt
+            info.field = 18
+            info.tables = tables
+            info.seats = 9
+            info.left = 11
+            info.yourTable = yourTable
+            return info
+        }
+        #expect(TournamentWords.status(mtt()) == "Level 3 · 25/50 · 11 of 18 left at 2 tables")
+        #expect(TournamentWords.status(mtt(tables: 1)) == "Level 3 · 25/50 · 11 of 18 left at 1 table")
+        #expect(TournamentWords.status(mtt(.registering, entrants: 4)) == "Registering · 4 of 18 players")
+        #expect(TournamentWords.tag(mtt()) == "Level 3 · 2 tables")
+        #expect(TournamentWords.field(18, seats: 9) == "18 players · 2 tables of 9")
+        #expect(TournamentWords.tableToFollow(mtt(yourTable: "b"), shown: "a") == "b")
+        #expect(TournamentWords.tableToFollow(mtt(yourTable: "a"), shown: "a") == nil)
+        #expect(TournamentWords.tableToFollow(mtt(), shown: "a") == nil)
+        #expect(TournamentWords.canStart(mtt(.registering, entrants: 1, host: true)))
+        #expect(!TournamentWords.canStart(mtt(.registering, entrants: 1, host: true, fill: nil)))
+    }
+
     @Test func offersTheHostAnEarlyStart() {
         #expect(TournamentWords.canStart(info(status: .registering, entrants: 1, host: true)))
         #expect(!TournamentWords.canStart(info(status: .registering, entrants: 1, host: true, fill: nil)))

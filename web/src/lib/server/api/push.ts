@@ -1,0 +1,490 @@
+/**
+ * Push notifications (P11.5): a turn about to run out while the player is away from the
+ * table, a friend request, and a friend's invite to a table, sent by Web Push to the
+ * browsers a player turned them on in and, once the owner's APNs key is on the host, to
+ * the iPhone app. Opt-in only: nothing is sent to a player who did not subscribe, and
+ * each kind can be turned off. Rate-limited per player and kind. A subscription the push
+ * service says is gone is dropped; signing out everywhere or deleting the player drops
+ * them all. Nothing is sent to any third party but the browser's own push service (or
+ * Apple's), and the message is sealed to the browser's key (push-crypto.ts).
+ */
+import { readFileSync } from 'node:fs';
+import { connect, type ClientHttp2Session } from 'node:http2';
+import { createPrivateKey, sign } from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import type { Database } from '../db/index.ts';
+import { pushSettings, pushSubscriptions } from '../db/schema.ts';
+import type { Log } from '../table/runner.ts';
+import {
+	encryptPush,
+	vapidAuthorization,
+	vapidKeysValid,
+	type SubscriptionKeys,
+	type VapidKeys
+} from './push-crypto.ts';
+
+export type PushKind = 'turn' | 'friend' | 'invite';
+
+/** What a player turned on; all three once they subscribe. */
+export interface PushPreferences {
+	turn: boolean;
+	friends: boolean;
+	invites: boolean;
+}
+
+export const DEFAULT_PREFERENCES: PushPreferences = { turn: true, friends: true, invites: true };
+
+export interface PushSubscriptionRecord {
+	id: string;
+	playerId: string;
+	kind: 'web' | 'apns';
+	/** A Web Push endpoint, or an APNs device token. */
+	endpoint: string;
+	p256dh: string | null;
+	auth: string | null;
+}
+
+/** What a notification says, and where it opens. */
+export interface Notice {
+	kind: PushKind;
+	title: string;
+	body: string;
+	/** A path on the site. */
+	url: string;
+	/** Notifications with one tag replace each other. */
+	tag: string;
+}
+
+/** The most subscriptions one player keeps; the oldest goes when another is added. */
+export const MAX_SUBSCRIPTIONS = 10;
+/** The least time between two notifications of one kind to one player, in seconds. */
+export const KIND_GAP_SECONDS: Readonly<Record<PushKind, number>> = {
+	turn: 20,
+	friend: 30,
+	invite: 30
+};
+/** The most notifications to one player in an hour. */
+export const HOURLY_LIMIT = 30;
+
+/**
+ * Push services a Web Push endpoint may be at: the browsers' own. Any other host is
+ * refused, so a subscription can never make the server call somewhere else.
+ */
+export const PUSH_SERVICES: readonly RegExp[] = [
+	/^fcm\.googleapis\.com$/,
+	/^updates\.push\.services\.mozilla\.com$/,
+	/^web\.push\.apple\.com$/,
+	/(^|\.)notify\.windows\.com$/,
+	/^push\.services\.mozilla\.com$/
+];
+
+export function endpointAllowed(endpoint: string, extra: readonly RegExp[] = []): boolean {
+	let url: URL;
+	try {
+		url = new URL(endpoint);
+	} catch {
+		return false;
+	}
+	if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+	return [...PUSH_SERVICES, ...extra].some((pattern) => pattern.test(url.hostname));
+}
+
+export interface PushStore {
+	subscriptions(playerId: string): Promise<PushSubscriptionRecord[]>;
+	add(record: Omit<PushSubscriptionRecord, 'id'>): Promise<void>;
+	remove(playerId: string, endpoint: string): Promise<boolean>;
+	removeAll(playerId: string): Promise<void>;
+	/** Drop a subscription the push service says is gone. */
+	drop(id: string): Promise<void>;
+	preferences(playerId: string): Promise<PushPreferences>;
+	setPreferences(playerId: string, preferences: PushPreferences): Promise<void>;
+	erase(playerId: string): Promise<void>;
+}
+
+export class MemoryPushStore implements PushStore {
+	private rows: PushSubscriptionRecord[] = [];
+	private readonly prefs = new Map<string, PushPreferences>();
+	private next = 1;
+
+	async subscriptions(playerId: string): Promise<PushSubscriptionRecord[]> {
+		return this.rows.filter((r) => r.playerId === playerId);
+	}
+
+	async add(record: Omit<PushSubscriptionRecord, 'id'>): Promise<void> {
+		this.rows = this.rows.filter((r) => r.endpoint !== record.endpoint);
+		this.rows.push({ ...record, id: String(this.next++) });
+		const mine = this.rows.filter((r) => r.playerId === record.playerId);
+		if (mine.length > MAX_SUBSCRIPTIONS) {
+			const oldest = mine[0];
+			this.rows = this.rows.filter((r) => r !== oldest);
+		}
+	}
+
+	async remove(playerId: string, endpoint: string): Promise<boolean> {
+		const before = this.rows.length;
+		this.rows = this.rows.filter((r) => !(r.playerId === playerId && r.endpoint === endpoint));
+		return this.rows.length < before;
+	}
+
+	async removeAll(playerId: string): Promise<void> {
+		this.rows = this.rows.filter((r) => r.playerId !== playerId);
+	}
+
+	async drop(id: string): Promise<void> {
+		this.rows = this.rows.filter((r) => r.id !== id);
+	}
+
+	async preferences(playerId: string): Promise<PushPreferences> {
+		return this.prefs.get(playerId) ?? DEFAULT_PREFERENCES;
+	}
+
+	async setPreferences(playerId: string, preferences: PushPreferences): Promise<void> {
+		this.prefs.set(playerId, { ...preferences });
+	}
+
+	async erase(playerId: string): Promise<void> {
+		await this.removeAll(playerId);
+		this.prefs.delete(playerId);
+	}
+}
+
+/** Subscriptions and preferences in PostgreSQL; both go with the player. */
+export class DatabasePushStore implements PushStore {
+	readonly db: Database;
+
+	constructor(db: Database) {
+		this.db = db;
+	}
+
+	async subscriptions(playerId: string): Promise<PushSubscriptionRecord[]> {
+		const rows = await this.db
+			.select()
+			.from(pushSubscriptions)
+			.where(eq(pushSubscriptions.playerId, playerId))
+			.orderBy(pushSubscriptions.id);
+		return rows.map((r) => ({
+			id: String(r.id),
+			playerId: r.playerId,
+			kind: r.kind,
+			endpoint: r.endpoint,
+			p256dh: r.p256dh,
+			auth: r.auth
+		}));
+	}
+
+	async add(record: Omit<PushSubscriptionRecord, 'id'>): Promise<void> {
+		await this.db.transaction(async (tx) => {
+			await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, record.endpoint));
+			await tx.insert(pushSubscriptions).values({
+				playerId: record.playerId,
+				kind: record.kind,
+				endpoint: record.endpoint,
+				p256dh: record.p256dh,
+				auth: record.auth
+			});
+			const mine = await tx
+				.select({ id: pushSubscriptions.id })
+				.from(pushSubscriptions)
+				.where(eq(pushSubscriptions.playerId, record.playerId))
+				.orderBy(pushSubscriptions.id);
+			for (const old of mine.slice(0, Math.max(0, mine.length - MAX_SUBSCRIPTIONS))) {
+				await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.id, old.id));
+			}
+		});
+	}
+
+	async remove(playerId: string, endpoint: string): Promise<boolean> {
+		const gone = await this.db
+			.delete(pushSubscriptions)
+			.where(
+				and(eq(pushSubscriptions.playerId, playerId), eq(pushSubscriptions.endpoint, endpoint))
+			)
+			.returning({ id: pushSubscriptions.id });
+		return gone.length > 0;
+	}
+
+	async removeAll(playerId: string): Promise<void> {
+		await this.db.delete(pushSubscriptions).where(eq(pushSubscriptions.playerId, playerId));
+	}
+
+	async drop(id: string): Promise<void> {
+		await this.db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, Number(id)));
+	}
+
+	async preferences(playerId: string): Promise<PushPreferences> {
+		const [row] = await this.db
+			.select()
+			.from(pushSettings)
+			.where(eq(pushSettings.playerId, playerId));
+		return row
+			? { turn: row.turn, friends: row.friends, invites: row.invites }
+			: DEFAULT_PREFERENCES;
+	}
+
+	async setPreferences(playerId: string, p: PushPreferences): Promise<void> {
+		await this.db
+			.insert(pushSettings)
+			.values({ playerId, ...p })
+			.onConflictDoUpdate({ target: pushSettings.playerId, set: { ...p } });
+	}
+
+	/** Rows go with the player's own (ON DELETE CASCADE). */
+	async erase(): Promise<void> {}
+}
+
+/** How a send went: delivered to the push service, gone for good, or failed for now. */
+export type SendResult = 'sent' | 'gone' | 'failed';
+
+export interface PushSender {
+	send(subscription: PushSubscriptionRecord, notice: Notice, now: number): Promise<SendResult>;
+}
+
+/** Web Push to the browsers' push services, VAPID-signed (RFC 8030, 8291, 8292). */
+export class WebPushSender implements PushSender {
+	readonly keys: VapidKeys;
+	readonly subject: string;
+	private readonly fetcher: typeof fetch;
+	readonly extraHosts: readonly RegExp[];
+
+	constructor(
+		keys: VapidKeys,
+		subject: string,
+		options: { fetcher?: typeof fetch; extraHosts?: readonly RegExp[] } = {}
+	) {
+		if (!vapidKeysValid(keys)) throw new RangeError('the VAPID keys are not a matching P-256 pair');
+		this.keys = keys;
+		this.subject = subject;
+		this.fetcher = options.fetcher ?? fetch;
+		this.extraHosts = options.extraHosts ?? [];
+	}
+
+	async send(
+		subscription: PushSubscriptionRecord,
+		notice: Notice,
+		now: number
+	): Promise<SendResult> {
+		if (subscription.kind !== 'web' || !subscription.p256dh || !subscription.auth) return 'gone';
+		if (!endpointAllowed(subscription.endpoint, this.extraHosts)) return 'gone';
+		const keys: SubscriptionKeys = { p256dh: subscription.p256dh, auth: subscription.auth };
+		let body: Buffer;
+		try {
+			body = encryptPush(Buffer.from(JSON.stringify(notice)), keys);
+		} catch {
+			return 'gone';
+		}
+		const response = await this.fetcher(subscription.endpoint, {
+			method: 'POST',
+			headers: {
+				Authorization: vapidAuthorization(subscription.endpoint, this.keys, this.subject, now),
+				'Content-Encoding': 'aes128gcm',
+				'Content-Type': 'application/octet-stream',
+				TTL: notice.kind === 'turn' ? '30' : '3600',
+				Urgency: notice.kind === 'turn' ? 'high' : 'normal',
+				Topic: notice.tag.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'rivermind'
+			},
+			body: new Uint8Array(body),
+			redirect: 'error',
+			signal: AbortSignal.timeout(10_000)
+		}).catch(() => null);
+		if (response === null) return 'failed';
+		await response.body?.cancel().catch(() => {});
+		if (response.status === 404 || response.status === 410) return 'gone';
+		return response.ok ? 'sent' : 'failed';
+	}
+}
+
+/** The owner's APNs auth key, as the host's apns.env names it (P11.5). */
+export interface ApnsConfig {
+	/** The .p8 key's PEM. */
+	key: string;
+	keyId: string;
+	teamId: string;
+	/** The app's bundle id. */
+	topic: string;
+	/** `https://api.push.apple.com`, the sandbox's, or a test's own HTTP/2 server. */
+	origin: string;
+}
+
+/**
+ * The APNs switch: a config only when the key file exists and every name is set, so the
+ * iPhone path stays off until the owner's key is on the host.
+ */
+export function apnsConfigFrom(
+	env: Readonly<Record<string, string | undefined>>
+): ApnsConfig | null {
+	const file = env.RIVERMIND_APNS_KEY_FILE;
+	const keyId = env.RIVERMIND_APNS_KEY_ID;
+	const teamId = env.RIVERMIND_APNS_TEAM_ID;
+	if (!file || !keyId || !teamId) return null;
+	let key: string;
+	try {
+		key = readFileSync(file, 'utf8');
+		createPrivateKey(key);
+	} catch {
+		return null;
+	}
+	return {
+		key,
+		keyId,
+		teamId,
+		topic: env.RIVERMIND_APNS_TOPIC || 'com.rivermindpoker.app',
+		origin: env.RIVERMIND_APNS_ORIGIN || 'https://api.push.apple.com'
+	};
+}
+
+/** Apple's push service over HTTP/2, with a provider token (JWT, ES256) from the .p8 key. */
+export class ApnsSender implements PushSender {
+	readonly config: ApnsConfig;
+	private token: { value: string; at: number } | null = null;
+	private session: ClientHttp2Session | null = null;
+
+	constructor(config: ApnsConfig) {
+		this.config = config;
+	}
+
+	/** A provider token, made again every 50 minutes (Apple refuses one older than an hour). */
+	private bearer(now: number): string {
+		if (this.token && now - this.token.at < 50 * 60) return this.token.value;
+		const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
+		const input = `${b64({ alg: 'ES256', kid: this.config.keyId })}.${b64({ iss: this.config.teamId, iat: Math.floor(now) })}`;
+		const signature = sign('sha256', Buffer.from(input), {
+			key: createPrivateKey(this.config.key),
+			dsaEncoding: 'ieee-p1363'
+		}).toString('base64url');
+		this.token = { value: `${input}.${signature}`, at: now };
+		return this.token.value;
+	}
+
+	private connection(): ClientHttp2Session {
+		if (this.session && !this.session.closed && !this.session.destroyed) return this.session;
+		this.session = connect(this.config.origin);
+		this.session.on('error', () => {
+			this.session = null;
+		});
+		this.session.unref();
+		return this.session;
+	}
+
+	send(subscription: PushSubscriptionRecord, notice: Notice, now: number): Promise<SendResult> {
+		if (subscription.kind !== 'apns' || !/^[0-9a-f]{64,200}$/i.test(subscription.endpoint)) {
+			return Promise.resolve('gone');
+		}
+		const body = JSON.stringify({
+			aps: {
+				alert: { title: notice.title, body: notice.body },
+				sound: 'default',
+				'thread-id': notice.kind
+			},
+			url: notice.url
+		});
+		return new Promise((resolve) => {
+			let session: ClientHttp2Session;
+			try {
+				session = this.connection();
+			} catch {
+				resolve('failed');
+				return;
+			}
+			const request = session.request({
+				':method': 'POST',
+				':path': `/3/device/${subscription.endpoint}`,
+				authorization: `bearer ${this.bearer(now)}`,
+				'apns-topic': this.config.topic,
+				'apns-push-type': 'alert',
+				'apns-priority': notice.kind === 'turn' ? '10' : '5',
+				'apns-collapse-id': notice.tag.slice(0, 64),
+				'content-type': 'application/json'
+			});
+			request.setTimeout(10_000, () => {
+				request.close();
+				resolve('failed');
+			});
+			request.on('response', (headers) => {
+				const status = Number(headers[':status']);
+				request.resume();
+				resolve(status === 200 ? 'sent' : status === 410 || status === 400 ? 'gone' : 'failed');
+			});
+			request.on('error', () => resolve('failed'));
+			request.end(body);
+		});
+	}
+
+	close(): void {
+		this.session?.close();
+		this.session = null;
+	}
+}
+
+/** Sends notices to a player's subscriptions, by their preferences and within the limits. */
+export class Notifier {
+	readonly store: PushStore;
+	readonly web: WebPushSender | null;
+	readonly apns: ApnsSender | null;
+	/** Push services allowed beyond the browsers' own: a test's fake one alone. */
+	readonly extraHosts: readonly RegExp[];
+	private readonly clock: () => number;
+	private readonly log: Log;
+	/** (player, kind) -> when one was last sent; player -> the sends in the last hour. */
+	private readonly last = new Map<string, number>();
+	private readonly hour = new Map<string, number[]>();
+
+	constructor(
+		store: PushStore,
+		senders: { web?: WebPushSender | null; apns?: ApnsSender | null },
+		clock: () => number,
+		log: Log
+	) {
+		this.store = store;
+		this.web = senders.web ?? null;
+		this.extraHosts = this.web?.extraHosts ?? [];
+		this.apns = senders.apns ?? null;
+		this.clock = clock;
+		this.log = log;
+	}
+
+	/** Whether the rate limits let one more of `kind` go to the player now; counts it if so. */
+	private allowed(playerId: string, kind: PushKind, now: number): boolean {
+		const key = `${playerId}\n${kind}`;
+		const last = this.last.get(key);
+		if (last !== undefined && now - last < KIND_GAP_SECONDS[kind]) return false;
+		const recent = (this.hour.get(playerId) ?? []).filter((t) => now - t < 3600);
+		if (recent.length >= HOURLY_LIMIT) return false;
+		recent.push(now);
+		this.hour.set(playerId, recent);
+		this.last.set(key, now);
+		return true;
+	}
+
+	/**
+	 * Send `notice` to every subscription of the player that has its kind turned on. Resolves
+	 * to how many push services took it. Never throws: a notification is a nicety.
+	 */
+	async notify(playerId: string, notice: Notice): Promise<number> {
+		try {
+			const subscriptions = await this.store.subscriptions(playerId);
+			if (!subscriptions.length) return 0;
+			const prefs = await this.store.preferences(playerId);
+			const on =
+				notice.kind === 'turn'
+					? prefs.turn
+					: notice.kind === 'friend'
+						? prefs.friends
+						: prefs.invites;
+			if (!on) return 0;
+			const now = this.clock();
+			if (!this.allowed(playerId, notice.kind, now)) return 0;
+			let sent = 0;
+			for (const subscription of subscriptions) {
+				const sender = subscription.kind === 'web' ? this.web : this.apns;
+				if (sender === null) continue;
+				const result = await sender.send(subscription, notice, now);
+				if (result === 'sent') sent += 1;
+				if (result === 'gone') await this.store.drop(subscription.id);
+			}
+			return sent;
+		} catch (error) {
+			this.log.error('A push notification failed', error);
+			return 0;
+		}
+	}
+}

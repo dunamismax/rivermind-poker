@@ -69,7 +69,9 @@ export const NewTournamentRequest = object({
 	buy_in: optional(int({ ge: 0 }), 0),
 	level_seconds: optional(int({ ge: 1 }), 180),
 	bots: optional(nullable(str({ maxLength: 40 })), 'heuristic' as string | null),
-	private: optional(bool(), false)
+	private: optional(bool(), false),
+	kind: optional(oneOf(['sng', 'mtt'] as const), 'sng' as 'sng' | 'mtt'),
+	field: optional(nullable(int({ ge: 2, le: 100 })), null)
 });
 
 export const TournamentRegisterRequest = object({
@@ -143,8 +145,20 @@ export const ClientMessage = tagged({
 	refresh: object({ type: literal('refresh'), table_id: str() }),
 	react: object({ type: literal('react'), table_id: str(), reaction: oneOf(REACTION_KINDS) }),
 	show_cards: object({ type: literal('show_cards'), table_id: str() }),
-	muck_cards: object({ type: literal('muck_cards'), table_id: str() })
+	muck_cards: object({ type: literal('muck_cards'), table_id: str() }),
+	visibility: object({ type: literal('visibility'), table_id: str(), visible: bool() })
 });
+
+export const PushSubscribeRequest = object({
+	kind: oneOf(['web', 'apns'] as const),
+	endpoint: str({ maxLength: 1024 }),
+	p256dh: optional(nullable(str({ maxLength: 128 })), null),
+	auth: optional(nullable(str({ maxLength: 64 })), null)
+});
+
+export const PushUnsubscribeRequest = object({ endpoint: str({ maxLength: 1024 }) });
+
+export const PushPreferencesRequest = object({ turn: bool(), friends: bool(), invites: bool() });
 
 // Each schema produces exactly its generated type, with defaults filled in.
 
