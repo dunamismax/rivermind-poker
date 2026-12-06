@@ -49,16 +49,16 @@ final class SettingsUITests: XCTestCase {
         var app = try launch()
         openSettings(app)
         let sounds = app.switches["settings.sounds"]
-        XCTAssertTrue(sounds.waitForExistence(timeout: UIWait.sheet))
+        XCTAssertTrue(app.reveal(sounds, swipes: 8))
         let soundsWere = isOn(sounds)
         flip(sounds)
         XCTAssertNotEqual(isOn(sounds), soundsWere)
 
-        // Voice's settings come from the voice page once it has loaded, at the foot of the list.
+        // Voice's settings sit near the foot of the list.
         let pushToTalk = app.switches["settings.voice.pushToTalk"]
-        app.reveal(pushToTalk, swipes: 6)
+        app.reveal(pushToTalk, swipes: 10)
         XCTAssertTrue(pushToTalk.waitForExistence(timeout: UIWait.screen))
-        XCTAssertTrue(app.reveal(pushToTalk, swipes: 6))
+        XCTAssertTrue(app.reveal(pushToTalk, swipes: 10))
         let talkWas = isOn(pushToTalk)
         flipVoice(pushToTalk, to: !talkWas)
         app.buttons["settings.done"].tap()
@@ -66,18 +66,21 @@ final class SettingsUITests: XCTestCase {
         app.terminate()
         app = try launch()
         openSettings(app)
-        XCTAssertNotEqual(isOn(app.switches["settings.sounds"]), soundsWere)
+        let soundsAgain = app.switches["settings.sounds"]
+        XCTAssertTrue(app.reveal(soundsAgain, swipes: 8))
+        XCTAssertNotEqual(isOn(soundsAgain), soundsWere)
         let again = app.switches["settings.voice.pushToTalk"]
-        app.reveal(again, swipes: 6)
+        app.reveal(again, swipes: 10)
         XCTAssertTrue(again.waitForExistence(timeout: UIWait.screen))
-        XCTAssertTrue(app.reveal(again, swipes: 6))
+        XCTAssertTrue(app.reveal(again, swipes: 10))
         XCTAssertNotEqual(isOn(again), talkWas, "the voice page kept it")
 
         // Put both back.
         flipVoice(again, to: talkWas)
-        for _ in 0..<6 where !app.switches["settings.sounds"].isHittable { app.swipeDown() }
-        flip(app.switches["settings.sounds"])
-        XCTAssertEqual(isOn(app.switches["settings.sounds"]), soundsWere)
+        for _ in 0..<10 where !(soundsAgain.exists && soundsAgain.isHittable) { app.swipeDown() }
+        XCTAssertTrue(app.reveal(soundsAgain, swipes: 4))
+        flip(soundsAgain)
+        XCTAssertEqual(isOn(soundsAgain), soundsWere)
         app.buttons["settings.done"].tap()
     }
 }
