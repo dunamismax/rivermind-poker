@@ -3,8 +3,10 @@
 //!   pbs-value generate <bundle> --out <samples.pbs> [--deals 1000] [--seed 0]
 //!     [--threads 3] [--iterations 200] [--stacks 50,100,200] [--perturb 1]
 //!     [--sigma 1.0] [--floor 0.002] [--no-verify]
+//!     [--turn-net <net.json> [--turn-leaves 4] [--turn-iterations 100]]
 //!   pbs-value train <samples.pbs>... --out <net.json> [--valid <samples.pbs>]
 //!     [--hidden 128,128] [--epochs 60] [--batch 64] [--lr 0.001] [--seed 0]
+//!     [--huber 1] [--weight-decay 0] [--weighting uniform|share|reach] [--reach-cap 20]
 //!   pbs-value eval <net.json> <samples.pbs> [--out report.json]
 //!
 //! `generate` plays the bundle's blueprint against itself, deal `i` from
@@ -15,7 +17,13 @@
 //! and every hand's value (`RiverSolve::hand_values`). `--perturb K` adds K
 //! copies of each with both ranges reweighted by strength bin (log-normal
 //! factors of spread `--sigma`), so the network sees beliefs a turn search's
-//! strategy may reach and the blueprint's does not. Deals are shared among
+//! strategy may reach and the blueprint's does not. With `--turn-net`, the
+//! targets are turn-carried instead: the blueprint plays to the turn's start,
+//! a turn search with that network's leaves solves the turn from the
+//! blueprint's ranges there (`--turn-iterations`), and up to `--turn-leaves`
+//! of its leaves, each on a drawn river card, are solved as river PBSs with
+//! the ranges the search's average strategy carries there
+//! (`TurnSolve::leaf_beliefs`): the beliefs a net-led search queries. Deals are shared among
 //! threads and written in deal order, so a file is a function of its settings.
 //!
 //! `train` fits a network to the samples (`ValueNet::train`) and reports the
@@ -27,20 +35,21 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use rivermind_core::bundle::ServingBundle;
 use rivermind_core::duplicate::{deck_for, seed_int};
 use rivermind_core::pbs::{
-    BINS, Example, Sample, SplitMix, TrainSettings, ValueNet, check_down_values, read_samples, soft_bin,
+    BINS, Example, Sample, SplitMix, TrainSettings, ValueNet, Weighting, check_down_values, read_samples, soft_bin,
     strength_percentiles, write_samples,
 };
 use rivermind_core::policy::BlueprintPolicy;
 use rivermind_core::pyrandom::PythonRandom;
 use rivermind_core::search::{F, RiverSolve, SEARCH_RIVER, blueprint_ranges, hands_off};
 use rivermind_core::state::{HandConfig, Street, apply, start_hand};
+use rivermind_core::turn::{TurnSolve, turn_sizes_named};
 use rivermind_core::view::seat_view;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -76,11 +85,19 @@ struct Generate {
     sigma: f64,
     floor: f64,
     verify: bool,
+    /// Turn-carried targets: a network for the turn solves' leaves, the
+    /// leaves kept a deal and the turn solve's iterations.
+    turn_net: Option<Arc<ValueNet>>,
+    turn_leaves: usize,
+    turn_iterations: usize,
 }
 
 /// The solved PBSs of one deal: none when the hand ends before the river or
 /// with nobody behind.
 fn deal_samples(g: &Generate, bundle: &ServingBundle, deal: u64) -> Result<Vec<Sample>, String> {
+    if let Some(net) = &g.turn_net {
+        return turn_samples(g, bundle, deal, net);
+    }
     let config = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
     let stack = g.stacks[(deal % g.stacks.len() as u64) as usize] * config.big_blind;
     let deck = deck_for(g.seed, deal);
@@ -133,6 +150,105 @@ fn deal_samples(g: &Generate, bundle: &ServingBundle, deal: u64) -> Result<Vec<S
     Ok(out)
 }
 
+/// Turn-carried PBSs of one deal (`--turn-net`): the blueprint plays itself
+/// to the turn's start, a turn search with the network's leaves solves the
+/// turn from the blueprint's ranges there, and up to `turn_leaves` of its
+/// leaves (drawn by the square root of their two ranges' masses), each on a
+/// drawn river card, are solved as river PBSs: the beliefs a net-led turn
+/// search reaches and queries, rather than the blueprint's own.
+fn turn_samples(g: &Generate, bundle: &ServingBundle, deal: u64, net: &Arc<ValueNet>) -> Result<Vec<Sample>, String> {
+    let config = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
+    let stack = g.stacks[(deal % g.stacks.len() as u64) as usize] * config.big_blind;
+    let deck = deck_for(g.seed, deal);
+    let mut bots = [BlueprintPolicy::new(bundle).map_err(|e| e.0)?, BlueprintPolicy::new(bundle).map_err(|e| e.0)?];
+    let mut rngs = [0u64, 1].map(|s| PythonRandom::new(seed_int("pbs-seat", &[g.seed, deal, s])));
+    let mut state = start_hand(config, &[Some(stack), Some(stack)], 0, &deck).map_err(|e| e.0)?;
+    loop {
+        let Some(seat) = state.to_act else { return Ok(Vec::new()) };
+        if state.street == Street::Turn {
+            break;
+        }
+        if state.street > Street::Turn {
+            return Ok(Vec::new());
+        }
+        let action = bots[seat].act(&seat_view(&state, seat), &mut rngs[seat]).map_err(|e| e.0)?;
+        state = apply(&state, action).map_err(|e| e.0)?;
+    }
+    let seat = state.to_act.expect("someone acts");
+    let view = seat_view(&state, seat);
+    let bot = &mut bots[seat];
+    bot.probe(&view, &mut rngs[seat].clone());
+    let d = bot.depth_index(&view);
+    let hands = hands_off(&state.board);
+    let ranges =
+        blueprint_ranges(bundle, d, &bot.last_path, &state.board, &hands, g.floor, Street::Turn).map_err(|e| e.0)?;
+    let sizes = turn_sizes_named("search-turn").expect("search-turn sizes");
+    let mut solve =
+        TurnSolve::new_with_value_net(&state, &[], sizes, ranges, hands.clone(), None, bundle, d, 3, net.clone())
+            .map_err(|e| e.0)?;
+    solve.run(g.turn_iterations, None);
+    let leaves = solve.leaf_beliefs();
+    let mut rng = SplitMix::new(seed_int("pbs-turn-leaves", &[g.seed, deal]));
+    let mut weights: Vec<f64> =
+        leaves.iter().map(|(_, r)| (r[0].iter().sum::<f64>() * r[1].iter().sum::<f64>()).max(0.0).sqrt()).collect();
+    let n = state.dealt_in.iter().filter(|&&x| x).count();
+    let mut out = Vec::new();
+    for _ in 0..g.turn_leaves.min(leaves.len()) {
+        let total: f64 = weights.iter().sum();
+        if total <= 0.0 {
+            break;
+        }
+        let mut x = rng.uniform() * total;
+        let mut k = 0;
+        while k + 1 < weights.len() && x >= weights[k] {
+            x -= weights[k];
+            k += 1;
+        }
+        weights[k] = 0.0;
+        let (path, leaf_ranges) = &leaves[k];
+        // A river card the board and the dealt hands leave (the state still
+        // plays its real hands out), put where the deck deals the river.
+        let unseen: Vec<u8> = (0..52u8)
+            .filter(|c| !state.board.contains(c) && !state.hole_cards.iter().flatten().any(|h| h.contains(c)))
+            .collect();
+        let card = unseen[rng.below(unseen.len())];
+        let mut river = state.clone();
+        let at = river.deck.iter().position(|&c| c == card).expect("a card of the deck");
+        river.deck.swap(at, 2 * n + 7);
+        for &a in path {
+            river = apply(&river, a).map_err(|e| e.0)?;
+        }
+        if river.street != Street::River || river.to_act.is_none() || river.board.len() != 5 {
+            return Err(format!("deal {deal}: a leaf's path did not reach the river's start"));
+        }
+        let local = hands_off(&river.board);
+        let ranges: [Vec<f64>; 2] = [0, 1].map(|role| {
+            local
+                .iter()
+                .map(|h| {
+                    let i = hands.iter().position(|x| x == h || *x == [h[1], h[0]]).expect("a turn hand");
+                    leaf_ranges[role][i].max(g.floor * 1e-3)
+                })
+                .collect()
+        });
+        if ranges.iter().any(|r| r.iter().sum::<f64>() <= 0.0) {
+            continue;
+        }
+        let behind = river.seat_order().iter().map(|&s| river.stacks[s]).min().unwrap_or(0);
+        let mut rs =
+            RiverSolve::new(&river, &[], &SEARCH_RIVER, ranges.clone(), local.clone(), None).map_err(|e| e.0)?;
+        rs.run(g.iterations, None);
+        out.push(Sample {
+            board: [river.board[0], river.board[1], river.board[2], river.board[3], river.board[4]],
+            pot: river.pot() as F,
+            behind: behind as F,
+            ranges: ranges.map(|r| r.into_iter().map(|x| x as F).collect()),
+            values: [rs.hand_values(0), rs.hand_values(1)],
+        });
+    }
+    Ok(out)
+}
+
 fn generate(args: &[String]) -> Result<(), String> {
     let mut g = Generate {
         bundle: PathBuf::new(),
@@ -146,7 +262,11 @@ fn generate(args: &[String]) -> Result<(), String> {
         sigma: 1.0,
         floor: 0.002,
         verify: true,
+        turn_net: None,
+        turn_leaves: 4,
+        turn_iterations: 100,
     };
+    let mut turn_net_path = None;
     let (mut bundle, mut out) = (None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -168,12 +288,22 @@ fn generate(args: &[String]) -> Result<(), String> {
                     .collect::<Result<_, _>>()?
             }
             "--no-verify" => g.verify = false,
+            "--turn-net" => turn_net_path = Some(PathBuf::from(value()?)),
+            "--turn-leaves" => g.turn_leaves = num(value()?)? as usize,
+            "--turn-iterations" => g.turn_iterations = num(value()?)? as usize,
             _ if !arg.starts_with('-') && bundle.is_none() => bundle = Some(PathBuf::from(arg)),
             _ => return Err(format!("unknown argument {arg}")),
         }
     }
     g.bundle = bundle.ok_or("usage: pbs-value generate <bundle> --out <samples.pbs>")?;
     g.out = out.ok_or("generate needs --out")?;
+    let turn_net_sha = match &turn_net_path {
+        Some(path) => {
+            g.turn_net = Some(Arc::new(ValueNet::load(path)?));
+            Some(sha256(path)?)
+        }
+        None => None,
+    };
     let bundle = ServingBundle::open(&g.bundle, g.verify).map_err(|e| e.0)?;
     let started = Instant::now();
     let block = 30u64;
@@ -232,6 +362,10 @@ fn generate(args: &[String]) -> Result<(), String> {
         "perturb": g.perturb,
         "sigma": g.sigma,
         "floor": g.floor,
+        "turn_net": turn_net_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "turn_net_sha256": turn_net_sha,
+        "turn_leaves": g.turn_net.is_some().then_some(g.turn_leaves),
+        "turn_iterations": g.turn_net.is_some().then_some(g.turn_iterations),
         "seconds": started.elapsed().as_secs_f64(),
         "threads": g.threads,
         "commit": commit(),
@@ -243,14 +377,34 @@ fn generate(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn examples(samples: &[Sample]) -> Vec<Example> {
-    samples.iter().map(|s| s.example(&strength_percentiles(&s.board, &hands_off(&s.board)))).collect()
+/// The samples' examples, weighted as `weighting` says (`Weighting::Reach`
+/// scales each by its pair weight over their mean, capped at `reach_cap`).
+fn examples(samples: &[Sample], weighting: Weighting, reach_cap: f64) -> Vec<Example> {
+    let mut out: Vec<(Example, f64)> = samples
+        .iter()
+        .map(|s| {
+            let hands = hands_off(&s.board);
+            s.weighted_example(&strength_percentiles(&s.board, &hands), &hands, weighting)
+        })
+        .collect();
+    if weighting == Weighting::Reach && !out.is_empty() {
+        let mean = out.iter().map(|(_, p)| p).sum::<f64>() / out.len() as f64;
+        if mean > 0.0 {
+            for (e, p) in out.iter_mut() {
+                let scale = (*p / mean).min(reach_cap) as F;
+                e.m.iter_mut().for_each(|m| *m *= scale);
+            }
+        }
+    }
+    out.into_iter().map(|(e, _)| e).collect()
 }
 
 fn train(args: &[String]) -> Result<(), String> {
     let (mut data, mut out, mut valid) = (Vec::new(), None, None);
     let mut hidden = vec![128usize, 128];
     let mut settings = TrainSettings::default();
+    let mut weighting = Weighting::Uniform;
+    let mut reach_cap = 20.0f64;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
@@ -269,6 +423,10 @@ fn train(args: &[String]) -> Result<(), String> {
             "--lr" => settings.learning_rate = num(value()?)?,
             "--final-rate" => settings.final_rate = num(value()?)?,
             "--seed" => settings.seed = num(value()?)? as u64,
+            "--huber" => settings.huber = num(value()?)? as F,
+            "--weight-decay" => settings.weight_decay = num(value()?)?,
+            "--weighting" => weighting = Weighting::parse(&value()?)?,
+            "--reach-cap" => reach_cap = num(value()?)?,
             _ if !arg.starts_with('-') => data.push(PathBuf::from(arg)),
             _ => return Err(format!("unknown argument {arg}")),
         }
@@ -283,9 +441,12 @@ fn train(args: &[String]) -> Result<(), String> {
         samples.extend(read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?);
         sources.push(json!({"file": path.to_string_lossy(), "sha256": sha256(path)?}));
     }
-    let train_set = examples(&samples);
+    let train_set = examples(&samples, weighting, reach_cap);
+    drop(samples);
     let valid_set = match &valid {
-        Some(path) => examples(&read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?),
+        Some(path) => {
+            examples(&read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?, weighting, reach_cap)
+        }
         None => Vec::new(),
     };
     let mut net = ValueNet::new(&hidden, settings.seed);
@@ -309,6 +470,9 @@ fn train(args: &[String]) -> Result<(), String> {
         "learning_rate": settings.learning_rate,
         "final_rate": settings.final_rate,
         "huber": settings.huber,
+        "weight_decay": settings.weight_decay,
+        "weighting": weighting.name(),
+        "reach_cap": (weighting == Weighting::Reach).then_some(reach_cap),
         "seed": settings.seed,
         "train_loss": train_loss,
         "valid_loss": valid_loss,
@@ -342,6 +506,9 @@ struct Errors {
     /// The game value's error (the weighted mean of the hands' errors, signed).
     game_net: f64,
     game_check_down: f64,
+    /// Each sample's own weighted mean error, summed (every sample counting the same).
+    sample_net: f64,
+    sample_check_down: f64,
     samples: usize,
 }
 
@@ -353,6 +520,8 @@ impl Errors {
         self.bins += other.bins;
         self.game_net += other.game_net;
         self.game_check_down += other.game_check_down;
+        self.sample_net += other.sample_net;
+        self.sample_check_down += other.sample_check_down;
         self.samples += other.samples;
     }
 
@@ -366,6 +535,8 @@ impl Errors {
             "target_bins_mae_pots": self.bins / w,
             "net_game_value_mae_pots": self.game_net / n,
             "check_down_game_value_mae_pots": self.game_check_down / n,
+            "net_mae_pots_sample_mean": self.sample_net / n,
+            "check_down_mae_pots_sample_mean": self.sample_check_down / n,
         })
     }
 }
@@ -404,6 +575,10 @@ fn measure(net: &ValueNet, s: &Sample) -> Errors {
             e.game_net += ((g_net - g_true) / pairs).abs() / 2.0;
             e.game_check_down += ((g_down - g_true) / pairs).abs() / 2.0;
         }
+    }
+    if e.weight > 0.0 {
+        e.sample_net = e.net / e.weight;
+        e.sample_check_down = e.check_down / e.weight;
     }
     e
 }

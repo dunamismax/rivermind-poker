@@ -788,5 +788,1777 @@
       },
       "turn_searches": 167
     }
+  },
+  "run11": {
+    "date": "2026-12-05",
+    "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+    "samples": {
+      "train-s0": {
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "commit": "ec31aed1f2cecafc80c8140f10ed64d7a880ed9f",
+        "deals": 128000,
+        "file": "hu-m2-train-s0.pbs",
+        "floor": 0.002,
+        "format": "rivermind-pbs-samples-1",
+        "iterations": 200,
+        "perturb": 1,
+        "river_sizes": "search-river",
+        "samples": 75902,
+        "seconds": 4853.640632708,
+        "seed": 0,
+        "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000",
+        "sigma": 1.0,
+        "stacks_bb": [
+          50,
+          100,
+          200
+        ],
+        "threads": 3
+      },
+      "valid-s1": {
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "commit": "ec31aed1f2cecafc80c8140f10ed64d7a880ed9f",
+        "deals": 6000,
+        "file": "hu-m2-valid-s1.pbs",
+        "floor": 0.002,
+        "format": "rivermind-pbs-samples-1",
+        "iterations": 200,
+        "perturb": 1,
+        "river_sizes": "search-river",
+        "samples": 3470,
+        "seconds": 159.387676667,
+        "seed": 1,
+        "sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "sigma": 1.0,
+        "stacks_bb": [
+          50,
+          100,
+          200
+        ],
+        "threads": 3
+      },
+      "train-s2": {
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "deals": 64000,
+        "file": "hu-m2-train-s2.pbs",
+        "floor": 0.002,
+        "format": "rivermind-pbs-samples-1",
+        "iterations": 200,
+        "perturb": 1,
+        "river_sizes": "search-river",
+        "samples": 37980,
+        "seconds": 4986.403395375,
+        "seed": 2,
+        "sha256": "88bc9036885a65aee9d88c7123b2f9b44c81e71c7f1056b01f100592526c1efc",
+        "sigma": 1.0,
+        "stacks_bb": [
+          50,
+          100,
+          200
+        ],
+        "threads": 3
+      },
+      "turn-valid-s21": {
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "deals": 1200,
+        "file": "hu-m2-turn-valid-s21.pbs",
+        "floor": 0.002,
+        "format": "rivermind-pbs-samples-1",
+        "iterations": 200,
+        "perturb": 1,
+        "river_sizes": "search-river",
+        "samples": 1801,
+        "seconds": 1466.601586875,
+        "seed": 21,
+        "sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "sigma": 1.0,
+        "stacks_bb": [
+          50,
+          100,
+          200
+        ],
+        "threads": 1,
+        "turn_iterations": 100,
+        "turn_leaves": 4,
+        "turn_net": "artifacts/pbs/hu-m2-net-256x3-share-h05.json",
+        "turn_net_sha256": "bf2b29eb2a66a6e05979e1a72e88433d3745b276f9dcd483cdb32bbf9216fe4c"
+      },
+      "turn-train-s20": {
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "deals": 8000,
+        "file": "hu-m2-turn-train-s20.pbs",
+        "floor": 0.002,
+        "format": "rivermind-pbs-samples-1",
+        "iterations": 200,
+        "perturb": 1,
+        "river_sizes": "search-river",
+        "samples": 13203,
+        "seconds": 4967.743145875,
+        "seed": 20,
+        "sha256": "d126ddb85fb14595028524c8050c2494b51050fff51162f7b97fa8acc3219173",
+        "sigma": 1.0,
+        "stacks_bb": [
+          50,
+          100,
+          200
+        ],
+        "threads": 2,
+        "turn_iterations": 100,
+        "turn_leaves": 4,
+        "turn_net": "artifacts/pbs/hu-m2-net-256x3-share-h05.json",
+        "turn_net_sha256": "bf2b29eb2a66a6e05979e1a72e88433d3745b276f9dcd483cdb32bbf9216fe4c"
+      },
+      "valid-s1-head-it1000": {
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "deals": 300,
+        "file": "valid-s1-head-it1000.pbs",
+        "floor": 0.002,
+        "format": "rivermind-pbs-samples-1",
+        "iterations": 1000,
+        "perturb": 1,
+        "river_sizes": "search-river",
+        "samples": 186,
+        "seconds": 329.386041833,
+        "seed": 1,
+        "sha256": "d290cd43beb32ef8814228e13ba831eb2df33bc52a0535383e1b7f1c4a6013f5",
+        "sigma": 1.0,
+        "stacks_bb": [
+          50,
+          100,
+          200
+        ],
+        "threads": 1,
+        "turn_iterations": null,
+        "turn_leaves": null,
+        "turn_net": null,
+        "turn_net_sha256": null
+      }
+    },
+    "networks": {
+      "run8-256x256x256": {
+        "batch": 64,
+        "commit": "6d0f8edf24c0ab123606b8071dc7309ed4085276",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256
+        ],
+        "huber": 1.0,
+        "learning_rate": 0.001,
+        "parameters": 165696,
+        "seconds": 895.171089042,
+        "seed": 0,
+        "train_loss": 0.0037148450473794546,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.009060137752105995,
+        "sha256": "95ed753becb69c19831b35a093b3400ea6e0441188333bee2d947534c5ae2b99",
+        "file": "artifacts/pbs/hu-m2-net-256x256x256.json"
+      },
+      "256x2-share": {
+        "batch": 64,
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256
+        ],
+        "huber": 1.0,
+        "learning_rate": 0.001,
+        "parameters": 99904,
+        "reach_cap": null,
+        "seconds": 580.068876084,
+        "seed": 0,
+        "train_loss": 0.002184743983243057,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0025865609779062043,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "dba9ba04e6e3a0aa3e5d4ee90476f6660ed45c8a2167f03497ba7dbc9ffccd4a",
+        "file": "artifacts/pbs/p96b/net-256x2-share.json"
+      },
+      "256x2-reach": {
+        "batch": 64,
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256
+        ],
+        "huber": 1.0,
+        "learning_rate": 0.001,
+        "parameters": 99904,
+        "reach_cap": 20.0,
+        "seconds": 576.586997042,
+        "seed": 0,
+        "train_loss": 0.0021631896396180727,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0034545306378496485,
+        "weight_decay": 0.0,
+        "weighting": "reach",
+        "sha256": "4b71ae204ce01f7e49fcc2a505fe3ac360a7c9090f820dcda8a948e065c85014",
+        "file": "artifacts/pbs/p96b/net-256x2-reach.json"
+      },
+      "256x2-share-h05": {
+        "batch": 64,
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256
+        ],
+        "huber": 0.05000000074505806,
+        "learning_rate": 0.001,
+        "parameters": 99904,
+        "reach_cap": null,
+        "seconds": 676.842213125,
+        "seed": 0,
+        "train_loss": 0.0009863138069574587,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0010808346412670832,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "c86dc59b079f6563eb95419abfc96b5b1d12da2c54b3343a17929b55f3377c1c",
+        "file": "artifacts/pbs/p96b/net-256x2-share-h05.json"
+      },
+      "256x2-share-h01": {
+        "batch": 64,
+        "commit": "1d6f3818deab2660ed0746f025be7ed31529e91c-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256
+        ],
+        "huber": 0.009999999776482582,
+        "learning_rate": 0.001,
+        "parameters": 99904,
+        "reach_cap": null,
+        "seconds": 885.294821792,
+        "seed": 0,
+        "train_loss": 0.00030155393236866077,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0003239940664092948,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "9406e5755768e882a196e58da9edaf8db137f2c1b1ac061ae28725b8efb36125",
+        "file": "artifacts/pbs/p96b/net-256x2-share-h01.json"
+      },
+      "256x3-share": {
+        "batch": 64,
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256
+        ],
+        "huber": 1.0,
+        "learning_rate": 0.001,
+        "parameters": 165696,
+        "reach_cap": null,
+        "seconds": 1155.921337208,
+        "seed": 0,
+        "train_loss": 0.001544052515917137,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0021689018639069004,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "3e1cc74947842ec750879281391c362f318e05c08094bf551cff74846a26ed4f",
+        "file": "artifacts/pbs/p96b/net-256x3-share.json"
+      },
+      "256x3-share-h05": {
+        "batch": 64,
+        "commit": "1d6f3818deab2660ed0746f025be7ed31529e91c-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256
+        ],
+        "huber": 0.05000000074505806,
+        "learning_rate": 0.001,
+        "parameters": 165696,
+        "reach_cap": null,
+        "seconds": 1987.487351208,
+        "seed": 0,
+        "train_loss": 0.0007644451749689518,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0008927803561852344,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "bf2b29eb2a66a6e05979e1a72e88433d3745b276f9dcd483cdb32bbf9216fe4c",
+        "file": "artifacts/pbs/p96b/net-256x3-share-h05.json"
+      },
+      "256x4-share-h05": {
+        "batch": 64,
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          }
+        ],
+        "epochs": 120,
+        "examples": 75902,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256,
+          256
+        ],
+        "huber": 0.05000000074505806,
+        "learning_rate": 0.001,
+        "parameters": 231488,
+        "reach_cap": null,
+        "seconds": 2722.865264041,
+        "seed": 0,
+        "train_loss": 0.0006821074975674314,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0008202708620036731,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "f038791a69db548a567036d18a843e0bed1e5275f6bf76a76dd2e1086e88cc59",
+        "file": "artifacts/pbs/p96b/net-256x4-share-h05.json"
+      },
+      "256x3-share-h05-s02": {
+        "batch": 64,
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          },
+          {
+            "file": "artifacts/pbs/hu-m2-train-s2.pbs",
+            "sha256": "88bc9036885a65aee9d88c7123b2f9b44c81e71c7f1056b01f100592526c1efc"
+          }
+        ],
+        "epochs": 120,
+        "examples": 113882,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256
+        ],
+        "huber": 0.05000000074505806,
+        "learning_rate": 0.001,
+        "parameters": 165696,
+        "reach_cap": null,
+        "seconds": 2986.655488625,
+        "seed": 0,
+        "train_loss": 0.000762130275275136,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0008498283962563165,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "482a1e88840bc9fcd0f72e4e3cdec521ac495e24a4821c5169754cc50db4cc64",
+        "file": "artifacts/pbs/p96b/net-256x3-share-h05-s02.json"
+      },
+      "256x4-share-h05-s02": {
+        "batch": 64,
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          },
+          {
+            "file": "artifacts/pbs/hu-m2-train-s2.pbs",
+            "sha256": "88bc9036885a65aee9d88c7123b2f9b44c81e71c7f1056b01f100592526c1efc"
+          }
+        ],
+        "epochs": 120,
+        "examples": 113882,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256,
+          256
+        ],
+        "huber": 0.05000000074505806,
+        "learning_rate": 0.001,
+        "parameters": 231488,
+        "reach_cap": null,
+        "seconds": 3975.045854708,
+        "seed": 0,
+        "train_loss": 0.0006777050660953955,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0007732304098351274,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "e83e03264ec29131c3e6ddec3bbc7cf24eded6e8bd53c76dee07c031362ffa64",
+        "file": "artifacts/pbs/p96b/net-256x4-share-h05-s02.json"
+      },
+      "256x5-share-h05-s02": {
+        "batch": 64,
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          },
+          {
+            "file": "artifacts/pbs/hu-m2-train-s2.pbs",
+            "sha256": "88bc9036885a65aee9d88c7123b2f9b44c81e71c7f1056b01f100592526c1efc"
+          }
+        ],
+        "epochs": 120,
+        "examples": 113882,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256,
+          256,
+          256
+        ],
+        "huber": 0.05000000074505806,
+        "learning_rate": 0.001,
+        "parameters": 297280,
+        "reach_cap": null,
+        "seconds": 4354.530657583,
+        "seed": 0,
+        "train_loss": 0.0006332588437904604,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0007423485680576097,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "8492df088d05d9119f1bac37f6c302a17e45f6da7d6b2478ffc4e3fa773f8144",
+        "file": "artifacts/pbs/p96b/net-256x5-share-h05-s02.json"
+      },
+      "256x4-share-h05-s02t": {
+        "batch": 64,
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "data": [
+          {
+            "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+            "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+          },
+          {
+            "file": "artifacts/pbs/hu-m2-train-s2.pbs",
+            "sha256": "88bc9036885a65aee9d88c7123b2f9b44c81e71c7f1056b01f100592526c1efc"
+          },
+          {
+            "file": "artifacts/pbs/hu-m2-turn-train-s20.pbs",
+            "sha256": "d126ddb85fb14595028524c8050c2494b51050fff51162f7b97fa8acc3219173"
+          }
+        ],
+        "epochs": 120,
+        "examples": 127085,
+        "final_rate": 0.05,
+        "hidden": [
+          256,
+          256,
+          256,
+          256
+        ],
+        "huber": 0.05000000074505806,
+        "learning_rate": 0.001,
+        "parameters": 231488,
+        "reach_cap": null,
+        "seconds": 3512.089039416,
+        "seed": 0,
+        "train_loss": 0.0006619244331567679,
+        "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "valid_loss": 0.0007600023209306299,
+        "weight_decay": 0.0,
+        "weighting": "share",
+        "sha256": "8eda69ee03dc47086747916a585c22abeb76638388ca36308b773631ec3aa7ea",
+        "file": "artifacts/pbs/p96b/net-256x4-share-h05-s02t.json"
+      }
+    },
+    "eval": {
+      "256x2-share": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.01993474731596765,
+          "net_mae_pots": 0.05090948096373891,
+          "net_mae_pots_sample_mean": 0.044928430723653566,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "net": "artifacts/pbs/p96b/net-256x2-share.json",
+        "net_sha256": "dba9ba04e6e3a0aa3e5d4ee90476f6660ed45c8a2167f03497ba7dbc9ffccd4a",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 19.853333583,
+        "seconds_per_query_with_percentiles": 0.0004204894812680116,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.013611548001973455,
+          "net_mae_pots": 0.04648963779848948,
+          "net_mae_pots_sample_mean": 0.04892234748966695,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.019869361877503457,
+          "net_mae_pots": 0.05308851894636725,
+          "net_mae_pots_sample_mean": 0.057111390111605764,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.02074033604653452,
+          "net_mae_pots": 0.050938741244783634,
+          "net_mae_pots_sample_mean": 0.04387851062127996,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x2-reach": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.022347512181373163,
+          "net_mae_pots": 0.050259323903119976,
+          "net_mae_pots_sample_mean": 0.049103018739856244,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "net": "artifacts/pbs/p96b/net-256x2-reach.json",
+        "net_sha256": "4b71ae204ce01f7e49fcc2a505fe3ac360a7c9090f820dcda8a948e065c85014",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 20.722886292,
+        "seconds_per_query_with_percentiles": 0.0004074863593659942,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.019740497912767493,
+          "net_mae_pots": 0.05449846261763942,
+          "net_mae_pots_sample_mean": 0.05860827574635788,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.03534434297049843,
+          "net_mae_pots": 0.08232571024935414,
+          "net_mae_pots_sample_mean": 0.08173190035075831,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.02209925279610352,
+          "net_mae_pots": 0.05017544928270581,
+          "net_mae_pots_sample_mean": 0.046442320222947406,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x2-share-h05": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.019382583454697625,
+          "net_mae_pots": 0.04813106293933792,
+          "net_mae_pots_sample_mean": 0.04307953474606562,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "net": "artifacts/pbs/p96b/net-256x2-share-h05.json",
+        "net_sha256": "c86dc59b079f6563eb95419abfc96b5b1d12da2c54b3343a17929b55f3377c1c",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 23.210850584,
+        "seconds_per_query_with_percentiles": 0.00044225052853025937,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.012559065304091427,
+          "net_mae_pots": 0.044687074352081885,
+          "net_mae_pots_sample_mean": 0.04663295063577533,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.019169465137505722,
+          "net_mae_pots": 0.0565058277221779,
+          "net_mae_pots_sample_mean": 0.057281975840260985,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.02025826692616866,
+          "net_mae_pots": 0.0481429530696536,
+          "net_mae_pots_sample_mean": 0.04199553521906871,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x2-share-h01": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.01931436449270729,
+          "net_mae_pots": 0.04911884447894435,
+          "net_mae_pots_sample_mean": 0.04281301905786301,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "1d6f3818deab2660ed0746f025be7ed31529e91c-dirty",
+        "net": "artifacts/pbs/p96b/net-256x2-share-h01.json",
+        "net_sha256": "9406e5755768e882a196e58da9edaf8db137f2c1b1ac061ae28725b8efb36125",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 26.353499334,
+        "seconds_per_query_with_percentiles": 0.001003347202017291,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.0125130165342,
+          "net_mae_pots": 0.042059903692738196,
+          "net_mae_pots_sample_mean": 0.045641104293195595,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.018193700532095125,
+          "net_mae_pots": 0.05366019913540642,
+          "net_mae_pots_sample_mean": 0.056133116835608454,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.02022767795496236,
+          "net_mae_pots": 0.04916384214560403,
+          "net_mae_pots_sample_mean": 0.04186041508921111,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x3-share": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.019407343103081523,
+          "net_mae_pots": 0.04615098692528998,
+          "net_mae_pots_sample_mean": 0.041162504792692234,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "net": "artifacts/pbs/p96b/net-256x3-share.json",
+        "net_sha256": "3e1cc74947842ec750879281391c362f318e05c08094bf551cff74846a26ed4f",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 34.8347925,
+        "seconds_per_query_with_percentiles": 0.0007377806556195965,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.01299842006195147,
+          "net_mae_pots": 0.040009453411186134,
+          "net_mae_pots_sample_mean": 0.04496099349347375,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.02010377488511505,
+          "net_mae_pots": 0.058255312432862145,
+          "net_mae_pots_sample_mean": 0.055740827158150624,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.020189863720311885,
+          "net_mae_pots": 0.046176814413650284,
+          "net_mae_pots_sample_mean": 0.040030644460573965,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x3-share-h05": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.018969980617360046,
+          "net_mae_pots": 0.044551530330819995,
+          "net_mae_pots_sample_mean": 0.03960577440920903,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "1d6f3818deab2660ed0746f025be7ed31529e91c-dirty",
+        "net": "artifacts/pbs/p96b/net-256x3-share-h05.json",
+        "net_sha256": "bf2b29eb2a66a6e05979e1a72e88433d3745b276f9dcd483cdb32bbf9216fe4c",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 48.181760791,
+        "seconds_per_query_with_percentiles": 0.000811475276368876,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.012129161768016086,
+          "net_mae_pots": 0.03844744486808219,
+          "net_mae_pots_sample_mean": 0.04300080757267589,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.018947864382500065,
+          "net_mae_pots": 0.04964016708260054,
+          "net_mae_pots_sample_mean": 0.053727846581356126,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.019839348352118643,
+          "net_mae_pots": 0.04458854320716663,
+          "net_mae_pots_sample_mean": 0.03854546178389264,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x4-share-h05": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.018693944295081057,
+          "net_mae_pots": 0.0432101765010549,
+          "net_mae_pots_sample_mean": 0.03829141240612475,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "net": "artifacts/pbs/p96b/net-256x4-share-h05.json",
+        "net_sha256": "f038791a69db548a567036d18a843e0bed1e5275f6bf76a76dd2e1086e88cc59",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 63.74861,
+        "seconds_per_query_with_percentiles": 0.0020897137608069166,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.011763822473212929,
+          "net_mae_pots": 0.0364388176339651,
+          "net_mae_pots_sample_mean": 0.041491121433472666,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.016513437631072443,
+          "net_mae_pots": 0.04509084871789638,
+          "net_mae_pots_sample_mean": 0.04895516784722978,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.019670835815901996,
+          "net_mae_pots": 0.043257386139977316,
+          "net_mae_pots_sample_mean": 0.03741001257070658,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x3-share-h05-s02": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.018508347864335535,
+          "net_mae_pots": 0.04377369838611805,
+          "net_mae_pots_sample_mean": 0.03877446915000496,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x3-share-h05-s02.json",
+        "net_sha256": "482a1e88840bc9fcd0f72e4e3cdec521ac495e24a4821c5169754cc50db4cc64",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 36.993536875,
+        "seconds_per_query_with_percentiles": 0.000784987211815562,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.01104851917314339,
+          "net_mae_pots": 0.03679251588221947,
+          "net_mae_pots_sample_mean": 0.04168404446388532,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.015776883404996174,
+          "net_mae_pots": 0.045388279493969,
+          "net_mae_pots_sample_mean": 0.04867299330144833,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.019577034189967202,
+          "net_mae_pots": 0.04382290091549829,
+          "net_mae_pots_sample_mean": 0.03796400138970464,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x4-share-h05-s02": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.018545732073204133,
+          "net_mae_pots": 0.04247672825683168,
+          "net_mae_pots_sample_mean": 0.037415507555402225,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x4-share-h05-s02.json",
+        "net_sha256": "e83e03264ec29131c3e6ddec3bbc7cf24eded6e8bd53c76dee07c031362ffa64",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 33.169628292,
+        "seconds_per_query_with_percentiles": 0.0009735101824207492,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.011301213342616473,
+          "net_mae_pots": 0.03472218994365781,
+          "net_mae_pots_sample_mean": 0.03938538756107298,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.01662305586728871,
+          "net_mae_pots": 0.039845704330800785,
+          "net_mae_pots_sample_mean": 0.04612156277562046,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.019551043451287112,
+          "net_mae_pots": 0.0425386107732044,
+          "net_mae_pots_sample_mean": 0.036777467659655776,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x5-share-h05-s02": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.018343208669734903,
+          "net_mae_pots": 0.042248396239447324,
+          "net_mae_pots_sample_mean": 0.037149659304105395,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x5-share-h05-s02.json",
+        "net_sha256": "8492df088d05d9119f1bac37f6c302a17e45f6da7d6b2478ffc4e3fa773f8144",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 24.293218958,
+        "seconds_per_query_with_percentiles": 0.000661960590778098,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.010164730733058257,
+          "net_mae_pots": 0.033907823071253146,
+          "net_mae_pots_sample_mean": 0.03883451494736607,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.015552896609156805,
+          "net_mae_pots": 0.04150671239388148,
+          "net_mae_pots_sample_mean": 0.04669181508694804,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.019505743746097738,
+          "net_mae_pots": 0.04231154338413189,
+          "net_mae_pots_sample_mean": 0.036510540369196084,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "256x4-share-h05-s02t": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.01832578637999462,
+          "net_mae_pots": 0.042508142857020426,
+          "net_mae_pots_sample_mean": 0.03729487369722977,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x4-share-h05-s02t.json",
+        "net_sha256": "8eda69ee03dc47086747916a585c22abeb76638388ca36308b773631ec3aa7ea",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 27.53654675,
+        "seconds_per_query_with_percentiles": 0.0006176773054755043,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.010880649130600027,
+          "net_mae_pots": 0.03580792027486818,
+          "net_mae_pots_sample_mean": 0.03972634520128321,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.01591010410523016,
+          "net_mae_pots": 0.044466309202920114,
+          "net_mae_pots_sample_mean": 0.04633829778758525,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.019378535085612877,
+          "net_mae_pots": 0.042554697630063004,
+          "net_mae_pots_sample_mean": 0.03658320412752986,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "run8-256x256x256": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.021786349057864432,
+          "net_mae_pots": 0.05284876892282379,
+          "net_mae_pots_sample_mean": 0.047240284889715475,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "net": "artifacts/pbs/hu-m2-net-256x256x256.json",
+        "net_sha256": "95ed753becb69c19831b35a093b3400ea6e0441188333bee2d947534c5ae2b99",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 25.303770166,
+        "seconds_per_query_with_percentiles": 0.00045786767521613836,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.01571907914436409,
+          "net_mae_pots": 0.04582398090888057,
+          "net_mae_pots_sample_mean": 0.05045812250393601,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.02468616288180499,
+          "net_mae_pots": 0.05704600756640395,
+          "net_mae_pots_sample_mean": 0.0604571098388733,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.02242730721543233,
+          "net_mae_pots": 0.05289407525595179,
+          "net_mae_pots_sample_mean": 0.046242807564855354,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      },
+      "run8-256x256": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.06941311492591044,
+          "check_down_mae_pots": 0.16409376425762226,
+          "check_down_mae_pots_sample_mean": 0.15493133685568267,
+          "net_game_value_mae_pots": 0.022454648980834564,
+          "net_mae_pots": 0.05817685989320505,
+          "net_mae_pots_sample_mean": 0.052506409773147085,
+          "samples": 3470,
+          "target_bins_mae_pots": 0.011433391928385645
+        },
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "net": "artifacts/pbs/hu-m2-net-256x256.json",
+        "net_sha256": "54e8837adfee9b6fa716996925b3db63a25ff708d8d702922b41c7a922a638df",
+        "samples_file": "artifacts/pbs/hu-m2-valid-s1.pbs",
+        "samples_sha256": "4e67765346f04aefce67675a38c758dcefbc60e5566ce4aff327936b28043001",
+        "seconds": 21.908301167,
+        "seconds_per_query_with_percentiles": 0.0005012899734870317,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.08278418201910757,
+          "check_down_mae_pots": 0.15002789414366874,
+          "check_down_mae_pots_sample_mean": 0.15278842722856162,
+          "net_game_value_mae_pots": 0.018114743305505335,
+          "net_mae_pots": 0.05455155080114939,
+          "net_mae_pots_sample_mean": 0.057754452399282716,
+          "samples": 376,
+          "target_bins_mae_pots": 0.016672455824128487
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.0674924686668183,
+          "check_down_mae_pots": 0.15089251157935146,
+          "check_down_mae_pots_sample_mean": 0.13389352190367743,
+          "net_game_value_mae_pots": 0.025769670404889238,
+          "net_mae_pots": 0.06685033935257402,
+          "net_mae_pots_sample_mean": 0.071943433047276,
+          "samples": 132,
+          "target_bins_mae_pots": 0.015279132320179889
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.06780136748470776,
+          "check_down_mae_pots": 0.1642197848304078,
+          "check_down_mae_pots_sample_mean": 0.15614089985144952,
+          "net_game_value_mae_pots": 0.022857829840371588,
+          "net_mae_pots": 0.05818960837677741,
+          "net_mae_pots_sample_mean": 0.05097401574897022,
+          "samples": 2962,
+          "target_bins_mae_pots": 0.011388203950576844
+        }
+      }
+    },
+    "turn_eval": {
+      "256x3-share": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.015280330713161223,
+          "net_mae_pots": 0.035792277276376475,
+          "net_mae_pots_sample_mean": 0.0387550530445676,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "net": "artifacts/pbs/p96b/net-256x3-share.json",
+        "net_sha256": "3e1cc74947842ec750879281391c362f318e05c08094bf551cff74846a26ed4f",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 23.58172175,
+        "seconds_per_query_with_percentiles": 0.0008433684991671293,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.01435588984300423,
+          "net_mae_pots": 0.03467992444579483,
+          "net_mae_pots_sample_mean": 0.04624345762068514,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.019328397366355946,
+          "net_mae_pots": 0.04280759900274507,
+          "net_mae_pots_sample_mean": 0.05201272855590384,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.015059488563688966,
+          "net_mae_pots": 0.03580706575035146,
+          "net_mae_pots_sample_mean": 0.03506111124350519,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      },
+      "256x3-share-h05": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.014957512219370098,
+          "net_mae_pots": 0.0350193161910467,
+          "net_mae_pots_sample_mean": 0.0376895662836483,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "net": "artifacts/pbs/p96b/net-256x3-share-h05.json",
+        "net_sha256": "bf2b29eb2a66a6e05979e1a72e88433d3745b276f9dcd483cdb32bbf9216fe4c",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 21.445799667,
+        "seconds_per_query_with_percentiles": 0.001002517790671849,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.013679096511822635,
+          "net_mae_pots": 0.033294044406461915,
+          "net_mae_pots_sample_mean": 0.045410570941321254,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.0192854424173136,
+          "net_mae_pots": 0.040925334467928544,
+          "net_mae_pots_sample_mean": 0.049956940883805694,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.014803342243926015,
+          "net_mae_pots": 0.03505646570961142,
+          "net_mae_pots_sample_mean": 0.034047828536909394,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      },
+      "256x4-share-h05": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.014657990028139329,
+          "net_mae_pots": 0.034489625284542934,
+          "net_mae_pots_sample_mean": 0.03674065801611135,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "net": "artifacts/pbs/p96b/net-256x4-share-h05.json",
+        "net_sha256": "f038791a69db548a567036d18a843e0bed1e5275f6bf76a76dd2e1086e88cc59",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 27.339233959,
+        "seconds_per_query_with_percentiles": 0.0015442356557468073,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.013140003803311363,
+          "net_mae_pots": 0.032488700478644744,
+          "net_mae_pots_sample_mean": 0.04440015132120222,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.016624213030783777,
+          "net_mae_pots": 0.04093193762620615,
+          "net_mae_pots_sample_mean": 0.04754160578030847,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.014852695771491854,
+          "net_mae_pots": 0.03453387401361393,
+          "net_mae_pots_sample_mean": 0.033290898422593654,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      },
+      "256x3-share-h05-s02": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.014487682382023472,
+          "net_mae_pots": 0.03454586274122474,
+          "net_mae_pots_sample_mean": 0.03690875938442847,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x3-share-h05-s02.json",
+        "net_sha256": "482a1e88840bc9fcd0f72e4e3cdec521ac495e24a4821c5169754cc50db4cc64",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 19.031995167,
+        "seconds_per_query_with_percentiles": 0.0008608759255968907,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.012584868146715772,
+          "net_mae_pots": 0.033002898090169625,
+          "net_mae_pots_sample_mean": 0.04457401899012759,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.0168505736401435,
+          "net_mae_pots": 0.03908113973045576,
+          "net_mae_pots_sample_mean": 0.046972264847745054,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.01474386853371553,
+          "net_mae_pots": 0.03458121983209124,
+          "net_mae_pots_sample_mean": 0.03354517528111621,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      },
+      "256x4-share-h05-s02": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.014513736389849442,
+          "net_mae_pots": 0.033839819226801696,
+          "net_mae_pots_sample_mean": 0.036009490335847084,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x4-share-h05-s02.json",
+        "net_sha256": "e83e03264ec29131c3e6ddec3bbc7cf24eded6e8bd53c76dee07c031362ffa64",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 17.890984833,
+        "seconds_per_query_with_percentiles": 0.001061576438645197,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.012975161845602406,
+          "net_mae_pots": 0.031758927438949966,
+          "net_mae_pots_sample_mean": 0.043473053811182515,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.017901592175785977,
+          "net_mae_pots": 0.0385922687369929,
+          "net_mae_pots_sample_mean": 0.046511844010367946,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.014544989793984347,
+          "net_mae_pots": 0.03389139962555838,
+          "net_mae_pots_sample_mean": 0.03265063146133472,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      },
+      "256x5-share-h05-s02": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.014108797830073464,
+          "net_mae_pots": 0.033719296056287464,
+          "net_mae_pots_sample_mean": 0.03544828682674091,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x5-share-h05-s02.json",
+        "net_sha256": "8492df088d05d9119f1bac37f6c302a17e45f6da7d6b2478ffc4e3fa773f8144",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 20.322569583,
+        "seconds_per_query_with_percentiles": 0.0007207204097723486,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.01172665942506293,
+          "net_mae_pots": 0.031018105525718362,
+          "net_mae_pots_sample_mean": 0.042076784375957584,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.01594729626979419,
+          "net_mae_pots": 0.03684041108391062,
+          "net_mae_pots_sample_mean": 0.04494031668760502,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.014562825829872322,
+          "net_mae_pots": 0.03379495995275473,
+          "net_mae_pots_sample_mean": 0.032445621317730926,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      },
+      "256x4-share-h05-s02t": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.014109305205690467,
+          "net_mae_pots": 0.0339383583635313,
+          "net_mae_pots_sample_mean": 0.03540563007334454,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "net": "artifacts/pbs/p96b/net-256x4-share-h05-s02t.json",
+        "net_sha256": "8eda69ee03dc47086747916a585c22abeb76638388ca36308b773631ec3aa7ea",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 17.233081791,
+        "seconds_per_query_with_percentiles": 0.0011041379094947252,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.012387082284441584,
+          "net_mae_pots": 0.03153279540718443,
+          "net_mae_pots_sample_mean": 0.04221088571411304,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.014792269394343156,
+          "net_mae_pots": 0.0373061660372875,
+          "net_mae_pots_sample_mean": 0.04428484293867856,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.014514498512732855,
+          "net_mae_pots": 0.03400406070871218,
+          "net_mae_pots_sample_mean": 0.03242599788190872,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      },
+      "run8-256x256x256": {
+        "all": {
+          "check_down_game_value_mae_pots": 0.05536985696150658,
+          "check_down_mae_pots": 0.156347204867516,
+          "check_down_mae_pots_sample_mean": 0.1495928170865957,
+          "net_game_value_mae_pots": 0.01698526025071744,
+          "net_mae_pots": 0.038818736290941305,
+          "net_mae_pots_sample_mean": 0.04372768390884339,
+          "samples": 1801,
+          "target_bins_mae_pots": 0.012466065332050571
+        },
+        "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+        "net": "artifacts/pbs/hu-m2-net-256x256x256.json",
+        "net_sha256": "95ed753becb69c19831b35a093b3400ea6e0441188333bee2d947534c5ae2b99",
+        "samples_file": "artifacts/pbs/hu-m2-turn-valid-s21.pbs",
+        "samples_sha256": "a27a8b3bf2df1565cc13f366e6852b0a2967669f26206bd1611e1672b1f5a4f9",
+        "seconds": 21.56127875,
+        "seconds_per_query_with_percentiles": 0.0009069156257634648,
+        "spr 1-3": {
+          "check_down_game_value_mae_pots": 0.06025149253244683,
+          "check_down_mae_pots": 0.14889018733009124,
+          "check_down_mae_pots_sample_mean": 0.15096801964764514,
+          "net_game_value_mae_pots": 0.017266831784633768,
+          "net_mae_pots": 0.040680520198446604,
+          "net_mae_pots_sample_mean": 0.05337880306758932,
+          "samples": 363,
+          "target_bins_mae_pots": 0.019445583818692963
+        },
+        "spr<1": {
+          "check_down_game_value_mae_pots": 0.06129400432082194,
+          "check_down_mae_pots": 0.1354783368508815,
+          "check_down_mae_pots_sample_mean": 0.13054909103081264,
+          "net_game_value_mae_pots": 0.024665041462811666,
+          "net_mae_pots": 0.05037698631596937,
+          "net_mae_pots_sample_mean": 0.059673426562728525,
+          "samples": 153,
+          "target_bins_mae_pots": 0.018584734685512135
+        },
+        "spr>=3": {
+          "check_down_game_value_mae_pots": 0.053285476994015,
+          "check_down_mae_pots": 0.1566403209632315,
+          "check_down_mae_pots_sample_mean": 0.1514717988429178,
+          "net_game_value_mae_pots": 0.015991317066077728,
+          "net_mae_pots": 0.038727419115287015,
+          "net_mae_pots_sample_mean": 0.039102738476415835,
+          "samples": 1285,
+          "target_bins_mae_pots": 0.012230040237438053
+        }
+      }
+    },
+    "matches": {
+      "net3-vs-cont-10000": {
+        "bb_per_100": 16.89,
+        "big_blind_bb_per_100": 3.46,
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "button_bb_per_100": 30.31,
+        "candidate": "search",
+        "carried": 7278,
+        "commit": "a0e9be819b86db699be32dde7d872092c7901bf8-dirty",
+        "control": {
+          "carry": "both",
+          "turn": true
+        },
+        "deals": 10000,
+        "fallbacks": 0,
+        "interval_bb_per_100": [
+          2.64,
+          31.14
+        ],
+        "opponent": "blueprint",
+        "paired_bb_per_100": 9.92,
+        "paired_interval_bb_per_100": [
+          -1.46,
+          21.31
+        ],
+        "search_ms": {
+          "max": 2980.2,
+          "mean": 390.3,
+          "p50": 410.7,
+          "p95": 631.1
+        },
+        "searches": 7278,
+        "seconds": 7902.4,
+        "seed": 0,
+        "settings": {
+          "floor": 0.002,
+          "iterations": 400,
+          "river_sizes": "search-river",
+          "turn": {
+            "bias": 5.0,
+            "carry": "both",
+            "continuations": 4,
+            "iterations": 100,
+            "leaves": {
+              "parameters": 165696,
+              "trained": {
+                "batch": 64,
+                "commit": "6d0f8edf24c0ab123606b8071dc7309ed4085276",
+                "data": [
+                  {
+                    "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+                    "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+                  }
+                ],
+                "epochs": 120,
+                "examples": 75902,
+                "final_rate": 0.05,
+                "hidden": [
+                  256,
+                  256,
+                  256
+                ],
+                "huber": 1.0,
+                "learning_rate": 0.001,
+                "parameters": 165696,
+                "seconds": 895.171089042,
+                "seed": 0,
+                "train_loss": 0.0037148450473794546,
+                "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+                "valid_loss": 0.009060137752105995
+              },
+              "value_net": "artifacts/pbs/hu-m2-net-256x256x256.json"
+            },
+            "rivers_per_iteration": 3,
+            "turn_sizes": "search-turn"
+          }
+        },
+        "stack_bb": 100,
+        "threads": 3,
+        "timed_out": 0,
+        "turn_search_ms": {
+          "max": 4375.3,
+          "mean": 647.4,
+          "p50": 619.5,
+          "p95": 894.5
+        },
+        "turn_searches": 10186
+      },
+      "net4s-vs-cont-10000": {
+        "bb_per_100": 17.15,
+        "big_blind_bb_per_100": 2.68,
+        "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+        "button_bb_per_100": 31.62,
+        "candidate": "search",
+        "carried": 7254,
+        "commit": "670a6cfc881f71d627718b473ee5346ffae8dfc2-dirty",
+        "control": {
+          "carry": "both",
+          "turn": true
+        },
+        "deals": 10000,
+        "fallbacks": 0,
+        "interval_bb_per_100": [
+          3.0,
+          31.3
+        ],
+        "opponent": "blueprint",
+        "paired_bb_per_100": 10.18,
+        "paired_interval_bb_per_100": [
+          -1.26,
+          21.63
+        ],
+        "search_ms": {
+          "max": 4159.5,
+          "mean": 588.6,
+          "p50": 515.2,
+          "p95": 1255.5
+        },
+        "searches": 7254,
+        "seconds": 12741.9,
+        "seed": 0,
+        "settings": {
+          "floor": 0.002,
+          "iterations": 400,
+          "river_sizes": "search-river",
+          "turn": {
+            "bias": 5.0,
+            "carry": "both",
+            "continuations": 4,
+            "iterations": 100,
+            "leaves": {
+              "parameters": 231488,
+              "trained": {
+                "batch": 64,
+                "commit": "4945fac360757b841c1625cec75842cb22bee9ee-dirty",
+                "data": [
+                  {
+                    "file": "artifacts/pbs/hu-m2-train-s0.pbs",
+                    "sha256": "005aeeacb29ccedfb8f0b01ec89c009bb5a4c3d3912d0bfc5db591d2baa9c000"
+                  }
+                ],
+                "epochs": 120,
+                "examples": 75902,
+                "final_rate": 0.05,
+                "hidden": [
+                  256,
+                  256,
+                  256,
+                  256
+                ],
+                "huber": 0.05000000074505806,
+                "learning_rate": 0.001,
+                "parameters": 231488,
+                "reach_cap": null,
+                "seconds": 2722.865264041,
+                "seed": 0,
+                "train_loss": 0.0006821074975674314,
+                "valid": "artifacts/pbs/hu-m2-valid-s1.pbs",
+                "valid_loss": 0.0008202708620036731,
+                "weight_decay": 0.0,
+                "weighting": "share"
+              },
+              "value_net": "artifacts/pbs/hu-m2-net-256x4-share-h05.json"
+            },
+            "rivers_per_iteration": 3,
+            "turn_sizes": "search-turn"
+          }
+        },
+        "stack_bb": 100,
+        "threads": 3,
+        "timed_out": 0,
+        "turn_search_ms": {
+          "max": 8652.1,
+          "mean": 1183.7,
+          "p50": 1020.5,
+          "p95": 2166.5
+        },
+        "turn_searches": 10205
+      }
+    },
+    "target_noise": {
+      "samples": 186,
+      "deals": 300,
+      "seed": 1,
+      "compare": "200 vs 1000 CFR+ iterations, weighted as eval weights with blockers left out",
+      "per_hand_mae_pots": 0.033035635373298906,
+      "sample_mean_mae_pots": 0.019073365036922862,
+      "net": "256x4-share-h05-s02",
+      "net_vs_200": {
+        "per_hand": 0.0391,
+        "game_value": 0.0186
+      },
+      "net_vs_1000": {
+        "per_hand": 0.0451,
+        "game_value": 0.0089
+      }
+    }
   }
 }

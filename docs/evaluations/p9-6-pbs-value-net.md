@@ -96,4 +96,59 @@ Item 1 of §6, on the live heads-up champion. Same method and settings as §1–
 
 More data halved the held-out loss and narrowed the gap between training and held-out loss (it was data-bound, §3); a third layer helps more than doubling the width. The per-hand error is still above §6's `0.04` target, so the inputs (item 2) are the next lever.
 
-**In search** (`search-match --turn --control turn --control-carry both --value-net`, 100 bb, seed 0, 3 threads): with the `256×256` net, over 2,000 deals, net leaves against continuation leaves won **`+5.63` paired (`−22.26 to +33.51`)**, a draw as in §4, with turn search p50 `537 ms` / p95 `753 ms` / max `1,404 ms` and no time-outs (1,648 s). The 10,000-deal paired match with the `256×256×256` net, the gate's size, was started by run 8 and is recorded in BUILD.md (**Now → Background run**).
+**In search** (`search-match --turn --control turn --control-carry both --value-net`, 100 bb, seed 0, 3 threads): with the `256×256` net, over 2,000 deals, net leaves against continuation leaves won **`+5.63` paired (`−22.26 to +33.51`)**, a draw as in §4, with turn search p50 `537 ms` / p95 `753 ms` / max `1,404 ms` and no time-outs (1,648 s).
+
+**The gate's size: 10,000 deals** (run 8's command, finished 2026-12-05 at 18:18 after 7,902 s at 3 threads beside the `9max-s2-s0` training run). With the `256×256×256` net (`95ed753b…`), net leaves against continuation leaves won **`+9.92` paired (`−1.46 to +21.31`)**: positive, but the interval still spans zero, so `P9.6`'s criterion (95% CI > 0) is **not met**. Against the plain blueprint, the net-led search won `+16.89` (`+2.64 to +31.14`; button `+30.31`, big blind `+3.46`). Turn search ran 10,186 times with p50 `620 ms`, p95 `895 ms` and max `4,375 ms`, river search 7,278 times (p95 `631 ms`), with no fallbacks and no time-outs. The report is in `artifacts/pbs/hu-m2-match-net3-vs-cont-10000.log` and in the JSON.
+
+## 8. Toward `0.04` pots: the loss, the depth, the data and the targets (2026-12-05, run 11)
+
+Item 2 of §6, on the same `hu-m2-s0-3500m` data. Every network here was trained by `pbs-value train` for 120 epochs (Adam, lr `1e-3` to 5%, batch 64, seed 0, one thread, `nice -n 19`) and measured by `pbs-value eval` on the held-out river starts (`hu-m2-valid-s1.pbs`, 3,470 samples) and on a new held-out set of **turn-carried** PBSs (below, 1,801 samples).
+
+**First, a diagnosis.** On the first 3,470 *training* samples, §7's `256×256×256` net errs `0.0530` pots a hand, the same as on held-out samples (`0.0528`): it was not over-fitting, so more data alone would not close the gap. Its loss, though, was not the measure: every bin the range reaches counted the same, squared, while `eval` weights each hand by its range times the opponent's unblocked weight and takes absolute errors. Two training options now match the loss to the measure:
+
+- `--weighting share` weights each bin by its share of that counterfactual weight (5% spread evenly), every sample counting the same; `--weighting reach` also scales each sample by its pair weight (capped at 20 × the mean), as `eval`'s sum does.
+- `--huber δ` sets the Huber threshold in pots; `0.05` makes the loss nearly absolute, as the measure is.
+
+**Turn-carried PBSs** (`pbs-value generate --turn-net`). The blueprint plays itself to the turn's start, a turn search with net leaves (`search-turn` sizes, 100 iterations, 3 rivers an iteration, from the blueprint's turn ranges) solves the turn, and up to four of its leaves (drawn by the square root of their two ranges' masses), each on a drawn river card the board and the dealt hands leave, are solved as river PBSs with the ranges the search's average strategy carries there (`TurnSolve::leaf_beliefs`). These are the beliefs a net-led turn search queries, not the blueprint's own. With `256×256×256-share-h05` (`bf2b29eb…`) at the leaves: held out, seed 21, 1,200 deals, **1,801 samples** (`a27a8b3b…`, 1,467 s on one thread); training, seed 20, 8,000 deals, **13,203 samples** (`d126ddb8…`, 4,968 s on two). More river starts too: seed 2, 64,000 deals, **37,980 samples** (`88bc9036…`, 4,986 s on three), so `s0 + s2` is 113,882.
+
+| Network (`share` = share weighting, `h05` = Huber 0.05) | Data | River starts: per hand / sample mean / game value (pots) | Turn-carried: per hand / game value |
+| --- | --- | --- | --- |
+| Check down | | `0.1641` / `0.1549` / `0.0694` | `0.1563` / `0.0554` |
+| §7 `256×256`, uniform, δ 1 | s0 | `0.0582` / `0.0525` / `0.0225` | |
+| §7 `256×256×256`, uniform, δ 1 (`95ed753b…`, the 10k match's) | s0 | `0.0528` / `0.0472` / `0.0218` | `0.0388` / `0.0170` |
+| `256×256`, share | s0 | `0.0509` / `0.0449` / `0.0199` | |
+| `256×256`, reach | s0 | `0.0503` / `0.0491` / `0.0223` | |
+| `256×256`, share, h05 | s0 | `0.0481` / `0.0431` / `0.0194` | |
+| `256×256`, share, δ 0.01 | s0 | `0.0491` / `0.0428` / `0.0193` | |
+| `256×256×256`, share | s0 | `0.0462` / `0.0412` / `0.0194` | `0.0358` / `0.0153` |
+| `256×256×256`, share, h05 (`bf2b29eb…`) | s0 | `0.0446` / `0.0396` / `0.0190` | `0.0350` / `0.0150` |
+| **`256×4`, share, h05 (`f038791a…`, this run's match)** | s0 | **`0.0432`** / `0.0383` / `0.0187` | **`0.0345`** / `0.0147` |
+| `256×256×256`, share, h05 | s0 + s2 | `0.0438` / `0.0388` / `0.0185` | `0.0345` / `0.0145` |
+| `256×4`, share, h05 (`e83e0326…`) | s0 + s2 | `0.0425` / `0.0374` / `0.0185` | `0.0338` / `0.0145` |
+| `256×5`, share, h05 | s0 + s2 | `0.0422` / `0.0371` / `0.0183` | `0.0337` / `0.0141` |
+| `256×4`, share, h05 | s0 + s2 + turn s20 | `0.0425` / `0.0373` / `0.0183` | `0.0339` / `0.0141` |
+| Bins' floor | | `0.0114` | `0.0125` |
+
+Matching the loss to the measure is worth more than §7's 8.75× data was: `share` with `h05` takes the `256×256` net from `0.0582` to `0.0481`, and `reach`, though it tracks `eval`'s sum, loses on the per-sample mean, so `share` is the choice. Depth helps to four layers (231,488 parameters, 1.4× a three-layer net's, so about 1.4× its query) and then stops; 50% more river starts and the turn-carried samples each move the error by less than `0.001`. On the PBSs a net-led search actually queries, every new net is under `0.04` pots (`0.0338` at best, from `0.0388`); on the blueprint's river starts the best is `0.0422`, short of `0.04`.
+
+**The targets' own noise.** A 200-iteration CFR+ river solve is not an exact equilibrium. Re-solving the first 300 held-out deals (186 samples, the same PBSs: generation is deterministic) for 1,000 iterations moves each hand's value by **`0.033` pots** on average (weighted as `eval` weights, blockers left out; `0.019` per sample), about three quarters of the networks' whole error. Against the 1,000-iteration values, the `256×4` (s0 + s2) net's game-value error **halves**, `0.0186` → `0.0089`, while its per-hand error rises from `0.0391` to `0.0451`: the network has averaged out much of the 200-iteration solves' noise in the game's value, and the per-hand measure against 200-iteration targets now sits close to their own noise. Bigger networks and more of the same targets will not reach `0.04` on river starts; better-converged targets (500 to 1,000 iterations, about 5× the generation time) are the next lever, with a per-hand measure against them.
+
+**In search, 10,000 deals** (`search-match --turn --control turn --control-carry both --value-net artifacts/pbs/hu-m2-net-256x4-share-h05.json`, 100 bb, seed 0, 3 threads: §7's decks and settings, only the net changed). Net leaves against continuation leaves won **`+10.18` paired (`−1.26 to +21.63`)**, against `+9.92` (`−1.46 to +21.31`) with §7's net: the better values did not move the paired result, and its interval still spans zero, so `P9.6`'s criterion is **not met**. Against the blueprint the net-led search won `+17.15` (`+3.00 to +31.30`; button `+31.62`, big blind `+2.68`). Turn search ran 10,205 times (p50 `1,021 ms`, p95 `2,167 ms`, max `8,652 ms`) and river search 7,254 times (p95 `1,256 ms`), with no fallbacks and no time-outs, in 12,742 s; this time the load average reached about 650 (another session's browser runs), so these times are far above §7's and say nothing about `ubuntu-vm`. The two 10,000-deal results share their decks, so they cannot be pooled. A seed-1 run (2 threads) was stopped after 38 minutes to give the nine-seat training its pace back.
+
+**What `P9.6` needs next.** (1) Power: both nets sit at about `+10` bb/100 with a half-width of about `11.4` over 10,000 deals; 30,000 independent deals (seeds 1 and 2 beside seed 0, about 2.2 h each at 3 threads on a quiet machine) would bring the half-width to about `6.6`. (2) Targets: 500 to 1,000 CFR+ iterations a river solve, since the 200-iteration targets' own noise (`0.033` pots a hand) is most of what is left. (3) Then the rest of the gate (`blueprint evaluate --level turn-search` and `blueprint lbr`, which do not yet take a value network, Slumbot, GTO Wizard, `ubuntu-vm`'s `p95 <= 2.0 s`).
+
+**Reproduce §8** (`T` a release build of `crates/` at this commit; the run used `artifacts/scratch-p96-target`, apart from the training run's binary):
+
+```sh
+B=artifacts/models/hu-m2-s0-3500m/bundle
+nice -n 19 $T/pbs-value generate $B --out artifacts/pbs/hu-m2-train-s2.pbs --deals 64000 --seed 2 --threads 3 --iterations 200 --perturb 1
+nice -n 19 $T/pbs-value generate $B --out artifacts/pbs/hu-m2-turn-valid-s21.pbs --deals 1200 --seed 21 --threads 1 --turn-net artifacts/pbs/hu-m2-net-256x3-share-h05.json --turn-leaves 4
+nice -n 19 $T/pbs-value generate $B --out artifacts/pbs/hu-m2-turn-train-s20.pbs --deals 8000 --seed 20 --threads 2 --turn-net artifacts/pbs/hu-m2-net-256x3-share-h05.json --turn-leaves 4
+nice -n 19 $T/pbs-value train artifacts/pbs/hu-m2-train-s0.pbs --valid artifacts/pbs/hu-m2-valid-s1.pbs --out artifacts/pbs/hu-m2-net-256x4-share-h05.json --hidden 256,256,256,256 --epochs 120 --weighting share --huber 0.05
+$T/pbs-value eval artifacts/pbs/hu-m2-net-256x4-share-h05.json artifacts/pbs/hu-m2-valid-s1.pbs
+$T/pbs-value eval artifacts/pbs/hu-m2-net-256x4-share-h05.json artifacts/pbs/hu-m2-turn-valid-s21.pbs
+nice -n 19 $T/search-match $B --deals 10000 --seed 0 --threads 3 --turn --control turn --control-carry both --value-net artifacts/pbs/hu-m2-net-256x4-share-h05.json
+nice -n 19 $T/pbs-value generate $B --out valid-s1-head-it1000.pbs --deals 300 --seed 1 --threads 1 --iterations 1000 --perturb 1   # the targets' noise
+```
+
+The other networks differ only in `--hidden`, `--weighting`, `--huber` and their data files (the table). The networks, samples and reports are kept in `artifacts/pbs/` (and `artifacts/pbs/p96b/`), not committed; the JSON's `run11` entry has their hashes and every `eval` report.

@@ -1711,6 +1711,40 @@ impl TurnSolve {
         Some(ranges)
     }
 
+    /// Every leaf's public belief state under the average strategy (P9.6's
+    /// turn-carried targets): the actions from the subgame's root to the leaf
+    /// and both roles' ranges over `hands` there, the turn-start ranges times
+    /// each role's average-strategy probability of its actions on the way.
+    pub fn leaf_beliefs(&self) -> Vec<(Vec<Action>, [Vec<f64>; 2])> {
+        let h = self.hands.len();
+        let mut out = Vec::new();
+        let start = self.ranges.clone().map(|r| r.into_iter().map(f64::from).collect::<Vec<f64>>());
+        let mut stack = vec![(0usize, Vec::new(), start)];
+        let mut strategy = Vec::new();
+        while let Some((v, path, ranges)) = stack.pop() {
+            let node = &self.nodes[v];
+            match node.kind {
+                Kind::Leaf { .. } => out.push((path, ranges)),
+                Kind::Decision { role } => {
+                    strategy.clear();
+                    strategy.resize(node.actions.len() * h, 0.0);
+                    self.average_strategy(v, &mut strategy);
+                    for (k, (a, &child)) in node.actions.iter().zip(&node.children).enumerate().rev() {
+                        let mut next = ranges.clone();
+                        for (r, &p) in next[role].iter_mut().zip(&strategy[k * h..(k + 1) * h]) {
+                            *r *= f64::from(p);
+                        }
+                        let mut p = path.clone();
+                        p.push(*a);
+                        stack.push((child, p, next));
+                    }
+                }
+                Kind::Fold { .. } | Kind::AllIn => {}
+            }
+        }
+        out
+    }
+
     /// The actions at the current node, and the average strategy's
     /// probabilities for `cards` there.
     pub fn strategy_for(&self, cards: [Card; 2]) -> Option<(Vec<Action>, Vec<f64>)> {
@@ -2288,6 +2322,18 @@ mod tests {
             assert_eq!(first.strategy_for(cards), again.strategy_for(cards));
         }
         assert!(first.exploitability().is_finite());
+
+        // Every leaf's belief is its path's ranges under the average strategy.
+        let beliefs = first.leaf_beliefs();
+        assert_eq!(beliefs.len(), first.leaf_count());
+        for (path, ranges) in &beliefs {
+            let after = first.ranges_after(path, 0.0).expect("a path of the tree");
+            for role in 0..2 {
+                for (x, y) in ranges[role].iter().zip(&after[role]) {
+                    assert!((x - y).abs() <= 1e-9 * (1.0 + y.abs()), "{path:?}: {x} {y}");
+                }
+            }
+        }
     }
 
     #[test]

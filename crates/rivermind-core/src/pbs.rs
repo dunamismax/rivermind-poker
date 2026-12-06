@@ -37,7 +37,10 @@
 //! deterministic for their seed and settings, whatever the thread count.
 //!
 //! **Network.** A multilayer perceptron with ReLU hidden layers, trained by
-//! Adam on a Huber loss over the bins, in single precision, on one thread, so
+//! Adam (optionally with decoupled weight decay) on a Huber loss over the
+//! bins, each bin weighted as `Weighting` says (`Share`, by its share of the
+//! counterfactual weight, matches the measure `pbs-value eval` reports), in
+//! single precision, on one thread, so
 //! a training run is a function of its data and settings. It is stored as
 //! JSON (`NET_FORMAT`), every weight written as the shortest decimal that
 //! reads back to the same `f32`.
@@ -196,7 +199,78 @@ impl Sample {
         }
         Example { x, y, m }
     }
+
+    /// `example`'s inputs and targets with its bins weighted as `weighting`
+    /// says, over `hands` (`hands_off(board)`, as `pct`), and the sample's
+    /// pair weight: its first role's range times the unblocked weight of the
+    /// second's, summed over hands, which is how much the per-hand error of
+    /// `pbs-value eval` counts the sample.
+    pub fn weighted_example(&self, pct: &[F], hands: &[[Card; 2]], weighting: Weighting) -> (Example, f64) {
+        let mut e = self.example(pct);
+        let weight = [unblocked(hands, &self.ranges[1]), unblocked(hands, &self.ranges[0])];
+        let pairs: f64 = (0..hands.len()).map(|h| self.ranges[0][h] as f64 * weight[0][h] as f64).sum();
+        if weighting != Weighting::Uniform {
+            for (role, (range, unblocked)) in self.ranges.iter().zip(&weight).enumerate() {
+                let mut mass = [0.0f64; BINS];
+                for (h, &p) in pct.iter().enumerate() {
+                    let w = range[h] as f64 * unblocked[h] as f64;
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let (lo, hi, t) = soft_bin(p);
+                    mass[lo] += w * (1.0 - t as f64);
+                    mass[hi] += w * t as f64;
+                }
+                let total: f64 = mass.iter().sum();
+                for (m, &b) in e.m[role * BINS..(role + 1) * BINS].iter_mut().zip(&mass) {
+                    if *m > 0.0 {
+                        let share = if total > 0.0 { b / total } else { 0.0 };
+                        *m = ((1.0 - SHARE_FLOOR) * share * BINS as f64 + SHARE_FLOOR) as F;
+                    }
+                }
+            }
+        }
+        (e, pairs)
+    }
 }
+
+/// How `Sample::weighted_example` weights a sample's bins in the loss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weighting {
+    /// Every bin the range reaches counts the same (the first networks).
+    Uniform,
+    /// Each bin counts by its share of the role's counterfactual weight (range
+    /// times the opponent's unblocked weight), as the per-hand error counts its
+    /// hands, with `SHARE_FLOOR` of the weight spread evenly; every sample
+    /// counts the same.
+    Share,
+    /// As `Share`, with each sample counted by its pair weight over the
+    /// training set's mean (`pbs-value train` scales it), as the per-hand error
+    /// sums samples.
+    Reach,
+}
+
+impl Weighting {
+    pub fn parse(s: &str) -> Result<Weighting, String> {
+        match s {
+            "uniform" => Ok(Weighting::Uniform),
+            "share" => Ok(Weighting::Share),
+            "reach" => Ok(Weighting::Reach),
+            _ => Err(format!("unknown weighting {s} (uniform, share or reach)")),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Weighting::Uniform => "uniform",
+            Weighting::Share => "share",
+            Weighting::Reach => "reach",
+        }
+    }
+}
+
+/// The share of a bin's loss weight that `Weighting::Share` spreads evenly.
+const SHARE_FLOOR: f64 = 0.05;
 
 /// One training example.
 #[derive(Clone, Debug)]
@@ -347,12 +421,22 @@ pub struct TrainSettings {
     /// The learning rate falls linearly to this share of itself by the last epoch.
     pub final_rate: f64,
     pub huber: F,
+    /// Decoupled weight decay (AdamW) on the weights, not the biases, per step at the full rate.
+    pub weight_decay: f64,
     pub seed: u64,
 }
 
 impl Default for TrainSettings {
     fn default() -> TrainSettings {
-        TrainSettings { epochs: 60, batch: 64, learning_rate: 1e-3, final_rate: 0.05, huber: 1.0, seed: 0 }
+        TrainSettings {
+            epochs: 60,
+            batch: 64,
+            learning_rate: 1e-3,
+            final_rate: 0.05,
+            huber: 1.0,
+            weight_decay: 0.0,
+            seed: 0,
+        }
     }
 }
 
@@ -532,10 +616,14 @@ impl ValueNet {
                     let (gw, gb) = &grad[l];
                     let (mw, mb) = &mut m1[l];
                     let (vw, vb) = &mut m2[l];
-                    for (params, (g, (m, v))) in
-                        [(&mut layer.weights, (gw, (mw, vw))), (&mut layer.biases, (gb, (mb, vb)))]
-                    {
+                    for (decay, (params, (g, (m, v)))) in [
+                        (settings.weight_decay, (&mut layer.weights, (gw, (mw, vw)))),
+                        (0.0, (&mut layer.biases, (gb, (mb, vb)))),
+                    ] {
                         for i in 0..params.len() {
+                            if decay > 0.0 {
+                                params[i] -= (rate * decay * params[i] as f64) as F;
+                            }
                             let gi = g[i] as f64;
                             let mi = beta1 * m[i] as f64 + (1.0 - beta1) * gi;
                             let vi = beta2 * v[i] as f64 + (1.0 - beta2) * gi * gi;
@@ -702,6 +790,41 @@ mod tests {
         assert!((x[2 * BINS + 1] - 0.25).abs() < 1e-6);
         assert_eq!(&x[2 * BINS + 2..], &[0.0, 0.0]);
         assert_eq!(texture(&cards("AhKh7h4s4d").unwrap()), [1.0, 1.0]);
+    }
+
+    /// Share weighting counts a bin by its share of the counterfactual weight,
+    /// above an even floor; uniform weighting is `example`'s.
+    #[test]
+    fn weighted_examples_count_bins_by_their_share() {
+        let board = board();
+        let hands = hands_off(&board);
+        let pct = strength_percentiles(&board, &hands);
+        let n = hands.len();
+        let s = Sample {
+            board: [board[0], board[1], board[2], board[3], board[4]],
+            pot: 400.0,
+            behind: 800.0,
+            ranges: [pct.iter().map(|&p| if p > 0.75 { 4.0 } else { 0.5 }).collect(), vec![1.0; n]],
+            values: [vec![10.0; n], vec![-10.0; n]],
+        };
+        let (uniform, pairs) = s.weighted_example(&pct, &hands, Weighting::Uniform);
+        assert_eq!(uniform.m, s.example(&pct).m);
+        let other = unblocked(&hands, &s.ranges[1]);
+        let want: f64 = (0..n).map(|h| s.ranges[0][h] as f64 * other[h] as f64).sum();
+        assert!((pairs - want).abs() <= 1e-6 * want, "{pairs} {want}");
+        let (share, _) = s.weighted_example(&pct, &hands, Weighting::Share);
+        assert_eq!(share.y, uniform.y);
+        for role in 0..2 {
+            let m = &share.m[role * BINS..(role + 1) * BINS];
+            assert!(m.iter().all(|&w| w >= SHARE_FLOOR as F - 1e-6));
+            let total: F = m.iter().sum();
+            assert!((total - BINS as F).abs() < 1e-3, "{total}");
+        }
+        // The first role's strong bins carry eight times the weak bins' range.
+        assert!(share.m[BINS - 2] > 4.0 * share.m[2], "{:?}", &share.m[..BINS]);
+        assert!(share.m[2 * BINS - 2] < 2.0 * share.m[BINS + 2]);
+        assert_eq!(Weighting::parse("share"), Ok(Weighting::Share));
+        assert!(Weighting::parse("nope").is_err());
     }
 
     #[test]
