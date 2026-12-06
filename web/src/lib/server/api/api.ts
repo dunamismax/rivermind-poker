@@ -28,7 +28,21 @@ import {
 } from './auth.ts';
 import { CLIENT_HEADER, clientKind } from './clients.ts';
 import { HttpError } from './errors.ts';
-import { seatOf } from './hands.ts';
+import {
+	HAND_FORMAT_KINDS,
+	HAND_RESULT_FILTERS,
+	seatOf,
+	type HandFormatKind,
+	type HandQuery,
+	type HandResultFilter
+} from './hands.ts';
+import {
+	EXPORT_FORMATS,
+	exportBatchHands,
+	exportSingleHand,
+	type ExportFormat
+} from './hand-export.ts';
+import { POSITIONS, type Position } from './stats.ts';
 import { analyzeHandRecord } from '../bots/coach.ts';
 import { usernameChangeAt } from './accounts.ts';
 import { SignInFailed } from './google.ts';
@@ -77,10 +91,10 @@ import { addressTag, clientAddress, REACTIONS, suspendIfDue } from './safety.ts'
 import { networkOf } from '../network.ts';
 import { OLDEST_APP_BUILD, STAKES, type Site } from './site.ts';
 import { parseCookies } from './socket.ts';
-import type { Tables } from './tables.ts';
+import { ACCOUNT_SUSPENDED, type Tables } from './tables.ts';
 import { VOICE_PATH, type VoiceOffer, type VoiceTokenResponse } from '../../voice/signalling.ts';
 import { Invalid, parseJson, type Schema } from './validate.ts';
-import { handDetail, handSummary, tableSummary } from './views.ts';
+import { handDetail, tableSummary } from './views.ts';
 import {
 	netOf,
 	PLAY_MONEY_NOTICE,
@@ -101,6 +115,201 @@ export const FRIENDLESS = {
 	username: 'Choose a username on your profile to add friends.'
 };
 const HAND_PAGE = { default: 20, min: 1, max: 50 };
+const EXPORT_PAGE = { default: 50, min: 1, max: 200 };
+const BOOKMARK_MAX_TAGS = 10;
+const BOOKMARK_MAX_TAG_LENGTH = 32;
+const BOOKMARK_MAX_NOTE_LENGTH = 500;
+const OPPONENT_MAX_LENGTH = 64;
+
+/** Parse an epoch-seconds timestamp or ISO-8601 date string for `from`/`to` hand filters. */
+function queryTime(params: URLSearchParams, name: string): number | null {
+	const raw = params.get(name);
+	if (raw === null || raw.trim() === '') return null;
+	const trimmed = raw.trim();
+	if (/^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(trimmed)) {
+		const n = Number(trimmed);
+		if (Number.isFinite(n) && n >= 0) return n;
+	}
+	const parsed = Date.parse(trimmed);
+	if (!Number.isNaN(parsed)) return parsed / 1000;
+	throw new HttpError(400, `Invalid query.${name}: expected epoch seconds or an ISO-8601 date.`);
+}
+
+/** Parse and validate `GET /api/hands` and `GET /api/hands/export` filter parameters (P15.1). */
+function parseHandQuery(
+	params: URLSearchParams,
+	page: { default: number; min: number; max: number }
+): HandQuery {
+	const asked = queryInt(params, 'limit', page.default);
+	const limit = Math.max(page.min, Math.min(asked, page.max));
+	const before = params.get('before');
+
+	let kind: HandFormatKind | null = null;
+	const rawKind = params.get('kind');
+	if (rawKind !== null && rawKind !== '') {
+		if (!(HAND_FORMAT_KINDS as readonly string[]).includes(rawKind)) {
+			throw new HttpError(400, `kind must be one of ${HAND_FORMAT_KINDS.join(', ')}.`);
+		}
+		kind = rawKind as HandFormatKind;
+	}
+
+	let stakesSmall: number | null = null;
+	let stakesBig: number | null = null;
+	const rawStakes = params.get('stakes');
+	if (rawStakes !== null && rawStakes.trim() !== '') {
+		const parts = rawStakes.trim().split('/');
+		const parsePositive = (s: string) => {
+			if (!/^[0-9]+$/.test(s)) return null;
+			const n = Number(s);
+			return Number.isSafeInteger(n) && n > 0 ? n : null;
+		};
+		if (parts.length === 1) {
+			stakesBig = parsePositive(parts[0]);
+			if (stakesBig === null) {
+				throw new HttpError(400, 'stakes must be a positive big blind or small/big pair.');
+			}
+		} else if (parts.length === 2) {
+			stakesSmall = parsePositive(parts[0]);
+			stakesBig = parsePositive(parts[1]);
+			if (stakesSmall === null || stakesBig === null) {
+				throw new HttpError(400, 'stakes must be a positive big blind or small/big pair.');
+			}
+		} else {
+			throw new HttpError(400, 'stakes must be a positive big blind or small/big pair.');
+		}
+	}
+
+	let seats: number | null = null;
+	if (params.has('seats') && params.get('seats') !== '') {
+		const n = queryInt(params, 'seats', 0);
+		if (n < 2 || n > 9) throw new HttpError(400, 'seats must be between 2 and 9.');
+		seats = n;
+	}
+
+	let result: HandResultFilter | null = null;
+	const rawResult = params.get('result');
+	if (rawResult !== null && rawResult !== '') {
+		if (!(HAND_RESULT_FILTERS as readonly string[]).includes(rawResult)) {
+			throw new HttpError(400, `result must be one of ${HAND_RESULT_FILTERS.join(', ')}.`);
+		}
+		result = rawResult as HandResultFilter;
+	}
+
+	const showdown =
+		params.has('showdown') && params.get('showdown') !== ''
+			? queryBool(params, 'showdown', false)
+			: null;
+
+	let position: Position | null = null;
+	const rawPosition = params.get('position');
+	if (rawPosition !== null && rawPosition.trim() !== '') {
+		const upper = rawPosition.trim().toUpperCase();
+		if (!(POSITIONS as readonly string[]).includes(upper)) {
+			throw new HttpError(400, `position must be one of ${POSITIONS.join(', ')}.`);
+		}
+		position = upper as Position;
+	}
+
+	let opponent: string | null = null;
+	const rawOpponent = params.get('opponent');
+	if (rawOpponent !== null && rawOpponent.trim() !== '') {
+		const trimmed = rawOpponent.trim();
+		if ([...trimmed].length > OPPONENT_MAX_LENGTH) {
+			throw new HttpError(400, `opponent must be at most ${OPPONENT_MAX_LENGTH} characters.`);
+		}
+		opponent = trimmed;
+	}
+
+	const from = queryTime(params, 'from');
+	const to = queryTime(params, 'to');
+	if (from !== null && to !== null && from > to) {
+		throw new HttpError(400, 'from must not be after to.');
+	}
+
+	const bookmarked =
+		params.has('bookmarked') && params.get('bookmarked') !== ''
+			? queryBool(params, 'bookmarked', false)
+			: null;
+
+	let tag: string | null = null;
+	const rawTag = params.get('tag');
+	if (rawTag !== null && rawTag.trim() !== '') {
+		const trimmed = rawTag.trim();
+		if ([...trimmed].length > BOOKMARK_MAX_TAG_LENGTH) {
+			throw new HttpError(400, `tag must be at most ${BOOKMARK_MAX_TAG_LENGTH} characters.`);
+		}
+		tag = trimmed;
+	}
+
+	return {
+		limit,
+		before,
+		kind,
+		stakesSmall,
+		stakesBig,
+		seats,
+		result,
+		showdown,
+		position,
+		opponent,
+		from,
+		to,
+		bookmarked,
+		tag
+	};
+}
+
+function parseExportFormat(params: URLSearchParams): ExportFormat {
+	const raw = (params.get('format') ?? '').trim().toLowerCase();
+	if (!(EXPORT_FORMATS as readonly string[]).includes(raw)) {
+		throw new HttpError(400, `format must be one of ${EXPORT_FORMATS.join(', ')}.`);
+	}
+	return raw as ExportFormat;
+}
+
+async function parseBookmarkBody(request: Request): Promise<{ tags: string[]; note: string }> {
+	const text = await request.text();
+	if (!text.trim()) return { tags: [], note: '' };
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		throw new HttpError(400, 'Invalid JSON body.');
+	}
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		throw new HttpError(400, 'Bookmark body must be a JSON object.');
+	}
+	const obj = parsed as Record<string, unknown>;
+	const tags: string[] = [];
+	const seen = new Set<string>();
+	if (obj.tags !== undefined) {
+		if (!Array.isArray(obj.tags)) throw new HttpError(400, 'tags must be an array of strings.');
+		for (const item of obj.tags) {
+			if (typeof item !== 'string') throw new HttpError(400, 'Each tag must be a string.');
+			const trimmed = item.trim();
+			const len = [...trimmed].length;
+			if (len < 1 || len > BOOKMARK_MAX_TAG_LENGTH) {
+				throw new HttpError(400, `Each tag must be 1 to ${BOOKMARK_MAX_TAG_LENGTH} characters.`);
+			}
+			const key = trimmed.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			tags.push(trimmed);
+		}
+		if (tags.length > BOOKMARK_MAX_TAGS) {
+			throw new HttpError(400, `At most ${BOOKMARK_MAX_TAGS} tags are allowed.`);
+		}
+	}
+	let note = '';
+	if (obj.note !== undefined) {
+		if (typeof obj.note !== 'string') throw new HttpError(400, 'note must be a string.');
+		if ([...obj.note].length > BOOKMARK_MAX_NOTE_LENGTH) {
+			throw new HttpError(400, `note must be at most ${BOOKMARK_MAX_NOTE_LENGTH} characters.`);
+		}
+		note = obj.note;
+	}
+	return { tags, note };
+}
 
 /** What the server knows about a request besides the request itself. */
 export interface RequestInfo {
@@ -252,9 +461,19 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return new HttpError(429, TOO_MANY, { 'retry-after': String(Math.max(1, Math.round(wait))) });
 	}
 
-	async function playerOf(request: Request): Promise<PlayerRecord> {
+	async function playerOf(
+		request: Request,
+		options: { allowSuspended?: boolean } = {}
+	): Promise<PlayerRecord> {
 		const session = await site.sessionPlayer(cookies(request).get(COOKIE_NAME));
 		if (!session) throw new HttpError(401, NO_SESSION_MESSAGE);
+		if (
+			!options.allowSuspended &&
+			!SAFE_METHODS.has(request.method) &&
+			session.player.suspendedAt
+		) {
+			throw new HttpError(403, ACCOUNT_SUSPENDED);
+		}
 		return session.player;
 	}
 
@@ -405,7 +624,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 	/** Sign this device out, and with `everywhere` every other device too; the account keeps everything. */
 	const signOut: Route = async (request) => {
 		const asked = await body(request, SignOutRequest, true);
-		const player = await playerOf(request);
+		const player = await playerOf(request, { allowSuspended: true });
 		if (!(await site.accounts.of(player.playerId))) {
 			throw new HttpError(400, 'A guest has no account to sign out of.');
 		}
@@ -597,20 +816,42 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return json(await walletResponse(player.playerId));
 	};
 
-	/** The finished hands the player was dealt into, newest first (P4.6). */
+	/** The finished hands the player was dealt into, newest first, with optional filters (P4.6, P15.1). */
 	const handList: Route = async (request) => {
 		const params = new URL(request.url).searchParams;
-		const asked = queryInt(params, 'limit', HAND_PAGE.default);
+		const query = parseHandQuery(params, HAND_PAGE);
 		const player = await readerOf(request);
-		const limit = Math.max(HAND_PAGE.min, Math.min(asked, HAND_PAGE.max));
-		const played = await site.hands.played(player.playerId, limit + 1, params.get('before'));
-		const hands: p.HandSummary[] = [];
-		for (const hand of played.slice(0, limit)) {
-			const seat = seatOf(hand, player.playerId);
-			if (seat !== null) hands.push(handSummary(hand, seat));
-		}
-		const response: p.HandListResponse = { hands, more: played.length > limit };
+		const { items, more } = await site.hands.summaries(player.playerId, query);
+		const response: p.HandListResponse = { hands: items, more };
 		return json(response);
+	};
+
+	/** Personal batch export of filtered hands in PokerStars, PHH or JSON format (P15.1). */
+	const exportHands: Route = async (request) => {
+		const params = new URL(request.url).searchParams;
+		const format = parseExportFormat(params);
+		const query = parseHandQuery(params, EXPORT_PAGE);
+		const player = await readerOf(request);
+		const matched = await site.hands.matching(player.playerId, query);
+		const bookmarks = await site.hands.bookmarksOf(
+			player.playerId,
+			matched.map((h) => h.handId)
+		);
+		const items = matched.flatMap((played) => {
+			const seat = seatOf(played, player.playerId);
+			return seat === null
+				? []
+				: [{ played, viewerSeat: seat, bookmark: bookmarks.get(played.handId) ?? null }];
+		});
+		const file = exportBatchHands(items, format, site.clock());
+		return new Response(file.body, {
+			status: 200,
+			headers: {
+				'content-type': file.contentType,
+				'content-disposition': `attachment; filename="rivermind-hands.${file.extension}"`,
+				'cache-control': 'no-store'
+			}
+		});
 	};
 
 	/** The player's competitive stats, from their hands at wallet tables (P6.2). */
@@ -702,7 +943,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 
 	const unsubscribe: Route = async (request) => {
 		const asked = await body(request, PushUnsubscribeRequest);
-		const player = await playerOf(request);
+		const player = await playerOf(request, { allowSuspended: true });
 		await site.push.store.remove(player.playerId, asked.endpoint);
 		return json(await pushConfig(player.playerId));
 	};
@@ -897,7 +1138,68 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		if (played === null || seat === null) {
 			throw new HttpError(404, 'No hand of yours has that number.');
 		}
-		return json(handDetail(played, seat));
+		const detail = handDetail(played, seat);
+		const bookmark = await site.hands.getBookmark(player.playerId, played.handId);
+		return json(
+			bookmark ? { ...detail, bookmark: { tags: [...bookmark.tags], note: bookmark.note } } : detail
+		);
+	};
+
+	/** Personal export of one hand in PokerStars, PHH or JSON format (P15.1, D-2 safe). */
+	const exportHand: Route = async (request, [handId]) => {
+		const format = parseExportFormat(new URL(request.url).searchParams);
+		const player = await readerOf(request);
+		const played = await site.hands.get(handId);
+		const seat = played === null ? null : seatOf(played, player.playerId);
+		if (played === null || seat === null) {
+			throw new HttpError(404, 'No hand of yours has that number.');
+		}
+		const bookmark = await site.hands.getBookmark(player.playerId, played.handId);
+		const file = exportSingleHand({ played, viewerSeat: seat, bookmark }, format);
+		return new Response(file.body, {
+			status: 200,
+			headers: {
+				'content-type': file.contentType,
+				'content-disposition': `attachment; filename="rivermind-hand-${played.handId}.${file.extension}"`,
+				'cache-control': 'no-store'
+			}
+		});
+	};
+
+	/** Save or update a private study bookmark on a hand the player played (P15.1). */
+	const saveBookmark: Route = async (request, [handId]) => {
+		const player = await playerOf(request);
+		const played = await site.hands.get(handId);
+		const seat = played === null ? null : seatOf(played, player.playerId);
+		if (played === null || seat === null) {
+			throw new HttpError(404, 'No hand of yours has that number.');
+		}
+		const { tags, note } = await parseBookmarkBody(request);
+		const saved = await site.hands.setBookmark(
+			player.playerId,
+			played.handId,
+			tags,
+			note,
+			site.clock()
+		);
+		return json({
+			hand_id: played.handId,
+			tags: saved.tags,
+			note: saved.note,
+			updated_at: saved.updatedAt
+		});
+	};
+
+	/** Remove a private study bookmark on a hand the player played (P15.1). */
+	const removeBookmark: Route = async (request, [handId]) => {
+		const player = await playerOf(request);
+		const played = await site.hands.get(handId);
+		const seat = played === null ? null : seatOf(played, player.playerId);
+		if (played === null || seat === null) {
+			throw new HttpError(404, 'No hand of yours has that number.');
+		}
+		await site.hands.deleteBookmark(player.playerId, played.handId);
+		return new Response(null, { status: 204 });
 	};
 
 	/**
@@ -941,7 +1243,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		if (!asked.confirm) {
 			throw new HttpError(400, 'Say {"confirm": true} to delete this guest and their data.');
 		}
-		const player = await playerOf(request);
+		const player = await playerOf(request, { allowSuspended: true });
 		const erased = tables
 			? await tables.deleteGuest(player.playerId)
 			: await site.markDeleted(player.playerId).then(async () => {
@@ -988,6 +1290,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/wallet$/, methods: { GET: wallet } },
 		{ pattern: /^\/api\/wallet\/reload$/, methods: { POST: reload } },
 		{ pattern: /^\/api\/hands$/, methods: { GET: handList } },
+		{ pattern: /^\/api\/hands\/export$/, methods: { GET: exportHands } },
 		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },
 		{ pattern: /^\/api\/analytics$/, methods: { GET: analytics } },
 		{ pattern: /^\/api\/leaderboard$/, methods: { GET: leaderboard } },
@@ -998,6 +1301,11 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/push\/preferences$/, methods: { PUT: pushPreferences } },
 		{ pattern: /^\/api\/tournaments\/leaderboard$/, methods: { GET: tournamentBoard } },
 		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach } },
+		{ pattern: /^\/api\/hands\/([^/]+)\/export$/, methods: { GET: exportHand } },
+		{
+			pattern: /^\/api\/hands\/([^/]+)\/bookmark$/,
+			methods: { POST: saveBookmark, DELETE: removeBookmark }
+		},
 		{ pattern: /^\/api\/hands\/([^/]+)$/, methods: { GET: hand } },
 		{ pattern: /^\/api\/relations$/, methods: { GET: relations } },
 		{ pattern: /^\/api\/friends$/, methods: { GET: friendList, POST: askFriend } },

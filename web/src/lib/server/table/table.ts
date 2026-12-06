@@ -622,6 +622,11 @@ export class Table {
 		this.movedOut = this.movedOut.filter((m) => m.playerId !== playerId);
 	}
 
+	/** Cancel any pending mid-hand tournament moves at this table. */
+	cancelMoves(): void {
+		this.moving.clear();
+	}
+
 	private checkBuyIn(amount: number, stack: number): void {
 		const { minBuyIn: low, maxBuyIn: high } = this.config;
 		if (!Number.isInteger(amount) || amount <= 0) {

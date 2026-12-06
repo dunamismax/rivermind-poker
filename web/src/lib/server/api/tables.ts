@@ -106,6 +106,10 @@ export const IDLE_SWEEP_SECONDS = 60;
 export const IDLE_CLOSED = 'The table closed after six hours without anyone using it.';
 /** What the people at a table the owner closes are told (P6A.18). */
 export const OWNER_CLOSED = 'The owner closed this table.';
+/** What a player removed from a seat by a moderator is told (P12.3). */
+export const OWNER_KICKED = 'A moderator removed you from this table.';
+/** What a suspended player is told when trying to play, connect or write (P12.3). */
+export const ACCOUNT_SUSPENDED = 'This account is suspended.';
 /** What a practice table closed to make room for another says (P6A.5). */
 export const PRACTICE_MADE_ROOM = 'Your practice table closed to make room. Start practice again.';
 /** What a request for a table is told when every table of its kind is open and in use. */
@@ -455,20 +459,20 @@ export class Tables {
 	}
 
 	/** Close a deleted guest's sockets and practice table, and take them out of every table. */
-	private async sweep(playerId: string): Promise<void> {
+	private async sweep(playerId: string, notice: string = GUEST_DELETED): Promise<void> {
 		for (const connection of [...this.connections]) {
 			if (connection.playerId !== playerId) continue;
 			connection.send({
 				type: 'error',
 				code: 'unauthorized',
-				message: GUEST_DELETED,
+				message: notice,
 				table_id: null
 			});
 			connection.end();
 		}
 		await this.practiceStarts.get(playerId)?.catch(() => {});
 		const practice = this.practice.get(playerId);
-		if (practice !== undefined) await this.close(practice, GUEST_DELETED);
+		if (practice !== undefined) await this.close(practice, notice);
 		for (const runner of [...this.manager.tables.values()]) {
 			if (runner.closed || this.closing.has(runner.tableId)) continue;
 			try {
@@ -484,6 +488,61 @@ export class Tables {
 				if (!(error instanceof TableError)) throw error;
 			}
 		}
+	}
+
+	/**
+	 * Disconnect a newly suspended player from every active socket and remove them cleanly
+	 * from open tables and holds, preserving and refunding chips (P12.3).
+	 */
+	async disconnectSuspended(playerId: string): Promise<void> {
+		this.site.forget(playerId);
+		await this.sweep(playerId, ACCOUNT_SUSPENDED);
+	}
+
+	/**
+	 * Remove a seated person from `tableId` at `seat` (0-based) on a moderator's call
+	 * (P12.3). Between hands they leave at once and their stack + pending rebuy go back to
+	 * their wallet; mid-hand they are marked leaving, folded on their turn, and paid back
+	 * cleanly when the hand settles (or if the table closes first, in-pot chips included).
+	 */
+	async kick(
+		tableId: string,
+		seat: number
+	): Promise<{ tableId: string; seat: number; playerId: string; name: string; deferred: boolean }> {
+		const runner = this.manager.get(tableId);
+		if (runner === null || this.closing.has(tableId)) {
+			throw new HttpError(404, `No open table ${tableId}.`);
+		}
+		if (!Number.isInteger(seat) || seat < 0 || seat >= runner.table.config.seatCount) {
+			throw new HttpError(400, `There is no seat ${seat + 1} at table ${tableId}.`);
+		}
+		const occupant = runner.table.seats[seat];
+		if (occupant === null) {
+			throw new HttpError(404, `Seat ${seat + 1} at table ${tableId} is empty.`);
+		}
+		if (occupant.bot !== null) {
+			throw new HttpError(400, `Seat ${seat + 1} at table ${tableId} is a bot.`);
+		}
+		const playerId = occupant.playerId;
+		const name = occupant.name;
+		try {
+			await runner.leave(playerId);
+		} catch (error) {
+			if (!(error instanceof TableError && error.code === 'not_seated')) throw error;
+		}
+		const deferred = runner.table.seatOf(playerId) !== null;
+		for (const connection of [...this.connections]) {
+			if (connection.playerId !== playerId || !connection.tables.has(tableId)) continue;
+			connection.send({
+				type: 'error',
+				code: 'bad_request',
+				message: OWNER_KICKED,
+				table_id: tableId
+			});
+			await this.unfollow(connection, tableId);
+			connection.send({ type: 'left_table', table_id: tableId });
+		}
+		return { tableId, seat, playerId, name, deferred };
 	}
 
 	/** Whether some table still seats the guest, as a player or one leaving at the hand's end. */
@@ -878,6 +937,7 @@ export class Tables {
 		player: PlayerRecord,
 		request: Required<p.NewTableRequest>
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const kinds = Object.keys(this.bots);
 		if (request.bots !== null && !Object.hasOwn(this.bots, request.bots)) {
 			throw new HttpError(400, `bots must be one of ${pythonList([...kinds].sort())} or null`);
@@ -943,6 +1003,7 @@ export class Tables {
 		player: PlayerRecord,
 		request: Required<p.NewTournamentRequest>
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		if (!Number.isInteger(request.seats) || request.seats < 2 || request.seats > 9) {
 			throw new HttpError(400, 'seats must be 2 to 9');
 		}
@@ -996,6 +1057,7 @@ export class Tables {
 
 	/** Seat a person in a tournament that is registering, taking its buy-in from their wallet. */
 	async register(player: PlayerRecord, runner: TableRunner): Promise<number> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const state = runner.tournament;
 		if (state === null) throw new HttpError(400, 'That table is not a tournament.');
 		if (state.status !== 'registering') {
@@ -1125,6 +1187,7 @@ export class Tables {
 	 * new table when null, and at a table already running, a change of bot.
 	 */
 	startPractice(player: PlayerRecord, bot: string | null = null): Promise<p.PracticeResponse> {
+		if (player.suspendedAt) return Promise.reject(new HttpError(403, ACCOUNT_SUSPENDED));
 		if (bot !== null && !(Object.hasOwn(this.bots, bot) && this.site.botPlays(bot, 2))) {
 			const kinds = Object.keys(this.bots).filter((kind) => this.site.botPlays(kind, 2));
 			throw new HttpError(400, `bot must be one of ${pythonList(kinds.sort())} or null`);
@@ -1248,6 +1311,7 @@ export class Tables {
 		player: PlayerRecord,
 		request: p.PracticeSetupRequest
 	): Promise<p.PracticeResponse> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const defaultBot =
 			Object.hasOwn(this.bots, HARD) && this.site.botPlays(HARD, 2)
 				? HARD
@@ -1561,6 +1625,7 @@ export class Tables {
 		buyIn: number | null,
 		holdOnly: boolean
 	): Promise<p.SeatResponse> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const tableId = runner.tableId;
 		const playerId = player.playerId;
 		const blocks = await this.site.safety.blocksInvolving(playerId);
@@ -1607,6 +1672,7 @@ export class Tables {
 		player: PlayerRecord,
 		request: Required<p.QuickSeatRequest>
 	): Promise<p.SeatResponse> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const playerId = player.playerId;
 		const balance = await this.site.wallet.balance(playerId);
 		const blocks = await this.site.safety.blocksInvolving(playerId);
@@ -1662,6 +1728,7 @@ export class Tables {
 	}
 
 	async joinWaitlist(player: PlayerRecord, runner: TableRunner): Promise<number> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const blocks = await this.site.safety.blocksInvolving(player.playerId);
 		if (runner.table.players().some(([, other]) => blocks.has(other.playerId))) {
 			throw new HttpError(409, 'You cannot sit at that table.');
@@ -1847,9 +1914,23 @@ export class Tables {
 
 	// Sockets
 
-	/** A socket for `player`, greeted with a welcome message. */
+	/** A socket for `player`, greeted with a welcome message. Suspended accounts are refused (P12.3). */
 	connect(transport: Transport, player: PlayerRecord): Connection {
 		const connection = new Connection(transport, player.playerId, player.handle, this.log);
+		if (player.suspendedAt) {
+			transport.send(
+				JSON.stringify({
+					type: 'error',
+					code: 'unauthorized',
+					message: ACCOUNT_SUSPENDED,
+					table_id: null
+				}),
+				() => {}
+			);
+			connection.closed = true;
+			transport.close(1008);
+			return connection;
+		}
 		this.connections.add(connection);
 		connection.send({
 			type: 'welcome',
@@ -1954,6 +2035,10 @@ export class Tables {
 	async handle(connection: Connection, message: ClientMessage): Promise<void> {
 		const playerId = connection.playerId;
 		const tableId = message.table_id;
+		if (message.type !== 'leave_table' && message.type !== 'visibility') {
+			const current = await this.site.player(playerId);
+			if (current?.suspendedAt) throw new RequestError('unauthorized', ACCOUNT_SUSPENDED);
+		}
 		if (message.type === 'join_table') {
 			await this.join(connection, tableId);
 			return;

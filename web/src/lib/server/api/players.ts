@@ -51,6 +51,8 @@ export interface PlayerRecord {
 	readonly sessionsAfter?: number | null;
 	/** False when the account hid itself from leaderboards and others (P11.3); absent when shown. */
 	readonly listed?: boolean;
+	/** When a moderator suspended this player, in seconds since the epoch (P12.3). */
+	readonly suspendedAt?: number | null;
 }
 
 /** What {@link PlayerStore.setUsername} did. */
@@ -81,6 +83,10 @@ export interface PlayerStore {
 	endSessions(playerId: string, now: number): Promise<void>;
 	/** Show or hide the player on leaderboards and their profile to others (P11.3). */
 	setListed(playerId: string, listed: boolean): Promise<PlayerRecord>;
+	/** Suspend a player's account (P12.3). False if no active player has that id. */
+	suspend(playerId: string, now: number): Promise<boolean>;
+	/** Lift an account suspension (P12.3). False if the player is not suspended. */
+	unsuspend(playerId: string): Promise<boolean>;
 	/** The player whose username is `username`, whatever its case (P11.4), or null. */
 	byUsername(username: string): Promise<PlayerRecord | null>;
 	/**
@@ -192,6 +198,24 @@ export class MemoryPlayers implements PlayerStore {
 		return record;
 	}
 
+	async suspend(playerId: string, now: number): Promise<boolean> {
+		if (this.deleted.has(playerId)) return false;
+		const old = this.byId.get(playerId);
+		if (!old) return false;
+		this.byId.set(playerId, { ...old, suspendedAt: now });
+		return true;
+	}
+
+	async unsuspend(playerId: string): Promise<boolean> {
+		if (this.deleted.has(playerId)) return false;
+		const old = this.byId.get(playerId);
+		if (!old || !old.suspendedAt) return false;
+		const record = { ...old };
+		delete (record as { suspendedAt?: number | null }).suspendedAt;
+		this.byId.set(playerId, record);
+		return true;
+	}
+
 	async byUsername(username: string): Promise<PlayerRecord | null> {
 		const lower = username.toLowerCase();
 		for (const record of this.byId.values()) {
@@ -270,7 +294,8 @@ export class DatabasePlayers implements PlayerStore {
 				username: players.username,
 				usernameChangedAt: epochOf(players.usernameChangedAt),
 				sessionsAfter: epochOf(players.sessionsAfter),
-				listed: players.listed
+				listed: players.listed,
+				suspendedAt: epochOf(players.suspendedAt)
 			})
 			.from(players)
 			.where(and(eq(players.id, playerId), isNull(players.deletedAt)));
@@ -283,7 +308,8 @@ export class DatabasePlayers implements PlayerStore {
 			...(row.username !== null && { username: row.username }),
 			...(row.usernameChangedAt !== null && { usernameChangedAt: row.usernameChangedAt }),
 			...(row.sessionsAfter !== null && { sessionsAfter: Math.floor(row.sessionsAfter) }),
-			...(!row.listed && { listed: false })
+			...(!row.listed && { listed: false }),
+			...(row.suspendedAt !== null && { suspendedAt: row.suspendedAt })
 		};
 	}
 
@@ -292,6 +318,26 @@ export class DatabasePlayers implements PlayerStore {
 		const record = await this.get(playerId);
 		if (!record) throw new Error(`unknown player ${playerId}`);
 		return record;
+	}
+
+	async suspend(playerId: string, now: number): Promise<boolean> {
+		const updated = await this.db
+			.update(players)
+			.set({ suspendedAt: new Date(now * 1000) })
+			.where(and(eq(players.id, playerId), isNull(players.deletedAt)))
+			.returning({ id: players.id });
+		return updated.length > 0;
+	}
+
+	async unsuspend(playerId: string): Promise<boolean> {
+		const updated = await this.db
+			.update(players)
+			.set({ suspendedAt: null })
+			.where(
+				and(eq(players.id, playerId), isNull(players.deletedAt), isNotNull(players.suspendedAt))
+			)
+			.returning({ id: players.id });
+		return updated.length > 0;
 	}
 
 	async byUsername(username: string): Promise<PlayerRecord | null> {

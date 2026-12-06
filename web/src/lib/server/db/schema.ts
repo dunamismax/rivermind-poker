@@ -113,7 +113,12 @@ export const players = pgTable(
 		 * Whether an account with a username shows on the leaderboards and to others on its
 		 * profile (P11.3, P11.4). Guests never show; an account may hide itself.
 		 */
-		listed: boolean('listed').default(true).notNull()
+		listed: boolean('listed').default(true).notNull(),
+		/**
+		 * When a moderator suspended this player (P12.3). While set, seating, WebSockets
+		 * and API writes are refused; null when active.
+		 */
+		suspendedAt: stamp('suspended_at')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_players', columns: [t.id] }),
@@ -370,7 +375,18 @@ export const hands = pgTable(
 		handNo: integer('hand_no').notNull(),
 		button: smallint('button').notNull(),
 		startedAt: now('started_at'),
-		endedAt: stamp('ended_at')
+		endedAt: stamp('ended_at'),
+		/**
+		 * Indexed summary projection written when a hand ends (P15.1), so `GET /api/hands`
+		 * lists and filters hands without replaying `hand_histories.record`. Null only on
+		 * rows stored before P15.1 until `fillSeatStats` backfills them.
+		 */
+		seatCount: smallint('seat_count'),
+		smallBlind: chips('small_blind'),
+		boardCards: text('board_cards'),
+		showdown: boolean('showdown'),
+		formatKind: varchar('format_kind', { length: 16 }).$type<'cash' | 'tournament' | 'practice'>(),
+		pot: chips('pot')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_hands', columns: [t.id] }),
@@ -382,10 +398,20 @@ export const hands = pgTable(
 		index('ix_hands_table_id').on(t.tableId),
 		// The leaderboards' windows (P11.3): the hands that ended since a time.
 		index('ix_hands_ended_at').on(t.endedAt),
+		// Filtered hand studio listing by format (P15.1).
+		index('ix_hands_format_kind_id').on(t.formatKind, t.id),
+		// Finished rows stored before P15.1, for `fillSeatStats`; empty once backfilled.
+		index('ix_hands_summary_unfilled')
+			.on(t.id)
+			.where(sql`format_kind IS NULL AND ended_at IS NOT NULL`),
 		unique('uq_hands_table_id_hand_no').on(t.tableId, t.handNo),
 		check('ck_hands_hand_no', sql`hand_no >= 1`),
 		check('ck_hands_button', sql`button BETWEEN 0 AND 8`),
-		check('ck_hands_ended_at', sql`ended_at IS NULL OR ended_at >= started_at`)
+		check('ck_hands_ended_at', sql`ended_at IS NULL OR ended_at >= started_at`),
+		check(
+			'ck_hands_format_kind',
+			sql`format_kind IS NULL OR format_kind IN ('cash', 'tournament', 'practice')`
+		)
 	]
 );
 
@@ -431,7 +457,12 @@ export const handPlayers = pgTable(
 		turnBets: smallint('turn_bets'),
 		turnCalls: smallint('turn_calls'),
 		riverBets: smallint('river_bets'),
-		riverCalls: smallint('river_calls')
+		riverCalls: smallint('river_calls'),
+		/**
+		 * This seat's dealt hole cards as space-separated card codes (e.g. `'As Kd'`, P15.1),
+		 * projected on write so `GET /api/hands` needs no replay. Null until backfilled.
+		 */
+		holeCards: text('hole_cards')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_hand_players', columns: [t.handId, t.seatNo] }),
@@ -450,6 +481,10 @@ export const handPlayers = pgTable(
 		index('ix_hand_players_detail_unfilled')
 			.on(t.handId)
 			.where(sql`street_seen IS NULL AND player_id IS NOT NULL`),
+		// A person's rows stored before P15.1, for `fillSeatStats`; empty once backfilled.
+		index('ix_hand_players_hole_unfilled')
+			.on(t.handId)
+			.where(sql`hole_cards IS NULL AND player_id IS NOT NULL`),
 		check('ck_hand_players_seat_no', sql`seat_no BETWEEN 0 AND 8`),
 		check('ck_hand_players_bot_kind', sql`(player_id IS NULL) = (bot_kind IS NOT NULL)`),
 		check(
@@ -623,5 +658,37 @@ export const pushSettings = pgTable(
 			columns: [t.playerId],
 			foreignColumns: [players.id]
 		}).onDelete('cascade')
+	]
+);
+
+/**
+ * A player's private study bookmark on a hand they played (P15.1): short tags
+ * (e.g. Bluff, Cooler, Review, Mistake) and a private study note up to 500 chars.
+ * Goes with the player on deletion (`ON DELETE CASCADE` and `Site.erase`).
+ */
+export const handBookmarks = pgTable(
+	'hand_bookmarks',
+	{
+		playerId: varchar('player_id', { length: 64 }).notNull(),
+		handId: chips('hand_id').notNull(),
+		tags: jsonb('tags').$type<string[]>().default([]).notNull(),
+		note: text('note').default('').notNull(),
+		createdAt: now('created_at'),
+		updatedAt: now('updated_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_hand_bookmarks', columns: [t.playerId, t.handId] }),
+		foreignKey({
+			name: 'fk_hand_bookmarks_player_id_players',
+			columns: [t.playerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		foreignKey({
+			name: 'fk_hand_bookmarks_hand_id_hands',
+			columns: [t.handId],
+			foreignColumns: [hands.id]
+		}).onDelete('cascade'),
+		index('ix_hand_bookmarks_player_id').on(t.playerId),
+		check('ck_hand_bookmarks_note', sql`char_length(note) <= 500`)
 	]
 );

@@ -23,7 +23,14 @@
 // each person's finish stored in `tournament_results`, with the save that set them.
 
 import { and, asc, eq, isNotNull, notInArray, sql } from 'drizzle-orm';
-import { detailColumns, seatRecords, type HandSeatRecord } from '../api/hands.ts';
+import {
+	detailColumns,
+	formatKindOf,
+	handProjection,
+	seatRecords,
+	type HandProjection,
+	type HandSeatRecord
+} from '../api/hands.ts';
 import {
 	applyEntry,
 	creditsFor,
@@ -55,6 +62,8 @@ export interface FinishedHand {
 	record: JsonObject;
 	/** Who played each seat dealt in (P4.6). */
 	seats: readonly HandSeatRecord[];
+	/** Indexed summary projection written with the hand (P15.1). */
+	projection?: HandProjection;
 }
 
 export interface SavedTable {
@@ -307,13 +316,43 @@ export class TableStore implements TableStorage {
 		tableId: string,
 		finished: readonly FinishedHand[]
 	): Promise<void> {
+		if (!finished.length) return;
+		const [tableRow] = await tx
+			.select({ practice: pokerTables.practice, tournament: pokerTables.tournament })
+			.from(pokerTables)
+			.where(eq(pokerTables.id, tableId));
+		const formatKind = tableRow ? formatKindOf(tableRow.practice, tableRow.tournament) : null;
 		for (const hand of finished) {
+			const proj = hand.projection;
 			const [{ id: handId }] = await tx
 				.insert(hands)
-				.values({ tableId, handNo: hand.handNo, button: hand.button, endedAt: sql`now()` })
+				.values({
+					tableId,
+					handNo: hand.handNo,
+					button: hand.button,
+					endedAt: sql`now()`,
+					seatCount: proj?.seatCount ?? null,
+					smallBlind: proj?.smallBlind ?? null,
+					boardCards: proj?.boardCards ?? null,
+					showdown: proj?.showdown ?? null,
+					formatKind: proj ? formatKind : null,
+					pot: proj?.pot ?? null
+				})
 				.onConflictDoUpdate({
 					target: [hands.tableId, hands.handNo],
-					set: { endedAt: sql`coalesce(${hands.endedAt}, now())` }
+					set: {
+						endedAt: sql`coalesce(${hands.endedAt}, now())`,
+						...(proj
+							? {
+									seatCount: sql`coalesce(${hands.seatCount}, ${proj.seatCount})`,
+									smallBlind: sql`coalesce(${hands.smallBlind}, ${proj.smallBlind})`,
+									boardCards: sql`coalesce(${hands.boardCards}, ${proj.boardCards})`,
+									showdown: sql`coalesce(${hands.showdown}, ${proj.showdown})`,
+									formatKind: sql`coalesce(${hands.formatKind}, ${formatKind})`,
+									pot: sql`coalesce(${hands.pot}, ${proj.pot})`
+								}
+							: {})
+					}
 				})
 				.returning({ id: hands.id });
 			await tx
@@ -334,7 +373,8 @@ export class TableStore implements TableStorage {
 							bigBlind: seat.stats?.bigBlind ?? null,
 							vpip: seat.stats?.vpip ?? null,
 							pfr: seat.stats?.pfr ?? null,
-							...detailColumns(seat.stats)
+							...detailColumns(seat.stats),
+							holeCards: seat.holeCards ?? null
 						}))
 					)
 					.onConflictDoNothing({ target: [handPlayers.handId, handPlayers.seatNo] });
@@ -404,7 +444,8 @@ export class TableSaver {
 				handNo: finished.handNo,
 				button: finished.state.button,
 				record: withDeal(handRecord(finished.state), finished.salts),
-				seats: seatRecords(finished)
+				seats: seatRecords(finished),
+				projection: handProjection(finished.state)
 			});
 		}
 		for (const reveal of table.drainReveals()) {

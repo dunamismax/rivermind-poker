@@ -349,12 +349,16 @@ export type RelationKind = (typeof RELATION_KINDS)[number];
 export const REPORT_REPEAT_SECONDS = 24 * 3600;
 
 export interface Report {
+	/** Stored report identifier, present when read back from the store (P12.3). */
+	id?: number;
 	reporterId: string;
 	targetId: string;
 	targetHandle: string;
 	reason: ReportReason;
 	tableId: string | null;
 	handNo: number | null;
+	/** Review state, `'open'` until a moderator reviews it (P12.3). */
+	status?: 'open' | 'reviewed';
 	/** Seconds since the epoch. */
 	at: number;
 	/** The reporter's address as a keyed hash ({@link addressTag}), where known (P4C.8). */
@@ -434,6 +438,8 @@ export interface SafetyStore {
 	signal(signal: Signal): Promise<void>;
 	/** The newest reports first. */
 	reports(limit: number): Promise<Report[]>;
+	/** Mark report `id` reviewed (P12.3). False if no report has that id. */
+	reviewReport(id: number): Promise<boolean>;
 	/** The newest signals first. */
 	signals(limit: number): Promise<Signal[]>;
 	/** Voice reports against `targetId` made since `since`, oldest first (P4C.8). */
@@ -476,6 +482,7 @@ export async function suspendIfDue(
 export class MemorySafety implements SafetyStore {
 	private readonly handles: (playerId: string) => string | null | undefined;
 	private readonly kept: Report[] = [];
+	private nextReportId = 1;
 	private readonly related = new Map<string, Map<string, RelationKind>>();
 	private readonly raised: Signal[] = [];
 	private readonly suspended = new Map<string, number>();
@@ -495,7 +502,11 @@ export class MemorySafety implements SafetyStore {
 				return false;
 			}
 		}
-		this.kept.push({ ...report });
+		this.kept.push({
+			...report,
+			id: report.id ?? this.nextReportId++,
+			status: report.status ?? 'open'
+		});
 		return true;
 	}
 
@@ -534,7 +545,17 @@ export class MemorySafety implements SafetyStore {
 	}
 
 	async reports(limit: number): Promise<Report[]> {
-		return [...this.kept].reverse().slice(0, limit);
+		return [...this.kept]
+			.reverse()
+			.slice(0, limit)
+			.map((one) => ({ ...one }));
+	}
+
+	async reviewReport(id: number): Promise<boolean> {
+		const found = this.kept.find((one) => one.id === id);
+		if (!found) return false;
+		found.status = 'reviewed';
+		return true;
 	}
 
 	async signals(limit: number): Promise<Signal[]> {
@@ -680,18 +701,29 @@ export class DatabaseSafety implements SafetyStore {
 	async reports(limit: number): Promise<Report[]> {
 		const rows = await this.db
 			.select({
+				id: playerReports.id,
 				reporterId: playerReports.reporterId,
 				targetId: playerReports.targetId,
 				targetHandle: playerReports.targetHandle,
 				reason: playerReports.reason,
 				tableId: playerReports.tableId,
 				handNo: playerReports.handNo,
+				status: playerReports.status,
 				at: epochOf(playerReports.createdAt)
 			})
 			.from(playerReports)
 			.orderBy(desc(playerReports.id))
 			.limit(limit);
 		return rows;
+	}
+
+	async reviewReport(id: number): Promise<boolean> {
+		const updated = await this.db
+			.update(playerReports)
+			.set({ status: 'reviewed' })
+			.where(eq(playerReports.id, id))
+			.returning({ id: playerReports.id });
+		return updated.length > 0;
 	}
 
 	async signals(limit: number): Promise<Signal[]> {

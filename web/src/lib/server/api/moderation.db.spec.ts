@@ -79,8 +79,20 @@ describe.skipIf(!url)('moderation on PostgreSQL', () => {
 
 		const reports = await run(['reports'], database);
 		expect(reports).toMatchObject({ code: 0, err: '' });
+		const reportIdMatch = /^#([0-9]+)\s+open\s+/.exec(reports.out);
+		expect(reportIdMatch).not.toBeNull();
+		const reportId = reportIdMatch![1];
 		expect(reports.out).toBe(
-			`${when(1_700_000_000)}  collusion  ${bob.handle} (${bob.playerId})  by ${alice.handle} (${alice.playerId})\n`
+			`#${reportId}  open      ${when(1_700_000_000)}  collusion  ${bob.handle} (${bob.playerId})  by ${alice.handle} (${alice.playerId})\n`
+		);
+		const reviewed = await run(['reports', '--review', reportId], database);
+		expect(reviewed).toMatchObject({
+			code: 0,
+			err: '',
+			out: `Marked report #${reportId} reviewed.\n`
+		});
+		expect((await run(['reports'], database)).out).toBe(
+			`#${reportId}  reviewed  ${when(1_700_000_000)}  collusion  ${bob.handle} (${bob.playerId})  by ${alice.handle} (${alice.playerId})\n`
 		);
 
 		const signals = await run(['signals', '--limit', '5'], database);
@@ -199,5 +211,40 @@ describe.skipIf(!url)('moderation on PostgreSQL', () => {
 			await tables.stop();
 			rmSync(dir, { recursive: true, force: true });
 		}
+	}, 60_000);
+
+	it('persists account suspend/unsuspend and CLI voice-suspend in PostgreSQL (P12.3)', async () => {
+		const players = new DatabasePlayers(db);
+		const safety = new DatabaseSafety(db);
+		const target = await players.create();
+
+		const suspended = await run(['suspend', target.playerId], database);
+		expect(suspended).toMatchObject({
+			code: 0,
+			err: '',
+			out: `Suspended ${target.handle} (${target.playerId}).\n`
+		});
+		expect((await players.get(target.playerId))?.suspendedAt).toEqual(expect.any(Number));
+
+		const unsuspended = await run(['unsuspend', target.playerId], database);
+		expect(unsuspended).toMatchObject({
+			code: 0,
+			err: '',
+			out: `Unsuspended ${target.handle} (${target.playerId}).\n`
+		});
+		expect((await players.get(target.playerId))?.suspendedAt).toBeUndefined();
+		expect((await run(['unsuspend', target.playerId], database)).code).toBe(1);
+
+		const voiceSuspended = await run(['voice-suspend', target.playerId, '--hours', '12'], database);
+		expect(voiceSuspended.code).toBe(0);
+		expect(voiceSuspended.err).toBe('');
+		expect(voiceSuspended.out).toContain(
+			`${target.handle} (${target.playerId}) may not speak in voice until `
+		);
+		const until = await safety.speakingSuspendedUntil(target.playerId, Date.now() / 1000);
+		expect(until).not.toBeNull();
+		expect(until! - Date.now() / 1000).toBeGreaterThan(11 * 3600);
+		expect((await run(['lift', target.playerId], database)).code).toBe(0);
+		expect(await safety.speakingSuspendedUntil(target.playerId, Date.now() / 1000)).toBeNull();
 	}, 60_000);
 });

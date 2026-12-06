@@ -342,6 +342,11 @@ describe('multi-table tournaments over the API', () => {
 		const cs = await carol.socket();
 		cs.send({ type: 'join_table', table_id: privState.tables[0] });
 		expect((await cs.error()).code).toBe('unknown_table');
+		// Sit Alice out so if Alice and Bob share a table, Bob's hand finishes without waiting on Alice.
+		const aliceTable = privState.tables.find(
+			(t) => server.runner(t).table.seatOf(alice.playerId) !== null
+		)!;
+		await server.runner(aliceTable).sitOut(alice.playerId);
 		// Bob leaves (eliminated from private MTT) and can still watch any open table of that private MTT.
 		const bobTable = privState.tables.find(
 			(t) => server.runner(t).table.seatOf(bob.playerId) !== null
@@ -459,4 +464,43 @@ describe('multi-table tournaments over the API', () => {
 		expect(placeOf(later.playerId)).toBe(3);
 		expect(placeOf(runner.table.seats[winnerSeat]!.playerId)).toBe(1);
 	});
+
+	it('never strands a player marked moving when the other table breaks to a final table', async () => {
+		const server = await serve(37);
+		const alice = await Player.create(server);
+		const bob = await Player.create(server);
+		const made = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			kind: 'mtt',
+			field: 12,
+			seats: 6,
+			buy_in: 0,
+			bots: 'calling_station'
+		});
+		await bob.request('POST', `/api/tournaments/${made.table_id}/register`, {});
+		server.tables.mtts.stackFor = (_state, e) => (e.bot === null ? 200_000 : 30);
+		expect((await alice.request('POST', `/api/tournaments/${made.table_id}/start`)).status).toBe(
+			204
+		);
+		const state = server.tables.mtts.states.get(made.table_id)!;
+		for (const person of [alice, bob]) {
+			const at = state.tables.find((t) => server.runner(t).table.seatOf(person.playerId) !== null)!;
+			await server.runner(at).sitOut(person.playerId);
+		}
+		// Wait for the final table, then simulate a stale pending move or stranded movedOut
+		// entry on the final table and verify the coordinator cancels/reseats it cleanly.
+		await until(() => state.tables.length === 1, 'reached final table');
+		const final = server.runner(state.tables[0]);
+		await final.takeOut(bob.playerId);
+		await until(
+			() =>
+				final.table.seatOf(bob.playerId) !== null &&
+				final.table.movedOut.length === 0 &&
+				final.table.moving.size === 0,
+			'Bob reseated at the final table instead of stranded in movedOut'
+		);
+		await final.leave(bob.playerId);
+		await until(() => state.places.some((x) => x.player_id === bob.playerId), 'Bob placed');
+		await final.leave(alice.playerId);
+		await until(() => state.status === 'finished', 'MTT finished');
+	}, 60_000);
 });

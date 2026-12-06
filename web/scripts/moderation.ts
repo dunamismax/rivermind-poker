@@ -92,21 +92,27 @@ if (args.length === 0 || args[0] === '--help' || args[0] === '-h' || args[0] ===
 		const db = createDatabase(pool);
 		const socketPath = process.env.RIVERMIND_ADMIN_SOCKET || ADMIN_SOCKET;
 		const sendAdmin = admin(socketPath);
+		const notifyAdmin = async (path: string, action: string) => {
+			try {
+				const answer = await sendAdmin('POST', path);
+				if (answer.status !== 200) {
+					console.error(
+						`Warning: ${action} saved in database, but live server answered ${answer.status}.`
+					);
+				}
+			} catch {
+				// Live server not running or admin socket not reachable from this context.
+			}
+		};
 		const lines = await moderate(args, {
 			players: new DatabasePlayers(db),
 			safety: new DatabaseSafety(db),
-			forget: async (playerId) => {
-				try {
-					const answer = await sendAdmin('POST', `/players/${encodeURIComponent(playerId)}/forget`);
-					if (answer.status !== 200) {
-						console.error(
-							`Warning: player renamed in database, but cache invalidation answered ${answer.status}.`
-						);
-					}
-				} catch {
-					// Live server not running or admin socket not reachable from this context.
-				}
-			}
+			forget: (playerId) =>
+				notifyAdmin(`/players/${encodeURIComponent(playerId)}/forget`, 'player update'),
+			onSuspend: (playerId) =>
+				notifyAdmin(`/players/${encodeURIComponent(playerId)}/suspend`, 'account suspension'),
+			refreshVoice: (playerId) =>
+				notifyAdmin(`/players/${encodeURIComponent(playerId)}/voice-refresh`, 'voice suspension')
 		});
 		for (const line of lines) console.log(line);
 	} catch (error) {

@@ -38,7 +38,7 @@ import type { TournamentCredit, TournamentResult } from '../table/runner.ts';
 import { sameText } from './auth.ts';
 import { HttpError, RequestError } from './errors.ts';
 import type { PlayerRecord } from './players.ts';
-import type { Tables } from './tables.ts';
+import { ACCOUNT_SUSPENDED, type Tables } from './tables.ts';
 
 /** Field sizes a host may choose: two, three or four tables of nine, or more of six. */
 export const MTT_FIELDS: readonly number[] = [12, 18, 27, 36];
@@ -53,6 +53,9 @@ export const MTT_BOTS: readonly string[] = [
 	'calling_station'
 ];
 export const MTT_PREFIX = 'mtt_';
+/** What seated players are told when the owner cancels a multi-table tournament (P12.3). */
+export const OWNER_MTT_CANCELLED =
+	'The owner cancelled this tournament; entries have been refunded.';
 
 export type MttStatus = 'registering' | 'running' | 'finished' | 'cancelled';
 
@@ -241,6 +244,7 @@ export class Mtts {
 	private scheduleCancel(id: string): void {
 		if (this.cancelling.has(id)) return;
 		const work = this.cancel(id)
+			.then(() => undefined)
 			.catch((error: unknown) => this.log.error(`Could not cancel idle tournament ${id}`, error))
 			.finally(() => {
 				if (this.cancelling.get(id) === work) this.cancelling.delete(id);
@@ -298,6 +302,7 @@ export class Mtts {
 		player: PlayerRecord,
 		request: Required<p.NewTournamentRequest>
 	): Promise<{ id: string; invite: string | null }> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		if (!MTT_SEATS.includes(request.seats)) {
 			throw new HttpError(
 				400,
@@ -364,6 +369,7 @@ export class Mtts {
 	}
 
 	register(player: PlayerRecord, id: string, invite: string | null): Promise<MttState> {
+		if (player.suspendedAt) return Promise.reject(new HttpError(403, ACCOUNT_SUSPENDED));
 		const state = this.get(id, player.playerId, invite);
 		return this.lock(id).run(async () => {
 			if (state.status !== 'registering') {
@@ -565,6 +571,10 @@ export class Mtts {
 		// While the server stops, its tables close under the look: nobody would count as
 		// seated and the tournament would end. It goes on after the restart instead.
 		if (this.tables.isStopping) return;
+		const open = this.runnersOf(state);
+		if (open.length === 1 && open[0].table.moving.size > 0) {
+			await open[0].cancelMoves();
+		}
 		await this.seatMoved(state);
 		if (this.tables.isStopping) return;
 		const runners = this.runnersOf(state);
@@ -609,32 +619,50 @@ export class Mtts {
 			.filter((r): r is TableRunner => r !== null && !r.closed);
 	}
 
+	private realTotal(runners: TableRunner[]): number {
+		return runners.reduce((sum, r) => sum + r.table.players().length + r.table.movedOut.length, 0);
+	}
+
 	private async balance(state: MttState, runners: TableRunner[]): Promise<void> {
-		// Players already on their way count where they are going, not where they were.
-		const counts = new Map(
-			runners.map((r) => [
-				r.tableId,
-				r.table.players().filter(([, x]) => !r.table.moving.has(x.playerId)).length
-			])
-		);
+		if (runners.length <= 1) {
+			if (runners.length === 1 && runners[0].table.moving.size > 0) {
+				await runners[0].cancelMoves();
+			}
+			return;
+		}
+		// Count everyone seated or in transit before deciding whether a table can break, so a
+		// pending move never undercounts the field and strands someone with no free seat.
+		if (Math.ceil(this.realTotal(runners) / state.seats) < runners.length) {
+			const counts = new Map(runners.map((r) => [r.tableId, r.table.players().length]));
+			const plan = balancePlan(counts, state.seats);
+			if (plan?.kind !== 'break') return;
+			const broken = this.tables.manager.get(plan.table)!;
+			for (const r of runners) {
+				if (r !== broken && r.table.moving.size > 0) await r.cancelMoves();
+			}
+			for (const [, player] of broken.table.players()) {
+				if (!broken.table.moving.has(player.playerId)) await this.move(broken, player.playerId);
+			}
+			await this.seatMoved(state);
+			if (!broken.table.players().length && !broken.table.movedOut.length) {
+				state.tables = state.tables.filter((id) => id !== plan.table);
+				await this.save(state);
+				this.link(state);
+				this.tables.closeMttTable(
+					plan.table,
+					'This table broke; its players moved to other tables.'
+				);
+			}
+			return;
+		}
+		// Wait for any in-flight move to land before scheduling another balancing move.
+		if (runners.some((r) => r.table.moving.size > 0 || r.table.movedOut.length > 0)) return;
+		const counts = new Map(runners.map((r) => [r.tableId, r.table.players().length]));
 		const plan = balancePlan(counts, state.seats);
-		if (plan === null) return;
-		if (plan.kind === 'move') {
+		if (plan?.kind === 'move') {
 			const from = this.tables.manager.get(plan.from)!;
 			const player = from.table.players().find(([, x]) => !from.table.moving.has(x.playerId));
 			if (player) await this.move(from, player[1].playerId);
-			return;
-		}
-		const broken = this.tables.manager.get(plan.table)!;
-		for (const [, player] of broken.table.players()) {
-			if (!broken.table.moving.has(player.playerId)) await this.move(broken, player.playerId);
-		}
-		await this.seatMoved(state);
-		if (!broken.table.players().length && !broken.table.movedOut.length) {
-			state.tables = state.tables.filter((id) => id !== plan.table);
-			await this.save(state);
-			this.link(state);
-			this.tables.closeMttTable(plan.table, 'This table broke; its players moved to other tables.');
 		}
 	}
 
@@ -650,15 +678,18 @@ export class Mtts {
 	private async seatMoved(state: MttState): Promise<void> {
 		for (const from of this.runnersOf(state)) {
 			for (const entry of [...from.table.movedOut]) {
-				const already = this.runnersOf(state).some((r) => r.table.seatOf(entry.playerId) !== null);
+				const runners = this.runnersOf(state);
+				const already = runners.some((r) => r.table.seatOf(entry.playerId) !== null);
 				if (!already) {
-					const target = this.runnersOf(state)
-						.filter(
-							(r) =>
-								r !== from &&
-								r.table.freeSeats().length > 0 &&
-								!(state.tables.length > 1 && this.breaking(state, r))
-						)
+					const nonBreaking = runners.filter(
+						(r) => !(runners.length > 1 && this.breaking(state, r))
+					);
+					const others = nonBreaking.filter((r) => r !== from);
+					// Fall back to `from` only when no other non-breaking table exists (final table
+					// or the other table is breaking), so a cancelled move is never stranded.
+					const pool = others.length > 0 ? others : nonBreaking;
+					const target = pool
+						.filter((r) => r.table.freeSeats().length > 0)
 						.sort((a, b) => a.table.players().length - b.table.players().length)[0];
 					if (target === undefined) continue; // no room yet: it waits for the next look
 					const free = target.table.freeSeats();
@@ -679,7 +710,10 @@ export class Mtts {
 
 	/** Whether a table is the one balancing would break now. */
 	private breaking(state: MttState, runner: TableRunner): boolean {
-		const counts = new Map(this.runnersOf(state).map((r) => [r.tableId, r.table.players().length]));
+		const runners = this.runnersOf(state);
+		if (runners.length <= 1) return false;
+		if (Math.ceil(this.realTotal(runners) / state.seats) >= runners.length) return false;
+		const counts = new Map(runners.map((r) => [r.tableId, r.table.players().length]));
 		const plan = balancePlan(counts, state.seats);
 		return plan?.kind === 'break' && plan.table === runner.tableId;
 	}
@@ -753,17 +787,30 @@ export class Mtts {
 	}
 
 	/**
-	 * Gives every person their entry back for a tournament cut short (the owner closing
-	 * its tables); nothing once it is over.
+	 * Gives every person their entry back for a registering or running tournament cut short
+	 * (idle eviction or moderator cancellation, P12.3), closing any open tables without
+	 * eliminating or placing seated players; nothing once it is over.
 	 */
-	async cancel(id: string): Promise<void> {
+	async cancel(
+		id: string,
+		message: string = OWNER_MTT_CANCELLED
+	): Promise<{ refunded: number; tablesClosed: number }> {
 		const state = this.states.get(id);
-		if (state === undefined || state.status === 'finished' || state.status === 'cancelled') return;
-		await this.lock(id).run(async () => {
+		if (state === undefined || state.status === 'finished' || state.status === 'cancelled') {
+			return { refunded: 0, tablesClosed: 0 };
+		}
+		return this.lock(id).run(async () => {
+			if (state.status === 'finished' || state.status === 'cancelled') {
+				return { refunded: 0, tablesClosed: 0 };
+			}
 			const people = (state.status === 'running' ? state.entrants : state.registered).filter(
 				(e) => e.bot === null
 			);
+			const tableIds = [...state.tables];
+			// Mark cancelled and drop from `states` before closing tables so no table close
+			// triggers `look()` to place or eliminate seated entrants.
 			state.status = 'cancelled';
+			state.tables = [];
 			const credits: TournamentCredit[] =
 				state.buy_in > 0
 					? people.map((e) => ({
@@ -775,6 +822,14 @@ export class Mtts {
 					: [];
 			await this.save(state, credits);
 			this.states.delete(id);
+			this.seating.delete(id);
+			for (const tableId of tableIds) {
+				await this.tables.close(tableId, message);
+			}
+			this.log.info(
+				`Tournament ${id} cancelled: closed ${tableIds.length} table(s), refunded ${people.length} entrant(s)`
+			);
+			return { refunded: people.length, tablesClosed: tableIds.length };
 		});
 	}
 

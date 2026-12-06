@@ -542,6 +542,13 @@ export class TableRunner {
 		});
 	}
 
+	/** Cancel pending mid-hand moves when this table no longer needs to send anyone away. */
+	cancelMoves(): Promise<void> {
+		return this.lock.run(async () => {
+			if (!this.isClosed) this.table.cancelMoves();
+		});
+	}
+
 	/** Prizes and refunds owed since the last take; a hook pays them with its save. */
 	takeTournamentCredits(): TournamentCredit[] {
 		return this.tournamentCredits.splice(0);

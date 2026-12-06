@@ -6,9 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../src/lib/protocol-v2.ts';
+import { Action } from '../src/lib/server/engine/state.ts';
 import { tableCounts, withClients, type SiteCounts } from '../src/lib/server/api/counts.ts';
 import { tableCommand, type AdminAnswer } from '../src/lib/server/api/moderation.ts';
-import { OWNER_CLOSED, type OwnerTable } from '../src/lib/server/api/tables.ts';
+import { OWNER_MTT_CANCELLED } from '../src/lib/server/api/mtt.ts';
+import {
+	ACCOUNT_SUSPENDED,
+	OWNER_CLOSED,
+	OWNER_KICKED,
+	type OwnerTable
+} from '../src/lib/server/api/tables.ts';
 import { Player, TestServer } from '../src/lib/server/api/tables.testing.ts';
 import { STARTING_GRANT } from '../src/lib/server/api/wallet.ts';
 import { createAdmin, listenAdmin } from './admin.ts';
@@ -210,5 +217,146 @@ describe("the owner's admin socket (P6A.18)", () => {
 		expect(
 			lines.some((line) => line.startsWith('Clients since start (web / iOS): 1 / 0 guests made,'))
 		).toBe(true);
+	});
+
+	it('kicks a seated player cleanly through the admin socket while preserving chips (P12.3)', async () => {
+		const { server, socket } = await serveAdmin();
+		const alice = await Player.create(server);
+		const bob = await Player.create(server);
+		const tableId = await alice.newTable(2, null);
+		expect((await bob.request('POST', `/api/tables/${tableId}/seat`, { seat: 1 })).status).toBe(
+			200
+		);
+		const bobSocket = await bob.socket();
+		await bobSocket.join(tableId);
+		await server.settle();
+		const runner = server.runner(tableId);
+		expect(runner.table.handInProgress).toBe(true);
+
+		// Refuses bots and out-of-range seats cleanly.
+		expect((await ask(socket, 'POST', `/tables/${tableId}/kick/9`)).status).toBe(400);
+		expect((await ask(socket, 'GET', `/tables/${tableId}/kick/1`)).status).toBe(405);
+
+		// Kick Bob (seat index 1 = CLI seat 2).
+		const lines = await tableCommand(['kick', tableId, '2'], (method, path) =>
+			ask(socket, method, path)
+		);
+		expect(lines[0]).toContain(bob.playerId);
+		await server.settle();
+		// If it was Alice's turn, Alice checks/folds or acts so the hand finishes cleanly and Bob gets his chips back.
+		while (runner.table.handInProgress) {
+			const toAct = runner.table.toAct!;
+			const acting = runner.table.seats[toAct]!;
+			await runner.act(acting.playerId, Action.fold());
+		}
+		await server.settle();
+		expect(runner.table.seatOf(bob.playerId)).toBeNull();
+		// Combined chips (Alice wallet + stack + Bob wallet) equal 2 * STARTING_GRANT (zero chips lost).
+		const aliceSeat = runner.table.seatOf(alice.playerId)!;
+		const total = (await alice.balance()) + runner.table.stackOf(aliceSeat) + (await bob.balance());
+		expect(total).toBe(2 * STARTING_GRANT);
+		// Bob's socket received the kick notice and left_table.
+		const kickedMsg = await bobSocket.until<p.ErrorMessage>(
+			(m) => m.type === 'error' && m.message === OWNER_KICKED
+		);
+		expect(kickedMsg.table_id).toBe(tableId);
+	});
+
+	it('cancels a running MTT safely through the admin socket, refunding entries without eliminating players (P12.3)', async () => {
+		const { server, socket } = await serveAdmin();
+		const alice = await Player.create(server);
+		const bob = await Player.create(server);
+		const made = await alice.json<p.NewTableResponse>('POST', '/api/tournaments', {
+			kind: 'mtt',
+			field: 12,
+			seats: 6,
+			buy_in: 1000,
+			bots: 'calling_station'
+		});
+		const mttId = made.table_id;
+		expect((await bob.request('POST', `/api/tournaments/${mttId}/register`, {})).status).toBe(200);
+		expect(await alice.balance()).toBe(STARTING_GRANT - 1000);
+		expect(await bob.balance()).toBe(STARTING_GRANT - 1000);
+		expect((await alice.request('POST', `/api/tournaments/${mttId}/start`)).status).toBe(204);
+		const state = server.tables.mtts.states.get(mttId)!;
+		expect(state.status).toBe('running');
+		const tableIds = [...state.tables];
+		expect(tableIds).toHaveLength(2);
+		const watching = await alice.socket();
+		await watching.join(tableIds[0]);
+
+		const lines = await tableCommand(['cancel-mtt', mttId], (method, path) =>
+			ask(socket, method, path)
+		);
+		expect(lines).toEqual([
+			`Cancelled tournament ${mttId}: closed 2 table(s) and refunded 2 entrant(s).`
+		]);
+		expect(server.tables.mtts.states.has(mttId)).toBe(false);
+		for (const tid of tableIds) expect(server.tables.manager.get(tid)).toBeNull();
+		// Both entrants got their full 1,000-chip entry refunded, and zero finishes were recorded.
+		expect(await alice.balance()).toBe(STARTING_GRANT);
+		expect(await bob.balance()).toBe(STARTING_GRANT);
+		const history = await alice.json<p.TournamentHistoryResponse>(
+			'GET',
+			'/api/tournaments/history'
+		);
+		expect(history.results).toEqual([]);
+		const closed = await watching.until<p.TableClosedMessage>((m) => m.type === 'table_closed');
+		expect(closed.message).toBe(OWNER_MTT_CANCELLED);
+		// Cancelling again returns 404.
+		expect((await ask(socket, 'POST', `/mtts/${mttId}/cancel`)).status).toBe(404);
+	});
+
+	it('rejects suspended players on API writes, seating and WebSockets and restores access on unsuspend (P12.3)', async () => {
+		const server = await new TestServer().start();
+		cleanups.push(() => server.stop());
+		const dir = mkdtempSync(join(tmpdir(), 'rivermind-admin-susp-'));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const socket = join(dir, 'admin.sock');
+		const admin = createAdmin(server.tables, undefined, {
+			forgetPlayer: (id) => server.site.forget(id)
+		});
+		await listenAdmin(admin, socket);
+		cleanups.push(() => new Promise<void>((resolve) => admin.close(() => resolve())));
+
+		const alice = await Player.create(server);
+		const bob = await Player.create(server);
+		const tableId = await alice.newTable(2, null);
+		const bobWs = await bob.socket();
+		await bobWs.join(tableId);
+
+		// Suspend Bob in the player store and notify the live server via admin socket.
+		expect(await server.site.players.suspend(bob.playerId, server.site.clock())).toBe(true);
+		const res = await ask(socket, 'POST', `/players/${encodeURIComponent(bob.playerId)}/suspend`);
+		expect(res).toEqual({ status: 200, body: { suspended: bob.playerId } });
+		// Existing WS receives unauthorized notice and closes.
+		const errMsg = await bobWs.until<p.ErrorMessage>(
+			(m) => m.type === 'error' && m.code === 'unauthorized'
+		);
+		expect(errMsg.message).toBe(ACCOUNT_SUSPENDED);
+
+		// API writes & seating are rejected with 403 while read-only GETs still work.
+		const seatAttempt = await bob.request('POST', `/api/tables/${tableId}/seat`, { seat: 1 });
+		expect(seatAttempt.status).toBe(403);
+		expect(await seatAttempt.json()).toEqual({ detail: ACCOUNT_SUSPENDED });
+		expect((await bob.request('POST', '/api/tables', { seats: 2 })).status).toBe(403);
+		expect((await bob.request('GET', '/api/wallet')).status).toBe(200);
+
+		// New WebSocket connections are rejected with unauthorized.
+		const refusedWs = server.socket(bob.cookie);
+		refusedWs.send({ type: 'hello', protocol: 2 });
+		const wsErr = await refusedWs.until<p.ErrorMessage>(
+			(m) => m.type === 'error' && m.code === 'unauthorized'
+		);
+		expect(wsErr.message).toBe(ACCOUNT_SUSPENDED);
+
+		// Unsuspending and forgetting restores seating and WebSocket access.
+		expect(await server.site.players.unsuspend(bob.playerId)).toBe(true);
+		expect(
+			(await ask(socket, 'POST', `/players/${encodeURIComponent(bob.playerId)}/forget`)).status
+		).toBe(200);
+		expect((await bob.request('POST', `/api/tables/${tableId}/seat`, { seat: 1 })).status).toBe(
+			200
+		);
 	});
 });

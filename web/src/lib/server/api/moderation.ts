@@ -15,36 +15,49 @@
  */
 import type { SiteCounts } from './counts.ts';
 import type { PlayerStore } from './players.ts';
-import type { SafetyStore } from './safety.ts';
+import { VOICE_SUSPENSION_SECONDS, type SafetyStore } from './safety.ts';
 
 /** Where the live server listens for the owner's table commands (deploy/rivermind-poker-web.service). */
 export const ADMIN_SOCKET = '/run/rivermind-poker-web/admin.sock';
 
 export const USAGE = `Usage: moderation <command>
 
-  reports [--limit N]   the newest reports, newest first (50 by default)
-  signals [--limit N]   the newest collusion signals, newest first (50 by default)
-  rename PLAYER_ID      give a player a new random handle
-  suspensions           players who may not speak in voice now, and until when
-  lift PLAYER_ID        let a player speak in voice again
-  tables                the open tables, least recently used first
-  close [--] TABLE_ID   close a table: its people get their chips back
-  counts                what the server and voice have seen: numbers, never who
+  reports [--limit N]               the newest reports, newest first (50 by default)
+  reports --review ID               mark a report reviewed
+  signals [--limit N]               the newest collusion signals, newest first (50 by default)
+  rename PLAYER_ID                  give a player a new random handle
+  suspend PLAYER_ID                 suspend an account from playing or writing
+  unsuspend PLAYER_ID               lift an account suspension
+  voice-suspend PLAYER_ID [--hours N]
+                                    suspend speaking in voice (24 hours by default)
+  suspensions                       players who may not speak in voice now, and until when
+  lift PLAYER_ID                    let a player speak in voice again
+  tables                            the open tables, least recently used first
+  close [--] TABLE_ID               close a table: its people get their chips back
+  kick [--] TABLE_ID SEAT           remove a seated player (seat 1..9, as listed by tables)
+  cancel-mtt [--] MTT_ID            cancel a registering or running MTT and refund entries
+  counts                            what the server and voice have seen: numbers, never who
 
-Reads DATABASE_URL. When the live server's admin socket is reachable, rename
-also drops the player's cached handle immediately; tables they sit at show the
-new handle after they sit down again. A lifted player speaks again when they
-next join voice. tables, close and counts talk to the running server through
+Reads DATABASE_URL. When the live server's admin socket is reachable, rename,
+suspend, unsuspend, voice-suspend and lift notify it immediately. tables, close,
+kick, cancel-mtt and counts talk to the running server through
 RIVERMIND_ADMIN_SOCKET (${ADMIN_SOCKET} by default) and need no database.`;
 
 /** A table's id: 9 random bytes in base64url (`runner.ts`). */
 const TABLE_ID = /^[A-Za-z0-9_-]{12}$/;
 
 /** The commands that reach the running server rather than the database. */
-export const TABLE_COMMANDS: readonly string[] = ['tables', 'close', 'counts'];
+export const TABLE_COMMANDS: readonly string[] = [
+	'tables',
+	'close',
+	'kick',
+	'cancel-mtt',
+	'counts'
+];
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
+const MAX_VOICE_HOURS = 24 * 30;
 
 /** A command the moderator got wrong, or one that cannot be done; its message is for them. */
 export class ModerationError extends Error {}
@@ -52,8 +65,14 @@ export class ModerationError extends Error {}
 export interface ModerationStores {
 	players: PlayerStore;
 	safety: SafetyStore;
-	/** Optional live-server callback to evict a renamed player from `Site.known` (P12.3). */
+	/** Optional live-server callback to evict a player from `Site.known` (P12.3). */
 	forget?: (playerId: string) => Promise<void>;
+	/** Optional live-server callback to evict cache and disconnect a suspended player (P12.3). */
+	onSuspend?: (playerId: string) => Promise<void>;
+	/** Optional live-server callback to refresh voice seat lists after voice-suspend/lift (P12.3). */
+	refreshVoice?: (playerId: string) => Promise<void>;
+	/** Wall clock in seconds since the epoch (defaults to `Date.now() / 1000`). */
+	now?: () => number;
 }
 
 /** “2026-11-21 16:05 UTC”. */
@@ -75,11 +94,29 @@ function limitOf(args: readonly string[]): number {
 /** Run one command and return the lines to print. */
 export async function moderate(
 	args: readonly string[],
-	{ players, safety, forget }: ModerationStores
+	{
+		players,
+		safety,
+		forget,
+		onSuspend,
+		refreshVoice,
+		now = () => Date.now() / 1000
+	}: ModerationStores
 ): Promise<string[]> {
 	const [command, ...rest] = args;
 	switch (command) {
 		case 'reports': {
+			if (rest[0] === '--review') {
+				if (rest.length !== 2) throw new ModerationError(USAGE);
+				const id = Number(rest[1]);
+				if (!/^[0-9]+$/.test(rest[1]) || !Number.isSafeInteger(id) || id < 1) {
+					throw new ModerationError(USAGE);
+				}
+				if (!(await safety.reviewReport(id))) {
+					throw new ModerationError(`No report #${id}.`);
+				}
+				return [`Marked report #${id} reviewed.`];
+			}
 			const reports = await safety.reports(limitOf(rest));
 			const handles = new Map<string, string | null>();
 			for (const { reporterId } of reports) {
@@ -88,11 +125,13 @@ export async function moderate(
 				}
 			}
 			return reports.map((report) => {
+				const id = report.id !== undefined ? `#${report.id}  ` : '';
+				const status = `${(report.status ?? 'open').padEnd(8)}  `;
 				const reporter = handles.get(report.reporterId);
 				const by = reporter ? `${reporter} (${report.reporterId})` : report.reporterId;
 				const where = report.tableId ? ` at table ${report.tableId}` : '';
 				const hand = report.handNo ? `, hand ${report.handNo}` : '';
-				return `${when(report.at)}  ${report.reason.padEnd(9)}  ${report.targetHandle} (${report.targetId})  by ${by}${where}${hand}`;
+				return `${id}${status}${when(report.at)}  ${report.reason.padEnd(9)}  ${report.targetHandle} (${report.targetId})  by ${by}${where}${hand}`;
 			});
 		}
 		case 'signals': {
@@ -111,11 +150,58 @@ export async function moderate(
 			await forget?.(playerId);
 			return [`${playerId}: ${before.handle} -> ${after.handle}`];
 		}
+		case 'suspend': {
+			if (rest.length !== 1 || rest[0].startsWith('-')) throw new ModerationError(USAGE);
+			const [playerId] = rest;
+			const target = await players.get(playerId);
+			if (!target) throw new ModerationError(`No player ${playerId}.`);
+			await players.suspend(playerId, now());
+			if (onSuspend) await onSuspend(playerId);
+			else await forget?.(playerId);
+			return [`Suspended ${target.handle} (${playerId}).`];
+		}
+		case 'unsuspend': {
+			if (rest.length !== 1 || rest[0].startsWith('-')) throw new ModerationError(USAGE);
+			const [playerId] = rest;
+			const target = await players.get(playerId);
+			if (!target) throw new ModerationError(`No player ${playerId}.`);
+			if (!(await players.unsuspend(playerId))) {
+				throw new ModerationError(`${playerId} is not suspended.`);
+			}
+			await forget?.(playerId);
+			return [`Unsuspended ${target.handle} (${playerId}).`];
+		}
+		case 'voice-suspend': {
+			const [playerId, ...extra] = rest;
+			if (!playerId || playerId.startsWith('-')) throw new ModerationError(USAGE);
+			let seconds = VOICE_SUSPENSION_SECONDS;
+			if (extra.length > 0) {
+				const [flag, rawHours, ...tail] = extra;
+				const hours = Number(rawHours);
+				if (
+					flag !== '--hours' ||
+					tail.length > 0 ||
+					!/^[0-9]+$/.test(rawHours ?? '') ||
+					!Number.isInteger(hours) ||
+					hours < 1 ||
+					hours > MAX_VOICE_HOURS
+				) {
+					throw new ModerationError(USAGE);
+				}
+				seconds = hours * 3600;
+			}
+			const target = await players.get(playerId);
+			if (!target) throw new ModerationError(`No player ${playerId}.`);
+			const until = now() + seconds;
+			await safety.suspendSpeaking(playerId, until);
+			await refreshVoice?.(playerId);
+			return [`${target.handle} (${playerId}) may not speak in voice until ${when(until)}.`];
+		}
 		case 'suspensions': {
 			if (rest.length) throw new ModerationError(USAGE);
-			const now = Date.now() / 1000;
+			const current = now();
 			const lines: string[] = [];
-			for (const { playerId, until } of await safety.suspensions(now)) {
+			for (const { playerId, until } of await safety.suspensions(current)) {
 				const handle = (await players.get(playerId))?.handle ?? '?';
 				lines.push(`until ${when(until)}  ${handle} (${playerId})`);
 			}
@@ -127,6 +213,7 @@ export async function moderate(
 			if (!(await safety.liftSuspension(playerId))) {
 				throw new ModerationError(`${playerId} may already speak in voice.`);
 			}
+			await refreshVoice?.(playerId);
 			return [`${playerId} may speak in voice again.`];
 		}
 		default:
@@ -284,6 +371,47 @@ export async function tableCommand(
 		const answer = await request('POST', `/tables/${encodeURIComponent(tableId)}/close`);
 		if (answer.status !== 200) throw new ModerationError(detailOf(answer));
 		return [`Closed table ${tableId}: its people got their chips back and went to the lobby.`];
+	}
+	if (command === 'kick') {
+		const argsAfter = rest[0] === '--' ? rest.slice(1) : rest;
+		const [tableId, rawSeat] = argsAfter;
+		const seatNumber = Number(rawSeat);
+		if (
+			argsAfter.length !== 2 ||
+			(argsAfter === rest && tableId.startsWith('-') && !TABLE_ID.test(tableId)) ||
+			!/^[1-9]$/.test(rawSeat) ||
+			!Number.isInteger(seatNumber)
+		) {
+			throw new ModerationError(USAGE);
+		}
+		const answer = await request(
+			'POST',
+			`/tables/${encodeURIComponent(tableId)}/kick/${seatNumber - 1}`
+		);
+		if (answer.status !== 200) throw new ModerationError(detailOf(answer));
+		const kicked = answer.body as {
+			player_id: string;
+			name: string;
+			deferred: boolean;
+		};
+		return [
+			kicked.deferred
+				? `Marked ${kicked.name} (${kicked.player_id}) in seat ${seatNumber} at table ${tableId} to leave at the end of the hand.`
+				: `Kicked ${kicked.name} (${kicked.player_id}) from seat ${seatNumber} at table ${tableId}.`
+		];
+	}
+	if (command === 'cancel-mtt') {
+		const ids = rest[0] === '--' ? rest.slice(1) : rest;
+		const [mttId] = ids;
+		if (ids.length !== 1 || (ids === rest && mttId.startsWith('-'))) {
+			throw new ModerationError(USAGE);
+		}
+		const answer = await request('POST', `/mtts/${encodeURIComponent(mttId)}/cancel`);
+		if (answer.status !== 200) throw new ModerationError(detailOf(answer));
+		const cancelled = answer.body as { refunded: number; tables_closed: number };
+		return [
+			`Cancelled tournament ${mttId}: closed ${cancelled.tables_closed} table(s) and refunded ${cancelled.refunded} entrant(s).`
+		];
 	}
 	throw new ModerationError(USAGE);
 }
