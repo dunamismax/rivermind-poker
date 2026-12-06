@@ -14,8 +14,12 @@ import Testing
     @Test func aNewGuestHasTheSitesBackWithHapticsAndSounds() {
         let preferences = Preferences(defaults: defaults())
         #expect(preferences.cardBack == .burgundy)
+        #expect(preferences.feltTheme == .emerald)
+        #expect(preferences.deckColors == .twoColor)
+        #expect(preferences.avatarIndex == nil)
         #expect(preferences.haptics)
         #expect(preferences.sounds)
+        #expect(preferences.soundVolume == 0.8)
         #expect(preferences.speed == .normal)
         #expect(preferences.shortcuts)
         #expect(preferences.autoMuckLosing)
@@ -26,18 +30,44 @@ import Testing
         let store = defaults()
         let preferences = Preferences(defaults: store)
         preferences.cardBack = .green
+        preferences.feltTheme = .burgundy
+        preferences.deckColors = .fourColor
+        preferences.avatarIndex = 3
         preferences.haptics = false
         preferences.sounds = false
+        preferences.soundVolume = 0.45
         preferences.speed = .fast
         preferences.shortcuts = false
         preferences.autoMuckLosing = false
         let again = Preferences(defaults: store)
         #expect(again.cardBack == .green)
+        #expect(again.feltTheme == .burgundy)
+        #expect(again.deckColors == .fourColor)
+        #expect(again.avatarIndex == 3)
         #expect(!again.haptics)
         #expect(!again.sounds)
+        #expect(again.soundVolume == 0.45)
         #expect(again.speed == .fast)
         #expect(!again.shortcuts)
         #expect(!again.autoMuckLosing)
+    }
+
+    @Test func themeDeckAndAvatarDefaultsValidateBadInput() {
+        let store = defaults()
+        store.set("neon", forKey: Preferences.Keys.feltTheme)
+        store.set("rainbow", forKey: Preferences.Keys.deckColors)
+        store.set(99, forKey: Preferences.Keys.avatarIndex)
+        store.set(3.5, forKey: Preferences.Keys.soundVolume)
+        let prefs = Preferences(defaults: store)
+        #expect(prefs.feltTheme == .emerald)
+        #expect(prefs.deckColors == .twoColor)
+        #expect(prefs.avatarIndex == nil)
+        #expect(prefs.soundVolume == 1.0)
+        #expect(Set(FeltTheme.allCases.map(\.title)).count == 4)
+        #expect(DeckColors.twoColor.mapped(Palette.suitClubs) == Palette.suitSpades)
+        #expect(DeckColors.twoColor.mapped(Palette.suitDiamonds) == Palette.suitHearts)
+        #expect(DeckColors.fourColor.mapped(Palette.suitClubs) == Palette.suitClubs)
+        #expect(DeckColors.fourColor.mapped(Palette.suitDiamonds) == Palette.suitDiamonds)
     }
 
     /// The speed scales the table's motion (P6.5); off, or reduced motion, stills it.

@@ -98,7 +98,8 @@ struct TableArena: View {
             ZStack(alignment: .topLeading) {
                 TableFelt(unit: 1.5)
                     .frame(width: width, height: stage.height)
-                centre(stage: stage, shape: shape)
+                let winning = TableFeelDisplay.winningCards(in: view)
+                centre(stage: stage, shape: shape, winning: winning)
                 ForEach(Array(view.seats.enumerated()), id: \.offset) { seat, info in
                     let place = TableLayout.placeOf(seat, anchor: mine, count: count)
                     if place < spots.count {
@@ -107,7 +108,7 @@ struct TableArena: View {
                         if let info {
                             seatView(
                                 info, seat: seat, place: place, spot: spot, at: point, stage: stage, mine: mySeat,
-                                shape: shape, scale: scale)
+                                shape: shape, scale: scale, winning: winning)
                         } else {
                             // A tournament seats only those who register (P11.6): its empty seats are not for taking.
                             let kind = TableWords.emptySeat(view, seat)
@@ -133,7 +134,7 @@ struct TableArena: View {
 
     // MARK: The centre
 
-    @ViewBuilder private func centre(stage: CGSize, shape: TableLayout.Shape) -> some View {
+    @ViewBuilder private func centre(stage: CGSize, shape: TableLayout.Shape, winning: Set<Card>) -> some View {
         let hand = view.hand
         let result = hand?.result
         // The wide map leaves the board the felt's middle: narrower than the felt, and on a
@@ -161,6 +162,7 @@ struct TableArena: View {
                 ForEach(0..<5, id: \.self) { index in
                     if let card = hand?.board[safe: index] {
                         CardView(card, k: k)
+                            .winningCard(in: winning, card: card, k: k)
                             .transition(motion == nil ? .identity : .scale(scale: 0.8).combined(with: .opacity))
                     } else {
                         CardView(.slot, k: k)
@@ -201,7 +203,7 @@ struct TableArena: View {
 
     @ViewBuilder private func seatView(
         _ info: SeatInfo, seat: Int, place: Int, spot: TableLayout.Spot, at point: CGPoint, stage: CGSize, mine: CGSize,
-        shape: TableLayout.Shape, scale: Double
+        shape: TableLayout.Shape, scale: Double, winning: Set<Card>
     ) -> some View {
         let hand = view.hand
         let result = hand?.result
@@ -209,17 +211,21 @@ struct TableArena: View {
         let won = result.flatMap { $0.winnings[safe: seat] } ?? 0
         let relation = Safety.relationText(model.relationOf(info.ref))
         let reaction = table.reactions[seat]?.text
+        let actionBadge = table.seatActions[seat]
         let side = TableLayout.sideOf(spot, place: place)
         if place == 0 && seat == view.you.seat {
+            let madeHand = TableFeelDisplay.madeHand(hole: info.cards, board: hand?.board, folded: info.folded)
+            let timeBank = TableFeelDisplay.timeBankText(view.you.timeBank)
             MySeatView(
-                info: info, cards: info.cards, button: hand?.button == seat, turn: turn,
-                clockOffset: table.clockOffset, won: won, reaction: reaction, width: mine.width
+                info: info, avatar: preferences.avatarName(for: info), cards: info.cards,
+                madeHand: madeHand, timeBank: timeBank, winning: winning, button: hand?.button == seat, turn: turn,
+                clockOffset: table.clockOffset, won: won, reaction: reaction, actionBadge: actionBadge, width: mine.width
             )
             .position(x: point.x, y: stage.height + Self.hang - mine.height / 2)
         } else {
             PodView(
                 info: info, side: side, button: hand?.button == seat, turn: turn, clockOffset: table.clockOffset,
-                won: won, reaction: reaction, relation: relation
+                won: won, reaction: reaction, actionBadge: actionBadge, relation: relation, winning: winning
             )
             .seatVoice(seat)
             .scaleEffect(scale)
@@ -366,6 +372,74 @@ struct TurnClock: View {
     }
 }
 
+/// Subtle showdown winning-card highlight (P13.2): uses only an overlay stroke and gentle
+/// dimming of non-winning cards so no card box ever shifts.
+private struct WinningCardModifier: ViewModifier {
+    let winning: Set<Card>
+    let card: Card
+    let k: Double
+
+    func body(content: Content) -> some View {
+        let active = !winning.isEmpty
+        let isWinner = winning.contains(card)
+        content
+            .overlay {
+                if isWinner {
+                    RoundedRectangle(cornerRadius: 6 * k, style: .continuous)
+                        .strokeBorder(Palette.goldLight.color, lineWidth: max(1.5, 2.2 * k))
+                        .shadow(color: Palette.gold.color.opacity(0.65), radius: 4 * k)
+                        .accessibilityHidden(true)
+                }
+            }
+            .opacity(active && !isWinner ? 0.68 : 1)
+    }
+}
+
+private extension View {
+    func winningCard(in winning: Set<Card>, card: Card, k: Double) -> some View {
+        modifier(WinningCardModifier(winning: winning, card: card, k: k))
+    }
+}
+
+/// Brief transient seat action pill (`Check`, `Call`, `Bet`, `Raise`, `Fold`, `All-in`).
+struct ActionBadgePill: View {
+    let action: ShownAction
+
+    var body: some View {
+        Text(action.text)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(ink.color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(fill.color, in: .capsule)
+            .overlay(Capsule().strokeBorder(ink.color.opacity(0.35), lineWidth: 0.75))
+            .fixedSize()
+            .accessibilityLabel("Action: \(action.text)")
+    }
+
+    private var fill: RGB {
+        if action.allIn { return Palette.redDeep }
+        switch action.kind {
+        case .fold: return Palette.slate
+        case .check: return Palette.greenDeep
+        case .call: return Palette.blueDeep
+        case .bet, .raise: return Palette.amberDeep
+        default: return Palette.slate
+        }
+    }
+
+    private var ink: RGB {
+        if action.allIn { return Palette.redLight }
+        switch action.kind {
+        case .fold: return Palette.mist
+        case .check: return Palette.greenLight
+        case .call: return Palette.blueLight
+        case .bet, .raise: return Palette.goldLight
+        default: return Palette.paper
+        }
+    }
+}
+
 /// A reaction showing beside a seat for a few seconds.
 struct ReactionBubble: View {
     let text: String
@@ -393,7 +467,9 @@ struct PodView: View {
     let clockOffset: Double
     let won: Int
     let reaction: String?
+    var actionBadge: ShownAction? = nil
     let relation: String
+    var winning: Set<Card> = []
 
     /// The pod's outer size; its frame's border takes six points of each side.
     static let size = CGSize(width: 86, height: 64)
@@ -441,7 +517,10 @@ struct PodView: View {
         .overlay(alignment: shownAlignment) {
             if let cards = info.cards, !cards.isEmpty {
                 HStack(spacing: -8) {
-                    ForEach(Array(cards.enumerated()), id: \.offset) { CardView($0.element, k: 0.42) }
+                    ForEach(Array(cards.enumerated()), id: \.offset) {
+                        CardView($0.element, k: 0.42)
+                            .winningCard(in: winning, card: $0.element, k: 0.42)
+                    }
                 }
                 .offset(shownOffset)
             }
@@ -449,6 +528,11 @@ struct PodView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 2) {
                 if let reaction { ReactionBubble(text: reaction) }
+                if let actionBadge, won == 0 {
+                    ActionBadgePill(action: actionBadge)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("table.action.\(info.seat)")
+                }
                 if won > 0 {
                     Text("+\(ConfigResponse.chips(won))")
                         .font(.system(size: Metrics.textS, weight: .bold))
@@ -535,12 +619,17 @@ struct SmallTag: View {
 /// with their name and stack, and the turn's clock hanging under it.
 struct MySeatView: View {
     let info: SeatInfo
+    let avatar: String
     let cards: [Card]?
+    let madeHand: String?
+    let timeBank: String?
+    let winning: Set<Card>
     let button: Bool
     let turn: Turn?
     let clockOffset: Double
     let won: Int
     let reaction: String?
+    var actionBadge: ShownAction? = nil
     let width: Double
 
     static let cardK = 0.8
@@ -562,6 +651,7 @@ struct MySeatView: View {
                 if let cards, !cards.isEmpty {
                     ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
                         CardView(card, k: Self.cardK)
+                            .winningCard(in: winning, card: card, k: Self.cardK)
                             .rotationEffect(.degrees(index == 0 ? -4 : 4), anchor: .bottom)
                     }
                 } else {
@@ -569,11 +659,28 @@ struct MySeatView: View {
                 }
             }
             .opacity(info.folded ? 0.5 : 1)
+            .overlay(alignment: .top) {
+                if let madeHand {
+                    Text(madeHand)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.goldLight.color)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Palette.ink.color.opacity(0.9), in: .capsule)
+                        .overlay(Capsule().strokeBorder(Palette.gold.color.opacity(0.45), lineWidth: 0.75))
+                        .fixedSize()
+                        .offset(y: -18)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("Your hand: \(madeHand)")
+                        .accessibilityIdentifier("table.madeHand")
+                }
+            }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(cardsLabel)
             .accessibilityIdentifier("table.myCards")
             HStack(spacing: 6) {
-                ArtView(named: Faces.avatar(info)).frame(width: 24, height: 24)
+                ArtView(named: avatar).frame(width: 24, height: 24)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(info.name)
                         .font(.system(size: Metrics.textS, weight: .semibold))
@@ -589,6 +696,21 @@ struct MySeatView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let timeBank {
+                    HStack(spacing: 2) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 8, weight: .semibold))
+                        Text(timeBank)
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(Palette.mist.text)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(Palette.ink.color.opacity(0.75), in: .capsule)
+                    .fixedSize()
+                    .accessibilityLabel("Time bank \(timeBank)")
+                    .accessibilityIdentifier("table.timeBank")
+                }
             }
             .padding(.horizontal, 2)
             .frame(width: width - 12, height: Self.plate - 12)
@@ -609,6 +731,11 @@ struct MySeatView: View {
         .overlay(alignment: .topTrailing) {
             VStack(alignment: .trailing, spacing: 2) {
                 if let reaction { ReactionBubble(text: reaction) }
+                if let actionBadge, won == 0 {
+                    ActionBadgePill(action: actionBadge)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("table.action.\(info.seat)")
+                }
                 if won > 0 {
                     Text("+\(ConfigResponse.chips(won))")
                         .font(.system(size: Metrics.textM, weight: .bold))

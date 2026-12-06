@@ -91,7 +91,7 @@ struct HandLogSheet: View {
         NavigationStack {
             Group {
                 if let view = table.view {
-                    let lines = TableWords.logLines(model.runout.active ? Runout.log(table.log) : table.log, view)
+                    let lines = TableFeelDisplay.richLogLines(model.runout.active ? Runout.log(table.log) : table.log, view)
                     List {
                         Section {
                             if lines.isEmpty {

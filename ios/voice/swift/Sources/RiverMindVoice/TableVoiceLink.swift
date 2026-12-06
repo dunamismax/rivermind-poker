@@ -24,6 +24,8 @@ public final class NativeRoomLink: TableVoiceRoomLink {
                 seated: request.seated.map { VoiceIdentity(player: $0.player, seat: $0.seat) })
             options.muted = request.muted
             options.volumes = request.volumes
+            options.pans = request.pans
+            options.spatial = request.spatial
             options.sending = request.sending
             options.status = request.status
             options.deafened = request.deafened
@@ -71,6 +73,12 @@ public final class NativeRoomLink: TableVoiceRoomLink {
     public func mute(player: String, _ muted: Bool) async throws { try await room.mute(player: player, muted) }
     public func setVolume(player: String, _ volume: Double) async throws {
         try await room.setVolume(player: player, volume)
+    }
+    public func setPan(player: String, _ pan: Double) async throws {
+        try await room.setPan(player: player, pan)
+    }
+    public func setSpatial(_ spatial: Bool) async throws {
+        try await room.setSpatial(spatial)
     }
     public func setNoiseSuppression(_ on: Bool) async throws { try await room.setNoiseSuppression(on) }
     public func setBitrate(_ bitrate: Int) async throws { try await room.setBitrate(bitrate) }

@@ -37,6 +37,10 @@ public struct NativeVoiceOptions: Sendable {
     public var muted: Set<String> = []
     /// Each person's volume, by public reference: 0 to 2, 1 as sent (P4C.6).
     public var volumes: [String: Double] = [:]
+    /// Each person's stereo pan, by public reference: -1 (left) to +1 (right) (P16.3).
+    public var pans: [String: Double] = [:]
+    /// Whether per-seat stereo spatial panning is active (P16.3).
+    public var spatial = true
     /// Whether the microphone sends now: false while muted or with push-to-talk let go.
     public var sending = true
     /// What the person says of themself to everyone else (`status`).
@@ -448,6 +452,30 @@ public final class NativeVoiceSession {
         }
     }
 
+    /// Someone's stereo pan, by public reference: -1 (left) to +1 (right), 0 centred.
+    func setPan(player: String, _ pan: Double) -> Task<Void, any Error> {
+        options.pans[player] = pan
+        return later { [self] in
+            let applied = options.spatial ? pan : 0
+            for one in heard.values where one.player == player {
+                let consumer = one.consumer
+                try await Self.media.run { consumer.value.setPan(applied) }
+            }
+        }
+    }
+
+    /// Turn stereo seat panning on or off across every heard stream.
+    func setSpatial(_ spatial: Bool) -> Task<Void, any Error> {
+        options.spatial = spatial
+        return later { [self] in
+            for one in heard.values {
+                let pan = spatial ? (one.player.flatMap { options.pans[$0] } ?? 0) : 0
+                let consumer = one.consumer
+                try await Self.media.run { consumer.value.setPan(pan) }
+            }
+        }
+    }
+
     /// The table's seats changed.
     func seats(_ seated: [VoiceIdentity]) {
         options.seated = seated
@@ -781,10 +809,12 @@ public final class NativeVoiceSession {
         let transport = recv.handle
         let player = member?.roster.first { $0.leaf == leaf }?.identity?.player
         let volume = player.flatMap { options.volumes[$0] }
+        let pan = options.spatial ? (player.flatMap { options.pans[$0] } ?? 0) : 0
         let consumer = try await Self.media.run {
             let made = try transport.value.consume(
                 withId: answer.consumer, producerId: answer.producer, rtpParameters: rtp, opener: opener)
             if let volume { made.setGain(volume) }
+            made.setPan(pan)
             return MediaHandle(made)
         }
         let muted = player.map { options.muted.contains($0) } ?? false

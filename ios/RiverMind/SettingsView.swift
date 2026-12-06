@@ -23,6 +23,109 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Deck colours", selection: $preferences.deckColors) {
+                        ForEach(DeckColors.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings.deckColors")
+                    HStack(spacing: 6) {
+                        ForEach(
+                            [Card(rank: 14, suit: .spades), Card(rank: 14, suit: .hearts),
+                             Card(rank: 14, suit: .diamonds), Card(rank: 14, suit: .clubs)],
+                            id: \.self
+                        ) { card in
+                            CardView(card, k: 0.42)
+                                .environment(\.deckColors, preferences.deckColors)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .accessibilityHidden(true)
+                } header: {
+                    Text("Deck")
+                } footer: {
+                    Text("Two-colour uses classic red and black; four-colour draws clubs green and diamonds blue.")
+                }
+                Section {
+                    Picker("Felt palette", selection: $preferences.feltTheme) {
+                        ForEach(FeltTheme.allCases, id: \.self) { theme in
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .fill(theme.felt.color)
+                                    .overlay(Circle().stroke(theme.feltLight.color, lineWidth: 2))
+                                    .frame(width: 24, height: 24)
+                                Text(theme.title)
+                            }
+                            .tag(theme)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(theme.title)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    .accessibilityIdentifier("settings.feltTheme")
+                } header: {
+                    Text("Felt")
+                }
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            Button {
+                                preferences.avatarIndex = nil
+                            } label: {
+                                VStack(spacing: 4) {
+                                    ZStack {
+                                        Circle()
+                                            .fill(Palette.slate.color)
+                                            .frame(width: 40, height: 40)
+                                        Image(systemName: "sparkles")
+                                            .foregroundStyle(Palette.goldLight.color)
+                                    }
+                                    .overlay(
+                                        Circle().stroke(
+                                            preferences.avatarIndex == nil ? Palette.gold.color : .clear,
+                                            lineWidth: 2.5))
+                                    Text("Auto")
+                                        .kitFont(Metrics.textXS)
+                                        .foregroundStyle(
+                                            preferences.avatarIndex == nil ? Palette.goldLight.color : Palette.mist.text)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Automatic avatar")
+                            .accessibilityIdentifier("settings.avatar.auto")
+                            ForEach(0..<Faces.personAvatars, id: \.self) { index in
+                                let chosen = preferences.avatarIndex == index
+                                Button {
+                                    preferences.avatarIndex = index
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        ArtView(named: "avatar-person-\(index)")
+                                            .frame(width: 40, height: 40)
+                                            .clipShape(Circle())
+                                            .overlay(
+                                                Circle().stroke(
+                                                    chosen ? Palette.gold.color : .clear,
+                                                    lineWidth: 2.5))
+                                        Text("#\(index + 1)")
+                                            .kitFont(Metrics.textXS)
+                                            .foregroundStyle(chosen ? Palette.goldLight.color : Palette.mist.text)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Avatar \(index + 1)")
+                                .accessibilityAddTraits(chosen ? .isSelected : [])
+                                .accessibilityIdentifier("settings.avatar.\(index)")
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } header: {
+                    Text("Avatar")
+                } footer: {
+                    Text("Shown on your seat at the table. Auto picks one from your name.")
+                }
+                Section {
                     Picker("Card back", selection: $preferences.cardBack) {
                         ForEach(CardBack.allCases, id: \.self) { back in
                             HStack(spacing: 12) {
@@ -40,20 +143,31 @@ struct SettingsView: View {
                 } header: {
                     Text("Card back")
                 } footer: {
-                    Text("Face-down cards show this back. The faces are always four-colour.")
+                    Text("Face-down cards show this back.")
                 }
                 Section {
-                    Toggle("Haptics on your turn", isOn: $preferences.haptics)
+                    Toggle("Haptics", isOn: $preferences.haptics)
                         .accessibilityIdentifier("settings.haptics")
                     Toggle("Sounds", isOn: $preferences.sounds)
                         .accessibilityIdentifier("settings.sounds")
-                    Button("Play the turn sound") { TableSounds.shared.play(.turn, if: true) }
+                    if preferences.sounds {
+                        HStack(spacing: 10) {
+                            Text("Volume")
+                            Slider(value: $preferences.soundVolume, in: 0...1, step: 0.05)
+                                .accessibilityLabel("Sound volume")
+                                .accessibilityValue("\(Int((preferences.soundVolume * 100).rounded())) percent")
+                                .accessibilityIdentifier("settings.soundVolume")
+                        }
+                    }
+                    Button("Play the turn sound") {
+                        TableSounds.shared.play(.turn, if: true, volume: preferences.soundVolume)
+                    }
                         .disabled(!preferences.sounds)
                         .accessibilityIdentifier("settings.tryTurn")
                 } header: {
                     Text("At the table")
                 } footer: {
-                    Text("A chime when your turn comes and another when you win a pot. Turning Sounds off mutes them; the phone's silent switch mutes them too.")
+                    Text("Tactile feedback and synthesized cardroom cues for dealing, betting, your turn, low clock and winning pots. The phone's silent switch mutes sounds too.")
                 }
                 Section {
                     Picker("Speed", selection: $preferences.speed) {
@@ -180,6 +294,11 @@ struct SettingsView: View {
                     ForEach(VoiceWords.bitrates, id: \.rate) { Text($0.text).tag($0.rate) }
                 }
                 .accessibilityIdentifier("settings.voice.bitrate")
+                Toggle(
+                    "Spatial audio (voices by seat)",
+                    isOn: Binding(get: { state.spatial }, set: { voice.send(.setSpatial($0)) })
+                )
+                .accessibilityIdentifier("settings.voice.spatial")
             } else {
                 ProgressView("Reading the voice settings")
                     .accessibilityIdentifier("settings.voice.loading")

@@ -42,6 +42,8 @@ import Testing
         func deafen(_ deafened: Bool) async throws { calls.append("deafen \(deafened)") }
         func mute(player: String, _ muted: Bool) async throws { calls.append("mute \(player) \(muted)") }
         func setVolume(player: String, _ volume: Double) async throws { calls.append("volume \(player) \(volume)") }
+        func setPan(player: String, _ pan: Double) async throws { calls.append("pan \(player) \(pan)") }
+        func setSpatial(_ spatial: Bool) async throws { calls.append("spatial \(spatial)") }
         func setNoiseSuppression(_ on: Bool) async throws { calls.append("noise \(on)") }
         func setBitrate(_ bitrate: Int) async throws { calls.append("bitrate \(bitrate)") }
         func seats(_ seated: [TableVoiceSeat]) { calls.append("seats \(seated.count)") }
@@ -313,5 +315,25 @@ import Testing
         #expect(many.volumes.count == VoiceSettings.maxPeople)
         #expect(many.volume("p0") == nil)
         #expect(VoiceSettings.parse(many.data) == many)
+    }
+
+    @Test func spatialPanMatchesSeatSideAndTogglesCleanly() async throws {
+        #expect(NativeTableVoice.panFor(left: 50) == 0)
+        #expect(NativeTableVoice.panFor(left: 0) == -0.7)
+        #expect(NativeTableVoice.panFor(left: 100) == 0.7)
+        #expect(NativeTableVoice.panFor(left: 25) == -0.35)
+        let harness = Harness()
+        await harness.seat()
+        harness.voice.choose("join")
+        await Self.settle()
+        let join = try #require(harness.joins.first)
+        #expect(join.spatial == true)
+        let ref = try #require(Self.other.ref)
+        #expect(join.pans[ref] == harness.voice.panOf(seat: Self.other.seat))
+        harness.voice.command(.setSpatial(false))
+        await Self.settle()
+        #expect(harness.voice.state.spatial == false)
+        #expect(harness.room.calls.contains("spatial false"))
+        #expect(VoiceSettings.parse(harness.saved).spatial == false)
     }
 }

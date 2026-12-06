@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import RiverMindKit
 import SwiftUI
 
@@ -14,19 +16,46 @@ struct VoiceButtons: View {
 
     var body: some View {
         if let state = voice.state, state.phase != "idle" {
-            if state.inVoice && state.mode == "talk" {
-                if state.pushToTalk {
-                    TalkButton(voice: voice, talking: state.talking)
-                } else {
-                    Button {
-                        voice.send(.toggleSelfMute)
-                    } label: {
-                        ArtView(named: state.selfMuted || !state.live ? "voice-mic-muted" : "voice-mic")
-                            .frame(width: 18, height: 18)
+            if state.inVoice {
+                if state.mode == "talk" {
+                    if state.pushToTalk {
+                        TalkButton(voice: voice, talking: state.talking)
+                            .disabled(state.deafened)
+                            .opacity(state.deafened ? 0.5 : 1)
+                    } else {
+                        Button {
+                            voice.send(.toggleSelfMute)
+                        } label: {
+                            ArtView(named: state.deafened ? "voice-phones-muted" : state.selfMuted || !state.live ? "voice-mic-muted" : "voice-mic")
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.kit(state.selfMuted ? .red : .slate, small: true))
+                        .disabled(state.deafened)
+                        .accessibilityLabel(state.selfMuted ? "Unmute microphone" : "Mute microphone")
+                        .accessibilityIdentifier("voice.mute")
                     }
-                    .buttonStyle(.kit(state.selfMuted ? .red : .slate, small: true))
-                    .accessibilityLabel(state.selfMuted ? "Unmute microphone" : "Mute microphone")
-                    .accessibilityIdentifier("voice.mute")
+                }
+                Button {
+                    voice.send(.toggleDeafen)
+                } label: {
+                    ArtView(named: state.deafened ? "voice-phones-muted" : "voice-phones")
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.kit(state.deafened ? .red : .slate, small: true))
+                .accessibilityLabel(state.deafened ? "Undeafen" : "Deafen")
+                .accessibilityValue(state.deafened ? "on" : "off")
+                .accessibilityIdentifier("voice.barDeafen")
+                if state.live {
+                    HStack(spacing: 3) {
+                        Circle().fill(Palette.redLight.color).frame(width: 7, height: 7)
+                        Text("Live")
+                            .font(.system(size: Metrics.textXS, weight: .semibold))
+                            .foregroundStyle(Palette.redLight.color)
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Microphone live")
+                    .accessibilityIdentifier("voice.live")
                 }
             }
             Button {
@@ -138,6 +167,12 @@ struct VoiceSheet: View {
         if state.phase == "joining" {
             ProgressView("Joining voice").accessibilityIdentifier("voice.joining")
         }
+        Toggle(
+            "Ask each time (otherwise this phone remembers your choice)",
+            isOn: Binding(get: { state.ask }, set: { voice.send(.setAsk($0)) })
+        )
+        .kitFont(Metrics.textS)
+        .accessibilityIdentifier("voice.ask")
     }
 
     // MARK: The panel
@@ -224,6 +259,13 @@ struct VoiceSheet: View {
             .kitFont(Metrics.textS)
             .accessibilityIdentifier("voice.bitrate")
         }
+        Toggle(
+            "Spatial audio (voices by seat)",
+            isOn: Binding(get: { state.spatial }, set: { voice.send(.setSpatial($0)) })
+        )
+        .kitFont(Metrics.textS)
+        .accessibilityIdentifier("voice.spatial")
+        AudioRouteRow()
         people(state)
         #if DEBUG
             if let heard = voice.heard {
@@ -260,6 +302,49 @@ struct VoiceSheet: View {
             .background(Palette.redDeep.color, in: .rect(cornerRadius: 6))
     }
 
+}
+
+/// Native iOS audio route picker (P16.3): lets the player switch Speaker, Earpiece,
+/// AirPods or Bluetooth headset right from the voice panel.
+struct AudioRouteRow: View {
+    @State private var routeName = AudioRouteRow.currentOutputName()
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Audio output")
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.paper.color)
+                Text(routeName)
+                    .kitFont(Metrics.textXS)
+                    .foregroundStyle(Palette.mist.text)
+            }
+            Spacer()
+            AudioRoutePicker()
+                .frame(width: 34, height: 34)
+                .accessibilityLabel("Choose audio output")
+                .accessibilityIdentifier("voice.routePicker")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+            routeName = Self.currentOutputName()
+        }
+    }
+
+    private static func currentOutputName() -> String {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? "Speaker"
+    }
+}
+
+struct AudioRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = UIColor(Palette.paper.color)
+        picker.activeTintColor = UIColor(Palette.goldLight.color)
+        picker.prioritizesVideoDevices = false
+        return picker
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }
 
 /// The input meter: twelve lamps on a scale of decibels, as the site's panel draws them.

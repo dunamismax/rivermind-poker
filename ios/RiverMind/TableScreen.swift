@@ -68,6 +68,12 @@ struct TableContent: View {
     @Environment(Preferences.self) private var preferences
     /// The newest event VoiceOver has been told of (P5D.13).
     @State private var spokenSeq: Int?
+    /// The newest event whose sound/haptic cue has been played (P13.2).
+    @State private var cuedSeq: Int?
+    /// Triggered once per viewer turn when ≤10 s remain on the clock (P13.2).
+    @State private var lowClockKey: Int?
+    /// Incremented when an all-in action arrives at the table (P13.2).
+    @State private var allInKey = 0
     @State private var rebuying = false
     /// The invite link a private table offers on arrival (P6.7a).
     @State private var sharing: URL?
@@ -139,12 +145,27 @@ struct TableContent: View {
         .animation(
             preferences.motion(reduced: reduceMotion).map { .easeOut(duration: Motion.drop.duration * $0) },
             value: table.view.map(model.runout.shown)?.hand?.board)
-        .modifier(TableFeel(turnKey: turnKey, winKey: winKey, newest: table.log.last?.event.seq, react: react))
+        .modifier(
+            TableFeel(
+                dealKey: dealKey, turnKey: turnKey, lowClockKey: lowClockKey, allInKey: allInKey, winKey: winKey,
+                newest: table.log.last?.event.seq, react: react
+            ))
+        .task(id: turnKey) {
+            guard let seq = turnKey, let turn = table.view?.turn else { return }
+            let now = Date().timeIntervalSince1970 - table.clockOffset
+            let target = turn.final - 10
+            if target > now {
+                try? await Task.sleep(for: .seconds(target - now))
+            }
+            guard !Task.isCancelled, turnKey == seq else { return }
+            lowClockKey = seq
+            TableSounds.shared.play(.lowClock, if: preferences.sounds, volume: preferences.soundVolume)
+        }
         .sheet(isPresented: $showingSettings) {
             SettingsView(preferences: preferences, voice: voice.native == nil ? nil : voice, client: lobby.client)
         }
         .sheet(isPresented: $showingCoach) {
-            CoachSheet(model: model, table: table)
+            CoachSheet(model: model, table: table, server: lobby.server)
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showingLog, onDismiss: {
@@ -321,6 +342,11 @@ struct TableContent: View {
         }
     }
 
+    /// The hand number dealt, for the subtle deal haptic and card snap cue (P13.2).
+    private var dealKey: Int? {
+        table.view?.hand?.handNo
+    }
+
     /// The turn the guest is to act on, for the haptic that marks its start.
     private var turnKey: Int? {
         guard let view = table.view, TableWords.myTurn(view) else { return nil }
@@ -337,19 +363,69 @@ struct TableContent: View {
     }
 
     private func react(_ change: TableFeel.Change) {
+        let vol = preferences.soundVolume
         switch change {
+        case .deal:
+            TableSounds.shared.play(.deal, if: preferences.sounds, volume: vol)
         case .turn:
             // A box ticked ahead of the turn (P6.5) takes it, without the chime.
             if let view = table.view, let move = model.ahead.due(view) {
                 if table.connected && !table.pending { _ = table.act(move) }
                 return
             }
-            TableSounds.shared.play(.turn, if: preferences.sounds)
+            TableSounds.shared.play(.turn, if: preferences.sounds, volume: vol)
             if let view = table.view, let text = TableWords.turnText(view) { Self.announce(text, high: true) }
         case .win:
-            TableSounds.shared.play(.win, if: preferences.sounds)
+            TableSounds.shared.play(.win, if: preferences.sounds, volume: vol)
         case let .events(newest):
+            cueEvents(upTo: newest)
             speak(upTo: newest)
+        }
+    }
+
+    /// Plays synthesized audio cues (and triggers all-in haptics) for newly arrived events (P13.2).
+    private func cueEvents(upTo newest: Int?) {
+        guard let newest else { return }
+        defer { cuedSeq = newest }
+        guard let last = cuedSeq, newest > last else { return }
+        let vol = preferences.soundVolume
+        let fresh = table.log.filter { $0.event.seq > last }
+        var playedAllIn = false
+        var playedBet = false
+        var playedCheck = false
+        var playedFold = false
+        var playedLevel = false
+        for entry in fresh {
+            switch entry.event.kind {
+            case .action:
+                if entry.event.allIn == true {
+                    playedAllIn = true
+                } else if let action = entry.event.action {
+                    switch action {
+                    case .check: playedCheck = true
+                    case .fold: playedFold = true
+                    case .call, .bet, .raise: playedBet = true
+                    default: break
+                    }
+                }
+            case .level:
+                playedLevel = true
+            default:
+                break
+            }
+        }
+        if playedAllIn {
+            allInKey += 1
+            TableSounds.shared.play(.allIn, if: preferences.sounds, volume: vol)
+        } else if playedBet {
+            TableSounds.shared.play(.bet, if: preferences.sounds, volume: vol)
+        } else if playedCheck {
+            TableSounds.shared.play(.check, if: preferences.sounds, volume: vol)
+        } else if playedFold {
+            TableSounds.shared.play(.fold, if: preferences.sounds, volume: vol)
+        }
+        if playedLevel {
+            TableSounds.shared.play(.levelUp, if: preferences.sounds, volume: vol)
         }
     }
 
@@ -372,22 +448,41 @@ struct TableContent: View {
     }
 }
 
-/// The table's feel (P5D.13): the haptic on the guest's turn, and what the table does when
-/// the turn comes, a pot is won or events arrive (the sounds and VoiceOver's announcements).
+/// The table's feel (P5D.13, P13.2): layered SwiftUI sensoryFeedback haptics (deal, turn,
+/// ≤10 s low-clock warning, all-in, pot win) and sound/VoiceOver reactions.
 struct TableFeel: ViewModifier {
-    enum Change { case turn, win, events(Int?) }
+    enum Change { case deal, turn, win, events(Int?) }
 
+    let dealKey: Int?
     let turnKey: Int?
+    let lowClockKey: Int?
+    let allInKey: Int
     let winKey: Int?
     let newest: Int?
     let react: (Change) -> Void
     @Environment(Preferences.self) private var preferences
 
     func body(content: Content) -> some View {
-        content
-            .sensoryFeedback(.impact(weight: .medium), trigger: turnKey) { old, new in
-                preferences.haptics && new != nil && new != old
+        let hapticsOn = preferences.haptics
+        let step1 = content
+            .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: dealKey) { (old: Int?, new: Int?) in
+                hapticsOn && old != nil && new != nil && new != old
             }
+            .sensoryFeedback(.impact(weight: .medium), trigger: turnKey) { (old: Int?, new: Int?) in
+                hapticsOn && new != nil && new != old
+            }
+        let step2 = step1
+            .sensoryFeedback(.warning, trigger: lowClockKey) { (old: Int?, new: Int?) in
+                hapticsOn && new != nil && new != old
+            }
+            .sensoryFeedback(.impact(weight: .heavy, intensity: 0.9), trigger: allInKey) { (old: Int, new: Int) in
+                hapticsOn && new > old
+            }
+            .sensoryFeedback(.success, trigger: winKey) { (old: Int?, new: Int?) in
+                hapticsOn && new != nil && new != old
+            }
+        return step2
+            .onChange(of: dealKey) { old, new in if old != nil, new != nil, new != old { react(.deal) } }
             .onChange(of: turnKey) { old, new in if new != nil, new != old { react(.turn) } }
             .onChange(of: winKey) { old, new in if new != nil, new != old { react(.win) } }
             .onChange(of: newest, initial: true) { _, newest in react(.events(newest)) }
@@ -788,6 +883,16 @@ struct SeatTools: View {
     @Binding var showingTournament: Bool
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal, showsIndicators: false) {
+                row
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var row: some View {
         HStack(spacing: 6) {
             VoiceButtons(voice: voice, showing: $showingVoice)
             if view.you.sittingOut || view.you.sittingOutNext {
@@ -858,7 +963,6 @@ struct SeatTools: View {
                     .lineLimit(2)
             }
         }
-        .frame(maxWidth: .infinity)
     }
 }
 

@@ -6,6 +6,8 @@ import SwiftUI
 /// "What RiverMind Hard plays here" with an honest D-7 evaluation link.
 struct CoachCardView: View {
     let advice: CoachAdvice
+    var server: Server = .live
+    @State private var reading: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -104,10 +106,24 @@ struct CoachCardView: View {
                         .kitFont(Metrics.textXS)
                         .foregroundStyle(Palette.haze.text)
 
-                    if let report = bot.report, let url = ContentWords.reportURL(report) {
-                        Link("Published evaluation", destination: url)
+                    HStack(spacing: 8) {
+                        Button("About the bots") { reading = server.url("/bots") }
+                            .buttonStyle(.plain)
+                            .underline()
                             .kitFont(Metrics.textXS)
                             .foregroundStyle(Palette.goldLight.color)
+                            .accessibilityIdentifier("coach.aboutBots")
+                        if let report = bot.report, let url = ContentWords.reportURL(report) {
+                            Text("·")
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.haze.text)
+                            Button("Published evaluation") { reading = url }
+                                .buttonStyle(.plain)
+                                .underline()
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.goldLight.color)
+                                .accessibilityIdentifier("coach.evaluation")
+                        }
                     }
                 }
                 .padding(10)
@@ -117,6 +133,9 @@ struct CoachCardView: View {
                     .kitFont(Metrics.textXS)
                     .foregroundStyle(Palette.haze.text)
             }
+        }
+        .sheet(item: $reading) { url in
+            SafariView(url: url).ignoresSafeArea()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("coach.card")
@@ -156,6 +175,7 @@ private struct ProbBar: View {
 struct CoachSheet: View {
     @Bindable var model: TableModel
     let table: TableConnection
+    var server: Server = .live
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -197,7 +217,7 @@ struct CoachSheet: View {
                     }
 
                     if let advice = model.coachAdvice {
-                        CoachCardView(advice: advice)
+                        CoachCardView(advice: advice, server: server)
                     } else {
                         Text("Tap Hint on your turn, or enable auto-feedback to see basic-strategy principles and what RiverMind Hard plays after each decision.")
                             .kitFont(Metrics.textS)

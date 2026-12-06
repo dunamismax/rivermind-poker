@@ -95,6 +95,8 @@ typedef NS_ENUM(NSInteger, RMMediaDirection) {
 @property(nonatomic, readonly) NSString *stats;
 // The gain WebRTC applies to this person, 0 (silent) to 10; 1 as received.
 - (void)setGain:(double)gain;
+// Stereo pan for this person on the phone's audio device, -1 (left) to +1 (right), 0 centred.
+- (void)setPan:(double)pan;
 - (void)pause;
 - (void)resume;
 - (void)close;
@@ -173,9 +175,11 @@ typedef NS_ENUM(NSInteger, RMMediaDirection) {
 - (void)resumeAudio;
 // Stop playing and recording at once and give the audio back to other apps.
 - (void)stopAudio;
-// The RMS of what WebRTC played over the last second (full scale 1), and of
-// the tone's own pitch in it; 0 on the phone's audio without a tone.
+// The RMS of what WebRTC played over the last second (full scale 1), each stereo
+// channel on the phone's audio device, and of the tone's own pitch in it.
 @property(nonatomic, readonly) double playoutLevel;
+@property(nonatomic, readonly) double playoutLeftLevel;
+@property(nonatomic, readonly) double playoutRightLevel;
 @property(nonatomic, readonly) double playoutToneLevel;
 // The router's RTP capabilities from the service's welcome (JSON).
 - (BOOL)loadRouterRTPCapabilities:(NSString *)routerRTPCapabilities error:(NSError **)error;

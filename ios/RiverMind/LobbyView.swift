@@ -378,7 +378,7 @@ struct PoliciesSection: View {
                 .accessibilityIdentifier("lobby\(page.path.replacingOccurrences(of: "/", with: "."))")
             }
         } footer: {
-            Text("No accounts, no ads and no trackers. Chips are for play only, forever.")
+            Text("Play as a guest or sign in with Google. No ads and no trackers. Chips are for play only, forever.")
         }
     }
 

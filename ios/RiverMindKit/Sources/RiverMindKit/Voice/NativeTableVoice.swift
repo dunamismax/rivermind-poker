@@ -9,8 +9,8 @@
 // What differs is the phone's. Voice goes on in the background and with the screen
 // locked (the `audio` background mode); a call or another app's audio pauses it, and the
 // table says so until the sound is back. The microphone opens only while the person
-// sends, never to listen, and closes the moment they leave voice. Each voice plays in one
-// channel, so the page's spatial setting has no effect here.
+// sends, never to listen, and closes the moment they leave voice. Playout runs in stereo
+// with per-seat equal-power panning controlled by `VoiceSettings.spatial` (P16.3).
 
 import Foundation
 import Observation
@@ -75,6 +75,8 @@ public struct TableVoiceJoin: Sendable {
     public var seated: [TableVoiceSeat]
     public var muted: Set<String>
     public var volumes: [String: Double]
+    public var pans: [String: Double] = [:]
+    public var spatial = true
     public var sending: Bool
     public var status: VoicePeerStatus
     public var deafened: Bool
@@ -110,6 +112,8 @@ public struct TableVoiceJoin: Sendable {
     func deafen(_ deafened: Bool) async throws
     func mute(player: String, _ muted: Bool) async throws
     func setVolume(player: String, _ volume: Double) async throws
+    func setPan(player: String, _ pan: Double) async throws
+    func setSpatial(_ spatial: Bool) async throws
     func setNoiseSuppression(_ on: Bool) async throws
     func setBitrate(_ bitrate: Int) async throws
     func seats(_ seated: [TableVoiceSeat])
@@ -305,6 +309,41 @@ struct SpeakingGate {
 
     public func volumeOf(_ ref: String) -> Double { settings.volume(ref) ?? 1 }
 
+    /// How far left (-1) or right (+1) a voice comes from, matching web/src/lib/voice/playback.ts `panFor`.
+    public static func panFor(left: Double, spread: Double = 0.7) -> Double {
+        let pan = ((left - 50) / 50) * spread
+        return max(-spread, min(spread, (pan * 100).rounded() / 100))
+    }
+
+    public func panOf(seat: Int?) -> Double {
+        guard let view, let seat else { return 0 }
+        let count = view.settings.seatCount
+        let spots = TableLayout.places(count, .wide)
+        let place = TableLayout.placeOf(seat, anchor: view.you.seat, count: count)
+        guard spots.indices.contains(place) else { return 0 }
+        return Self.panFor(left: spots[place].left)
+    }
+
+    private func allPans() -> [String: Double] {
+        guard let view else { return [:] }
+        var pans: [String: Double] = [:]
+        for case let seat? in view.seats where seat.kind == .human && seat.seat != view.you.seat {
+            guard let ref = seat.ref else { continue }
+            pans[ref] = panOf(seat: seat.seat)
+        }
+        return pans
+    }
+
+    private func place() {
+        guard let room else { return }
+        let pans = allPans()
+        Task {
+            for (ref, pan) in pans {
+                try? await room.setPan(player: ref, pan)
+            }
+        }
+    }
+
     // MARK: The table
 
     /// The table changed: who is seated, and whether this person may be in voice.
@@ -349,6 +388,7 @@ struct SpeakingGate {
         if seats != seated {
             seated = seats
             room?.seats(seats)
+            place()
         }
         if relationsChanged { self.relationsChanged(before) }
     }
@@ -387,7 +427,7 @@ struct SpeakingGate {
         case let .setDenoise(value): setDenoise(value)
         case let .setBitrate(value): setBitrate(value)
         case let .setAsk(value): change { $0.ask = value }
-        case let .setSpatial(value): change { $0.spatial = value }
+        case let .setSpatial(value): setSpatial(value)
         }
     }
 
@@ -497,6 +537,11 @@ struct SpeakingGate {
         Task { try? await room?.setBitrate(value) }
     }
 
+    private func setSpatial(_ value: Bool) {
+        change { $0.spatial = value }
+        Task { try? await room?.setSpatial(value) }
+    }
+
     // MARK: The phone
 
     /// The app left the front: a held push-to-talk ends, as a page's blur ends it. Voice
@@ -596,10 +641,11 @@ struct SpeakingGate {
             guard let url = socketURL(first.url) else { throw URLError(.badURL) }
             let muted = Set(view?.seats.compactMap { $0?.ref }.filter { isMuted($0) } ?? [])
             let volumes = Dictionary(settings.volumes.map { ($0.ref, $0.value) }, uniquingKeysWith: { $1 })
+            let pans = allPans()
             let request = TableVoiceJoin(
                 url: url, table: tableID, token: token, microphone: mode == "talk", seated: seated ?? [],
-                muted: muted, volumes: volumes, sending: sendingNow, status: status, deafened: deafened,
-                bitrate: settings.bitrate, noiseSuppression: settings.denoise)
+                muted: muted, volumes: volumes, pans: pans, spatial: settings.spatial, sending: sendingNow,
+                status: status, deafened: deafened, bitrate: settings.bitrate, noiseSuppression: settings.denoise)
             let events = TableVoiceEvents()
             listen(to: events)
             self.events = events
@@ -727,6 +773,7 @@ struct SpeakingGate {
     private func changed() {
         guard let room else { return }
         people = room.people
+        place()
         if let code = room.code { epoch(code, room.seatsOk) }
         let until = room.silencedUntil.map(Double.init)
         if until != silencedUntil {

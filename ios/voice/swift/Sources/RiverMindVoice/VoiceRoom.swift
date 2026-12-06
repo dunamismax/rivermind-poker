@@ -205,6 +205,18 @@ public final class NativeVoiceRoom {
         try await session?.setVolume(player: player, volume).value
     }
 
+    /// Someone's stereo pan, -1 (left) to +1 (right): kept across reconnections.
+    public func setPan(player: String, _ pan: Double) async throws {
+        options.pans[player] = pan
+        try await session?.setPan(player: player, pan).value
+    }
+
+    /// Stereo seat panning on or off: kept across reconnections.
+    public func setSpatial(_ spatial: Bool) async throws {
+        options.spatial = spatial
+        try await session?.setSpatial(spatial).value
+    }
+
     /// WebRTC's noise suppression on top of the phone's voice processing: kept across
     /// reconnections.
     public func setNoiseSuppression(_ on: Bool) async throws {

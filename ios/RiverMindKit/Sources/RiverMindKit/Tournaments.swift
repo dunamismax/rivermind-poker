@@ -66,7 +66,34 @@ public final class TournamentsModel {
     public private(set) var busy = false
     private let client: APIClient
 
+    public static let mttSeats = [6, 9]
+    /// Lifelike's personas belong to one table, so it fills Sit & Gos alone.
+    public static let mttBots: Set<String> = ["heuristic", "medium", "hard", "random", "calling_station"]
+
     public init(client: APIClient) { self.client = client }
+
+    /// Bot kinds offered for the current tournament kind and table size.
+    public func offeredBots(from config: ConfigResponse) -> [BotOption] {
+        config.bots.filter {
+            ($0.seats?.contains(seats) ?? true) && (kind == .sng || Self.mttBots.contains($0.kind))
+        }
+    }
+
+    /// Keeps `seats` and `bots` valid when switching between Sit & Go and Multi-table or changing seats
+    /// (for example resetting `lifelike` when switching to MTT).
+    public func syncSelections(from config: ConfigResponse) {
+        if kind == .mtt && !Self.mttSeats.contains(seats) { seats = 9 }
+        let offered = offeredBots(from: config)
+        if let selected = bots, !offered.contains(where: { $0.kind == selected }) {
+            bots = offered.first(where: { $0.kind == "heuristic" })?.kind ?? offered.first?.kind
+        }
+    }
+
+    /// Whether the player's current balance covers `buyIn` (nil balance means not yet loaded: allow).
+    public static func canAfford(buyIn: Int, balance: Int?) -> Bool {
+        guard buyIn > 0, let balance else { return true }
+        return balance >= buyIn
+    }
 
     public func load() async {
         await list.run { try await client.tournaments() }

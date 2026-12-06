@@ -32,12 +32,76 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace {
 
 constexpr double kOutRate = 48000;
+constexpr UInt32 kOutChannels = 2;
 constexpr UInt32 kChunk = 4096;  // frames converted at a time
+constexpr uint32_t kRingSize = 16384;
+constexpr uint32_t kRingMask = kRingSize - 1;
+constexpr uint32_t kMaxBuffered = 4800;  // 100 ms cap to avoid drift after interruptions
+
+struct SpatialChannelState {
+	std::atomic<float> gain{1.0f};
+	std::atomic<float> pan{0.0f};
+	std::atomic<bool> paused{false};
+	std::vector<float> ring = std::vector<float>(kRingSize, 0.0f);
+	std::atomic<uint32_t> writePos{0};
+	std::atomic<uint32_t> readPos{0};
+
+	void push(const int16_t *samples, size_t frames, size_t channels, int sampleRate) {
+		if (!samples || frames == 0 || channels == 0) return;
+		const double ratio = (sampleRate > 0 && sampleRate != static_cast<int>(kOutRate))
+			? (static_cast<double>(sampleRate) / kOutRate)
+			: 1.0;
+		const size_t outFrames = ratio == 1.0
+			? frames
+			: std::max<size_t>(1, static_cast<size_t>(std::llround(static_cast<double>(frames) / ratio)));
+		uint32_t w = writePos.load(std::memory_order_relaxed);
+		uint32_t r = readPos.load(std::memory_order_acquire);
+		// Keep latency bounded if the consumer paused or an interruption stalled playout.
+		if ((w - r) + outFrames > kMaxBuffered) {
+			const uint32_t keep = std::min<uint32_t>(kMaxBuffered / 2, static_cast<uint32_t>(w - r));
+			r = w - keep;
+			readPos.store(r, std::memory_order_release);
+		}
+		auto monoAt = [&](size_t idx) -> float {
+			const size_t clamped = std::min(idx, frames - 1);
+			if (channels == 1) return static_cast<float>(samples[clamped]) / 32768.0f;
+			double acc = 0;
+			for (size_t c = 0; c < channels; c++) acc += static_cast<double>(samples[clamped * channels + c]);
+			return static_cast<float>(acc / (static_cast<double>(channels) * 32768.0));
+		};
+		for (size_t i = 0; i < outFrames; i++) {
+			float sample;
+			if (ratio == 1.0) {
+				sample = monoAt(i);
+			} else {
+				const double pos = static_cast<double>(i) * ratio;
+				const size_t idx = static_cast<size_t>(pos);
+				const float frac = static_cast<float>(pos - static_cast<double>(idx));
+				sample = monoAt(idx) * (1.0f - frac) + monoAt(idx + 1) * frac;
+			}
+			ring[(w + static_cast<uint32_t>(i)) & kRingMask] = sample;
+		}
+		writePos.store(w + static_cast<uint32_t>(outFrames), std::memory_order_release);
+	}
+
+	uint32_t drain(float *dest, uint32_t maxFrames) {
+		const uint32_t w = writePos.load(std::memory_order_acquire);
+		const uint32_t r = readPos.load(std::memory_order_relaxed);
+		const uint32_t avail = w - r;
+		const uint32_t count = std::min(maxFrames, avail);
+		for (uint32_t i = 0; i < count; i++) {
+			dest[i] = ring[(r + i) & kRingMask];
+		}
+		readPos.store(r + count, std::memory_order_release);
+		return count;
+	}
+};
 
 struct State {
 	std::atomic<bool> playing{false};
@@ -45,25 +109,31 @@ struct State {
 	std::atomic<double> inputLevel{0};
 	std::atomic<double> inputRate{kOutRate};
 	std::atomic<double> playoutRMS{0};
+	std::atomic<double> playoutLeftRMS{0};
+	std::atomic<double> playoutRightRMS{0};
 	std::atomic<double> playoutToneRMS{0};
 	std::atomic<bool> interrupted{false};
 	std::atomic<bool> allowed{true};
 	double hertz = 0;
+	std::mutex channelsMutex;
+	std::vector<std::shared_ptr<SpatialChannelState>> channels;
 	// The output thread's own.
-	std::vector<int16_t> out = std::vector<int16_t>(kChunk);
+	std::vector<int16_t> out = std::vector<int16_t>(kChunk * kOutChannels);
 	std::vector<int16_t> tone = std::vector<int16_t>(kChunk);
-	double tonePhase = 0, outPhase = 0, sum = 0, toneCos = 0, toneSin = 0;
+	std::vector<float> scratch = std::vector<float>(kChunk);
+	std::vector<std::shared_ptr<SpatialChannelState>> renderChannels;
+	double tonePhase = 0, outPhase = 0, sum = 0, leftSum = 0, rightSum = 0, toneCos = 0, toneSin = 0;
 	uint64_t toneClock = 0;
 	UInt32 counted = 0;
 	// The input thread's own.
 	std::vector<int16_t> in = std::vector<int16_t>(kChunk);
 };
 
-AudioBufferList OneBuffer(int16_t *data, UInt32 frames) {
+AudioBufferList OneBuffer(int16_t *data, UInt32 frames, UInt32 channels = 1) {
 	AudioBufferList list;
 	list.mNumberBuffers = 1;
-	list.mBuffers[0].mNumberChannels = 1;
-	list.mBuffers[0].mDataByteSize = frames * sizeof(int16_t);
+	list.mBuffers[0].mNumberChannels = channels;
+	list.mBuffers[0].mDataByteSize = frames * channels * sizeof(int16_t);
 	list.mBuffers[0].mData = data;
 	return list;
 }
@@ -73,6 +143,39 @@ int16_t ToSample(float x) {
 }
 
 }  // namespace
+
+@implementation RMSpatialChannel {
+@public
+	std::shared_ptr<SpatialChannelState> _state;
+}
+
+- (instancetype)initWithState:(std::shared_ptr<SpatialChannelState>)state {
+	self = [super init];
+	if (self) _state = std::move(state);
+	return self;
+}
+
+- (double)gain { return _state->gain.load(std::memory_order_relaxed); }
+- (void)setGain:(double)gain {
+	_state->gain.store(static_cast<float>(std::max(0.0, std::min(10.0, gain))), std::memory_order_relaxed);
+}
+
+- (double)pan { return _state->pan.load(std::memory_order_relaxed); }
+- (void)setPan:(double)pan {
+	_state->pan.store(static_cast<float>(std::max(-1.0, std::min(1.0, pan))), std::memory_order_relaxed);
+}
+
+- (BOOL)paused { return _state->paused.load(std::memory_order_relaxed); }
+- (void)setPaused:(BOOL)paused { _state->paused.store(static_cast<bool>(paused), std::memory_order_relaxed); }
+
+- (void)pushInt16Samples:(const int16_t *)samples
+	frames:(size_t)frames
+	channels:(size_t)channels
+	sampleRate:(int)sampleRate {
+	_state->push(samples, frames, channels, sampleRate);
+}
+
+@end
 
 @implementation RMPhoneAudioDevice {
 	std::shared_ptr<State> _state;
@@ -140,7 +243,25 @@ int16_t ToSample(float x) {
 
 - (double)inputLevel { return _state->recording.load() && _state->allowed.load() ? _state->inputLevel.load() : 0; }
 - (double)playoutRMS { return _state->playoutRMS.load(); }
+- (double)playoutLeftRMS { return _state->playoutLeftRMS.load(); }
+- (double)playoutRightRMS { return _state->playoutRightRMS.load(); }
 - (double)playoutToneRMS { return _state->playoutToneRMS.load(); }
+
+- (RMSpatialChannel *)addSpatialChannel {
+	auto channel = std::make_shared<SpatialChannelState>();
+	{
+		std::lock_guard<std::mutex> lock(_state->channelsMutex);
+		_state->channels.push_back(channel);
+	}
+	return [[RMSpatialChannel alloc] initWithState:std::move(channel)];
+}
+
+- (void)removeSpatialChannel:(RMSpatialChannel *)channel {
+	if (!channel) return;
+	std::lock_guard<std::mutex> lock(_state->channelsMutex);
+	auto &list = _state->channels;
+	list.erase(std::remove(list.begin(), list.end(), channel->_state), list.end());
+}
 
 - (BOOL)interrupted { return _state->interrupted.load(); }
 
@@ -158,7 +279,7 @@ int16_t ToSample(float x) {
 - (NSTimeInterval)inputLatency { return 0; }
 - (double)deviceOutputSampleRate { return kOutRate; }
 - (NSTimeInterval)outputIOBufferDuration { return 0.01; }
-- (NSInteger)outputNumberOfChannels { return 1; }
+- (NSInteger)outputNumberOfChannels { return kOutChannels; }
 - (NSTimeInterval)outputLatency { return 0; }
 - (BOOL)isInitialized { return _delegate != nil; }
 - (BOOL)isPlayoutInitialized { return _delegate != nil; }
@@ -269,7 +390,9 @@ int16_t ToSample(float x) {
 	BOOL ok = microphone
 		? [session setCategory:AVAudioSessionCategoryPlayAndRecord
 			mode:AVAudioSessionModeVoiceChat
-			options:AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetooth
+			options:AVAudioSessionCategoryOptionDefaultToSpeaker
+				| AVAudioSessionCategoryOptionAllowBluetoothHFP
+				| AVAudioSessionCategoryOptionAllowBluetoothA2DP
 			error:&error]
 		: [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&error];
 	if (ok && !_active) ok = [session setActive:YES error:&error];
@@ -329,14 +452,15 @@ int16_t ToSample(float x) {
 		state.inputRate = kOutRate;
 	}
 
-	AVAudioFormat *outFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kOutRate channels:1];
+	AVAudioFormat *outFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kOutRate channels:kOutChannels];
 	const BOOL toneIn = recording && state.hertz > 0;
 	AVAudioSourceNode *source = [[AVAudioSourceNode alloc]
 		initWithFormat:outFormat
 		renderBlock:^OSStatus(BOOL *silence, const AudioTimeStamp *stamp, AVAudioFrameCount frames,
 			AudioBufferList *output) {
 			State &s = *shared;
-			float *target = static_cast<float *>(output->mBuffers[0].mData);
+			float *targetL = static_cast<float *>(output->mBuffers[0].mData);
+			float *targetR = output->mNumberBuffers > 1 ? static_cast<float *>(output->mBuffers[1].mData) : nullptr;
 			const double step = 2 * M_PI * (s.hertz > 0 ? s.hertz : 1) / kOutRate;
 			for (UInt32 done = 0; done < frames;) {
 				const UInt32 n = std::min<UInt32>(frames - done, kChunk);
@@ -357,31 +481,78 @@ int16_t ToSample(float x) {
 					push(&flags, stamp, 1, n, &chunk, nullptr, nil);
 				}
 				if (s.playing.load() && pull) {
-					AudioBufferList chunk = OneBuffer(s.out.data(), n);
+					// Always pull WebRTC so NetEQ decodes frames, updates inbound-rtp stats
+					// and feeds each consumer's SpatialSink synchronously.
+					AudioBufferList chunk = OneBuffer(s.out.data(), n, kOutChannels);
 					AudioUnitRenderActionFlags flags = 0;
 					pull(&flags, stamp, 0, n, &chunk);
+
+					s.renderChannels.clear();
+					{
+						std::lock_guard<std::mutex> lock(s.channelsMutex);
+						s.renderChannels = s.channels;
+					}
+					const bool hasSpatial = !s.renderChannels.empty();
+					if (hasSpatial) {
+						std::fill(targetL + done, targetL + done + n, 0.0f);
+						if (targetR) std::fill(targetR + done, targetR + done + n, 0.0f);
+						for (const auto &ch : s.renderChannels) {
+							const uint32_t got = ch->drain(s.scratch.data(), n);
+							if (got == 0 || ch->paused.load(std::memory_order_relaxed)) continue;
+							const float g = ch->gain.load(std::memory_order_relaxed);
+							if (g <= 0.0f) continue;
+							const float p = std::max(-1.0f, std::min(1.0f, ch->pan.load(std::memory_order_relaxed)));
+							// Web Audio API StereoPannerNode equal-power panning law.
+							const float angle = (p + 1.0f) * 0.5f * static_cast<float>(M_PI_2);
+							const float gainL = g * std::cos(angle);
+							const float gainR = g * std::sin(angle);
+							for (uint32_t i = 0; i < got; i++) {
+								const float sample = s.scratch[i];
+								targetL[done + i] += sample * gainL;
+								if (targetR) targetR[done + i] += sample * gainR;
+							}
+						}
+						for (UInt32 i = 0; i < n; i++) {
+							targetL[done + i] = std::max(-1.0f, std::min(1.0f, targetL[done + i]));
+							if (targetR) targetR[done + i] = std::max(-1.0f, std::min(1.0f, targetR[done + i]));
+						}
+					} else {
+						for (UInt32 i = 0; i < n; i++) {
+							const float l = static_cast<float>(s.out[i * kOutChannels] / 32768.0);
+							const float r = static_cast<float>(s.out[i * kOutChannels + 1] / 32768.0);
+							targetL[done + i] = l;
+							if (targetR) targetR[done + i] = r;
+						}
+					}
+
 					for (UInt32 i = 0; i < n; i++) {
-						const double x = s.out[i] / 32768.0;
-						target[done + i] = static_cast<float>(x);
-						s.sum += x * x;
-						s.toneCos += x * std::cos(s.outPhase);
-						s.toneSin += x * std::sin(s.outPhase);
+						const double l = targetL[done + i];
+						const double r = targetR ? targetR[done + i] : l;
+						s.leftSum += l * l;
+						s.rightSum += r * r;
+						s.sum += hasSpatial ? (l * l + r * r) : 0.5 * (l * l + r * r);
+						const double mono = hasSpatial ? (l + r) * 0.7071067811865475 : 0.5 * (l + r);
+						s.toneCos += mono * std::cos(s.outPhase);
+						s.toneSin += mono * std::sin(s.outPhase);
 						s.outPhase = std::fmod(s.outPhase + step, 2 * M_PI);
 					}
 					s.counted += n;
 					if (s.counted >= kOutRate) {
 						s.playoutRMS = std::sqrt(s.sum / s.counted);
+						s.playoutLeftRMS = std::sqrt(s.leftSum / s.counted);
+						s.playoutRightRMS = std::sqrt(s.rightSum / s.counted);
 						s.playoutToneRMS = std::sqrt(2.0) * std::hypot(s.toneCos, s.toneSin) / s.counted;
-						s.sum = s.toneCos = s.toneSin = 0;
+						s.sum = s.leftSum = s.rightSum = s.toneCos = s.toneSin = 0;
 						s.counted = 0;
 					}
 				} else {
-					std::fill(target + done, target + done + n, 0.0f);
+					std::fill(targetL + done, targetL + done + n, 0.0f);
+					if (targetR) std::fill(targetR + done, targetR + done + n, 0.0f);
 				}
 				done += n;
 			}
-			for (UInt32 b = 1; b < output->mNumberBuffers; b++) {
-				memcpy(output->mBuffers[b].mData, target, std::min(output->mBuffers[b].mDataByteSize,
+			for (UInt32 b = 2; b < output->mNumberBuffers; b++) {
+				memcpy(output->mBuffers[b].mData, targetL, std::min(output->mBuffers[b].mDataByteSize,
 					output->mBuffers[0].mDataByteSize));
 			}
 			return noErr;

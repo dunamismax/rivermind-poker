@@ -165,4 +165,40 @@ import Testing
             TournamentWords.trophies(profile.trophies)
                 == "Tournaments: 5 played, 2 wins, 3 in the money, prizes less entries +4,200")
     }
+
+    @Test func tournamentFormChecksAffordabilityAndResetsLifelikeOnMTT() {
+        #expect(TournamentsModel.canAfford(buyIn: 0, balance: 0))
+        #expect(TournamentsModel.canAfford(buyIn: 1000, balance: nil))
+        #expect(TournamentsModel.canAfford(buyIn: 1000, balance: 1000))
+        #expect(!TournamentsModel.canAfford(buyIn: 5000, balance: 1000))
+
+        let config = ConfigResponse(
+            protocolVersion: 2,
+            bots: [
+                BotOption(kind: "heuristic", label: "RiverMind Easy"),
+                BotOption(kind: "lifelike", label: "RiverMind Lifelike", seats: [2, 6, 9]),
+                BotOption(kind: "hard", label: "RiverMind Hard", seats: [2, 6, 9]),
+            ],
+            seatCounts: [2, 6, 9],
+            stakes: [],
+            reactions: [],
+            practiceStack: 10000,
+            oldestAppBuild: 12)
+        let model = TournamentsModel(client: APIClient(server: local))
+        model.kind = .sng
+        model.seats = 2
+        model.bots = "lifelike"
+        model.syncSelections(from: config)
+        #expect(model.bots == "lifelike")
+
+        model.kind = .mtt
+        model.syncSelections(from: config)
+        #expect(model.seats == 9)
+        #expect(model.bots == "heuristic")
+
+        // Nil ("Wait for people") stays nil across switches.
+        model.bots = nil
+        model.syncSelections(from: config)
+        #expect(model.bots == nil)
+    }
 }

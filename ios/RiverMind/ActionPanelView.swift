@@ -19,6 +19,14 @@ struct ActionPanelView: View {
     /// (two rows of small buttons, the main row and the gaps between them).
     static let inset = (TableMetrics.zone - 12 - 2 * ButtonPalette.smallHeight - TableMetrics.main - 2 * TableMetrics.gap) / 2
     @FocusState private var typing: Bool
+    @Environment(Preferences.self) private var preferences
+
+    /// Quantized slider detent (in ~5% increments across the legal range) for tactile ticks.
+    private func sliderTick(_ target: Int) -> Int {
+        let span = max(1, legal.maxTo - legal.minTo)
+        let bucket = max(1, span / 20)
+        return (target - legal.minTo) / bucket
+    }
 
     var body: some View {
         let presets = Bet.presets(legal, hand)
@@ -46,6 +54,9 @@ struct ActionPanelView: View {
                                 set: { sizing.set($0.rounded()) }),
                             in: Double(legal.minTo)...Double(legal.maxTo), step: 1
                         )
+                        .sensoryFeedback(.selection, trigger: sliderTick(target)) { old, new in
+                            preferences.haptics && old != new
+                        }
                         .accessibilityLabel(legal.raiseKind == .bet ? "Bet amount" : "Raise to")
                         .accessibilityValue(String(target))
                         .accessibilityIdentifier("table.slider")

@@ -36,11 +36,13 @@ struct ContrastTests {
 
     /// The table's own words on the felt: names and stacks, the pot, the seats' lines.
     @Test func theTablesTextReadsOnTheFelt() {
-        for (name, colour) in [
-            ("paper", Palette.paper), ("gold-light", Palette.goldLight), ("gold", Palette.gold), ("mist", Palette.mist),
-        ] {
-            let ratio = colour.contrast(with: Palette.felt)
-            #expect(ratio >= 4.5, "\(name) on the felt is \(ratio):1")
+        for theme in FeltTheme.allCases {
+            for (name, colour) in [
+                ("paper", Palette.paper), ("gold-light", Palette.goldLight), ("gold", Palette.gold), ("mist", Palette.mist),
+            ] {
+                let ratio = colour.contrast(with: theme.felt)
+                #expect(ratio >= 4.5, "\(name) on \(theme.title) felt is \(ratio):1")
+            }
         }
     }
 

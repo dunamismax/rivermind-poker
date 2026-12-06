@@ -130,7 +130,7 @@ struct HandReplayView: View {
                     .foregroundStyle(Palette.redLight.color)
             }
             if let advice {
-                CoachCardView(advice: advice)
+                CoachCardView(advice: advice, server: client?.server ?? .live)
             }
         }
         .padding(.top, 6)

@@ -285,5 +285,83 @@ struct NativeMediaTests {
             send.value.close()
         }
     }
+
+    /// P16.3: stereo playout on RMPhoneAudioDevice pans a consumer left, right and centre.
+    @Test func stereoPlayoutPansConsumerLeftAndRight() async throws {
+        let queue = MediaQueue()
+        let signalling = CheckSignalling()
+        let capabilities = try await raw("router")
+        let device = try await queue.run { MediaHandle(RMMediaDevice(phoneSpeakerAndToneHertz: toneHertz)) }
+        try await queue.run { try device.value.loadRouterRTPCapabilities(capabilities) }
+        let send = try await transport(device, .send, queue, signalling)
+        let recv = try await transport(device, .receive, queue, signalling)
+
+        let counter = Mutex<UInt64>(0)
+        let sealer = FrameSealer { frame in
+            let ctr = counter.withLock { value in
+                defer { value += 1 }
+                return value
+            }
+            return (try? SFrame.seal(checkKey, ctr: ctr, Array(frame))).map { Data($0) }
+        }
+        let opener = FrameOpener { wire in
+            guard let header = SFrame.decodeHeader(wire), header.kid == checkKey.kid else { return nil }
+            return (try? SFrame.open(checkKey, header: header, Array(wire))).map { Data($0) }
+        }
+        let options = try json([
+            "opusStereo": false, "opusFec": true, "opusDtx": false, "opusMaxAverageBitrate": 64000,
+            "opusPtime": 20,
+        ])
+        let producer = try await queue.run {
+            MediaHandle(
+                try send.value.produceMicrophone(withCodecOptions: options, maxBitrate: 64000, noiseSuppression: false, sealer: sealer))
+        }
+        let producerId = try await queue.run { producer.value.producerId }
+        let receiving = try await queue.run { device.value.recvRTPCapabilities ?? "" }
+        let offer = try #require(
+            try await call(
+                "POST", "consume",
+                ["transport": recv.value.transportId, "producer": producerId, "rtpCapabilities": try object(receiving)])
+                as? [String: Any])
+        let consumerId = try #require(offer["consumer"] as? String)
+        let rtp = try json(offer["rtpParameters"]!)
+        let consumer = try await queue.run {
+            MediaHandle(
+                try recv.value.consume(withId: consumerId, producerId: producerId, rtpParameters: rtp, opener: opener))
+        }
+        _ = try await call("POST", "resume", ["consumer": consumerId])
+
+        // Pan hard left (-0.7): left channel must clearly dominate right.
+        try await queue.run { consumer.value.setPan(-0.7) }
+        try await Task.sleep(for: .seconds(3))
+        let (leftL, leftR) = try await queue.run { (device.value.playoutLeftLevel, device.value.playoutRightLevel) }
+        print("native media: pan -0.7 left \(leftL) right \(leftR)")
+        #expect(leftL > 0.05)
+        #expect(leftL > leftR * 2.0)
+
+        // Pan hard right (+0.7): right channel must clearly dominate left.
+        try await queue.run { consumer.value.setPan(0.7) }
+        try await Task.sleep(for: .seconds(3))
+        let (rightL, rightR) = try await queue.run { (device.value.playoutLeftLevel, device.value.playoutRightLevel) }
+        print("native media: pan +0.7 left \(rightL) right \(rightR)")
+        #expect(rightR > 0.05)
+        #expect(rightR > rightL * 2.0)
+
+        // Center (0.0): left and right balanced.
+        try await queue.run { consumer.value.setPan(0.0) }
+        try await Task.sleep(for: .seconds(3))
+        let (midL, midR) = try await queue.run { (device.value.playoutLeftLevel, device.value.playoutRightLevel) }
+        print("native media: pan 0.0 left \(midL) right \(midR)")
+        #expect(midL > 0.03)
+        #expect(abs(midL - midR) < max(midL, midR) * 0.25)
+
+        try await queue.run {
+            device.value.stopAudio()
+            consumer.value.close()
+            producer.value.close()
+            send.value.close()
+            recv.value.close()
+        }
+    }
 }
 

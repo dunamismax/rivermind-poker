@@ -21,6 +21,22 @@ import Observation
 public struct LoggedEvent: Sendable, Hashable {
     public var event: TableEvent
     public var who: String?
+    /// Formatted pot winner/amount summary captured when a `.handEnded` event arrives (P13.2).
+    public var resultSummary: String?
+
+    public init(event: TableEvent, who: String?, resultSummary: String? = nil) {
+        self.event = event
+        self.who = who
+        self.resultSummary = resultSummary
+    }
+}
+
+/// A brief action pill showing on a seat plate (`Check`, `Call`, `Bet`, `Raise`, `Fold`, `All-in`).
+public struct ShownAction: Sendable, Hashable {
+    public var id: Int
+    public var kind: ActionKind
+    public var allIn: Bool
+    public var text: String
 }
 
 /// A reaction showing beside a seat.
@@ -79,6 +95,7 @@ public final class TableConnection {
     public nonisolated static let maxBackoff = 8.0
     public nonisolated static let logLimit = 60
     public nonisolated static let reactionSeconds = Safety.reactionSeconds
+    public nonisolated static let actionBadgeSeconds = 3.5
     public nonisolated static let closedTableMessage = "That table has closed. Start a new one."
 
     /// The wait before the next try after `retries` failed ones: 1, 2, 4 and then 8 seconds.
@@ -101,6 +118,8 @@ public final class TableConnection {
     public private(set) var clockOffset = 0.0
     /// Seat to the reaction showing beside it.
     public private(set) var reactions: [Int: ShownReaction] = [:]
+    /// Seat to its brief last-action pill (P13.2).
+    public private(set) var seatActions: [Int: ShownAction] = [:]
     public private(set) var retries = 0
     /// Whether the app is in the background with the socket let go (Q-16).
     public private(set) var suspended = false
@@ -124,9 +143,11 @@ public final class TableConnection {
     private var reader: Task<Void, Never>?
     private var cancelRetry: (@MainActor () -> Void)?
     private var reactionTimers: [Int: @MainActor () -> Void] = [:]
+    private var actionTimers: [Int: @MainActor () -> Void] = [:]
     private var notices = 0
     private var network: NetworkWatcher?
     private var reactionIDs = 0
+    private var actionIDs = 0
     /// Sit as soon as the held seat is ready, with this buy-in (nil: as much as fits).
     private var autoSit: AutoSit?
     private struct AutoSit { var buyIn: Int? }
@@ -176,6 +197,7 @@ public final class TableConnection {
         view = nil
         log = []
         clearReactions()
+        clearSeatActions()
         closedMessage = nil
         memory?.save(tableID)
         open()
@@ -464,6 +486,7 @@ public final class TableConnection {
         view = nil
         log = []
         clearReactions()
+        clearSeatActions()
         status = .idle
         suspended = false
     }
@@ -472,6 +495,25 @@ public final class TableConnection {
         for cancel in reactionTimers.values { cancel() }
         reactionTimers = [:]
         reactions = [:]
+    }
+
+    private func clearSeatActions() {
+        for cancel in actionTimers.values { cancel() }
+        actionTimers = [:]
+        seatActions = [:]
+    }
+
+    private func recordSeatAction(seat: Int, action: ActionKind, allIn: Bool) {
+        actionIDs += 1
+        let id = actionIDs
+        actionTimers.removeValue(forKey: seat)?()
+        seatActions[seat] = ShownAction(
+            id: id, kind: action, allIn: allIn, text: TableFeelDisplay.actionBadgeText(action: action, allIn: allIn))
+        actionTimers[seat] = schedule(Self.actionBadgeSeconds) { [weak self] in
+            guard let self, self.seatActions[seat]?.id == id else { return }
+            self.actionTimers.removeValue(forKey: seat)
+            self.seatActions.removeValue(forKey: seat)
+        }
     }
 
     // MARK: - Receiving
@@ -502,10 +544,31 @@ public final class TableConnection {
             clockOffset = now() - table.view.serverTime
             sitWhenReady(table.view)
             if !table.events.isEmpty {
-                let logged = table.events.map {
-                    LoggedEvent(event: $0, who: Self.whoWas($0, before: before, after: table.view))
+                let logged = table.events.map { event -> LoggedEvent in
+                    var summary: String?
+                    if event.kind == .handEnded,
+                       let hand = table.view.hand, hand.handNo == event.handNo,
+                       let result = hand.result, !result.pots.isEmpty
+                    {
+                        summary = Bet.potLines(result) { TableWords.nameOf(table.view, $0) }.joined(separator: " · ")
+                    }
+                    return LoggedEvent(
+                        event: event, who: Self.whoWas(event, before: before, after: table.view),
+                        resultSummary: summary)
                 }
                 log = Array((log + logged).suffix(Self.logLimit))
+                for event in table.events {
+                    switch event.kind {
+                    case .handStarted, .board:
+                        clearSeatActions()
+                    case .action:
+                        if let seat = event.seat, let action = event.action {
+                            recordSeatAction(seat: seat, action: action, allIn: event.allIn == true)
+                        }
+                    default:
+                        break
+                    }
+                }
             }
             onTable?(table)
         case let .reaction(reaction):

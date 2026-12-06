@@ -166,6 +166,25 @@ private:
 	id<RMFrameOpener> opener_;
 };
 
+// Captures each remote consumer's decoded PCM frames before WebRTC's mono mixer
+// so RMPhoneAudioDevice can mix them in stereo with per-seat equal-power panning.
+class SpatialSink final : public webrtc::AudioTrackSinkInterface {
+public:
+	explicit SpatialSink(RMSpatialChannel *channel) : channel_(channel) {}
+
+	void OnData(const void *audioData, int bitsPerSample, int sampleRate,
+		size_t numberOfChannels, size_t numberOfFrames) override {
+		if (bitsPerSample != 16 || !audioData || numberOfFrames == 0) return;
+		[channel_ pushInt16Samples:static_cast<const int16_t *>(audioData)
+			frames:numberOfFrames
+			channels:numberOfChannels
+			sampleRate:sampleRate];
+	}
+
+private:
+	RMSpatialChannel *channel_;
+};
+
 // A reply block that settles a promise once, however often it is called.
 template <typename Value>
 struct Pending {
@@ -294,6 +313,7 @@ LogForwarder &Forwarder() {
 	candidates:(const nlohmann::json &)candidates
 	dtls:(const nlohmann::json &)dtls;
 - (RTCPeerConnectionFactory *)factory;
+- (nullable RMPhoneAudioDevice *)phone;
 @end
 
 @implementation RMMediaDevice
@@ -327,6 +347,14 @@ LogForwarder &Forwarder() {
 
 - (double)playoutLevel {
 	return _tone ? _tone.playoutRMS : _phone.playoutRMS;
+}
+
+- (double)playoutLeftLevel {
+	return _phone ? _phone.playoutLeftRMS : (_tone ? _tone.playoutRMS : 0);
+}
+
+- (double)playoutRightLevel {
+	return _phone ? _phone.playoutRightRMS : (_tone ? _tone.playoutRMS : 0);
 }
 
 - (double)playoutToneLevel {
@@ -490,6 +518,10 @@ LogForwarder &Forwarder() {
 
 - (RTCPeerConnectionFactory *)factory {
 	return _owningDevice.factory;
+}
+
+- (nullable RMPhoneAudioDevice *)phone {
+	return _owningDevice.phone;
 }
 
 - (mediasoupclient::Transport *)transport {
@@ -776,6 +808,9 @@ LogForwarder &Forwarder() {
 	mediasoupclient::Consumer *_consumer;
 	std::unique_ptr<ConsumerListener> _listener;
 	webrtc::scoped_refptr<Decryptor> _decryptor;
+	RMSpatialChannel *_spatialChannel;
+	std::unique_ptr<SpatialSink> _spatialSink;
+	webrtc::AudioTrackInterface *_spatialTrack;
 }
 
 - (instancetype)initWithTransport:(RMMediaTransport *)transport
@@ -788,11 +823,34 @@ LogForwarder &Forwarder() {
 		_consumer = consumer;
 		_listener = std::move(listener);
 		_decryptor = decryptor;
+		RMPhoneAudioDevice *phone = transport.phone;
+		if (phone && !_consumer->IsClosed()) {
+			auto *track = static_cast<webrtc::AudioTrackInterface *>(_consumer->GetTrack());
+			if (track) {
+				_spatialChannel = [phone addSpatialChannel];
+				_spatialSink = std::make_unique<SpatialSink>(_spatialChannel);
+				_spatialTrack = track;
+				_spatialTrack->AddSink(_spatialSink.get());
+			}
+		}
 	}
 	return self;
 }
 
+- (void)detachSpatial {
+	if (_spatialTrack && _spatialSink) {
+		_spatialTrack->RemoveSink(_spatialSink.get());
+	}
+	_spatialTrack = nullptr;
+	_spatialSink.reset();
+	if (_spatialChannel) {
+		[_transport.phone removeSpatialChannel:_spatialChannel];
+		_spatialChannel = nil;
+	}
+}
+
 - (void)dealloc {
+	[self detachSpatial];
 	if (!_consumer->IsClosed()) _consumer->Close();
 	delete _consumer;
 }
@@ -828,19 +886,29 @@ LogForwarder &Forwarder() {
 
 - (void)setGain:(double)gain {
 	if (_consumer->IsClosed()) return;
+	const double clamped = std::max(0.0, std::min(10.0, gain));
+	if (_spatialChannel) _spatialChannel.gain = clamped;
 	auto *track = static_cast<webrtc::AudioTrackInterface *>(_consumer->GetTrack());
-	if (track && track->GetSource()) track->GetSource()->SetVolume(std::max(0.0, std::min(10.0, gain)));
+	if (track && track->GetSource()) track->GetSource()->SetVolume(clamped);
+}
+
+- (void)setPan:(double)pan {
+	if (_consumer->IsClosed()) return;
+	if (_spatialChannel) _spatialChannel.pan = std::max(-1.0, std::min(1.0, pan));
 }
 
 - (void)pause {
+	if (_spatialChannel) _spatialChannel.paused = YES;
 	if (!_consumer->IsClosed()) _consumer->Pause();
 }
 
 - (void)resume {
+	if (_spatialChannel) _spatialChannel.paused = NO;
 	if (!_consumer->IsClosed()) _consumer->Resume();
 }
 
 - (void)close {
+	[self detachSpatial];
 	if (!_consumer->IsClosed()) _consumer->Close();
 }
 

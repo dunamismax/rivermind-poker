@@ -527,4 +527,35 @@ final class Harness {
         #expect(lastTwo.first?["table_id"] as? String == table)
         #expect(lastTwo.last?["table_id"] as? String == table)
     }
+
+    @Test func seatActionsAppearExpireAndClearOnNewStreet() async throws {
+        let h = Harness()
+        await h.joined()
+        var m1 = h.view(seq: 1)
+        m1["events"] = [
+            ["seq": 10, "kind": "action", "seat": 1, "action": "raise", "amount": 600, "all_in": false],
+        ]
+        h.socket.deliver(m1)
+        await eventually { h.connection.seatActions[1]?.text == "Raise" }
+        #expect(h.clock.pending == [TableConnection.actionBadgeSeconds])
+        h.clock.fire()
+        #expect(h.connection.seatActions.isEmpty)
+
+        var m2 = h.view(seq: 2)
+        m2["events"] = [
+            ["seq": 11, "kind": "action", "seat": 0, "action": "call", "added": 600, "all_in": true],
+        ]
+        h.socket.deliver(m2)
+        await eventually { h.connection.seatActions[0]?.text == "All-in" }
+
+        var m3 = h.view(seq: 3)
+        m3["events"] = [
+            ["seq": 12, "kind": "board", "street": "flop", "cards": [
+                ["rank": 14, "suit": "spades"], ["rank": 13, "suit": "diamonds"], ["rank": 7, "suit": "clubs"],
+            ]],
+        ]
+        h.socket.deliver(m3)
+        await eventually { h.connection.view?.seq == 3 }
+        #expect(h.connection.seatActions.isEmpty)
+    }
 }

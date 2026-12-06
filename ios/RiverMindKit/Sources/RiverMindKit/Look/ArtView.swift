@@ -52,6 +52,7 @@ public struct CardView: View {
 
     public let showing: Showing
     public let k: Double
+    @Environment(\.deckColors) private var deckColors
 
     public init(_ showing: Showing, k: Double = 1) {
         self.showing = showing
@@ -63,10 +64,17 @@ public struct CardView: View {
     }
 
     public var body: some View {
-        ArtView(art)
+        ArtView(renderedArt)
             .frame(width: Self.width * k, height: Self.height * k)
             .accessibilityElement()
             .accessibilityLabel(label)
+    }
+
+    var renderedArt: Art {
+        switch showing {
+        case .face: art.recolored(for: deckColors)
+        case .back, .slot: art
+        }
     }
 
     var art: Art {

@@ -21,14 +21,8 @@ struct TournamentsView: View {
         _model = State(initialValue: TournamentsModel(client: lobby.client))
     }
 
-    private static let mttSeats = [6, 9]
-    /// Lifelike's personas belong to one table, so it fills Sit & Gos alone.
-    private static let mttBots: Set<String> = ["heuristic", "medium", "hard", "random", "calling_station"]
-    private var bots: [BotOption] {
-        config.bots.filter {
-            ($0.seats?.contains(model.seats) ?? true) && (model.kind == .sng || Self.mttBots.contains($0.kind))
-        }
-    }
+    private var bots: [BotOption] { model.offeredBots(from: config) }
+    private var canAffordForm: Bool { TournamentsModel.canAfford(buyIn: model.buyIn, balance: lobby.balance) }
 
     var body: some View {
         @Bindable var model = model
@@ -65,7 +59,7 @@ struct TournamentsView: View {
                 }
                 .accessibilityIdentifier("tournaments.kind")
                 .onChange(of: model.kind) {
-                    if model.kind == .mtt && !Self.mttSeats.contains(model.seats) { model.seats = 9 }
+                    model.syncSelections(from: config)
                 }
                 if model.kind == .mtt {
                     Picker("Players", selection: $model.field) {
@@ -76,12 +70,18 @@ struct TournamentsView: View {
                     .accessibilityIdentifier("tournaments.field")
                 }
                 Picker(model.kind == .mtt ? "Seats a table" : "Seats", selection: $model.seats) {
-                    ForEach(model.kind == .mtt ? Self.mttSeats : config.seatCounts, id: \.self) { Text("\($0)").tag($0) }
+                    ForEach(model.kind == .mtt ? TournamentsModel.mttSeats : config.seatCounts, id: \.self) { Text("\($0)").tag($0) }
                 }
                 .accessibilityIdentifier("tournaments.seats")
+                .onChange(of: model.seats) {
+                    model.syncSelections(from: config)
+                }
                 Picker("Buy-in", selection: $model.buyIn) {
-                    ForEach(config.tournamentBuyIns ?? [0, 1000, 5000, 10000], id: \.self) {
-                        Text(TournamentWords.buyIn($0)).tag($0)
+                    ForEach(config.tournamentBuyIns ?? [0, 1000, 5000, 10000], id: \.self) { chips in
+                        let affordable = TournamentsModel.canAfford(buyIn: chips, balance: lobby.balance)
+                        Text(affordable ? TournamentWords.buyIn(chips) : "\(TournamentWords.buyIn(chips)) (need more chips)")
+                            .tag(chips)
+                            .selectionDisabled(!affordable)
                     }
                 }
                 .accessibilityIdentifier("tournaments.buyIn")
@@ -95,6 +95,12 @@ struct TournamentsView: View {
                     Text("Wait for people").tag(String?.none)
                 }
                 Toggle("Private", isOn: $model.isPrivate)
+                if !canAffordForm {
+                    Text("You need more play chips for this buy-in.")
+                        .font(.footnote)
+                        .foregroundStyle(Palette.redLight.color)
+                        .accessibilityIdentifier("tournaments.short")
+                }
                 Button(model.busy ? "Making it…" : "Make it and take a seat") {
                     Task {
                         let id = await model.create()
@@ -105,7 +111,7 @@ struct TournamentsView: View {
                         }
                     }
                 }
-                .disabled(model.busy)
+                .disabled(model.busy || !canAffordForm)
                 .accessibilityIdentifier("tournaments.create")
             } header: {
                 Text("New tournament")
@@ -155,6 +161,7 @@ struct TournamentsView: View {
                 HStack {
                     switch TournamentWords.lobbyAction(t) {
                     case .register:
+                        let affordable = TournamentsModel.canAfford(buyIn: info.buyIn, balance: lobby.balance)
                         Button(info.buyIn > 0 ? "Register · \(TournamentWords.buyIn(info.buyIn))" : "Register · free") {
                             Task {
                                 let id = await model.register(t)
@@ -165,7 +172,7 @@ struct TournamentsView: View {
                                 }
                             }
                         }
-                        .disabled(model.busy)
+                        .disabled(model.busy || !affordable)
                         .accessibilityIdentifier("tournaments.register")
                     case .registered:
                         Text("Registered: your table opens at the start").font(.footnote)
@@ -309,6 +316,7 @@ struct TournamentJoinPanel: View {
             }
             HStack(spacing: 6) {
                 if info.status == .registering, view.seats.contains(where: { $0 == nil }) {
+                    let affordable = TournamentsModel.canAfford(buyIn: info.buyIn, balance: table.balance ?? lobby.balance)
                     Button("Register") {
                         Task {
                             do {
@@ -320,6 +328,7 @@ struct TournamentJoinPanel: View {
                         }
                     }
                     .buttonStyle(.kit(.amber, small: true))
+                    .disabled(!affordable)
                     .accessibilityIdentifier("tournament.register")
                 }
                 Button(TournamentWords.tag(info)) { showing = true }

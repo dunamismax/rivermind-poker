@@ -246,6 +246,7 @@ public struct KitFieldStyle: TextFieldStyle {
 /// `--table-unit`: the rail is eight of them and the corners forty-eight.
 public struct TableFelt: View {
     let unit: Double
+    @Environment(\.feltTheme) private var feltTheme
 
     public init(unit: Double = 3) { self.unit = unit }
 
@@ -253,14 +254,14 @@ public struct TableFelt: View {
         let shape = RoundedRectangle(cornerRadius: 48 * unit, style: .continuous)
         let felt = RoundedRectangle(cornerRadius: 40 * unit, style: .continuous)
         ZStack {
-            shape.fill(Palette.woodDark.color)
+            shape.fill(feltTheme.rail.color)
             felt
                 .fill(
                     EllipticalGradient(
                         stops: [
-                            .init(color: Palette.feltLight.color, location: 0),
-                            .init(color: Palette.felt.color, location: 0.55),
-                            .init(color: Palette.feltDark.color, location: 1),
+                            .init(color: feltTheme.feltLight.color, location: 0),
+                            .init(color: feltTheme.felt.color, location: 0.55),
+                            .init(color: feltTheme.feltDark.color, location: 1),
                         ],
                         center: UnitPoint(x: 0.5, y: 0.4), endRadiusFraction: 0.75
                     )

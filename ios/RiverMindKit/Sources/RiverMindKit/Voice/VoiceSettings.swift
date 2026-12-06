@@ -30,8 +30,7 @@ public struct VoiceSettings: Equatable, Sendable {
     /// Noise suppression on top of the phone's voice processing.
     public var denoise = true
     public var bitrate = 64000
-    /// Each voice from its seat's side of the table: kept for the page's sake, and
-    /// without effect in the app, whose voice plays in one channel.
+    /// Each voice from its seat's side of the table, mixed in stereo by RMPhoneAudioDevice.
     public var spatial = true
     /// Oldest first, as the page's maps keep them.
     public var volumes: [Entry<Double>] = []

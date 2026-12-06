@@ -13,15 +13,47 @@ import Observation
         didSet { defaults.set(cardBack.rawValue, forKey: Keys.cardBack) }
     }
 
-    /// A tap of the phone when the guest's turn comes.
+    /// Clean-2D felt palette (P13.2, D-41); defaults to Classic Emerald.
+    public var feltTheme: FeltTheme {
+        didSet { defaults.set(feltTheme.rawValue, forKey: Keys.feltTheme) }
+    }
+
+    /// Card suit colour mode (P13.2, D-41); defaults to 2-color deck.
+    public var deckColors: DeckColors {
+        didSet { defaults.set(deckColors.rawValue, forKey: Keys.deckColors) }
+    }
+
+    /// Chosen hand-drawn avatar index (`0..<Faces.personAvatars`), or nil for automatic by name.
+    public var avatarIndex: Int? {
+        didSet {
+            if let avatarIndex, (0..<Faces.personAvatars).contains(avatarIndex) {
+                defaults.set(avatarIndex, forKey: Keys.avatarIndex)
+            } else {
+                defaults.removeObject(forKey: Keys.avatarIndex)
+            }
+        }
+    }
+
+    /// Tactile haptics at the table (turn, deal, slider ticks, ≤10 s warning, all-in, pot win).
     public var haptics: Bool {
         didSet { defaults.set(haptics, forKey: Keys.haptics) }
     }
 
-    /// The table's sounds: a chime when the guest's turn comes and another when they win a
-    /// pot. Off is their mute; the phone's silent switch mutes them too.
+    /// The table's synthesized sounds; off mutes them, and the phone's silent switch mutes them too.
     public var sounds: Bool {
         didSet { defaults.set(sounds, forKey: Keys.sounds) }
+    }
+
+    /// Master volume for table sound cues, 0 to 1 (P13.2).
+    public var soundVolume: Double {
+        didSet {
+            let clamped = Self.clampVolume(soundVolume)
+            if clamped != soundVolume {
+                soundVolume = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.soundVolume)
+        }
     }
 
     /// How fast the table moves (P6.5): as drawn, twice as fast, or not at all.
@@ -47,11 +79,37 @@ import Observation
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         cardBack = defaults.string(forKey: Keys.cardBack).flatMap(CardBack.init(rawValue:)) ?? .burgundy
+        feltTheme = defaults.string(forKey: Keys.feltTheme).flatMap(FeltTheme.init(rawValue:)) ?? .emerald
+        deckColors = defaults.string(forKey: Keys.deckColors).flatMap(DeckColors.init(rawValue:)) ?? .twoColor
+        if let rawAvatar = defaults.object(forKey: Keys.avatarIndex) as? Int,
+           (0..<Faces.personAvatars).contains(rawAvatar)
+        {
+            avatarIndex = rawAvatar
+        } else {
+            avatarIndex = nil
+        }
         haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? true
         sounds = defaults.object(forKey: Keys.sounds) as? Bool ?? true
+        if let rawVol = defaults.object(forKey: Keys.soundVolume) as? Double {
+            soundVolume = Self.clampVolume(rawVol)
+        } else {
+            soundVolume = 0.8
+        }
         speed = defaults.string(forKey: Keys.speed).flatMap(Speed.init(rawValue:)) ?? .normal
         shortcuts = defaults.object(forKey: Keys.shortcuts) as? Bool ?? true
         autoMuckLosing = defaults.object(forKey: Keys.autoMuckLosing) as? Bool ?? true
+    }
+
+    /// Resolves the viewer's own avatar asset name, respecting their local picker choice.
+    public func avatarName(for seat: SeatInfo) -> String {
+        if seat.kind == .human, let avatarIndex, (0..<Faces.personAvatars).contains(avatarIndex) {
+            return "avatar-person-\(avatarIndex)"
+        }
+        return Faces.avatar(seat)
+    }
+
+    public static func clampVolume(_ value: Double) -> Double {
+        value.isFinite ? min(1, max(0, (value * 100).rounded() / 100)) : 0.8
     }
 
     /// How long the table's moves take against their drawn length, or nil when nothing
@@ -63,8 +121,12 @@ import Observation
 
     enum Keys {
         static let cardBack = "rivermind.cardBack"
+        static let feltTheme = "rivermind.feltTheme"
+        static let deckColors = "rivermind.deckColors"
+        static let avatarIndex = "rivermind.avatarIndex"
         static let haptics = "rivermind.haptics"
         static let sounds = "rivermind.sounds"
+        static let soundVolume = "rivermind.soundVolume"
         static let speed = "rivermind.speed"
         static let shortcuts = "rivermind.shortcuts"
         static let autoMuckLosing = "rivermind.autoMuckLosing"

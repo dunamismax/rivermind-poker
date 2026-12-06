@@ -30,6 +30,8 @@ struct RiverMindApp: App {
                 .environment(preferences)
                 .environment(push)
                 .environment(\.cardBack, preferences.cardBack)
+                .environment(\.feltTheme, preferences.feltTheme)
+                .environment(\.deckColors, preferences.deckColors)
                 .task {
                     table.watchNetwork()
                     table.start()
