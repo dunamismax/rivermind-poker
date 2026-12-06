@@ -147,8 +147,12 @@
 	const fieldLabel = 'field-label mb-3 block text-gold text-shadow-ink';
 </script>
 
-<section class="tournaments ui-panel grid gap-5 px-7 pt-6 pb-7" aria-labelledby="tournaments-title">
-	<div class="head flex items-center justify-between gap-6">
+<section
+	class="tournaments ui-panel grid min-w-0 gap-5 px-7 pt-6 pb-7"
+	aria-labelledby="tournaments-title"
+>
+	<!-- Wraps in wider system fonts (DejaVu Sans on Linux) where "Tournaments" + "New tournament" exceeds 375px. -->
+	<div class="head flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
 		<h2 id="tournaments-title" class="text-l text-gold text-shadow-ink">Tournaments</h2>
 		<button
 			type="button"

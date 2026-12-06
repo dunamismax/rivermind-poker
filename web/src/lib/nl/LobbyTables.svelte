@@ -70,8 +70,8 @@
 	};
 </script>
 
-<section class="tables ui-panel grid gap-6 px-7 pt-6 pb-7" aria-labelledby="tables-title">
-	<div class="head flex items-center justify-between gap-6">
+<section class="tables ui-panel grid min-w-0 gap-6 px-7 pt-6 pb-7" aria-labelledby="tables-title">
+	<div class="head flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
 		<h2 id="tables-title" class="text-l text-gold text-shadow-ink">Tables</h2>
 		<button
 			type="button"
