@@ -131,7 +131,10 @@ fn run(args: &[String]) -> Result<(), String> {
             let bundle = shared_bundle(&target()?)?;
             let settings = settings_from(options.named.get("settings").map_or("{}", String::as_str))?;
             let mut kept: BTreeMap<&'static str, Box<dyn Bot>> = BTreeMap::new();
-            kept.insert("blueprint", Box::new(BlueprintPolicy::new(bundle).map_err(|e| e.to_string())?));
+            kept.insert(
+                "blueprint",
+                Box::new(BlueprintPolicy::new(std::sync::Arc::clone(&bundle)).map_err(|e| e.to_string())?),
+            );
             kept.insert("search", Box::new(SearchPolicy::new(bundle, settings).map_err(|e| e.to_string())?));
             write_main(&mut out, &mut Players { kept, main: Some("search") }, Table::HeadsUp, decisions, seed)?;
         }

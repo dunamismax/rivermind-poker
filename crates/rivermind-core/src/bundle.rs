@@ -17,7 +17,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use memmap2::Mmap;
 use serde::Deserialize;
@@ -531,6 +533,55 @@ impl Tree {
     /// The node reached by a betting history, in a heads-up tree.
     pub fn node_of(&self, history: &str) -> Option<usize> {
         self.history_index.get(history).copied()
+    }
+}
+
+/// Either a borrowed or reference-counted serving bundle, allowing offline
+/// callers to pass `&ServingBundle` while served table bots share an
+/// `Arc<ServingBundle>` without leaking process memory (`P12.3`).
+#[derive(Clone)]
+pub enum BundleRef<'a> {
+    Borrowed(&'a ServingBundle),
+    Shared(Arc<ServingBundle>),
+}
+
+impl Deref for BundleRef<'_> {
+    type Target = ServingBundle;
+
+    #[inline]
+    fn deref(&self) -> &ServingBundle {
+        match self {
+            BundleRef::Borrowed(bundle) => bundle,
+            BundleRef::Shared(bundle) => bundle,
+        }
+    }
+}
+
+impl AsRef<ServingBundle> for BundleRef<'_> {
+    #[inline]
+    fn as_ref(&self) -> &ServingBundle {
+        self
+    }
+}
+
+impl<'a> From<&'a ServingBundle> for BundleRef<'a> {
+    #[inline]
+    fn from(bundle: &'a ServingBundle) -> Self {
+        BundleRef::Borrowed(bundle)
+    }
+}
+
+impl From<Arc<ServingBundle>> for BundleRef<'static> {
+    #[inline]
+    fn from(bundle: Arc<ServingBundle>) -> Self {
+        BundleRef::Shared(bundle)
+    }
+}
+
+impl<'a> From<&'a Arc<ServingBundle>> for BundleRef<'a> {
+    #[inline]
+    fn from(bundle: &'a Arc<ServingBundle>) -> Self {
+        BundleRef::Borrowed(bundle.as_ref())
     }
 }
 

@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -342,30 +342,32 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
     Ok(s)
 }
 
-/// Bundles opened for serving, once each for the life of the process and
-/// shared by every table's bot: a bundle's files are mapped, not read.
-static BUNDLES: Mutex<Vec<(PathBuf, &'static ServingBundle)>> = Mutex::new(Vec::new());
+/// Reference-counted bundles opened for serving, shared across every table's
+/// bot while live and reclaimed automatically once all handles drop (`P12.3`).
+static BUNDLES: Mutex<Vec<(PathBuf, Weak<ServingBundle>)>> = Mutex::new(Vec::new());
 
 /// Any serving bundle (v1 or v2, heads-up or multiway) at `path`, opened and
-/// verified against its manifest once per process.
-pub fn shared_any_bundle(path: &Path) -> Result<&'static ServingBundle, String> {
+/// verified against its manifest once while any handle remains alive.
+pub fn shared_any_bundle(path: &Path) -> Result<Arc<ServingBundle>, String> {
     let path = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut bundles = BUNDLES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, bundle)) = bundles.iter().find(|(p, _)| *p == path) {
+    bundles.retain(|(_, weak)| weak.strong_count() > 0);
+    if let Some((_, weak)) = bundles.iter().find(|(p, _)| *p == path)
+        && let Some(bundle) = weak.upgrade()
+    {
         return Ok(bundle);
     }
-    let bundle = ServingBundle::open(&path, true).map_err(|e| e.to_string())?;
-    let bundle: &'static ServingBundle = Box::leak(Box::new(bundle));
-    bundles.push((path, bundle));
+    let bundle = Arc::new(ServingBundle::open(&path, true).map_err(|e| e.to_string())?);
+    bundles.push((path, Arc::downgrade(&bundle)));
     Ok(bundle)
 }
 
 /// The heads-up bundle at `path`, opened and its every file checked against
-/// its manifest the first time it is asked for.
-pub fn shared_bundle(path: &Path) -> Result<&'static ServingBundle, String> {
+/// its manifest the first time it is asked for while any handle remains alive.
+pub fn shared_bundle(path: &Path) -> Result<Arc<ServingBundle>, String> {
     let bundle = shared_any_bundle(path)?;
     // Any heads-up abstraction (`hu-m1`, and `hu-m2` since D-38), never a multiway one.
-    if bundle_seats(bundle)? != 2 {
+    if bundle_seats(&bundle)? != 2 {
         return Err(format!("{} is not a heads-up bundle", path.display()));
     }
     Ok(bundle)
@@ -493,23 +495,23 @@ impl ServedLifelike {
         let pikl_cfg = PiklConfig::with_tau(tau);
 
         let heads_bundle = shared_any_bundle(Path::new(&cfg.heads))?;
-        if bundle_seats(heads_bundle)? != 2 {
+        if bundle_seats(&heads_bundle)? != 2 {
             return Err(format!("{} is not a heads-up bundle", cfg.heads));
         }
         let heads =
             LifelikePolicy::from_bundle(heads_bundle, None, prior, pikl_cfg.clone()).map_err(|e| e.to_string())?;
 
-        let mut multi_bundle_ref: Option<&'static ServingBundle> = None;
+        let mut multi_bundle_ref: Option<Arc<ServingBundle>> = None;
         let mut multi_seats = 2usize;
         let multi = match cfg.multi.as_deref() {
             None => None,
             Some(path) => {
                 let b = shared_any_bundle(Path::new(path))?;
-                let seats = bundle_seats(b)?;
+                let seats = bundle_seats(&b)?;
                 if seats < 3 {
                     return Err(format!("{path} is not a multiway bundle"));
                 }
-                multi_bundle_ref = Some(b);
+                multi_bundle_ref = Some(Arc::clone(&b));
                 multi_seats = seats;
                 Some(LifelikePolicy::from_bundle(b, None, prior, pikl_cfg.clone()).map_err(|e| e.to_string())?)
             }
@@ -526,9 +528,9 @@ impl ServedLifelike {
                     }
                     let six = match cfg.nine_base.as_deref() {
                         Some(base) => shared_any_bundle(Path::new(base))?,
-                        None => multi_bundle_ref.expect("checked above"),
+                        None => Arc::clone(multi_bundle_ref.as_ref().expect("checked above")),
                     };
-                    check_builds_on(nine_path, six)?;
+                    check_builds_on(nine_path, &six)?;
                     let early = shared_early_table(nine_path)?;
                     nine_seats = MAX_SEATS;
                     Some(
@@ -537,7 +539,7 @@ impl ServedLifelike {
                     )
                 } else {
                     let b = shared_any_bundle(nine_path)?;
-                    let seats = bundle_seats(b)?;
+                    let seats = bundle_seats(&b)?;
                     if seats < 3 {
                         return Err(format!("{path} is not a nine-seat multiway bundle"));
                     }
@@ -750,7 +752,7 @@ impl ServedMultiwaySearch {
             (None, None) => return Err("multiway search config needs bundle or nine".into()),
         };
 
-        let seats = bundle_seats(bundle_ref)?;
+        let seats = bundle_seats(&bundle_ref)?;
         if seats < 3 {
             return Err(format!("multiway search requires a 3..=9-seat bundle, got {seats} seats"));
         }
@@ -1310,6 +1312,35 @@ mod tests {
             "expected shover session to widen A9o call prob: static={p_call_static}, adapt={p_call_adapt}"
         );
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn shared_bundles_deduplicate_while_live_and_reclaim_on_drop() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-arc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let hu_dir = base.join("hu");
+        synthetic_bundle(&hu_dir, 0, "hu-m1", &[50]).unwrap();
+
+        let first = shared_bundle(&hu_dir).unwrap();
+        let second = shared_bundle(&hu_dir).unwrap();
+        assert!(Arc::ptr_eq(&first, &second), "live bundle must be shared by Arc");
+        let weak = Arc::downgrade(&first);
+
+        // Opening a ServedSearch shares the exact same Arc without reopening or leaking.
+        let served = ServedSearch::open(&hu_dir, "{}").unwrap();
+        assert_eq!(weak.strong_count(), 3);
+        drop(first);
+        drop(second);
+        assert_eq!(weak.strong_count(), 1);
+        drop(served);
+        assert_eq!(weak.strong_count(), 0, "bundle must drop once every handle is released");
+        assert!(weak.upgrade().is_none());
+
+        // Re-opening after drop loads cleanly and replaces the dead cache entry.
+        let reopened = shared_bundle(&hu_dir).unwrap();
+        assert_eq!(Arc::strong_count(&reopened), 1);
+        drop(reopened);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

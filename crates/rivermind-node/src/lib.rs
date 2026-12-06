@@ -11,23 +11,174 @@
 //! every byte before trusting it (`loadBundle` in `web/src/lib/server/bots/bundle.ts`).
 //!
 //! `searchOpen(bundle, settings)` makes one table's searching bot
-//! (`rivermind_core::serve`), `searchAct(bot, request)` decides on a thread
-//! of its own and settles a promise with the answer, so a search of a second
-//! or more never holds up the server's event loop, and `searchNewHand(bot)`
-//! starts a hand. Requests and answers are JSON (`serve.rs`); a panic in the
-//! core rejects the promise and never reaches Node.
+//! (`rivermind_core::serve`), `searchAct(bot, request)` decides on a bounded
+//! worker pool capped well below systemd `TasksMax=128` (`P12.3`) and settles a
+//! promise with the answer, so a search of a second or more never holds up the
+//! server's event loop, and `searchNewHand(bot)` starts a hand. Requests and
+//! answers are JSON (`serve.rs`); a panic in the core rejects the promise and
+//! never reaches Node.
 //!
 //! The binding is Node-API's C interface, written out by hand: a few functions
 //! need no framework, and Node-API's ABI is stable across Node versions.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
 
 use memmap2::{MmapMut, MmapOptions};
 use rivermind_core::serve::{ServedLifelike, ServedMultiwaySearch, ServedSearch};
+
+/// Default upper cap on worker threads in the addon pool, kept well below
+/// systemd's `TasksMax=128` (`deploy/rivermind-poker-web.service`) even with
+/// Node's V8/libuv threads and any per-solve helper threads (`P12.3`).
+pub const DEFAULT_MAX_WORKERS: usize = 8;
+/// Hard ceiling even when overridden via `RIVERMIND_NATIVE_WORKERS`.
+pub const HARD_MAX_WORKERS: usize = 16;
+/// Maximum queued async bot decisions before failing fast without blocking Node.
+pub const DEFAULT_MAX_PENDING: usize = 512;
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// Why an async bot decision could not be queued onto the bounded worker pool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubmitError {
+    Full,
+    Closed,
+}
+
+impl SubmitError {
+    pub fn message(self) -> &'static str {
+        match self {
+            SubmitError::Full => "bot worker queue is full",
+            SubmitError::Closed => "bot worker pool is closed",
+        }
+    }
+}
+
+struct QueueState {
+    jobs: VecDeque<Job>,
+    closed: bool,
+    max_pending: usize,
+}
+
+/// Bounded OS-thread worker pool for off-event-loop bot decisions (`P12.3`).
+/// Never spawns a thread per turn and never blocks the Node.js event loop.
+pub struct WorkerPool {
+    shared: Arc<(Mutex<QueueState>, Condvar)>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl WorkerPool {
+    /// Start a bounded pool with `workers` threads (clamped to `1..=HARD_MAX_WORKERS`)
+    /// and a bounded queue of `max_pending` waiting jobs.
+    pub fn new(workers: usize, max_pending: usize) -> io::Result<WorkerPool> {
+        let count = workers.clamp(1, HARD_MAX_WORKERS);
+        let shared = Arc::new((
+            Mutex::new(QueueState { jobs: VecDeque::new(), closed: false, max_pending: max_pending.max(1) }),
+            Condvar::new(),
+        ));
+        let mut handles = Vec::with_capacity(count);
+        let mut last_err = None;
+        for idx in 0..count {
+            let worker_shared = Arc::clone(&shared);
+            match std::thread::Builder::new().name(format!("rivermind-worker-{idx}")).spawn(move || {
+                loop {
+                    let job = {
+                        let (lock, cond) = &*worker_shared;
+                        let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+                        while state.jobs.is_empty() && !state.closed {
+                            state = cond.wait(state).unwrap_or_else(|p| p.into_inner());
+                        }
+                        match state.jobs.pop_front() {
+                            Some(job) => job,
+                            None => break,
+                        }
+                    };
+                    // Keep the worker alive even if a job panics unexpectedly.
+                    let _ = catch_unwind(AssertUnwindSafe(job));
+                }
+            }) {
+                Ok(handle) => handles.push(handle),
+                Err(err) => {
+                    last_err = Some(err);
+                    break;
+                }
+            }
+        }
+        if handles.is_empty() {
+            return Err(last_err.unwrap_or_else(|| io::Error::other("cannot start bot worker threads")));
+        }
+        Ok(WorkerPool { shared, workers: handles })
+    }
+
+    /// Number of OS threads owned by this pool.
+    pub fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+
+    /// Enqueue a job without blocking. If the queue is full or closed, `job` is
+    /// dropped immediately (releasing any attached RAII guards) and an error is returned.
+    pub fn try_submit<F>(&self, job: F) -> Result<(), SubmitError>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let (lock, cond) = &*self.shared;
+        let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if state.closed {
+            return Err(SubmitError::Closed);
+        }
+        if state.jobs.len() >= state.max_pending {
+            return Err(SubmitError::Full);
+        }
+        state.jobs.push_back(Box::new(job));
+        cond.notify_one();
+        Ok(())
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        {
+            let (lock, cond) = &*self.shared;
+            let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+            state.closed = true;
+            cond.notify_all();
+        }
+        for handle in self.workers.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Choose the process worker-pool size from `RIVERMIND_NATIVE_WORKERS` or CPU
+/// parallelism, always clamped strictly below systemd `TasksMax=128`.
+pub fn default_worker_count() -> usize {
+    if let Ok(raw) = std::env::var("RIVERMIND_NATIVE_WORKERS")
+        && let Ok(n) = raw.trim().parse::<usize>()
+    {
+        return n.clamp(1, HARD_MAX_WORKERS);
+    }
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, DEFAULT_MAX_WORKERS)
+}
+
+#[cfg(not(test))]
+fn shared_worker_pool() -> Result<Arc<WorkerPool>, String> {
+    static POOL: Mutex<Option<Arc<WorkerPool>>> = Mutex::new(None);
+    let mut slot = POOL.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(pool) = slot.as_ref() {
+        return Ok(Arc::clone(pool));
+    }
+    let pool = Arc::new(
+        WorkerPool::new(default_worker_count(), DEFAULT_MAX_PENDING)
+            .map_err(|e| format!("cannot start bot worker pool: {e}"))?,
+    );
+    *slot = Some(Arc::clone(&pool));
+    Ok(pool)
+}
 
 /// Map a whole file copy-on-write. An empty file has no mapping (`None`).
 pub fn map_file(path: &Path) -> io::Result<Option<MmapMut>> {
@@ -101,9 +252,11 @@ pub fn decide_multiway_search(bot: &Mutex<ServedMultiwaySearch>, request: &str) 
 mod node {
     use super::{
         ServedLifelike, ServedMultiwaySearch, ServedSearch, decide, decide_lifelike, decide_multiway_search, map_file,
+        shared_worker_pool,
     };
     use memmap2::MmapMut;
     use std::ffi::{CString, c_char, c_void};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::Path;
     use std::ptr;
     use std::sync::{Arc, Mutex};
@@ -400,14 +553,106 @@ mod node {
         answer: Result<String, String>,
     }
 
-    /// The pointers a deciding thread carries. Node-API lets any thread call a
-    /// threadsafe function; the deferred is only touched again on the loop.
+    /// The pointers a worker carries. Node-API lets any thread call or release
+    /// a threadsafe function; the deferred is only touched again on the loop.
+    /// Dropping `Pending` without calling `finish` always releases the TSFN so
+    /// no error path or panic can leak it or keep Node's event loop alive.
     struct Pending {
         function: ThreadsafeFunction,
         deferred: Deferred,
     }
-    // SAFETY: see above; neither pointer is dereferenced off the event loop.
+    // SAFETY: see above; `deferred` is never dereferenced off the event loop.
     unsafe impl Send for Pending {}
+
+    impl Pending {
+        /// Deliver `answer` to the event loop and release the threadsafe function.
+        fn finish(self, answer: Result<String, String>) {
+            let function = self.function;
+            let deferred = self.deferred;
+            // Suppress `Drop` so `napi_release_threadsafe_function` runs exactly once.
+            std::mem::forget(self);
+            let settled = Box::into_raw(Box::new(Settled { deferred, answer }));
+            // SAFETY: `function` is live with refcount 1 until released just after.
+            let status = unsafe { napi_call_threadsafe_function(function, settled.cast(), TSFN_BLOCKING) };
+            if status != OK {
+                // `settle` will not run (e.g., Node is shutting down); reclaim `settled`.
+                // SAFETY: Node did not accept `settled`.
+                drop(unsafe { Box::from_raw(settled) });
+            }
+            // SAFETY: release our single thread reference regardless of `status`.
+            unsafe {
+                napi_release_threadsafe_function(function, TSFN_RELEASE);
+            }
+        }
+    }
+
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            // SAFETY: `function` was created with initial_thread_count = 1 and
+            // `finish` did not consume it.
+            unsafe {
+                napi_release_threadsafe_function(self.function, TSFN_RELEASE);
+            }
+        }
+    }
+
+    /// Run `work` on the bounded worker pool and settle a Promise on the event loop.
+    /// Every error path releases the `napi_threadsafe_function` cleanly.
+    unsafe fn dispatch_async<F>(env: Env, resource_name: &str, work: F) -> Value
+    where
+        F: FnOnce() -> Result<String, String> + Send + 'static,
+    {
+        let mut deferred: Deferred = ptr::null_mut();
+        let mut promise: Value = ptr::null_mut();
+        let mut function: ThreadsafeFunction = ptr::null_mut();
+        // SAFETY: env is this call's; the name is a JavaScript string.
+        unsafe {
+            if napi_create_promise(env, &mut deferred, &mut promise) != OK {
+                return throw(env, "cannot make a promise");
+            }
+            let Ok(name) = string(env, resource_name) else {
+                return throw(env, "cannot name the async decision");
+            };
+            let status = napi_create_threadsafe_function(
+                env,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                name,
+                0,
+                1,
+                ptr::null_mut(),
+                None,
+                ptr::null_mut(),
+                Some(settle),
+                &mut function,
+            );
+            if status != OK {
+                return throw(env, "cannot reach the event loop from a thread");
+            }
+        }
+        let pending = Pending { function, deferred };
+        let pool = match shared_worker_pool() {
+            Ok(pool) => pool,
+            Err(message) => {
+                drop(pending);
+                return unsafe { throw(env, &message) };
+            }
+        };
+        let submitted = pool.try_submit(move || {
+            let pending = pending;
+            let answer = match catch_unwind(AssertUnwindSafe(work)) {
+                Ok(answer) => answer,
+                Err(_) => Err("the bot worker panicked".into()),
+            };
+            pending.finish(answer);
+        });
+        if let Err(err) = submitted {
+            // The closure (and its `pending` guard) was dropped before running,
+            // releasing the threadsafe function automatically.
+            return unsafe { throw(env, err.message()) };
+        }
+        promise
+    }
 
     /// On the event loop: settle a decision's promise.
     unsafe extern "C" fn settle(env: Env, _js_callback: Value, _context: *mut c_void, data: *mut c_void) {
@@ -436,7 +681,7 @@ mod node {
         }
     }
 
-    /// `searchAct(bot, request: string): Promise<string>`, decided on a thread of its own.
+    /// `searchAct(bot, request: string): Promise<string>`, decided on the bounded worker pool.
     unsafe extern "C" fn search_act(env: Env, info: CallbackInfo) -> Value {
         // SAFETY: env and info are this call's.
         let args = unsafe { arguments::<2>(env, info) }
@@ -445,50 +690,8 @@ mod node {
             Ok(args) => args,
             Err(message) => return unsafe { throw(env, &format!("searchAct(bot, request): {message}")) },
         };
-        let mut deferred: Deferred = ptr::null_mut();
-        let mut promise: Value = ptr::null_mut();
-        let mut function: ThreadsafeFunction = ptr::null_mut();
-        // SAFETY: env is this call's; the name is a JavaScript string.
-        unsafe {
-            if napi_create_promise(env, &mut deferred, &mut promise) != OK {
-                return throw(env, "cannot make a promise");
-            }
-            let Ok(name) = string(env, "rivermind-search") else {
-                return throw(env, "cannot name the search");
-            };
-            let status = napi_create_threadsafe_function(
-                env,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                name,
-                0,
-                1,
-                ptr::null_mut(),
-                None,
-                ptr::null_mut(),
-                Some(settle),
-                &mut function,
-            );
-            if status != OK {
-                return throw(env, "cannot reach the event loop from a thread");
-            }
-        }
-        let pending = Pending { function, deferred };
-        let spawned = std::thread::Builder::new().name("rivermind-search".into()).spawn(move || {
-            let pending = pending;
-            let answer = decide(&bot, &request);
-            let settled = Box::into_raw(Box::new(Settled { deferred: pending.deferred, answer }));
-            // SAFETY: the function is live until released, just after.
-            unsafe {
-                napi_call_threadsafe_function(pending.function, settled.cast(), TSFN_BLOCKING);
-                napi_release_threadsafe_function(pending.function, TSFN_RELEASE);
-            }
-        });
-        if spawned.is_err() {
-            // The thread's closure, with the function, was dropped unrun.
-            return unsafe { throw(env, "cannot start a search thread") };
-        }
-        promise
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-search", move || decide(&bot, &request)) }
     }
 
     /// `lifelikeOpen(config: string): object`, a handle on one table's `RiverMind Lifelike` bot.
@@ -539,7 +742,7 @@ mod node {
         undefined
     }
 
-    /// `lifelikeAct(bot, request: string): Promise<string>`, decided on a thread of its own.
+    /// `lifelikeAct(bot, request: string): Promise<string>`, decided on the bounded worker pool.
     unsafe extern "C" fn lifelike_act(env: Env, info: CallbackInfo) -> Value {
         // SAFETY: env and info are this call's.
         let args = unsafe { arguments::<2>(env, info) }
@@ -548,49 +751,8 @@ mod node {
             Ok(args) => args,
             Err(message) => return unsafe { throw(env, &format!("lifelikeAct(bot, request): {message}")) },
         };
-        let mut deferred: Deferred = ptr::null_mut();
-        let mut promise: Value = ptr::null_mut();
-        let mut function: ThreadsafeFunction = ptr::null_mut();
-        // SAFETY: env is this call's; the name is a JavaScript string.
-        unsafe {
-            if napi_create_promise(env, &mut deferred, &mut promise) != OK {
-                return throw(env, "cannot make a promise");
-            }
-            let Ok(name) = string(env, "rivermind-lifelike") else {
-                return throw(env, "cannot name lifelike");
-            };
-            let status = napi_create_threadsafe_function(
-                env,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                name,
-                0,
-                1,
-                ptr::null_mut(),
-                None,
-                ptr::null_mut(),
-                Some(settle),
-                &mut function,
-            );
-            if status != OK {
-                return throw(env, "cannot reach the event loop from a thread");
-            }
-        }
-        let pending = Pending { function, deferred };
-        let spawned = std::thread::Builder::new().name("rivermind-lifelike".into()).spawn(move || {
-            let pending = pending;
-            let answer = decide_lifelike(&bot, &request);
-            let settled = Box::into_raw(Box::new(Settled { deferred: pending.deferred, answer }));
-            // SAFETY: the function is live until released, just after.
-            unsafe {
-                napi_call_threadsafe_function(pending.function, settled.cast(), TSFN_BLOCKING);
-                napi_release_threadsafe_function(pending.function, TSFN_RELEASE);
-            }
-        });
-        if spawned.is_err() {
-            return unsafe { throw(env, "cannot start a lifelike thread") };
-        }
-        promise
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-lifelike", move || decide_lifelike(&bot, &request)) }
     }
 
     /// `multiwaySearchOpen(configJson: string): object`, a handle on one table's multiway searching bot.
@@ -641,7 +803,7 @@ mod node {
         undefined
     }
 
-    /// `multiwaySearchAct(bot, request: string): Promise<string>`, deciding on a worker thread.
+    /// `multiwaySearchAct(bot, request: string): Promise<string>`, decided on the bounded worker pool.
     unsafe extern "C" fn multiway_search_act(env: Env, info: CallbackInfo) -> Value {
         // SAFETY: env and info are this call's.
         let args = unsafe { arguments::<2>(env, info) }
@@ -650,49 +812,8 @@ mod node {
             Ok(args) => args,
             Err(message) => return unsafe { throw(env, &format!("multiwaySearchAct(bot, request): {message}")) },
         };
-        let mut deferred: Deferred = ptr::null_mut();
-        let mut promise: Value = ptr::null_mut();
-        let mut function: ThreadsafeFunction = ptr::null_mut();
-        // SAFETY: env is this call's; the name is a JavaScript string.
-        unsafe {
-            if napi_create_promise(env, &mut deferred, &mut promise) != OK {
-                return throw(env, "cannot make a promise");
-            }
-            let Ok(name) = string(env, "rivermind-multiway-search") else {
-                return throw(env, "cannot name multiway search");
-            };
-            let status = napi_create_threadsafe_function(
-                env,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                name,
-                0,
-                1,
-                ptr::null_mut(),
-                None,
-                ptr::null_mut(),
-                Some(settle),
-                &mut function,
-            );
-            if status != OK {
-                return throw(env, "cannot reach the event loop from a thread");
-            }
-        }
-        let pending = Pending { function, deferred };
-        let spawned = std::thread::Builder::new().name("rivermind-mw-search".into()).spawn(move || {
-            let pending = pending;
-            let answer = decide_multiway_search(&bot, &request);
-            let settled = Box::into_raw(Box::new(Settled { deferred: pending.deferred, answer }));
-            // SAFETY: the function is live until released, just after.
-            unsafe {
-                napi_call_threadsafe_function(pending.function, settled.cast(), TSFN_BLOCKING);
-                napi_release_threadsafe_function(pending.function, TSFN_RELEASE);
-            }
-        });
-        if spawned.is_err() {
-            return unsafe { throw(env, "cannot start a multiway search thread") };
-        }
-        promise
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-multiway-search", move || decide_multiway_search(&bot, &request)) }
     }
 
     /// Node-API's entry point: the module's exports get the functions.
@@ -841,6 +962,98 @@ mod tests {
         assert!(answer.contains("\"action\""), "{answer}");
         assert!(answer.contains("\"searched\":false"), "{answer}");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn worker_pool_caps_threads_survives_panics_and_enforces_queue_bound() {
+        use std::collections::HashSet;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::mpsc;
+
+        // Hard ceiling stays well below systemd TasksMax=128.
+        let capped = WorkerPool::new(100, 64).unwrap();
+        assert_eq!(capped.worker_count(), HARD_MAX_WORKERS);
+        assert!(capped.worker_count() <= 16);
+        drop(capped);
+
+        let pool = WorkerPool::new(3, 128).unwrap();
+        assert_eq!(pool.worker_count(), 3);
+
+        // 1. Burst of 60 jobs runs on at most 3 distinct OS threads.
+        let threads = Arc::new(Mutex::new(HashSet::new()));
+        let (tx, rx) = mpsc::channel();
+        for i in 0..60usize {
+            let threads = Arc::clone(&threads);
+            let tx = tx.clone();
+            pool.try_submit(move || {
+                threads.lock().unwrap().insert(std::thread::current().id());
+                let _ = tx.send(i);
+            })
+            .unwrap();
+        }
+        drop(tx);
+        let completed: Vec<usize> = rx.iter().collect();
+        assert_eq!(completed.len(), 60);
+        assert!(threads.lock().unwrap().len() <= 3);
+
+        // 2. Panicking jobs do not kill worker threads.
+        for _ in 0..6 {
+            pool.try_submit(|| panic!("simulated worker panic")).unwrap();
+        }
+        let ran = Arc::new(AtomicUsize::new(0));
+        let (tx2, rx2) = mpsc::channel();
+        for _ in 0..6 {
+            let ran = Arc::clone(&ran);
+            let tx2 = tx2.clone();
+            pool.try_submit(move || {
+                ran.fetch_add(1, Ordering::SeqCst);
+                let _ = tx2.send(());
+            })
+            .unwrap();
+        }
+        drop(tx2);
+        assert_eq!(rx2.iter().count(), 6);
+        assert_eq!(ran.load(Ordering::SeqCst), 6);
+        drop(pool);
+
+        // 3. Full queue fails fast and drops the rejected job (releasing RAII guards).
+        let tiny = WorkerPool::new(1, 1).unwrap();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let (started_tx, started_rx) = mpsc::channel();
+        let gate_worker = Arc::clone(&gate);
+        tiny.try_submit(move || {
+            let _ = started_tx.send(());
+            let (lock, cond) = &*gate_worker;
+            let mut go = lock.lock().unwrap();
+            while !*go {
+                go = cond.wait(go).unwrap();
+            }
+        })
+        .unwrap();
+        started_rx.recv().unwrap();
+        // One job fits in the pending queue of size 1.
+        tiny.try_submit(|| {}).unwrap();
+        // Second pending job is rejected immediately and its RAII guard is dropped.
+        struct DropFlag(Arc<AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = DropFlag(Arc::clone(&dropped));
+        let err = tiny.try_submit(move || {
+            let _guard = guard;
+        });
+        let dropped_now = dropped.load(Ordering::SeqCst);
+        {
+            let (lock, cond) = &*gate;
+            *lock.lock().unwrap() = true;
+            cond.notify_all();
+        }
+        drop(tiny);
+        assert_eq!(err, Err(SubmitError::Full));
+        assert!(dropped_now, "rejected job must drop its guard immediately");
     }
 
     fn serde_json_str(s: &str) -> String {

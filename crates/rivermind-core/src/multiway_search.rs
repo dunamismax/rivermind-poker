@@ -36,8 +36,8 @@ use crate::abstraction::{Abstraction, ActionContext, Size, abstract_actions_in, 
 use crate::adaptive::{
     AdaptConfig, SubgameOppBias, adapt_blueprint_probs, adjust_opponent_range, has_actionable_signal, subgame_opp_bias,
 };
-use crate::bundle::{ServingBundle, Tree};
-use crate::cards::{Card, DECK_SIZE};
+use crate::bundle::{BundleRef, ServingBundle, Tree};
+use crate::cards::{Card, DECK_SIZE, rank, suit};
 use crate::evaluator::Ranker;
 use crate::iso::pair_cards;
 use crate::multiway::{
@@ -485,6 +485,102 @@ fn match_tokens_for_record(
 ///
 /// Leaves `blueprint` completely unchanged (tokens, seen, stats) and never touches
 /// the caller's RNG.
+/// Continuous preflop all-in hand-strength score ordered closely to heads-up
+/// all-in equity (`AA > KK > QQ/AKs > JJ > AQs > AKo > TT > ... > 96s > 32o`).
+fn preflop_allin_score(hand: [Card; 2]) -> f64 {
+    let r0 = rank(hand[0]) as usize;
+    let r1 = rank(hand[1]) as usize;
+    if r0 == r1 {
+        return 10.0 + 1.25 * r0 as f64;
+    }
+    let (hi, lo) = if r0 > r1 { (r0, r1) } else { (r1, r0) };
+    const HI_VAL: [f64; 13] = [2.0, 2.5, 3.0, 3.5, 4.0, 4.6, 5.2, 6.0, 6.9, 8.0, 9.3, 11.0, 14.0];
+    const LO_VAL: [f64; 13] = [0.0, 0.3, 0.6, 0.9, 1.3, 1.7, 2.2, 2.8, 3.5, 4.3, 5.2, 6.3, 7.5];
+    let suited = if suit(hand[0]) == suit(hand[1]) { 1.6 } else { 0.0 };
+    let gap = hi - lo;
+    let conn = if gap == 1 {
+        0.6
+    } else if gap == 2 {
+        0.2
+    } else {
+        0.0
+    };
+    HI_VAL[hi] + LO_VAL[lo] + suited + conn
+}
+
+/// Strength percentiles in `(0, 1]` (lowest = strongest, `AA` ≈ 0.0045) for `hands`.
+fn preflop_strength_percentiles(hands: &[[Card; 2]]) -> Vec<f64> {
+    let n = hands.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut order: Vec<(f64, usize)> = hands.iter().enumerate().map(|(i, &h)| (preflop_allin_score(h), i)).collect();
+    // Strongest first; ties broken deterministically by index.
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut pct = vec![1.0; n];
+    let denom = n as f64;
+    for (pos, &(_, idx)) in order.iter().enumerate() {
+        pct[idx] = (pos + 1) as f64 / denom;
+    }
+    pct
+}
+
+/// Stack-depth and position-aware smooth strength-ordered preflop shove prior.
+/// Used in `compute_multiway_beliefs` when a blueprint barely shoves at a node
+/// (e.g. `9max-s2` UTG 100 bb `a = 0.017%`) or when the shover's effective stack
+/// diverges from the blueprint depth class (e.g. 35 bb shove at a 150 bb table),
+/// preventing a flat additive floor from turning tight deep shoves into uniform
+/// any-two-cards noise (`P9.13` / `P9.14`).
+fn preflop_shove_prior(hands: &[[Card; 2]], eff_shove_bb: f64, seats_behind: usize) -> Vec<f64> {
+    let base_top = if eff_shove_bb <= 15.0 {
+        0.45
+    } else if eff_shove_bb <= 35.0 {
+        0.45 + (0.26 - 0.45) * ((eff_shove_bb - 15.0) / 20.0)
+    } else if eff_shove_bb <= 50.0 {
+        0.26 + (0.12 - 0.26) * ((eff_shove_bb - 35.0) / 15.0)
+    } else if eff_shove_bb <= 100.0 {
+        0.12 + (0.045 - 0.12) * ((eff_shove_bb - 50.0) / 50.0)
+    } else if eff_shove_bb <= 200.0 {
+        0.045 + (0.025 - 0.045) * ((eff_shove_bb - 100.0) / 100.0)
+    } else {
+        0.025
+    };
+    let pos_mult = if seats_behind >= 5 {
+        0.85
+    } else if seats_behind >= 3 {
+        1.0
+    } else if seats_behind == 2 {
+        1.18
+    } else if eff_shove_bb <= 120.0 {
+        1.35
+    } else {
+        1.15
+    };
+    let top_frac = (base_top * pos_mult).clamp(0.018, 0.60);
+    let width = (top_frac * 0.30).max(0.012);
+    let pcts = preflop_strength_percentiles(hands);
+    pcts.into_iter().map(|p| (1.0 / (1.0 + ((p - top_frac) / width).exp())).max(1e-4)).collect()
+}
+
+/// Normalize a non-negative multiplier vector to unit mean so blueprint and prior
+/// weights combine on the same scale.
+fn normalize_mean(vals: &mut [f64]) {
+    if vals.is_empty() {
+        return;
+    }
+    let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+    if mean > 1e-12 {
+        let inv = 1.0 / mean;
+        for v in vals {
+            *v *= inv;
+        }
+    } else {
+        vals.fill(1.0);
+    }
+}
+
+/// Recompute exact multiway public ranges by replaying actions `0..stop_idx` through the blueprint.
+/// Keeps every seat's range floored at `floor` so off-tree actions never zero out a range.
 fn compute_multiway_beliefs(
     blueprint: &mut MultiwayPolicy<'_>,
     view: &SeatView,
@@ -531,19 +627,10 @@ fn compute_multiway_beliefs(
         let actor = record.seat;
         if let Some(range) = ranges.get_mut(&actor) {
             let step_view = seat_view(&state, actor);
-            // Smooth floor widening when an opponent shoves at a stack much shallower than
-            // the blueprint's trained depth class (protects against short-stack wide shovers).
-            let eff_floor = if record.street == Street::Preflop && record.all_in {
-                let actor_start_bb =
-                    (step_view.stacks[actor].unwrap_or(0) + step_view.contributions[actor]) as f64 / bb;
-                let chosen = depths[depth_class(&depths, effective_stack_bb(&step_view))] as f64;
-                let mismatch = ((chosen - actor_start_bb) / chosen.max(1.0)).clamp(0.0, 1.0);
-                (floor + 0.08 * mismatch).min(0.12)
-            } else {
-                floor
-            };
+            let is_preflop_allin = record.street == Street::Preflop && record.all_in;
+            let raw_floor = if is_preflop_allin { 0.0 } else { floor };
 
-            let updated_mult: Option<Vec<f64>> = if let Some(nine) = blueprint.nine.as_ref()
+            let raw_mult: Option<Vec<f64>> = if let Some(nine) = blueprint.nine.as_ref()
                 && is_early_first(&step_view)
             {
                 let d_idx = blueprint.depth_index(&step_view);
@@ -566,7 +653,7 @@ fn compute_multiway_beliefs(
                             let masked: [f64; 4] = std::array::from_fn(|k| p[k] * allowed[k]);
                             let tot = sum4(&masked);
                             if tot > 0.0 {
-                                *slot = (masked[tidx] / tot).max(eff_floor);
+                                *slot = (masked[tidx] / tot).max(raw_floor);
                             }
                         }
                     }
@@ -590,15 +677,15 @@ fn compute_multiway_beliefs(
                         let n_buckets = blueprint.bundle.buckets[s_idx];
                         let mut by_bucket = vec![1.0f64; n_buckets];
                         for (b, slot) in by_bucket.iter_mut().enumerate() {
-                            let p = match served(blueprint.bundle, d, node, b) {
+                            let p = match served(&blueprint.bundle, d, node, b) {
                                 Served::Trained(p) | Served::Borrowed(p) => {
                                     matched.iter().map(|&(idx, w)| p.get(idx).copied().unwrap_or(0.0) * w).sum::<f64>()
                                 }
                                 Served::Untrained => 1.0,
                             };
-                            *slot = p.max(eff_floor);
+                            *slot = p.max(raw_floor);
                         }
-                        let buckets = get_buckets(&mut bucket_cache, blueprint.bundle, &state.board)?;
+                        let buckets = get_buckets(&mut bucket_cache, &blueprint.bundle, &state.board)?;
                         Some(buckets.iter().map(|&b| by_bucket[b.min(n_buckets - 1)]).collect())
                     } else {
                         None
@@ -606,6 +693,58 @@ fn compute_multiway_beliefs(
                 } else {
                     None
                 }
+            };
+
+            let updated_mult = if is_preflop_allin {
+                let actor_start_bb =
+                    (step_view.stacks[actor].unwrap_or(0) + step_view.contributions[actor]) as f64 / bb;
+                let max_other_bb = step_view
+                    .seat_order
+                    .iter()
+                    .copied()
+                    .filter(|&s| s != actor && !step_view.folded[s])
+                    .map(|s| (step_view.stacks[s].unwrap_or(0) + step_view.contributions[s]) as f64 / bb)
+                    .fold(0.0f64, f64::max);
+                let eff_shove_bb = if max_other_bb > 0.0 { actor_start_bb.min(max_other_bb) } else { actor_start_bb };
+                let chosen = depths[depth_class(&depths, effective_stack_bb(&step_view))] as f64;
+                let mismatch = ((chosen - eff_shove_bb) / chosen.max(1.0)).clamp(0.0, 1.0);
+                // Count live seats yet to act after the shover in preflop order.
+                let pre_order = live_seats_preflop(&state);
+                let seats_behind = pre_order
+                    .iter()
+                    .position(|&s| s == actor)
+                    .map(|pos| pre_order.len().saturating_sub(pos + 1))
+                    .unwrap_or(1);
+
+                let mut prior = preflop_shove_prior(hands, eff_shove_bb, seats_behind);
+                normalize_mean(&mut prior);
+
+                match raw_mult {
+                    Some(mut bp_vec) => {
+                        let range_sum: f64 = range.iter().sum();
+                        let bp_mass = if range_sum > 0.0 {
+                            range.iter().zip(&bp_vec).map(|(&r, &p)| r * p).sum::<f64>() / range_sum
+                        } else {
+                            bp_vec.iter().sum::<f64>() / bp_vec.len().max(1) as f64
+                        };
+                        let bp_trust = (bp_mass / 0.025).clamp(0.0, 1.0) * (1.0 - mismatch).clamp(0.0, 1.0);
+                        let rel_floor = (bp_mass * 0.02).max(1e-5);
+                        for p in &mut bp_vec {
+                            *p = (*p).max(rel_floor);
+                        }
+                        normalize_mean(&mut bp_vec);
+                        Some(
+                            bp_vec
+                                .into_iter()
+                                .zip(prior)
+                                .map(|(bp_v, pr_v)| bp_trust * bp_v + (1.0 - bp_trust) * pr_v)
+                                .collect(),
+                        )
+                    }
+                    None => Some(prior),
+                }
+            } else {
+                raw_mult
             };
 
             if let Some(mult) = updated_mult {
@@ -1253,7 +1392,7 @@ pub struct TwoWayTurnSolve<'a> {
     leaf_regret: Vec<F>,
     fixed: Option<(usize, usize)>,
     real_path: Vec<(usize, usize)>,
-    bundle: &'a ServingBundle,
+    bundle: BundleRef<'a>,
     river_order: Vec<Card>,
     rivers_per_iter: usize,
     pub iterations: usize,
@@ -1362,7 +1501,7 @@ impl<'a> TwoWayTurnSolve<'a> {
                     let v = seat_view(state, actor);
                     let mut dummy_rng = PythonRandom::new(0);
                     let (d, node) = blueprint.probe(&v, &mut dummy_rng);
-                    node.map(|n| CachedRiverSubtree::build(blueprint.bundle, d, n, graph_seats))
+                    node.map(|n| CachedRiverSubtree::build(&blueprint.bundle, d, n, graph_seats))
                 } else {
                     None
                 };
@@ -1476,7 +1615,7 @@ impl<'a> TwoWayTurnSolve<'a> {
             leaf_regret,
             fixed,
             real_path,
-            bundle: blueprint.bundle,
+            bundle: blueprint.bundle.clone(),
             river_order,
             rivers_per_iter: rivers_per_iter.max(1),
             iterations: 0,
@@ -2054,7 +2193,7 @@ pub struct MultiwaySubgameSolve<'a> {
     leaf_regret: Vec<f32>,
     /// Optional bounded RNR opponent biases keyed by seat index (`P9.15`).
     opp_biases: HashMap<usize, SubgameOppBias>,
-    bundle: &'a ServingBundle,
+    bundle: BundleRef<'a>,
     abstraction: &'static Abstraction,
     rng: Pcg64,
     pub iterations: usize,
@@ -2081,16 +2220,14 @@ impl<'a> MultiwaySubgameSolve<'a> {
             return Err(PolicyError("multiway subgame requires at least 2 live players".into()));
         }
 
-        // Compute compact hand buckets on the current board (169 exact preflop; 32 river rank
-        // quantiles; 32 compact bundle buckets on flop/turn), plus 1 dedicated exact hero slot!
+        // Compute compact hand buckets on the current board (32 strength-ordered preflop
+        // quantiles; 32 river rank quantiles; 32 compact bundle buckets on flop/turn),
+        // plus 1 dedicated exact hero slot so hero never suffers card-abstraction aliasing!
         let (base_buckets, hand_buckets) = if street == Street::Preflop {
-            (
-                PREFLOP_CLASSES,
-                hands
-                    .iter()
-                    .map(|&h| (blueprint.bundle.tables.bucket(h, &[]).unwrap_or(0) as usize).min(PREFLOP_CLASSES - 1))
-                    .collect(),
-            )
+            let pcts = preflop_strength_percentiles(&hands);
+            let b: Vec<usize> =
+                pcts.into_iter().map(|p| ((p * MW_BUCKETS as f64) as usize).min(MW_BUCKETS - 1)).collect();
+            (MW_BUCKETS, b)
         } else if street == Street::River {
             let ranker = Ranker::get();
             let mut ranks: Vec<(u16, usize)> = hands
@@ -2345,7 +2482,7 @@ impl<'a> MultiwaySubgameSolve<'a> {
             strategy_sum: vec![0.0; slots * bucket_count],
             leaf_regret: vec![0.0; leaf_count * num_seats * NUM_BIASES],
             opp_biases: HashMap::new(),
-            bundle: blueprint.bundle,
+            bundle: blueprint.bundle.clone(),
             abstraction: blueprint.abstraction,
             rng: Pcg64::default_rng(&[seed]),
             iterations: 0,
@@ -2560,7 +2697,7 @@ impl<'a> MultiwaySubgameSolve<'a> {
                     let tokens = tree.actions(node);
                     let children = tree.children(node);
                     let b = self.bundle.tables.bucket(hole, &st.board).unwrap_or(0) as usize;
-                    let base = match served(self.bundle, d, node, b) {
+                    let base = match served(&self.bundle, d, node, b) {
                         Served::Trained(p) | Served::Borrowed(p) => p,
                         Served::Untrained => vec![1.0 / tokens.len().max(1) as f64; tokens.len()],
                     };
@@ -2750,7 +2887,7 @@ impl<'a> MultiwaySubgameSolve<'a> {
                 }
                 let base = (leaf_idx * self.num_seats + traverser) * NUM_BIASES;
                 for (b, &v) in vals.iter().enumerate().take(NUM_BIASES) {
-                    self.leaf_regret[base + b] = (self.leaf_regret[base + b] + (v - ev) as f32).max(0.0);
+                    self.leaf_regret[base + b] += (v - ev) as f32;
                 }
                 ev
             }
@@ -2772,8 +2909,14 @@ impl<'a> MultiwaySubgameSolve<'a> {
                     }
                     for a in 0..n_actions {
                         let idx = (slot + a) * self.bucket_count + bucket;
-                        self.regret[idx] = (self.regret[idx] + (vals[a] - ev) as f32).max(0.0);
-                        self.strategy_sum[idx] += weight * strat[a];
+                        // Unclamped cumulative regret (Pluribus Linear MCCFR): avoids
+                        // Jensen's-inequality floor bias where per-sample max(0) gives
+                        // dominated high-variance actions (e.g. calling 100 bb with 32o)
+                        // ~2-3% residual probability.
+                        self.regret[idx] += (vals[a] - ev) as f32;
+                        if weight > 0.0 {
+                            self.strategy_sum[idx] += weight * strat[a];
+                        }
                     }
                     ev
                 } else {
@@ -2790,6 +2933,10 @@ impl<'a> MultiwaySubgameSolve<'a> {
 
     pub fn run(&mut self, iterations: usize, deadline: Option<Instant>) {
         let opps: Vec<usize> = self.live_root.iter().copied().filter(|&s| s != self.hero_seat).collect();
+        // Pluribus-style linear CFR+ warmup: accumulate regrets for the first 25% of
+        // iterations so dominated actions (e.g. calling 100 bb all-in with 32o) drop to
+        // zero before linear strategy averaging begins.
+        let burn_in = iterations / 4;
         for iter in 0..iterations {
             if iter % 32 == 0
                 && let Some(d) = deadline
@@ -2798,7 +2945,7 @@ impl<'a> MultiwaySubgameSolve<'a> {
                 break;
             }
             self.iterations += 1;
-            let weight = self.iterations as f32;
+            let weight = if self.iterations > burn_in { (self.iterations - burn_in) as f32 } else { 0.0 };
 
             // Hero traversal: always use hero's exact real hole cards against sampled opponent ranges!
             let (holes_h, buckets_h, board5_h) = self.sample_deal(true);
@@ -2893,7 +3040,7 @@ enum SearchOutcome {
 
 impl<'a> MultiwaySearchPolicy<'a> {
     pub fn new(
-        bundle: &'a ServingBundle,
+        bundle: impl Into<BundleRef<'a>>,
         early: Option<EarlyTable>,
         settings: MultiwaySearchSettings,
     ) -> Result<Self, PolicyError> {
@@ -3594,6 +3741,79 @@ mod tests {
             }
         }
         assert!(recorded_models > 0 || plain.stats.get("mw_searched").copied().unwrap_or(0) > 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deep_preflop_open_shove_belief_calls_premiums_and_folds_medium_and_trash() {
+        // Facing a deep 100 bb / 200 bb UTG open-shove on a 9-max bundle where UTG
+        // rarely shoves (matching real trained `9max-s2` where `UTG a = 0.017%`),
+        // the shover belief stays tight & strength-ordered (never uniform random),
+        // so BB calls AA/KK (>=99%) and folds 55, A4o, K9s, 96s and 32o (<1% call).
+        let dir = std::env::temp_dir().join(format!("rivermind-mw-deep-shove-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let nine_dir = dir.join("9max-s2");
+        synthetic_bundle(&nine_dir, 0, "9max-s2", &[50, 100, 200]).unwrap();
+        let bundle = ServingBundle::open(&nine_dir, true).unwrap();
+
+        let cfg = HandConfig::new(50, 100, 0).unwrap();
+        let eval_bb_call = |stack_bb: i64, c0: &str, c1: &str| -> f64 {
+            let hole = [parse_card(c0).unwrap(), parse_card(c1).unwrap()];
+            let mut deck: Vec<Option<Card>> = vec![None; DECK_SIZE];
+            let mut used = [false; DECK_SIZE];
+            // Button=0 -> seat_order=[1(SB), 2(BB), 3(UTG)...]; BB is index 1 -> deck[1], deck[10].
+            deck[1] = Some(hole[0]);
+            used[hole[0] as usize] = true;
+            deck[10] = Some(hole[1]);
+            used[hole[1] as usize] = true;
+            let mut spare = (0..DECK_SIZE as Card).filter(|&c| !used[c as usize]);
+            let deck: Vec<Card> = deck.into_iter().map(|c| c.unwrap_or_else(|| spare.next().unwrap())).collect();
+            let stacks = vec![Some(stack_bb * 100); 9];
+            let mut st = start_hand(cfg, &stacks, 0, &deck).unwrap();
+            // UTG (seat 3) open-shoves; everyone else folds to BB (seat 2).
+            while let Some(s) = st.to_act {
+                if s == 2 {
+                    break;
+                }
+                let act = if s == 3 {
+                    let l = legal_actions(&st).unwrap();
+                    Action { kind: l.raise_kind.unwrap(), amount: Some(l.max_to) }
+                } else {
+                    Action::FOLD
+                };
+                st = apply(&st, act).unwrap();
+            }
+            let view = seat_view(&st, 2);
+            let mut bp = MultiwayPolicy::new(&bundle, None).unwrap();
+            let hands = hands_off(&[]);
+            // Use the stack- and position-aware shove prior directly (equivalent to
+            // `compute_multiway_beliefs` when a trained blueprint has `UTG a ≈ 0.01%`).
+            let mut utg_range = preflop_shove_prior(&hands, stack_bb as f64, 8);
+            let s: f64 = utg_range.iter().sum();
+            for w in &mut utg_range {
+                *w /= s;
+            }
+            let mut beliefs = HashMap::new();
+            beliefs.insert(3usize, utg_range);
+            beliefs.insert(2usize, vec![1.0 / hands.len() as f64; hands.len()]);
+            let cur = rebuild_current_state(&view).unwrap();
+            let mut solve = MultiwaySubgameSolve::new(&cur, &[], 2, hole, hands, &beliefs, &mut bp, 99).unwrap();
+            solve.run(2_000, None);
+            let (acts, probs) = solve.hero_strategy().unwrap();
+            acts.iter().position(|&a| a == Action::CALL).map(|i| probs[i]).unwrap_or(0.0)
+        };
+
+        for stack_bb in [100i64, 200] {
+            let p_aa = eval_bb_call(stack_bb, "As", "Ah");
+            let p_kk = eval_bb_call(stack_bb, "Ks", "Kh");
+            assert!(p_aa > 0.99, "{stack_bb}bb AA must call UTG shove, got {p_aa}");
+            assert!(p_kk > 0.99, "{stack_bb}bb KK must call UTG shove, got {p_kk}");
+            for (c0, c1) in [("5s", "5h"), ("As", "4h"), ("Ks", "9s"), ("9s", "6s"), ("3s", "2h")] {
+                let p = eval_bb_call(stack_bb, c0, c1);
+                assert!(p < 0.01, "{stack_bb}bb {c0}{c1} must fold to UTG shove, got {p}");
+            }
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

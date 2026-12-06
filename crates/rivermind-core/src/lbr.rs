@@ -266,10 +266,10 @@ pub enum Policy<'a> {
 impl Policy<'_> {
     fn bundle(&self) -> &ServingBundle {
         match self {
-            Policy::HeadsUp(p) => p.bundle,
-            Policy::Table(p) => p.bundle,
-            Policy::Search(p) => p.blueprint.bundle,
-            Policy::MultiwaySearch(p) => p.blueprint.bundle,
+            Policy::HeadsUp(p) => &p.bundle,
+            Policy::Table(p) => &p.bundle,
+            Policy::Search(p) => &p.blueprint.bundle,
+            Policy::MultiwaySearch(p) => &p.blueprint.bundle,
         }
     }
 

@@ -162,3 +162,58 @@ Native `9max-s2-s0-6000m` failed `P9.13`'s gate (`−9.47`, `−16.70 to −2.24
 | Calling station | `+1,089.75` (`+1,005.86 to +1,173.63`) |
 
 Search does not rescue the nine-seat blueprint against the champion: the point estimate is worse than the blueprint's own `−9.47` (on half the deals, so the two overlap). The leak is not only in the pre-flop shove responses that search re-solves.
+
+---
+
+## 10. Preflop shove belief fix, unbiased Linear MCCFR & native `9max-s2-s0-12000m` blind defence (2026-12-06, `P9.13` Rem (4) / `P9.14`)
+
+Investigating `9max-s2-s0-12000m`'s blind defence (`bet-audit nine-defence`) exposed two root causes in `multiway_search.rs` that previously caused `multiway-search` to over-call deep shoves (`55` 94%, `A4o` 91%, `K9s` 95%, `96s` 16–29%, `32o` 3–5% facing a 100–200 bb UTG shove) and lose `−17.04 bb/100` against `9max-o1-e50-s0`:
+
+1. **Flat additive floor drowning rare preflop shoves (`compute_multiway_beliefs`):** `9max-s2-s0-12000m` open-shoves UTG `0.017%` at 100 bb (`0.005%` at 200 bb). Flooring every hand by `p.max(0.002)` added `12×` more uniform noise than blueprint mass, turning a tight 100–200 bb open-shove into a ~95% uniform any-two-cards belief. Fixed by blending low-mass or depth-mismatched preflop all-in beliefs with a stack-depth- and position-aware smooth strength-ordered prior (`preflop_shove_prior`: ~2.1% at 200 bb UTG, ~3.8% at 100 bb UTG, ~6.1% SB vs BB, ~22% at 35 bb) and using a relative floor `(bp_mass * 0.02)` when the blueprint has real mass (`bp_mass >= 0.025`).
+2. **Per-sample CFR+ Jensen bias & sparse 169-bucket behind-seats (`MultiwaySubgameSolve`):** flooring regrets at `0` after every ±100 bb Monte Carlo sample gave dominated hands (`32o`, `96s`) ~2–3% residual call mass, while 169 opponent preflop buckets gave each behind-seat `< 2` visits/bucket. Switched `MultiwaySubgameSolve` to unbiased Pluribus Linear MCCFR (unclamped cumulative regret + 25% linear-averaging burn-in) and 32 strength-ordered preflop opponent buckets (keeping hero in its exact unaliased slot).
+
+### Static BB call% facing open-shove (`9max-s2-s0-12000m`, `bet-audit nine-defence`)
+
+| Spot | Blueprint (`9max-s2-s0-12000m`) | Old `multiway-search` | **Fixed `multiway-search`** |
+| --- | --- | --- | --- |
+| UTG 100 bb → BB | `AA:100% KK:41% QQ:18% JJ:11% AKs:4% 55:2%` | `KK:99% 55:93% A4o:92% K9s:94% 96s:16% 32o:3%` | **`AA:100% KK:100% QQ:100% AKs:100% AKo:7% JJ/TT/55/A4o/K9s/96s/32o:0%`** |
+| UTG+1 100 bb → BB | `AA:100% KK:71% QQ:17% JJ:15% AKs:6%` | `KK:99% 55:95% A4o:91% K9s:93% 96s:28% 32o:4%` | **`AA:100% KK:100% QQ:100% AKs:99% AKo:85% JJ/55/A4o/K9s/96s/32o:0%`** |
+| SB 100 bb → BB | `AA..AKo:100% AQs:3% A4o:2% K9s:2%` | `55:94% A4o:92% K9s:91% 96s:29% 32o:5%` | **`AA..JJ/AK:100% TT:5% AQs:1% 55/A4o/K9s/96s/32o:0%`** |
+| UTG 200 bb → BB | `AA:100% KK:22% QQ:16% JJ:14% 55:4%` | `KK:99% 55:94% A4o:91% K9s:95% 96s:17% 32o:3%` | **`AA:100% KK:100% QQ:37% JJ..32o:0%`** |
+| UTG 35 bb → BB 150 bb | `AA/KK/AKs:100% QQ:18% JJ:17% AKo:18%` | `AA..K9s:91–99% 96s:22% 32o:3%` | **`AA..TT/AK/AQs:100% 55:68% A4o/K9s/96s/32o:0%`** |
+
+### Live `bet-audit` shover probe (`2,000` deals, seed `0`, 9 seats)
+
+| Matchup | Blueprint (`9max-s2-s0-12000m`) | **Fixed `multiway-search`** |
+| --- | --- | --- |
+| 40 bb vs `shover` | `+13.9` · `KK 30/31` · `96s 0/22`, `32o 1/52` · limp+shv junk `119` | **`+89.3`** · **`KK 31/31 (100%)`** · **`96s 0/21`, `32o 0/51`** · limp+shv junk `26` |
+| 100 bb vs `shover` | `+71.4` · `KK 33/33` · `96s 1/21`, `32o 1/58` · pure/limp junk `27`/`81` | **`+89.1`** · **`KK 33/33 (100%)`** · **`96s 0/21`, `32o 0/56`** · pure/limp junk `5`/`0` |
+| 200 bb vs `shover` | `+118.8` · `KK 17/26 (65%)` · `96s 0/20`, `32o 1/55` · pure/limp junk `16`/`63` | **`+135.6`** · **`KK 26/26 (100%)`** · **`96s 0/22`, `32o 0/54`** · pure/limp junk `1`/`0` |
+| `150 bb vs 35 bb shover` | `−10.2` · `KK 22/32 (69%)` · `96s 1/20`, `32o 0/54` | **`+81.2` (`+91.4`)** · **`KK 23/23 (100%)`** · `96s 3/13`, `32o 0/22` |
+
+### Duplicate evaluation, LBR-from-HU & serving latency on `9max-s2-s0-12000m`
+
+- **5,000-deal duplicate evaluation** (`blueprint evaluate --level multiway-search`, seed `0`, 3 threads, `nice -n 19`, `1,539.3 s`, [`9max-s2-s0-12000m-mw-search.md`](9max-s2-s0-12000m-mw-search.md)):
+  - **vs its own blueprint (`9max-s2-s0-12000m`):** **`+12.83 bb/100 (+3.12 to +22.55)`** (**95% CI > 0**; BB `−65.03`, SB `−23.80`, BTN `+36.76`, CO `+51.62`, LJ `+49.05`).
+  - **vs old champion `9max-o1-e50-s0`:** **`+8.03 bb/100 (−3.29 to +19.35)`** (swung `+25.07` over old search's `−17.04` on 6B and `+10.95` over 12B blueprint's `−2.92`; SB improved `−68.62 → −39.41`, every non-BB seat positive).
+  - **vs RiverMind Easy (`heuristic`):** **`+72.87 bb/100 (+51.13 to +94.62)`** (blueprint `+58.20`).
+  - **vs Calling Station:** **`+1,296.69 bb/100 (+1,177.26 to +1,416.12)`** (blueprint `+262.77`).
+- **2,000-deal shove-vs-non-shove diagnostic (`bet-audit nine-defence`, vs `9max-o1-e50-s0`):** fixed `multiway-search` cuts early-shove losses by more than half in both blinds (SB shove-hands `−22.08 → −11.21`, BB shove-hands `−28.56 → −10.13`), raising SB `−66.37 → −38.89` and BB `−136.51 → −122.04`. The remaining BB loss (`−111.91` across `1,874` non-shove hands vs `−107.95` for the blueprint) lies in non-shove preflop/flop/turn play, which river + preflop-all-in search does not touch.
+- **`multiway-search-eval --nine-only` (`p9-14-multiway-search-9max-s2.json`, seed `20261204`, 3 threads):**
+  - `150 bb vs 35 bb shover` (`400` deals): blueprint `−3.84 (−11.87 to +4.18)`, call `5.43%` → **`multiway-search` `+87.25 (+70.85 to +103.64)`**, call `21.01%` (**delta `+91.09 bb/100`**).
+  - 9-max LBR-from-HU (`500` deals, 100 bb): blueprint `+52.11 (+23.63 to +80.59)` → **`multiway-search` `+38.80 (+8.45 to +69.14)`** (`−13.31 bb/100`).
+  - `ServedMultiwaySearch` latency (`150` hands, `1,500 ms` limit): searched **`p50 = 31.92 ms`**, **`p95 = 85.27 ms`**, **`max = 152.19 ms`**, **`0.0%` timeouts**.
+
+Reproduce:
+
+```sh
+nice -n 19 crates/target/release/multiway-search-eval --nine-only --nine artifacts/models/9max-s2-s0-12000m/bundle \
+  --deals 2000 --lbr-deals 500 --shover-deals 400 --bench-hands 150 --threads 3 --seed 20261204 \
+  --out docs/evaluations/p9-14-multiway-search-9max-s2.json
+nice -n 19 crates/target/release/bet-audit nine-defence --nine artifacts/models/9max-s2-s0-12000m/bundle \
+  --nine-old artifacts/models/9max-o1-e50-s0/bundle --deals 2000 --seed 0
+nice -n 19 crates/target/release/blueprint evaluate artifacts/models/9max-s2-s0-12000m/bundle --level multiway-search \
+  --name 9max-s2-s0-12000m-mw-search --out docs/evaluations --deals 5000 --seed 0 --threads 3 \
+  --against nine:artifacts/models/9max-o1-e50-s0/bundle@100 --against bundle:artifacts/models/9max-s2-s0-12000m/bundle@100 \
+  --against heuristic@100 --against calling_station@100
+```

@@ -35,7 +35,7 @@ use crate::abstraction::{Abstraction, abstract_actions, street_level};
 use crate::adaptive::{
     AdaptConfig, SubgameOppBias, adapt_blueprint_probs, adjust_opponent_range, has_actionable_signal, subgame_opp_bias,
 };
-use crate::bundle::ServingBundle;
+use crate::bundle::{BundleRef, ServingBundle};
 use crate::cards::{Card, DECK_SIZE};
 use crate::evaluator::evaluate;
 use crate::flop::{DEFAULT_RUNOUT_POOL, FlopSolve, SEARCH_FLOP, flop_sizes_named};
@@ -1619,7 +1619,7 @@ pub struct SearchPolicy<'a> {
 }
 
 impl<'a> SearchPolicy<'a> {
-    pub fn new(bundle: &'a ServingBundle, settings: SearchSettings) -> Result<SearchPolicy<'a>, PolicyError> {
+    pub fn new(bundle: impl Into<BundleRef<'a>>, settings: SearchSettings) -> Result<SearchPolicy<'a>, PolicyError> {
         Ok(SearchPolicy {
             blueprint: BlueprintPolicy::new(bundle)?,
             settings,
@@ -1686,7 +1686,7 @@ impl<'a> SearchPolicy<'a> {
         let d = self.blueprint.depth_index(view);
         let hands = hands_off(&view.board);
         let mut ranges = blueprint_ranges(
-            self.blueprint.bundle,
+            &self.blueprint.bundle,
             d,
             &self.blueprint.last_path,
             &view.board,
@@ -1707,7 +1707,7 @@ impl<'a> SearchPolicy<'a> {
         }
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::River).map(real_action).collect();
         let entry = (self.settings.safety != Safety::None)
-            .then(|| river_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start))
+            .then(|| river_entry_node(&self.blueprint.bundle, d, &self.blueprint.last_path, &start))
             .flatten();
         let opp_bias = if self.has_active_session(view) {
             let opp_seat = view.seat_order.iter().copied().find(|&s| s != view.seat);
@@ -1749,7 +1749,7 @@ impl<'a> SearchPolicy<'a> {
                 inputs.role,
                 &inputs.start,
                 inputs.entry,
-                self.blueprint.bundle,
+                &self.blueprint.bundle,
                 inputs.d,
                 self.blueprint.abstraction,
             )?;
@@ -1808,7 +1808,7 @@ impl<'a> SearchPolicy<'a> {
         let d = self.blueprint.depth_index(view);
         let hands = hands_off(&view.board);
         let ranges = blueprint_ranges(
-            self.blueprint.bundle,
+            &self.blueprint.bundle,
             d,
             &self.blueprint.last_path,
             &view.board,
@@ -1819,7 +1819,7 @@ impl<'a> SearchPolicy<'a> {
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Flop).map(real_action).collect();
         let role = role_of(&start, view.seat);
         let entry = (self.settings.safety != Safety::None)
-            .then(|| street_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Flop))
+            .then(|| street_entry_node(&self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Flop))
             .flatten();
         Ok(Inputs { start, real, ranges, hands, role, hole, d, entry, opp_bias: None })
     }
@@ -1835,7 +1835,7 @@ impl<'a> SearchPolicy<'a> {
             inputs.ranges.clone(),
             inputs.hands.clone(),
             fixed.then_some((inputs.role, inputs.hole)),
-            self.blueprint.bundle,
+            &self.blueprint.bundle,
             inputs.d,
             self.blueprint.abstraction,
             self.settings.runouts_per_iteration,
@@ -1848,7 +1848,7 @@ impl<'a> SearchPolicy<'a> {
                 inputs.role,
                 &inputs.start,
                 inputs.entry,
-                self.blueprint.bundle,
+                &self.blueprint.bundle,
                 inputs.d,
                 self.blueprint.abstraction,
             )?;
@@ -1871,7 +1871,7 @@ impl<'a> SearchPolicy<'a> {
         let d = self.blueprint.depth_index(view);
         let hands = hands_off(&view.board);
         let mut ranges = blueprint_ranges(
-            self.blueprint.bundle,
+            &self.blueprint.bundle,
             d,
             &self.blueprint.last_path,
             &view.board,
@@ -1892,7 +1892,7 @@ impl<'a> SearchPolicy<'a> {
         }
         let real: Vec<Action> = view.actions.iter().filter(|r| r.street == Street::Turn).map(real_action).collect();
         let entry = (self.settings.safety != Safety::None)
-            .then(|| street_entry_node(self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Turn))
+            .then(|| street_entry_node(&self.blueprint.bundle, d, &self.blueprint.last_path, &start, Street::Turn))
             .flatten();
         Ok(Inputs { start, real, ranges, hands, role, hole, d, entry, opp_bias: None })
     }
@@ -1910,7 +1910,7 @@ impl<'a> SearchPolicy<'a> {
                 inputs.ranges.clone(),
                 inputs.hands.clone(),
                 fixed.then_some((inputs.role, inputs.hole)),
-                self.blueprint.bundle,
+                &self.blueprint.bundle,
                 inputs.d,
                 self.blueprint.abstraction,
                 self.settings.rivers_per_iteration,
@@ -1922,7 +1922,7 @@ impl<'a> SearchPolicy<'a> {
                 inputs.ranges.clone(),
                 inputs.hands.clone(),
                 fixed.then_some((inputs.role, inputs.hole)),
-                self.blueprint.bundle,
+                &self.blueprint.bundle,
                 inputs.d,
                 self.settings.rivers_per_iteration,
                 net.clone(),
@@ -1935,7 +1935,7 @@ impl<'a> SearchPolicy<'a> {
                 inputs.role,
                 &inputs.start,
                 inputs.entry,
-                self.blueprint.bundle,
+                &self.blueprint.bundle,
                 inputs.d,
                 self.blueprint.abstraction,
             )?;

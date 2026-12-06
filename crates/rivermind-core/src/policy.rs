@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::abstraction::{
     Abstraction, ActionContext, abstract_actions_in, abstraction_named, action_context, street_level,
 };
-use crate::bundle::{FORMAT, ServingBundle, Tree};
+use crate::bundle::{BundleRef, FORMAT, ServingBundle, Tree};
 use crate::cards::Card;
 use crate::pyrandom::PythonRandom;
 use crate::state::{Action, ActionKind, ActionRecord, Post, PostKind, Street};
@@ -440,7 +440,7 @@ pub fn served(bundle: &ServingBundle, d: usize, node: usize, bucket: usize) -> S
 
 /// A `Policy` that plays a heads-up serving bundle.
 pub struct BlueprintPolicy<'a> {
-    pub bundle: &'a ServingBundle,
+    pub bundle: BundleRef<'a>,
     pub abstraction: &'static Abstraction,
     /// What happened at each decision, by Python's names.
     pub stats: BTreeMap<String, u64>,
@@ -457,7 +457,8 @@ pub struct BlueprintPolicy<'a> {
 }
 
 impl<'a> BlueprintPolicy<'a> {
-    pub fn new(bundle: &'a ServingBundle) -> Result<BlueprintPolicy<'a>, PolicyError> {
+    pub fn new(bundle: impl Into<BundleRef<'a>>) -> Result<BlueprintPolicy<'a>, PolicyError> {
+        let bundle = bundle.into();
         let name = bundle.manifest["abstraction"].as_str().unwrap_or("hu-m1");
         let abstraction =
             abstraction_named(name).ok_or_else(|| PolicyError(format!("unknown abstraction {name:?}")))?;
@@ -538,7 +539,7 @@ impl<'a> BlueprintPolicy<'a> {
     }
 
     fn strategy_at(&mut self, d: usize, node: usize, bucket: usize) -> Option<Vec<f64>> {
-        let (served, probabilities) = match served(self.bundle, d, node, bucket) {
+        let (served, probabilities) = match served(&self.bundle, d, node, bucket) {
             Served::Trained(p) => ("trained", Some(p)),
             Served::Borrowed(p) => ("borrowed", Some(p)),
             Served::Untrained => ("untrained_node", None),
@@ -663,7 +664,7 @@ impl<'a> BlueprintPolicy<'a> {
 
     /// The engine action for an abstract choice, sized from the real pot and stacks.
     fn real_action(&mut self, view: &SeatView, d: usize, node: usize, token: &str) -> Action {
-        real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, token)
+        real_action(&self.bundle, self.abstraction, &mut self.stats, view, d, node, token)
     }
 }
 

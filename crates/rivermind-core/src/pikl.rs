@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::abstraction::abstraction_named;
-use crate::bundle::{FORMAT, GRAPH_FORMAT, ServingBundle};
+use crate::bundle::{BundleRef, FORMAT, GRAPH_FORMAT};
 use crate::cards::{Card, rank, suit};
 use crate::evaluator::{
     MAX_FLUSH, MAX_FULL_HOUSE, MAX_PAIR, MAX_STRAIGHT, MAX_THREE_OF_A_KIND, MAX_TWO_PAIR, evaluate,
@@ -1555,7 +1555,8 @@ impl<'a> BlueprintBackend<'a> {
     /// Auto-construct the appropriate backend for any `v1` or `v2` [`ServingBundle`]
     /// (`hu-m1`, `hu-m2`, `6max-s1`, `6max-s2`, native `9max-s2`, or `9max-o1`
     /// with `Some(early)`).
-    pub fn from_bundle(bundle: &'a ServingBundle, early: Option<EarlyTable>) -> Result<Self, PolicyError> {
+    pub fn from_bundle(bundle: impl Into<BundleRef<'a>>, early: Option<EarlyTable>) -> Result<Self, PolicyError> {
+        let bundle = bundle.into();
         let name = bundle.manifest["abstraction"].as_str().unwrap_or("hu-m1");
         let abs = abstraction_named(name).ok_or_else(|| PolicyError(format!("unknown abstraction {name:?}")))?;
         if bundle.format == FORMAT && abs.seats == 2 {
@@ -1617,7 +1618,7 @@ impl<'a> LifelikePolicy<'a> {
     }
 
     pub fn from_bundle(
-        bundle: &'a ServingBundle,
+        bundle: impl Into<BundleRef<'a>>,
         early: Option<EarlyTable>,
         prior: &'a HumanPriorModel,
         config: PiklConfig,
@@ -1758,8 +1759,8 @@ impl<'a> LifelikePolicy<'a> {
             NodeSource::Uncovered => (out, false),
             NodeSource::BundleNode { d, node } => {
                 let bundle = match &self.backend {
-                    BlueprintBackend::HeadsUp(bp) => bp.bundle,
-                    BlueprintBackend::Multiway(mp) => mp.bundle,
+                    BlueprintBackend::HeadsUp(bp) => &bp.bundle,
+                    BlueprintBackend::Multiway(mp) => &mp.bundle,
                     BlueprintBackend::PriorOnly => return (out, false),
                 };
                 let Ok(bucket) = bundle.tables.bucket(hole, board) else {
@@ -2514,6 +2515,7 @@ fn apply_archetype_style(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bundle::ServingBundle;
     use crate::cards::{DECK_SIZE, cards};
     use crate::human_prior::{ArchetypeClusters, PriorExample, TrainConfig, cluster_players};
     use crate::phh::{parse_phh_str, replay_hand};

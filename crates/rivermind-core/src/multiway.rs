@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::abstraction::{Abstraction, abstract_actions, abstraction_named, street_level};
-use crate::bundle::{GRAPH_FORMAT, Mapped, ServingBundle, Tree};
+use crate::bundle::{BundleRef, GRAPH_FORMAT, Mapped, ServingBundle, Tree};
 use crate::policy::{
     Hand, HandKey, PolicyError, Real, Served, Stats, bump, depth_class, draw_index, real_action, remember, served,
     token,
@@ -245,7 +245,7 @@ fn closest(tree: &Tree, starts: &[usize], target: f64) -> Option<usize> {
 /// A `Policy` that plays a six-seat serving bundle at three to six seats, or
 /// with a nine-seat model's early table at three to nine.
 pub struct MultiwayPolicy<'a> {
-    pub bundle: &'a ServingBundle,
+    pub bundle: BundleRef<'a>,
     pub abstraction: &'static Abstraction,
     /// What happened at each decision, by Python's names.
     pub stats: Stats,
@@ -259,7 +259,8 @@ pub struct MultiwayPolicy<'a> {
 }
 
 impl<'a> MultiwayPolicy<'a> {
-    pub fn new(bundle: &'a ServingBundle, early: Option<EarlyTable>) -> Result<MultiwayPolicy<'a>, PolicyError> {
+    pub fn new(bundle: impl Into<BundleRef<'a>>, early: Option<EarlyTable>) -> Result<MultiwayPolicy<'a>, PolicyError> {
+        let bundle = bundle.into();
         let name = bundle.manifest["abstraction"].as_str().unwrap_or("");
         let abstraction =
             abstraction_named(name).ok_or_else(|| PolicyError(format!("unknown abstraction {name:?}")))?;
@@ -548,7 +549,7 @@ impl<'a> MultiwayPolicy<'a> {
 
     fn walk(&mut self, view: &SeatView, hand: &mut Hand, rng: &mut PythonRandom) -> Option<usize> {
         let d = hand.d;
-        let bundle = self.bundle;
+        let bundle = self.bundle.clone();
         let tree = &bundle.trees[d];
         let seats = match self.nine.as_ref().and_then(|n| n.placed.clone()) {
             Some(placed) => placed,
@@ -615,7 +616,7 @@ impl<'a> MultiwayPolicy<'a> {
 
     /// The real action for `token` at node `node` of depth class `d`, counted in the statistics as `act` counts it.
     pub fn real_action_at(&mut self, view: &SeatView, d: usize, node: usize, token: &str) -> Action {
-        real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, token)
+        real_action(&self.bundle, self.abstraction, &mut self.stats, view, d, node, token)
     }
 
     /// Choose an action for the seat to act.
@@ -644,7 +645,7 @@ impl<'a> MultiwayPolicy<'a> {
         let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let bucket = self.bundle.tables.bucket(hole, &view.board).map_err(|e| PolicyError(e.to_string()))? as usize;
         let decision = view.actions.len();
-        let probabilities = match served(self.bundle, d, node, bucket) {
+        let probabilities = match served(&self.bundle, d, node, bucket) {
             Served::Trained(p) => {
                 bump(&mut self.stats, "trained");
                 p
@@ -667,7 +668,7 @@ impl<'a> MultiwayPolicy<'a> {
         let hand = &mut self.hands[i].1;
         hand.tokens.insert(decision, token.clone());
         hand.seen = view.actions.clone();
-        Ok(real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, &token))
+        Ok(real_action(&self.bundle, self.abstraction, &mut self.stats, view, d, node, &token))
     }
 
     /// Choose an action for the seat to act with a bounded probability transform
@@ -706,7 +707,7 @@ impl<'a> MultiwayPolicy<'a> {
         let hole = view.hole_cards.ok_or_else(|| PolicyError("the seat holds no cards".into()))?;
         let bucket = self.bundle.tables.bucket(hole, &view.board).map_err(|e| PolicyError(e.to_string()))? as usize;
         let decision = view.actions.len();
-        let bp_probs = match served(self.bundle, d, node, bucket) {
+        let bp_probs = match served(&self.bundle, d, node, bucket) {
             Served::Trained(p) => {
                 bump(&mut self.stats, "trained");
                 p
@@ -733,7 +734,7 @@ impl<'a> MultiwayPolicy<'a> {
         let hand = &mut self.hands[i].1;
         hand.tokens.insert(decision, token.clone());
         hand.seen = view.actions.clone();
-        Ok(real_action(self.bundle, self.abstraction, &mut self.stats, view, d, node, &token))
+        Ok(real_action(&self.bundle, self.abstraction, &mut self.stats, view, d, node, &token))
     }
 
     /// An early seat's first decision, from the early table.

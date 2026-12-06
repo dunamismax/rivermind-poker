@@ -24,6 +24,7 @@ use rivermind_core::cards::{Card, DECK_SIZE, card_str, cards, rank, suit};
 use rivermind_core::duplicate::{deck_for, seed_int};
 use rivermind_core::levels::medium;
 use rivermind_core::multiway::{ACTIONS, EarlyTable, MultiwayPolicy, is_early_first, load_nine, rows};
+use rivermind_core::multiway_search::{MultiwaySearchPolicy, evaluation_settings as mw_eval_settings};
 use rivermind_core::policy::{BlueprintPolicy, Served, served};
 use rivermind_core::pyrandom::PythonRandom;
 use rivermind_core::search::{Safety, SearchPolicy, SearchSettings, evaluation_settings};
@@ -101,7 +102,7 @@ fn open_nine(nine_path: &Path, six_path: &Path) -> Result<NineModel, String> {
 fn nine_policy<'a>(six: &'a ServingBundle, nine: &'a NineModel) -> MultiwayPolicy<'a> {
     match nine {
         NineModel::Early(early) => MultiwayPolicy::new(six, Some(early.clone())).unwrap(),
-        NineModel::Native(bundle) => MultiwayPolicy::new(bundle, None).unwrap(),
+        NineModel::Native(bundle) => MultiwayPolicy::new(bundle.as_ref(), None).unwrap(),
     }
 }
 
@@ -835,8 +836,8 @@ impl<'a> AnyBot<'a> {
     /// The serving bundle a Hard blueprint plays from (for its card buckets).
     fn hard_bundle(&self) -> Option<&ServingBundle> {
         match self {
-            AnyBot::HuHard(b) => Some(b.bundle),
-            AnyBot::SixHard(b) | AnyBot::NineHard(b) => Some(b.bundle),
+            AnyBot::HuHard(b) => Some(&b.bundle),
+            AnyBot::SixHard(b) | AnyBot::NineHard(b) => Some(&b.bundle),
             _ => None,
         }
     }
@@ -1261,11 +1262,340 @@ fn run_measure(
     Ok(())
 }
 
+/// Surgical 9-seat blind-defence & shove-response diagnostic (`P9.13` Remaining (4)):
+/// 1. Breaks down blueprint vs `9max-o1` into preflop-shove hands vs non-shove hands by seat.
+/// 2. Splits blueprint open-shove calls vs `shover` into 0-limper vs 1+-limper spots.
+/// 3. Measures `MultiwaySearchPolicy` (P9.14 preflop all-in responses) on the native 9-seat bundle:
+///    static BB vs UTG/UTG+1/SB shoves at 100/200 bb, `vs shover` (`100/200 bb` & `150 vs 35 bb`),
+///    and head-to-head vs `9max-o1`.
+fn run_nine_defence(nine_path: &Path, old_path: &Path, deals: u64, seed: u64) -> Result<(), String> {
+    let native = ServingBundle::open(nine_path, false).map_err(|e| e.to_string())?;
+    let (old_six, old_early) = load_nine(old_path, None)?;
+    let bb = 100i64;
+    let cfg = HandConfig::new(50, bb, 0).unwrap();
+
+    // 1. Static BB facing UTG / UTG1 / SB open-shove with MultiwaySearchPolicy vs blueprint.
+    println!("=== 1. Static BB call% facing open-shove (native 9max blueprint vs multiway-search) ===");
+    let pair = |s: &str| {
+        let v = cards(s).unwrap();
+        [v[0], v[1]]
+    };
+    let probe_hands: [(&str, [Card; 2]); 13] = [
+        ("AA", pair("AsAh")),
+        ("KK", pair("KsKh")),
+        ("QQ", pair("QsQh")),
+        ("JJ", pair("JsJh")),
+        ("TT", pair("TsTh")),
+        ("AKs", pair("AsKs")),
+        ("AKo", pair("AsKh")),
+        ("AQs", pair("AsQs")),
+        ("55", pair("5s5h")),
+        ("A4o", pair("As4h")),
+        ("K9s", pair("Ks9s")),
+        ("96s", pair("9s6s")),
+        ("32o", pair("3s2h")),
+    ];
+    let mw_settings = mw_eval_settings(false, false);
+    for &(label, stack_bb, shover_bb, shover_idx) in &[
+        ("UTG 100bb -> BB", 100i64, 100i64, 3usize),
+        ("UTG1 100bb -> BB", 100, 100, 4),
+        ("SB 100bb -> BB", 100, 100, 1),
+        ("UTG 200bb -> BB", 200, 200, 3),
+        ("UTG 35bb -> BB 150bb", 150, 35, 3),
+    ] {
+        let mut bp = MultiwayPolicy::new(&native, None).unwrap();
+        let mut mw = MultiwaySearchPolicy::new(&native, None, mw_settings).unwrap();
+        print!("  {label:<22} | BP:");
+        let mut mw_parts = Vec::new();
+        for &(name, hole) in &probe_hands {
+            // Place `hole` at BB (seat 2; button = 0, seat_order = [1,2,3,4,5,6,7,8,0]).
+            let mut deck: Vec<Card> = Vec::with_capacity(52);
+            let mut used = [false; 52];
+            used[hole[0] as usize] = true;
+            used[hole[1] as usize] = true;
+            let mut next_free = 0u8;
+            let mut take_free = || {
+                while used[next_free as usize] {
+                    next_free += 1;
+                }
+                let c = next_free;
+                used[c as usize] = true;
+                c
+            };
+            // BB is index 1 in seat_order (seat 2), so deck slots 1 and 9+1=10 hold BB's hole cards.
+            for slot in 0..52usize {
+                if slot == 1 {
+                    deck.push(hole[0]);
+                } else if slot == 10 {
+                    deck.push(hole[1]);
+                } else {
+                    deck.push(take_free());
+                }
+            }
+            let mut stacks = vec![Some(stack_bb * bb); 9];
+            stacks[shover_idx] = Some(shover_bb * bb);
+            let mut st = start_hand(cfg, &stacks, 0, &deck).unwrap();
+            // Fold up to shover_idx, shove at shover_idx, fold everyone else up to BB (seat 2).
+            while let Some(s) = st.to_act {
+                if s == 2 {
+                    break;
+                }
+                let act = if s == shover_idx {
+                    let l = rivermind_core::state::legal_actions(&st).unwrap();
+                    Action { kind: l.raise_kind.unwrap(), amount: Some(l.max_to) }
+                } else {
+                    Action::FOLD
+                };
+                st = apply(&st, act).unwrap();
+            }
+            let view = seat_view(&st, 2);
+            assert_eq!(view.hole_cards, Some(hole));
+            bp.new_hand();
+            let mut r1 = PythonRandom::new(0);
+            let _ = bp.act(&view, &mut r1).unwrap();
+            let bp_call = bp.last_probabilities.as_ref().and_then(|p| p.get(1).copied()).unwrap_or(0.0);
+            print!(" {name}:{:3.0}%", 100.0 * bp_call);
+
+            mw.new_hand();
+            let mut r2 = PythonRandom::new(0);
+            let _ = mw.act(&view, &mut r2).unwrap();
+            let mw_call = mw.last_probabilities.as_ref().and_then(|p| p.get(1).copied()).unwrap_or(0.0);
+            mw_parts.push(format!("{name}:{:3.0}%", 100.0 * mw_call));
+        }
+        println!();
+        println!("  {:<22} | MW: {}", "", mw_parts.join(" "));
+    }
+
+    // 2. Breakdown of blueprint vs `9max-o1` (shove hands vs non-shove hands) and search vs `9max-o1`.
+    println!("\n=== 2. Head-to-head vs 9max-o1-e50-s0 ({deals} deals, 100 bb): shove vs non-shove breakdown ===");
+    for (tag, use_search) in [("native-bp", false), ("native-mw-search", true)] {
+        let mut cand: Box<dyn Bot> = if use_search {
+            Box::new(MultiwaySearchPolicy::new(&native, None, mw_settings).unwrap())
+        } else {
+            Box::new(MultiwayPolicy::new(&native, None).unwrap())
+        };
+        let mut opps: Vec<MultiwayPolicy<'_>> =
+            (0..9).map(|_| MultiwayPolicy::new(&old_six, Some(old_early.clone())).unwrap()).collect();
+        let mut seat_net = [0i64; 9];
+        let mut seat_shove_net = [0i64; 9];
+        let mut seat_shove_hands = [0u64; 9];
+        let mut seat_non_shove_net = [0i64; 9];
+        let mut seat_non_shove_hands = [0u64; 9];
+        let mut deal_vals = Vec::with_capacity(deals as usize);
+
+        for deal in 0..deals {
+            let deck = deck_for(seed, deal);
+            let mut deal_sum = 0.0f64;
+            for cand_seat in 0..9usize {
+                let stacks = vec![Some(100 * bb); 9];
+                let mut rngs: Vec<PythonRandom> = (0..9u64)
+                    .map(|s| PythonRandom::new(seed_int("seat", &[seed, deal, cand_seat as u64, s])))
+                    .collect();
+                cand.new_hand();
+                for o in &mut opps {
+                    o.new_hand();
+                }
+                let mut st = start_hand(cfg, &stacks, 0, &deck).unwrap();
+                let mut opp_preflop_shoved_while_live = false;
+                while let Some(s) = st.to_act {
+                    let view = seat_view(&st, s);
+                    let act = if s == cand_seat {
+                        cand.act(&view, &mut rngs[s]).unwrap()
+                    } else {
+                        opps[s].act(&view, &mut rngs[s]).unwrap()
+                    };
+                    let next = apply(&st, act).unwrap();
+                    if let Some(last) = next.actions.last()
+                        && last.street == Street::Preflop
+                        && last.all_in
+                        && last.seat != cand_seat
+                        && !st.folded[cand_seat]
+                    {
+                        opp_preflop_shoved_while_live = true;
+                    }
+                    st = next;
+                }
+                let net = st.final_stacks()[cand_seat].unwrap() - 100 * bb;
+                seat_net[cand_seat] += net;
+                if opp_preflop_shoved_while_live {
+                    seat_shove_net[cand_seat] += net;
+                    seat_shove_hands[cand_seat] += 1;
+                } else {
+                    seat_non_shove_net[cand_seat] += net;
+                    seat_non_shove_hands[cand_seat] += 1;
+                }
+                deal_sum += net as f64;
+            }
+            deal_vals.push(deal_sum / 9.0);
+        }
+        let mean = deal_vals.iter().sum::<f64>() / deal_vals.len().max(1) as f64;
+        let var = if deal_vals.len() > 1 {
+            deal_vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (deal_vals.len() - 1) as f64
+        } else {
+            0.0
+        };
+        let half = 1.96 * (var / deal_vals.len().max(1) as f64).sqrt();
+        let names = ["BTN", "SB", "BB", "UTG", "UTG1", "UTG2", "LJ", "HJ", "CO"];
+        println!("  {tag:<16}: overall {:+.2} ({:+.2} to {:+.2}) bb/100", mean, mean - half, mean + half);
+        for s in [1usize, 2, 0, 3] {
+            let tot_bb100 = seat_net[s] as f64 / deals.max(1) as f64;
+            let shv_h = seat_shove_hands[s];
+            let non_h = seat_non_shove_hands[s];
+            let shv_contrib = seat_shove_net[s] as f64 / deals.max(1) as f64;
+            let non_contrib = seat_non_shove_net[s] as f64 / deals.max(1) as f64;
+            let shv_rate = if shv_h > 0 { seat_shove_net[s] as f64 / shv_h as f64 } else { 0.0 };
+            println!(
+                "    {:4}: total {:+7.2} bb/100 | shove-hands={:4} (contrib {:+7.2}, per-shove {:+7.1}) | non-shove={:4} (contrib {:+7.2})",
+                names[s], tot_bb100, shv_h, shv_contrib, shv_rate, non_h, non_contrib
+            );
+        }
+        if let Some(st) = cand.stats() {
+            println!(
+                "    stats: searched={} preflop_searched={} trained={} lost={}",
+                st.get("mw_searched").copied().unwrap_or(0),
+                st.get("mw_preflop_searched").copied().unwrap_or(0),
+                st.get("trained").copied().unwrap_or(0),
+                st.get("lost").copied().unwrap_or(0),
+            );
+        }
+    }
+
+    // 3. Where do `96s`/`32o`/`other` shove-calls happen vs `shover`, and what does multiway-search do?
+    println!("\n=== 3. Shover probe breakdown (0 limpers vs 1+ limpers, 40/100/200 bb & 150v35 bb, {deals} deals) ===");
+    for &(label, stack_bb, opp_bb, use_search) in &[
+        ("BP 40bb vs shv", 40i64, None, false),
+        ("MW 40bb vs shv", 40, None, true),
+        ("BP 100bb vs shv", 100, None, false),
+        ("MW 100bb vs shv", 100, None, true),
+        ("BP 200bb vs shv", 200, None, false),
+        ("MW 200bb vs shv", 200, None, true),
+        ("BP 150v35 shv", 150, Some(35), false),
+        ("MW 150v35 shv", 150, Some(35), true),
+    ] {
+        let mut bots: Vec<Box<dyn Bot>> = (0..9)
+            .map(|s| -> Box<dyn Bot> {
+                if s == 0 {
+                    Box::new(Shover)
+                } else if use_search {
+                    Box::new(MultiwaySearchPolicy::new(&native, None, mw_settings).unwrap())
+                } else {
+                    Box::new(MultiwayPolicy::new(&native, None).unwrap())
+                }
+            })
+            .collect();
+        let mut rngs: Vec<PythonRandom> =
+            (0..9).map(|s| PythonRandom::new(seed_int("audit", &[seed, s as u64]))).collect();
+        let mut net_chips = 0i64;
+        let mut hands = 0u64;
+        let mut pure_opp = 0u64;
+        let mut pure_cont = 0u64;
+        let mut pure_junk_cont = 0u64;
+        let mut limp_opp = 0u64;
+        let mut limp_cont = 0u64;
+        let mut limp_junk_cont = 0u64;
+        let mut kk_opp = 0u64;
+        let mut kk_cont = 0u64;
+        let mut trash96_cont = 0u64;
+        let mut trash96_opp = 0u64;
+        let mut trash32_cont = 0u64;
+        let mut trash32_opp = 0u64;
+
+        for deal in 0..deals {
+            if deal % 50 == 0 {
+                for b in &mut bots {
+                    b.new_hand();
+                }
+            }
+            let deck = deck_for(seed, deal);
+            let button = (deal as usize) % 9;
+            let stacks: Vec<Option<i64>> =
+                (0..9).map(|s| Some((if s == 0 { opp_bb.unwrap_or(stack_bb) } else { stack_bb }) * bb)).collect();
+            let mut st = start_hand(cfg, &stacks, button, &deck).unwrap();
+            while let Some(s) = st.to_act {
+                let view = seat_view(&st, s);
+                let act = bots[s].act(&view, &mut rngs[s]).unwrap();
+                if s != 0 && view.street == Street::Preflop {
+                    let raises =
+                        view.actions.iter().filter(|a| matches!(a.kind, ActionKind::Bet | ActionKind::Raise)).count();
+                    let facing_allin = view.actions.iter().any(|a| a.all_in);
+                    if facing_allin && raises == 1 {
+                        let limpers = view.actions.iter().filter(|a| a.kind == ActionKind::Call).count();
+                        let continued = act.kind != ActionKind::Fold;
+                        let hole = view.hole_cards.unwrap();
+                        let grp = hand_group(hole);
+                        let lbl = hand_label(hole);
+                        let is_junk = matches!(grp, "other_s" | "other_o");
+                        if grp == "KK" {
+                            kk_opp += 1;
+                            if continued {
+                                kk_cont += 1;
+                            }
+                        }
+                        if lbl == "96s" {
+                            trash96_opp += 1;
+                            if continued {
+                                trash96_cont += 1;
+                            }
+                        } else if lbl == "32o" {
+                            trash32_opp += 1;
+                            if continued {
+                                trash32_cont += 1;
+                            }
+                        }
+                        if limpers == 0 {
+                            pure_opp += 1;
+                            if continued {
+                                pure_cont += 1;
+                                if is_junk {
+                                    pure_junk_cont += 1;
+                                }
+                            }
+                        } else {
+                            limp_opp += 1;
+                            if continued {
+                                limp_cont += 1;
+                                if is_junk {
+                                    limp_junk_cont += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                st = apply(&st, act).unwrap();
+            }
+            let finals = st.final_stacks();
+            for s in 1..9 {
+                hands += 1;
+                net_chips += finals[s].unwrap() - stacks[s].unwrap();
+            }
+        }
+        println!(
+            "  {label:<16} | bb100={:+7.1} | KK={}/{} | 96s={}/{} 32o={}/{} | pureOpenShv={}/{} ({:.1}%, junk={}) | limp/call+Shv={}/{} ({:.1}%, junk={})",
+            net_chips as f64 / hands.max(1) as f64,
+            kk_cont,
+            kk_opp,
+            trash96_cont,
+            trash96_opp,
+            trash32_cont,
+            trash32_opp,
+            pure_cont,
+            pure_opp,
+            100.0 * pure_cont as f64 / pure_opp.max(1) as f64,
+            pure_junk_cont,
+            limp_cont,
+            limp_opp,
+            100.0 * limp_cont as f64 / limp_opp.max(1) as f64,
+            limp_junk_cont,
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let Some(cmd) = args.next() else {
         eprintln!(
-            "usage: bet-audit static|q8|measure [--hu PATH] [--six PATH] [--nine PATH] [--deals N] [--search-deals N] [--seed N] [--seats 2,6,9]"
+            "usage: bet-audit static|q8|measure|nine-defence [--hu PATH] [--six PATH] [--nine PATH] [--nine-old PATH] [--deals N] [--search-deals N] [--seed N] [--seats 2,6,9]"
         );
         return ExitCode::from(2);
     };
@@ -1298,6 +1628,7 @@ fn main() -> ExitCode {
         "static" => run_static(&hu, &six, &nine, &nine_old),
         "q8" => run_q8(&hu),
         "measure" => run_measure(&hu, &six, &nine, deals, search_deals, seed, &tables),
+        "nine-defence" => run_nine_defence(&nine, &nine_old, deals, seed),
         other => Err(format!("unknown subcommand {other}")),
     };
     match res {

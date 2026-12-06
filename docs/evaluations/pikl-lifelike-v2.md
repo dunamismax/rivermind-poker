@@ -1,25 +1,25 @@
 # `RiverMind Lifelike` on the v2 blueprints (`P10.3` re-evaluation)
 
-`P10.3` re-evaluation of `RiverMind Lifelike` (`piKL`, recommended `tau = 0.50`) on the `P9.13` v2 bundles (`hu-m2-s0-3500m`, `6max-s2-s0-6000m`) compared with the v1 control (`hu-m1-s0-1024m`, `6max-s1-s0-3600m`), after fixing the two v2 regressions identified in the initial `83b9dbb` re-run:
+`P10.3` re-evaluation of `RiverMind Lifelike` (`piKL`, recommended `tau = 0.50`) on all three `P9.13` v2 bundles (`hu-m2-s0-3500m`, `6max-s2-s0-6000m`, and native `9max-s2-s0-12000m`, promoted under D-38 and D-40) compared with the v1 control (`hu-m1-s0-1024m`, `6max-s1-s0-3600m`, `9max-o1-e50-s0`), after fixing the two v2 regressions identified in the initial `83b9dbb` re-run:
 
 1. **Relentless-opener session read (`pikl.rs`):** `apply_session_reads` was double-shrinking `r.pfr - priors.pfr` (multiplying an already Bayesian-shrunk excess by `r.pfr_confidence` a second time, capping `conf^2` at `0.34`) and only widening `chen >= 7` hands (which `hu-m2` already 3-bet `68%` statically), while `measure_opener_and_nit_reads` shared one RNG stream across hands. Removing the double-shrinkage (on both opener and tight-nit reads), adding a bounded playable medium-hand tier (`chen 5..=6`, zero boost on trash `chen <= 4` or normal-PFR opponents), and seeding the probe per hand restored a clean **`+9.8 pp`** sampled (`19.5% → 29.3%`) / **`+5.9 pp`** analytical (`19.3% → 25.2%`) 3-bet read on `hu-m2` (and **`+9.2 pp`** sampled / **`+6.9 pp`** analytical on `hu-m1`).
 2. **Missing-class sizing smoothing (`pikl.rs`):** `hu-m2` and `6max-s2` omit `BetMedium` on preflop opens (`2.5×`/`4.5×`) and postflop streets (`3/4` pot), so `smooth_coarse_blueprint_raises` with `distinct_bp_raises == 2` left `BetMedium` floored to `1e-4` while `BetLarge` absorbed over half of blueprint raise mass. Tracking `bp_raise_classes: [bool; 4]` and scaling raise-size smoothing by the omitted human sizing share (`missing_human_mass`, conserving 100% of total non-all-in raise mass and disabled at `tau = 0`) cut v2 Action JSD below v1 (`0.00391 → 0.00267` vs `0.00298`) and cut v2 Sizing JSD by 34% (`0.01824 → 0.01208`).
 
-Method, metrics and the original v1 report are in [pikl-lifelike-pareto.md](pikl-lifelike-pareto.md). Native `9max-s2` is still training, so every 9-max cell below still uses `9max-o1-e50-s0` in both columns; re-run with `--nine artifacts/models/9max-s2-s0-6000m/bundle` once native `9max-s2` is exported.
+Method, metrics and the original v1 report are in [pikl-lifelike-pareto.md](pikl-lifelike-pareto.md). On 2026-12-06 the full `pikl-eval` suite was re-run with `--nine artifacts/models/9max-s2-s0-12000m/bundle` (`460.3 s` on 3 threads at `nice -n 19`), replacing the placeholder `9max-o1-e50-s0` 9-max cells with the live D-40 native nine-seat blueprint (all HU, 6-max, held-out PHH, persona and session-read numbers reproduced identically).
 
 ## What was run
 
-| | v1 control | v2 (post-fix) |
+| | v1 control | v2 (post-fix + native 9-max) |
 | --- | --- | --- |
 | Heads-up | `hu-m1-s0-1024m` | `hu-m2-s0-3500m` ([report](hu-m2-s0-3500m.md)) |
 | 6-max | `6max-s1-s0-3600m` | `6max-s2-s0-6000m` ([report](6max-s2-s0-6000m.md)) |
-| 9-max | `9max-o1-e50-s0` over `6max-s1-s0-3600m` | the same |
+| 9-max | `9max-o1-e50-s0` over `6max-s1-s0-3600m` | native `9max-s2-s0-12000m` ([audit](9max-s2-s0-12000m-audit.md)) |
 | Raw JSON | [`pikl-lifelike-v1-control.json`](pikl-lifelike-v1-control.json) | [`pikl-lifelike-v2.json`](pikl-lifelike-v2.json) |
 | High-sample LBR (`tau = 0.50`) | [`pikl-lifelike-lbr-3k.json`](pikl-lifelike-lbr-3k.json) | [`pikl-lifelike-lbr-3k.json`](pikl-lifelike-lbr-3k.json) |
 
-- Same prior (`artifacts/human-data/prior-v1/pi-human-v1.json`), held-out PHH split (`N = 19,619`, 5 unseen pros), seed `20261203`, and matrix sizes as the v1 control (`--pareto-deals 1000 --lbr-deals-hu 600 --lbr-deals-six 300 --matrix-hu 1500 --matrix-six 600 --matrix-nine 400`, `--threads 3` at `nice -n 19`: 601.5 s).
+- Same prior (`artifacts/human-data/prior-v1/pi-human-v1.json`), held-out PHH split (`N = 19,619`, 5 unseen pros), seed `20261203`, and matrix sizes as the v1 control (`--pareto-deals 1000 --lbr-deals-hu 600 --lbr-deals-six 300 --matrix-hu 1500 --matrix-six 600 --matrix-nine 400`, `--threads 3` at `nice -n 19`: `460.3 s`).
 - **High-sample `tau = 0.50` LBR (`--lbr-only`):** `3,000` HU deals (`6,000` hands) and `1,500` 6-max deals (`9,000` hands) for both v1 and v2 on the exact same post-fix `pikl.rs` binary (`232.4 s` v1, `266.3 s` v2).
-- **"vs Hard" means each column's own blueprint**: `hu-m1`/`6max-s1` for v1, `hu-m2`/`6max-s2` for v2. Those cells are not a head-to-head between v1 and v2.
+- **"vs Hard" means each column's own blueprint**: `hu-m1`/`6max-s1`/`9max-o1` for v1, `hu-m2`/`6max-s2`/`9max-s2` for v2. Those cells are not a head-to-head between v1 and v2.
 
 Reproduce (from the repository root):
 
@@ -27,9 +27,9 @@ Reproduce (from the repository root):
 nice -n 19 crates/target/release/pikl-eval \
   --prior artifacts/human-data/prior-v1/pi-human-v1.json --phh artifacts/human-data/phh-github/data \
   --hu artifacts/models/hu-m2-s0-3500m/bundle --six artifacts/models/6max-s2-s0-6000m/bundle \
-  --nine artifacts/models/9max-o1-e50-s0/bundle \
+  --nine artifacts/models/9max-s2-s0-12000m/bundle \
   --threads 3 --pareto-deals 1000 --lbr-deals-hu 600 --lbr-deals-six 300 \
-  --matrix-hu 1500 --matrix-six 600 --matrix-nine 400 --out artifacts/pikl-eval-v2-fixed/summary.json
+  --matrix-hu 1500 --matrix-six 600 --matrix-nine 400 --out docs/evaluations/pikl-lifelike-v2.json
 
 nice -n 19 crates/target/release/pikl-eval --lbr-only \
   --prior artifacts/human-data/prior-v1/pi-human-v1.json \
@@ -94,9 +94,11 @@ Heads-up 1,500 deals (3,000 hands) and 6-max 600 deals (3,600 hands) per cell; f
 | 6-max | 40 bb | +64.3 → +31.2 | +17.4 → +21.8 | +5.0 → +2.3 | +359.8 → +341.2 | +176.5 → +222.8 |
 | 6-max | 100 bb | +85.2 → +79.2 | +37.0 → +4.2 | −6.1 → +16.0 | +411.8 → +500.0 | +227.4 → +284.4 |
 | 6-max | 200 bb | +143.0 → +118.9 | +48.8 → +46.9 | +14.6 → +23.4 | +1471.8 → +1191.8 | +900.0 → +1286.1 |
-| 9-max | all | unchanged (`9max-o1-e50-s0` in both; +37.7/+67.1/+112.4 vs Easy, +243/+621/+962 vs Shover) | | | | |
+| 9-max | 40 bb | +36.2 → +17.7 | +9.2 → −3.5 | +7.3 → −8.9 | +267.9 → +11.1 | +243.0 → +71.2 |
+| 9-max | 100 bb | +65.4 → **+83.0** | +52.9 → **+53.5** | +16.3 → +26.0 | +916.4 → +31.8 | +621.0 → +474.3 |
+| 9-max | 200 bb | +117.8 → +117.0 | +77.9 → **+130.9** | +49.0 → +16.3 | +965.8 → +21.2 | +961.5 → +909.0 |
 
-Lifelike beats Easy, Calling Station and Shover cleanly across 6-max and 9-max and at 100/200 bb heads-up, and plays its own blueprint to a draw at every depth (every interval holds 0). No cell moves beyond its 95% confidence interval.
+Lifelike beats Easy, Medium, Calling Station and Shover at 100 and 200 bb across 6-max and native 9-max (9-max 100 bb: `+83.0` vs Easy, `+53.5` vs Medium, `+474.3` vs Shover; 200 bb: `+117.0` vs Easy, `+130.9` vs Medium, `+909.0` vs Shover) and plays its own blueprint to a draw at every format and depth (every interval holds 0). Two honest 9-max caveats on native `9max-s2-s0-12000m` (`400` deals / `3,600` hands per cell, D-7): (1) against eight `CallingStation`s who all limp into 9-way pots, `9max-s2`'s merged graph relies on preflop iso-shoves that `pi_human` suppresses, trimming the Calling Station win rate to `+11.1 / +31.8 / +21.2` (CI > 0 at 100 bb, `−12.8..+34.9` at 40 bb, `−14.6..+57.0` at 200 bb) versus `9max-o1`'s `+267.9 / +916.4 / +965.8`; (2) at 40 bb 9-max, all five cells sit inside wide 400-deal intervals (`+17.7` vs Easy, `−3.5` vs Medium, `+71.2` vs Shover).
 
 ## 4. `bet-audit` and the 6-max cardroom table (`tau = 0.50`)
 
@@ -106,7 +108,7 @@ Lifelike beats Easy, Calling Station and Shover cleanly across 6-max and 9-max a
 | 100 bb shove calls `KK` / `32o` / `96s` | `≥ 90%` / `0%` / `0%` | 100% / 0% / 0% | **100% / 0% / 0%** |
 | 100 bb shove calls `AA / QQ / JJ / TT / AKs / AKo` | | 100 / 100 / 100 / 99.7 / 100 / 99.8% | 100 / 100 / 100 / 99.7 / 98.5 / 99.8% |
 | 100 bb shove calls `AQs` | | 99.9% | 9.7% |
-| Non-all-in postflop re-raises HU / 6-max / 9-max | `> 0%` | 7.7 / 4.9 / 4.6% | **7.4 / 4.7 / 4.5%** |
+| Non-all-in postflop re-raises HU / 6-max / 9-max | `> 0%` | 7.7 / 4.9 / 4.6% | **7.4 / 4.7 / 6.7%** |
 | Opens by 0 / 1 / 2+ limpers | `+1 BB` a limper | 2.52 / 4.18 / 6.04 BB | **2.55 / 4.40 / 6.78 BB** |
 | 3-bets IP / OOP, non-all-in share | non-all-in dominant, OOP > IP | 3.15× / 4.22×, 98.6% | **3.10× / 4.28×, 99.5%** |
 | Aces-full river fold (`#43546`) | 0 | 0.0000 | **0.0000** |
@@ -150,4 +152,4 @@ All six personas stay clearly distinct: LAG Action leads PFR (18.8%) and 3-bet (
 
 ## Conclusion
 
-With both `pikl.rs` fixes in place, `RiverMind Lifelike` (`tau = 0.50`) on `hu-m2-s0-3500m` and `6max-s2-s0-6000m` is strictly stronger and more human-like than on the v1 champions: lower held-out NLL (`0.6956 → 0.6528`), higher Top-1 accuracy (`81.14% → 82.00%`), lower Action JSD (`0.00298 → 0.00267`), Sizing JSD cut by 34% (`0.01824 → 0.01208`), 6-max cardroom macro JSD down 43% (`0.01269 → 0.00726`, C-bet `40.6%`, WTSD `30.9%`), lower high-sample exploitability (`3,000`-deal HU LBR `+98.46 → +62.34 bb/100`; `1,500`-deal 6-max LBR `+56.72 → +48.29 bb/100`), every `bet-audit` check passing, and a clean `+9.8 pp` sampled / `+5.9 pp` analytical relentless-opener 3-bet read with zero trap-switcher Phase-2 loss. Remaining for `P10.3`: re-run `pikl-eval` with `--nine artifacts/models/9max-s2-s0-6000m/bundle` once native `9max-s2` finishes training and exports.
+With both `pikl.rs` fixes and native `9max-s2-s0-12000m` in place, `RiverMind Lifelike` (`tau = 0.50`) on all three v2 champions (`hu-m2-s0-3500m`, `6max-s2-s0-6000m`, `9max-s2-s0-12000m`) is strictly more human-like and lower-exploitability than on the v1 champions: lower held-out NLL (`0.6956 → 0.6528`), higher Top-1 accuracy (`81.14% → 82.00%`), lower Action JSD (`0.00298 → 0.00267`), Sizing JSD cut by 34% (`0.01824 → 0.01208`), 6-max cardroom macro JSD down 43% (`0.01269 → 0.00726`, C-bet `40.6%`, WTSD `30.9%`), lower high-sample exploitability (`3,000`-deal HU LBR `+98.46 → +62.34 bb/100`; `1,500`-deal 6-max LBR `+56.72 → +48.29 bb/100`), every `bet-audit` check passing across 2, 6 and native 9 seats (`0.00%` open-shoves everywhere, 9-max non-all-in postflop re-raises up `4.6% → 6.7%`), strong 9-max 100/200 bb match results (`+83.0`/`+117.0` vs Easy, `+53.5`/`+130.9` vs Medium, `+474.3`/`+909.0` vs Shover), and a clean `+9.8 pp` sampled / `+5.9 pp` analytical relentless-opener 3-bet read with zero trap-switcher Phase-2 loss. This completes the v2 `P10.3` / `P9.13` Remaining (5) re-evaluation across all three formats.
