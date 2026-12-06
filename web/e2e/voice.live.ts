@@ -9,7 +9,14 @@
 // to a Firefox speaker; on Linux both speak.
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { canCapture, canTransform } from '../voice/check/browsers.ts';
-import { handNumber, nameOf, playUntilHand, seated, sitDown, startButton } from './fixtures.ts';
+import {
+	handNumber,
+	leaveTable as leaveSeatedTable,
+	nameOf,
+	playUntilHand,
+	seated,
+	sitDown
+} from './fixtures.ts';
 import {
 	card,
 	closePanel,
@@ -88,8 +95,7 @@ const hears = (listener: Person, seat: string, timeout = SPEAK_MS) =>
 	expect(voiceOf(listener.page, seat)).toHaveAttribute('data-speaking', 'true', { timeout });
 
 async function leaveTable(one: Person): Promise<void> {
-	await one.page.getByRole('button', { name: 'Leave table' }).click();
-	await expect(startButton(one.page)).toBeVisible();
+	await leaveSeatedTable(one.page);
 }
 
 test('two guests join table voice, hear each other, mute and unmute, and see one voice code', async ({

@@ -144,20 +144,50 @@ export function refillText(view: TableView): string {
 	return `Play again with ${chips(view.settings.max_buy_in)} chips`;
 }
 
+/** Chips a seat has already committed to the current active hand (blinds, antes and actions). */
+export function seatPotContribution(view: TableView, seat: number): number {
+	const hand = view.hand;
+	if (!hand || hand.result !== null) return 0;
+	let total = 0;
+	for (const post of hand.posts) {
+		if (post.seat === seat) total += post.amount;
+	}
+	for (const action of hand.actions) {
+		if (action.seat === seat) total += action.added;
+	}
+	return Math.max(total, view.seats[seat]?.bet ?? 0);
+}
+
+/** Why leaving the table right now needs an explicit confirmation, or null when safe (P12.2). */
+export type LeaveWarning = 'tournament' | 'in_hand' | null;
+
+export function leaveWarning(view: TableView): LeaveWarning {
+	const mine = view.you.seat;
+	if (mine === null) return null;
+	const me = view.seats[mine];
+	if (!me) return null;
+	if (view.tournament?.status === 'running') return 'tournament';
+	if (inHand(view) && me.in_hand && !me.folded && seatPotContribution(view, mine) > 0) {
+		return 'in_hand';
+	}
+	return null;
+}
+
 /** The note beside the seat tools while a rebuy waits for the hand to end. */
 export function pendingRebuyText(view: TableView): string | null {
-	return view.you.pending_rebuy ? `+${view.you.pending_rebuy} after this hand` : null;
+	return view.you.pending_rebuy ? `+${chips(view.you.pending_rebuy)} after this hand` : null;
 }
 
 /** The hand log, newest first: at most 30 lines, each naming the player seated when it happened. */
 export function logLines(
 	log: readonly (TableEvent & { who?: string | null })[],
-	view: TableView
+	view: TableView,
+	format: (n: number) => string = String
 ): { seq: number; text: string }[] {
 	return log
 		.map((event) => ({
 			seq: event.seq,
-			text: describeEvent(event, (seat) => event.who ?? nameOf(view, seat))
+			text: describeEvent(event, (seat) => event.who ?? nameOf(view, seat), format)
 		}))
 		.filter((line): line is { seq: number; text: string } => line.text !== null)
 		.slice(-30)

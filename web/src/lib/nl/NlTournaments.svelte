@@ -10,7 +10,7 @@
 		unregisterTournament
 	} from './api.ts';
 	import type { NlConnection } from './connection.svelte.ts';
-	import { botsFor } from './lobby.ts';
+	import { botsFor, inviteLink as inviteLinkFor } from './lobby.ts';
 	import {
 		buyInChoice,
 		canStart,
@@ -114,10 +114,24 @@
 		}
 	}
 
+	let copiedInvite = $state<string | null>(null);
+
+	async function copyInvite(tableId: string, link: string): Promise<void> {
+		try {
+			await navigator.clipboard.writeText(link);
+			copiedInvite = tableId;
+			setTimeout(() => {
+				if (copiedInvite === tableId) copiedInvite = null;
+			}, 2000);
+		} catch {
+			// The field shows the link to copy by hand.
+		}
+	}
+
 	function create(event: SubmitEvent): void {
 		event.preventDefault();
-		void run('create', () =>
-			connection.newTournament({
+		void run('create', async () => {
+			await connection.newTournament({
 				seats,
 				buy_in: buyIn,
 				level_seconds: levelSeconds,
@@ -125,8 +139,9 @@
 				private: privateGame,
 				kind,
 				field: kind === 'mtt' ? field : null
-			})
-		);
+			});
+			open = false;
+		});
 	}
 
 	const fieldLabel = 'field-label mb-3 block text-gold text-shadow-ink';
@@ -134,7 +149,7 @@
 
 <section class="tournaments ui-panel grid gap-5 px-7 pt-6 pb-7" aria-labelledby="tournaments-title">
 	<div class="head flex items-center justify-between gap-6">
-		<h2 id="tournaments-title" class="text-l text-gold text-shadow-ink">Sit &amp; Go</h2>
+		<h2 id="tournaments-title" class="text-l text-gold text-shadow-ink">Tournaments</h2>
 		<button
 			type="button"
 			class="ui-btn amber tournament-open min-h-24 px-9 lt-460:px-5"
@@ -225,10 +240,47 @@
 			{#each list as t (t.table_id)}
 				{@const info = t.tournament!}
 				{@const action = lobbyAction(t)}
+				{@const inviteCode =
+					info.kind === 'mtt' && info.status === 'registering'
+						? (connection.privateTournamentInvites[t.table_id] ?? null)
+						: null}
 				<li class="tournament ui-inset grid gap-3 px-5 py-4" data-table={t.table_id}>
-					<p class="name text-gold-light">{t.name}</p>
+					<p class="name text-gold-light">
+						{t.name}{#if t.private}<span class="tag ml-4 bg-gold px-3 text-s text-ink">
+								Private
+							</span>{/if}
+					</p>
 					<p class="status text-s text-mist">{statusLine(info)}</p>
 					<p class="prize text-s text-mist">{prizeLine(info)}</p>
+					{#if inviteCode}
+						{@const link = inviteLinkFor(location.origin, inviteCode)}
+						<div
+							class="mtt-invite flex flex-wrap items-center gap-3"
+							role="group"
+							aria-label="Tournament invite link"
+						>
+							<label class="min-w-0 flex-[1_1_220px]">
+								<span class="sr-only">Tournament invite link</span>
+								<input
+									class="ui-field w-full"
+									type="text"
+									readonly
+									value={link}
+									onfocus={(e) => e.currentTarget.select()}
+								/>
+							</label>
+							<button
+								type="button"
+								class="ui-btn small amber"
+								onclick={() => copyInvite(t.table_id, link)}
+							>
+								{copiedInvite === t.table_id ? 'Copied' : 'Copy'}
+							</button>
+							<span class="text-s text-green-light">
+								This private tournament is not listed: anyone with the link can join.
+							</span>
+						</div>
+					{/if}
 					<div class="flex flex-wrap gap-3">
 						{#if action === 'register'}
 							<button
@@ -271,6 +323,7 @@
 								onclick={() =>
 									run(`leave:${t.table_id}`, async () => {
 										await unregisterTournament(t.table_id);
+										connection.clearPrivateTournamentInvite(t.table_id);
 										await connection.refreshBalance();
 									})}
 							>

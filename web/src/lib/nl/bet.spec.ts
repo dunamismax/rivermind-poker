@@ -80,6 +80,9 @@ describe('bet sizing', () => {
 		expect(raiseLabel(opening, 300)).toBe('Bet 300');
 		expect(raiseLabel(facing, 600)).toBe('Raise to 600');
 		expect(raiseLabel(facing, 5000)).toBe('Raise to 5000 (all-in)');
+		const commas = (n: number) => n.toLocaleString('en-US');
+		expect(callLabel({ ...facing, call: 1250 }, commas)).toBe('Call 1,250');
+		expect(raiseLabel(facing, 5000, commas)).toBe('Raise to 5,000 (all-in)');
 	});
 });
 
@@ -118,6 +121,17 @@ describe('describeEvent', () => {
 			'S1’s rebuy of 900 no longer fits and goes back to the wallet'
 		);
 		expect(describeEvent(event({ kind: 'turn', seat: 1 }), names)).toBeNull();
+		const commas = (n: number) => n.toLocaleString('en-US');
+		expect(
+			describeEvent(event({ kind: 'level', added: 500, amount: 1000, count: 100 }), names, commas)
+		).toBe('Blinds go up to 500/1,000 ante 100');
+		expect(
+			describeEvent(
+				event({ kind: 'action', seat: 2, action: 'raise', amount: 2400, added: 2200 }),
+				names,
+				commas
+			)
+		).toBe('S2 raises to 2,400');
 	});
 });
 
@@ -144,5 +158,8 @@ describe('potLines', () => {
 				names
 			)
 		).toEqual(['Ann and Bob split 600 (main pot)', 'Cy wins 200 (side pot)']);
+		expect(
+			potLines(result([{ amount: 12500, winners: [0] }]), names, (n) => n.toLocaleString('en-US'))
+		).toEqual(['Ann wins 12,500']);
 	});
 });

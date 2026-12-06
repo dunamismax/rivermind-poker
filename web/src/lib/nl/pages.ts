@@ -69,7 +69,7 @@ export const PUBLIC_PAGES = [
 		path: '/privacy',
 		title: 'Privacy',
 		description:
-			'What RiverMind Poker keeps about you, in the browser and in the iPhone app, how long, and how to delete it: no accounts, no ads and no trackers.'
+			'What RiverMind Poker keeps about you, in the browser and in the iPhone app, how long, and how to delete it: optional accounts, no ads and no trackers.'
 	},
 	{
 		path: '/terms',

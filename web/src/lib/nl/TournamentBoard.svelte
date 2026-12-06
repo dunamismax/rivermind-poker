@@ -32,7 +32,7 @@
 	class="tournament-board ui-panel mt-8 px-8 pt-6 pb-8 lt-600:px-4"
 	aria-labelledby="tournament-board-title"
 >
-	<h2 id="tournament-board-title" class="text-l text-gold text-shadow-ink">Sit &amp; Go</h2>
+	<h2 id="tournament-board-title" class="text-l text-gold text-shadow-ink">Tournaments</h2>
 	<p class="mt-2 text-s text-haze">
 		Prizes less entries in play chips, then wins. Free tournaments count their places alone.
 	</p>
@@ -41,9 +41,7 @@
 	{:else if board === null}
 		<p class="mt-4" role="status">Loading…</p>
 	{:else if !board.entries.length}
-		<p class="empty mt-4 text-paper-shade">
-			No accounts have played a Sit &amp; Go in this period.
-		</p>
+		<p class="empty mt-4 text-paper-shade">No accounts have played a tournament in this period.</p>
 	{:else}
 		<ol class="mt-4 grid gap-2">
 			{#each board.entries as entry (entry.rank)}

@@ -58,7 +58,9 @@
 </script>
 
 <div class="flex items-center justify-between gap-4">
-	<h2 class="text-m text-gold text-shadow-ink">Sit &amp; Go</h2>
+	<h2 class="text-m text-gold text-shadow-ink">
+		{info.kind === 'mtt' ? 'Multi-table tournament' : 'Sit & Go'}
+	</h2>
 	<button type="button" class="ui-btn small" onclick={onclose}>Close</button>
 </div>
 <p class="status text-paper-shade">{statusLine(info)}</p>

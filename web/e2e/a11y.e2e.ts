@@ -93,7 +93,7 @@ test('a practice hand is played with the keyboard alone, and the table speaks', 
 	const panel = panelOf(page);
 	const turn = page.locator('.nl-table [aria-live="assertive"]');
 	const events = page.getByRole('log', { name: 'Table events' });
-	const call = panel.getByRole('button', { name: /^(Check|Call \d+)$/ });
+	const call = panel.getByRole('button', { name: /^(Check|Call [\d,]+)$/ });
 	// Until a hand has finished: the first, or the next if the first was under way.
 	const reviewButton = page.getByRole('button', { name: 'Review last hand' });
 	const deadline = Date.now() + 90_000;

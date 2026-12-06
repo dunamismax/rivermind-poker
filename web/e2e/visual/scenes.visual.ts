@@ -24,7 +24,7 @@ import {
 	type Locator,
 	type Page
 } from '@playwright/test';
-import { newTableForm, openNewTableForm, playUntil, sitDown } from '../fixtures.ts';
+import { leaveTable, newTableForm, openNewTableForm, playUntil, sitDown } from '../fixtures.ts';
 import { FIXED_TIME, HANDLES } from './fixed.ts';
 
 const WEB = resolve(import.meta.dirname, '..', '..');
@@ -146,7 +146,7 @@ async function shoot(page: Page, path: string, mask: Locator[] = []): Promise<vo
 
 /** Leave the table for the lobby. */
 async function leave(page: Page): Promise<void> {
-	await page.getByRole('button', { name: 'Leave table' }).click();
+	await leaveTable(page);
 	await expect(newTableForm(page)).toBeVisible();
 }
 
@@ -202,7 +202,7 @@ CONFIGS.forEach(({ size, density }, run) => {
 			const panel = page.getByRole('group', { name: 'Your action' });
 			await firstTurn(page);
 			await shoot(page, file('table-2'));
-			await panel.getByRole('button', { name: /^Pot: \d+$/ }).click();
+			await panel.getByRole('button', { name: /^Pot: [\d,]+$/ }).click();
 			await shoot(page, file('dock'));
 			const result = page.locator('.result');
 			await playUntil(page, () => result.isVisible(), 120_000);

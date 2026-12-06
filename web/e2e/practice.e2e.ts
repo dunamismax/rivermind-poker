@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, handNumber, noOverflow, seated, tableIdOf, test } from './fixtures.ts';
+import { expect, handNumber, leaveTable, noOverflow, seated, tableIdOf, test } from './fixtures.ts';
 import { seededServer } from './server.ts';
 
 // One-click practice at any balance (P6.0b): a guest starts a heads-up hand
@@ -41,7 +41,7 @@ const BUST_SEED = Number(process.env.BUST_SEED ?? 4);
 /** Check or call at every turn until the guest is out of practice chips. */
 async function callUntilBust(page: Page): Promise<void> {
 	const panel = page.getByRole('group', { name: 'Your action' });
-	const call = panel.getByRole('button', { name: /^(Check|Call \d+)/ });
+	const call = panel.getByRole('button', { name: /^(Check|Call [\d,]+)/ });
 	const out = page.getByRole('group', { name: 'Out of practice chips' });
 	const started = Date.now();
 	const deadline = started + 60_000;
@@ -103,7 +103,7 @@ async function bustAndPlayAgain(page: Page, url: string): Promise<void> {
 	expect(await balance(page)).toBe(before);
 
 	// Practice hands are labelled in “Your hands”, and leaving keeps the wallet as it was.
-	await page.getByRole('button', { name: /Leave table/ }).click();
+	await leaveTable(page);
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
 	expect(await balance(page)).toBe(before);
 	await page.goto(`${url}/hands`);

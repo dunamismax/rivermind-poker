@@ -103,6 +103,18 @@ export async function handNumber(page: Page): Promise<number> {
 	return Number(/Hand #(\d+)/.exec(text)?.[1] ?? 0);
 }
 
+/** Leave the current table, confirming the leave prompt when shown mid-hand or in a tournament (P12.2). */
+export async function leaveTable(page: Page): Promise<void> {
+	await page.getByRole('button', { name: /Leave table/ }).click();
+	const dialog = page.getByRole('alertdialog', { name: 'Leave table' });
+	const lobby = startButton(page);
+	await expect(dialog.or(lobby)).toBeVisible();
+	if (await dialog.isVisible()) {
+		await dialog.getByRole('button', { name: /^(Leave anyway|Forfeit and leave)$/ }).click();
+	}
+	await expect(lobby).toBeVisible();
+}
+
 /** Check, call (up to ten big blinds) or fold on each of our turns until `done` holds. */
 export async function playUntil(
 	page: Page,
@@ -110,7 +122,7 @@ export async function playUntil(
 	timeoutMs = 45_000
 ): Promise<void> {
 	const panel = page.getByRole('group', { name: 'Your action' });
-	const call = panel.getByRole('button', { name: /^(Check|Call \d+)$/ });
+	const call = panel.getByRole('button', { name: /^(Check|Call [\d,]+)$/ });
 	const fold = panel.getByRole('button', { name: 'Fold' });
 	const deadline = Date.now() + timeoutMs;
 	while (!(await done()) && Date.now() < deadline) {
@@ -124,7 +136,7 @@ export async function playUntil(
 			// Bounded, like the click: the turn (and the button) can end between the two calls.
 			const label = (await call.textContent({ timeout: 1000 }).catch(() => null))?.trim();
 			if (!label) continue;
-			const amount = Number(/(\d+)$/.exec(label)?.[1] ?? 0);
+			const amount = Number((/([\d,]+)$/.exec(label)?.[1] ?? '0').replace(/,/g, ''));
 			const big = amount > 1000 && (await fold.isVisible());
 			// Click the very button decided on: if the turn moves on first, its label changes,
 			// nothing matches, and the short timeout lets the next pass decide again.

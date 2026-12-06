@@ -1,4 +1,12 @@
-import { expect, handNumber, noOverflow, playUntil, seated, withCsp as test } from './fixtures.ts';
+import {
+	expect,
+	handNumber,
+	leaveTable,
+	noOverflow,
+	playUntil,
+	seated,
+	withCsp as test
+} from './fixtures.ts';
 
 // The evaluated heads-up opponent on a deployed site (P5.7a, P5.9), and the
 // six-seat one beside it where the site serves one (P5.7); see
@@ -62,7 +70,7 @@ test('a guest practises against RiverMind Hard, changes to RiverMind Easy and re
 	await playTo(changed + 1);
 	await expect(bot).toContainText('RiverMind Easy');
 	await playTo(changed + 2);
-	await page.getByRole('button', { name: /Leave table/ }).click();
+	await leaveTable(page);
 
 	// The label links to the published evaluation of the model the server said it plays.
 	await page.getByRole('group', { name: 'RiverMind Hard' }).getByRole('link').click();

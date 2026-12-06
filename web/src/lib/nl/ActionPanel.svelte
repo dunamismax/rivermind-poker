@@ -2,6 +2,7 @@
 	import type { ActionKind, HandInfo, Legal } from '../protocol-v2.ts';
 	import { callLabel, clampAmount, presets, raiseLabel } from './bet.ts';
 	import { ownKey, tableKey } from './shortcuts.ts';
+	import { chips } from './table.ts';
 
 	let {
 		legal,
@@ -91,7 +92,7 @@
 						type="button"
 						class="ui-btn small choice p-0"
 						aria-pressed={preset.label === lit}
-						aria-label={`${preset.label}: ${preset.amount}`}
+						aria-label={`${preset.label}: ${chips(preset.amount)}`}
 						{disabled}
 						onclick={() => {
 							amount = preset.amount;
@@ -142,7 +143,7 @@
 			{disabled}
 			onclick={() => onact(legal.can_check ? 'check' : 'call')}
 		>
-			{callLabel(legal)}
+			{callLabel(legal, chips)}
 		</button>
 		{#if canRaise}
 			<button
@@ -151,7 +152,7 @@
 				{disabled}
 				onclick={() => onact(legal.raise_kind ?? 'bet', target)}
 			>
-				{raiseLabel(legal, target)}
+				{raiseLabel(legal, target, chips)}
 			</button>
 		{/if}
 	</div>

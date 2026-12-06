@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { tableCardUrls } from '../card-assets.ts';
 	import { RUNOUT_BEAT } from '../engine/runout.ts';
@@ -39,6 +40,7 @@
 		busted as bustedAt,
 		canMuckCards,
 		canShowCards,
+		chips,
 		dealtIn as dealtInAt,
 		dockLine,
 		emptySeat as emptyAt,
@@ -46,6 +48,7 @@
 		hasSeatRoom,
 		inHand as inHandAt,
 		joinLine,
+		leaveWarning,
 		logLines,
 		myTurn as myTurnAt,
 		nameOf as nameAt,
@@ -57,8 +60,10 @@
 		runoutBoards,
 		runoutLog,
 		runoutView,
+		seatPotContribution,
 		spokenEvent,
-		turnText
+		turnText,
+		type LeaveWarning
 	} from './table.ts';
 	import NlSeat from './NlSeat.svelte';
 	import NlVoice from './NlVoice.svelte';
@@ -73,7 +78,7 @@
 	import { preferences } from './preferences.svelte.ts';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import TournamentPanel from './TournamentPanel.svelte';
-	import { tableToFollow, tournamentTag } from './tournament.ts';
+	import { blindsText, tableToFollow, tournamentTag } from './tournament.ts';
 	import { play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
 	import { TableVoice } from './voice.svelte.ts';
@@ -113,9 +118,8 @@
 		});
 	});
 	onDestroy(() => runoutTimers.forEach(clearTimeout));
-	const view = $derived(
-		runout !== null && live.hand?.hand_no === runout.hand ? runoutView(live, runout.board) : live
-	);
+	const activeRunout = $derived(runout !== null && live.hand?.hand_no === runout.hand);
+	const view = $derived(activeRunout ? runoutView(live, runout!.board) : live);
 
 	// Table voice (P4C.6): offered to people seated with someone else, never at practice tables.
 	const voice = new TableVoice();
@@ -131,16 +135,33 @@
 		for (const src of tableCardUrls(preferences.back)) new Image().src = src;
 	});
 
-	// The settings (P6.5), over the table from the bar as the other menus open.
+	// All bar popovers are strictly mutually exclusive (P12.2).
 	let settingsOpen = $state(false);
 	/** The button that opened them: the bar's, or on a phone the hand log's. */
 	let settingsOpener: HTMLElement | null = null;
-	function toggleSettings(event: MouseEvent) {
-		settingsOpener = event.currentTarget as HTMLElement;
-		settingsOpen = !settingsOpen;
+	let tournamentOpen = $state(false);
+	let tournamentOpener: HTMLElement | null = null;
+	let sharing = $state(false);
+	let sharingOpener: HTMLElement | null = null;
+	let leaveConfirm = $state<LeaveWarning>(null);
+	let leaveOpener: HTMLElement | null = null;
+	let dealOpen = $state(false);
+	let dealCopied = $state(false);
+
+	function closePopovers() {
+		settingsOpen = false;
 		coachOpen = false;
+		tournamentOpen = false;
 		sharing = false;
 		picked = null;
+		leaveConfirm = null;
+	}
+
+	function toggleSettings(event: MouseEvent) {
+		settingsOpener = event.currentTarget as HTMLElement;
+		const next = !settingsOpen;
+		closePopovers();
+		settingsOpen = next;
 		if (settingsOpen) giveKeys('#table-settings');
 	}
 	function closeSettings() {
@@ -150,12 +171,12 @@
 
 	// A tournament's level, clock, prizes and places (P11.6), opened from the bar, and by
 	// itself once the tournament is over.
-	let tournamentOpen = $state(false);
 	let resultsShown: string | null = null;
 	$effect(() => {
 		const t = view.tournament;
 		if (t?.status === 'finished' && resultsShown !== view.table_id) {
 			resultsShown = view.table_id;
+			closePopovers();
 			tournamentOpen = true;
 		}
 	});
@@ -164,11 +185,61 @@
 		const next = tableToFollow(view.tournament, view.table_id);
 		if (next !== null) connection.watch(next);
 	});
-	function toggleTournament() {
-		tournamentOpen = !tournamentOpen;
-		settingsOpen = false;
-		coachOpen = false;
+	function toggleTournament(event: MouseEvent) {
+		tournamentOpener = event.currentTarget as HTMLElement;
+		const next = !tournamentOpen;
+		closePopovers();
+		tournamentOpen = next;
+		if (tournamentOpen) giveKeys('#table-tournament');
+	}
+	function closeTournament() {
+		tournamentOpen = false;
+		tournamentOpener?.focus({ preventScroll: true });
+	}
+
+	function toggleSharing(event: MouseEvent) {
+		sharingOpener = event.currentTarget as HTMLElement;
+		const next = !sharing;
+		closePopovers();
+		sharing = next;
+		if (sharing) giveKeys(inviteLink ? '.share input' : '#table-share');
+	}
+	function closeSharing() {
 		sharing = false;
+		sharingOpener?.focus({ preventScroll: true });
+	}
+
+	function requestLeave(event: MouseEvent) {
+		const warning = leaveWarning(view);
+		if (!warning) {
+			connection.leave();
+			return;
+		}
+		leaveOpener = event.currentTarget as HTMLElement;
+		const next = leaveConfirm === null ? warning : null;
+		closePopovers();
+		leaveConfirm = next;
+		if (leaveConfirm !== null) giveKeys('#table-leave');
+	}
+	function closeLeave() {
+		leaveConfirm = null;
+		leaveOpener?.focus({ preventScroll: true });
+	}
+	function confirmLeave() {
+		leaveConfirm = null;
+		connection.leave();
+	}
+
+	async function copyCommitment() {
+		const commitment = hand?.commitment;
+		if (!commitment) return;
+		try {
+			await navigator.clipboard.writeText(commitment);
+			dealCopied = true;
+			setTimeout(() => (dealCopied = false), 2000);
+		} catch {
+			// The full commitment is visible to copy by hand.
+		}
 	}
 
 	// Practice-only live strategy coach (P10.6): strictly unavailable on wallet / multi-human tables.
@@ -211,10 +282,9 @@
 	function toggleCoach(event: MouseEvent) {
 		if (!view.practice) return;
 		coachOpener = event.currentTarget as HTMLElement;
-		coachOpen = !coachOpen;
-		settingsOpen = false;
-		sharing = false;
-		picked = null;
+		const next = !coachOpen;
+		closePopovers();
+		coachOpen = next;
 		if (coachOpen) giveKeys('#table-coach');
 	}
 	function closeCoach() {
@@ -284,6 +354,7 @@
 			action_index: actionIndex
 		});
 		liveCoach = true;
+		closePopovers();
 		coachOpen = true;
 		giveKeys('#table-coach');
 	}
@@ -302,12 +373,24 @@
 	// “Keyboard shortcuts” turns both off; a key let go always ends talking. Escape
 	// closes a menu and gives the keyboard back to what opened it.
 	function keydown(event: KeyboardEvent) {
+		if (event.key === 'Escape' && leaveConfirm !== null) {
+			closeLeave();
+			return;
+		}
 		if (event.key === 'Escape' && settingsOpen) {
 			closeSettings();
 			return;
 		}
+		if (event.key === 'Escape' && tournamentOpen) {
+			closeTournament();
+			return;
+		}
 		if (event.key === 'Escape' && coachOpen) {
 			closeCoach();
+			return;
+		}
+		if (event.key === 'Escape' && sharing) {
+			closeSharing();
 			return;
 		}
 		if (event.key === 'Escape' && picked !== null) {
@@ -333,9 +416,11 @@
 	const inHand = $derived(inHandAt(view));
 	const nameOf = (seat: number) => nameAt(view, seat);
 	const board = $derived(Array.from({ length: 5 }, (_, i) => hand?.board[i]));
-	const lines = $derived(logLines(runout ? runoutLog(connection.log) : connection.log, view));
+	const lines = $derived(
+		logLines(activeRunout ? runoutLog(connection.log) : connection.log, view, chips)
+	);
 	const winners = $derived(
-		result ? potLines(result, nameOf).map((text, i) => ({ key: i, text })) : []
+		result ? potLines(result, nameOf, chips).map((text, i) => ({ key: i, text })) : []
 	);
 	const myTurn = $derived(myTurnAt(view));
 	const canShow = $derived(canShowCards(view));
@@ -393,17 +478,25 @@
 	let spoken = $state<{ id: number; text: string }[]>([]);
 	let spokenSeq: number | null = null;
 	$effect(() => {
-		const log = connection.log;
+		const log = activeRunout ? runoutLog(connection.log) : connection.log;
 		const newest = log.at(-1)?.seq ?? null;
+		if (newest === null) {
+			if (!activeRunout) spokenSeq = null;
+			return;
+		}
 		const last = spokenSeq;
+		if (last === null) {
+			spokenSeq = newest;
+			return;
+		}
+		if (newest <= last) return;
 		spokenSeq = newest;
-		if (last === null || newest === null || newest <= last) return;
-		const lines = log
+		const spokenLines = log
 			.filter((event) => event.seq > last)
-			.map((event) => spokenEvent(event, live))
+			.map((event) => spokenEvent(event, view))
 			.filter((line): line is string => line !== null);
-		if (lines.length)
-			spoken = [...untrack(() => spoken), { id: newest, text: lines.join('. ') }].slice(-6);
+		if (spokenLines.length)
+			spoken = [...untrack(() => spoken), { id: newest, text: spokenLines.join('. ') }].slice(-6);
 	});
 
 	// The keyboard at the table (P6.6). When the turn comes, the action panel takes the
@@ -554,8 +647,12 @@
 
 	let rebuyAmount = $state(0);
 	const rebuyRoom = $derived(rebuyRoomAt(view));
+	const maxRebuy = $derived(Math.max(0, Math.min(rebuyRoom, connection.balance ?? rebuyRoom)));
 	$effect.pre(() => {
-		if (rebuyAmount <= 0 || rebuyAmount > rebuyRoom) rebuyAmount = Math.max(0, rebuyRoom);
+		if (rebuyAmount <= 0 || rebuyAmount > maxRebuy) rebuyAmount = maxRebuy;
+	});
+	$effect.pre(() => {
+		if (leaveConfirm !== null && !me) leaveConfirm = null;
 	});
 	const busted = $derived(bustedAt(view));
 
@@ -603,8 +700,9 @@
 	let playerOpener: HTMLElement | null = null;
 	function pick(seat: number) {
 		reported = null;
-		settingsOpen = false;
-		picked = picked === seat ? null : seat;
+		const next = picked === seat ? null : seat;
+		closePopovers();
+		picked = next;
 		if (picked !== null) {
 			playerOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			giveKeys('.player-menu');
@@ -659,7 +757,6 @@
 	const empty = `${emptySeat} phone:text-xs`;
 	const openSeat = `${emptySeat} open z-3 cursor-pointer border-gold text-gold-light enabled:hover:bg-[rgb(12_13_21/0.7)] enabled:hover:outline-2 enabled:hover:outline-gold-light focus-visible:bg-[rgb(12_13_21/0.7)] focus-visible:outline-2 focus-visible:outline-gold-light disabled:cursor-default disabled:opacity-60`;
 
-	let sharing = $state(false);
 	let copied = $state(false);
 	const inviteLink = $derived(view.invite ? inviteLinkFor(location.origin, view.invite) : null);
 	// A private table the guest just made opens with its link to copy (P6.7a), once: they
@@ -667,6 +764,7 @@
 	$effect(() => {
 		if (inviteLink && connection.madePrivate === view.table_id) {
 			connection.madePrivate = null;
+			closePopovers();
 			sharing = true;
 		}
 	});
@@ -715,7 +813,9 @@
 			<button
 				type="button"
 				class="ui-btn small leave phone:px-1"
-				onclick={() => connection.leave()}
+				aria-expanded={leaveConfirm !== null ? true : undefined}
+				aria-controls={leaveConfirm !== null ? 'table-leave' : undefined}
+				onclick={requestLeave}
 			>
 				<span aria-hidden="true">←</span>
 				<span>Leave<span class="pocket:sr-only side:sr-only">&#32;table</span></span>
@@ -736,11 +836,8 @@
 				type="button"
 				class={['ui-btn small invite-open', !inviteLink && 'pocket:hidden side:hidden']}
 				aria-expanded={sharing}
-				onclick={() => {
-					sharing = !sharing;
-					settingsOpen = false;
-					if (sharing) giveKeys('.share input');
-				}}
+				aria-controls="table-share"
+				onclick={toggleSharing}
 			>
 				Invite
 			</button>
@@ -786,12 +883,12 @@
 			{/if}
 			<button
 				type="button"
-				class={['ui-btn small coach-open side:px-2', liveCoach && 'blue']}
+				class={['ui-btn small coach-open pocket:px-2 side:px-2', liveCoach && 'blue']}
 				aria-expanded={coachOpen}
 				aria-controls="table-coach"
 				onclick={toggleCoach}
 			>
-				Coach{#if liveCoach && coachAdvice?.verdict}<span class="pocket:hidden side:hidden">
+				Coach{#if liveCoach && coachAdvice?.verdict}<span class="coach-verdict">
 						· {RATING_LABELS[coachAdvice.verdict.rating]}
 					</span>{/if}
 			</button>
@@ -803,20 +900,47 @@
 		</div>
 		<div
 			class="stakes ml-auto flex items-center gap-3 text-paper-shade text-shadow-ink phone:text-s side:order-last"
-			aria-label="Blinds"
+			aria-label={view.settings.ante > 0 ? 'Blinds and ante' : 'Blinds'}
 		>
 			<span class="sprite chip chip-red size-7 pocket:hidden side:hidden" aria-hidden="true"
-			></span>{view.settings.small_blind}/{view.settings.big_blind}
+			></span>{blindsText(view.settings.small_blind, view.settings.big_blind, view.settings.ante)}
 		</div>
 		<!-- A phone, upright or sideways, has no site header at a table, so its connection lamp is here. -->
 		<span class="lamp hidden pocket:inline-flex side:ml-auto side:inline-flex">
 			<ConnectionStatus status={connection.status} />
 		</span>
+		{#if leaveConfirm !== null}
+			<div
+				id="table-leave"
+				class="leave-confirm ui-inset {popover} grid w-[min(100%,460px)] gap-4 text-mist outline-none"
+				role="alertdialog"
+				aria-label="Leave table"
+				tabindex="-1"
+			>
+				<p class="text-paper">
+					{#if leaveConfirm === 'tournament'}
+						Leaving a tournament under way forfeits your seat and entry. Sit out instead if you want
+						to step away.
+					{:else}
+						You have {chips(mine !== null ? seatPotContribution(view, mine) : 0)} chips in the pot. Leaving
+						now folds your hand.
+					{/if}
+				</p>
+				<div class="flex flex-wrap items-center gap-3">
+					<button type="button" class="ui-btn small red confirm-leave" onclick={confirmLeave}>
+						{leaveConfirm === 'tournament' ? 'Forfeit and leave' : 'Leave anyway'}
+					</button>
+					<button type="button" class="ui-btn small" onclick={closeLeave}>Stay</button>
+				</div>
+			</div>
+		{/if}
 		{#if sharing && (inviteLink || me)}
 			<div
-				class="share ui-inset {popover} flex w-[min(100%,560px)] flex-wrap items-center gap-4"
+				id="table-share"
+				class="share ui-inset {popover} flex w-[min(100%,560px)] flex-wrap items-center gap-4 outline-none"
 				role="group"
 				aria-label={inviteLink ? 'Invite link' : 'Invite friends'}
+				tabindex="-1"
 			>
 				{#if inviteLink}
 					<label class="min-w-0 flex-[1_1_260px]">
@@ -865,7 +989,7 @@
 					tableId={view.table_id}
 					serverTime={view.server_time}
 					seated={me !== null}
-					onclose={() => (tournamentOpen = false)}
+					onclose={closeTournament}
 					onleft={() => void connection.refreshBalance()}
 				/>
 			</div>
@@ -1058,7 +1182,9 @@
 					{#if hand && !result}
 						<span class="sprite pot-pile" aria-hidden="true"></span>
 						{#key hand.pot}
-							<span class="pot animate-bump text-gold-light text-shadow-ink">Pot {hand.pot}</span>
+							<span class="pot animate-bump text-gold-light text-shadow-ink">
+								Pot {chips(hand.pot)}
+							</span>
 						{/key}
 					{/if}
 				</div>
@@ -1112,7 +1238,7 @@
 									)}"
 									aria-hidden="true"
 								></span>
-								<span>Bet {info.bet}</span>
+								<span>Bet {chips(info.bet)}</span>
 							</div>
 						{/key}
 					{/if}
@@ -1172,9 +1298,15 @@
 			<div
 				class="join ui-inset grid justify-items-center gap-5 px-6 pt-5 pb-6 text-center text-mist"
 				role="group"
-				aria-label="Take a seat"
+				aria-label={view.tournament ? 'Watching tournament' : 'Take a seat'}
 			>
-				{#if hold?.ready}
+				{#if view.tournament}
+					<p role="status">
+						{view.tournament.status === 'registering'
+							? 'You are watching. Register from the lobby to take a seat.'
+							: 'You are watching this tournament.'}
+					</p>
+				{:else if hold?.ready}
 					<p role="status">{joinLine(view, holdLeft, short)}</p>
 					<form
 						class="buy-in flex flex-wrap items-center justify-center gap-4"
@@ -1434,12 +1566,18 @@
 							type="number"
 							inputmode="numeric"
 							min="1"
-							max={rebuyRoom}
+							max={Math.max(1, maxRebuy)}
 							step="1"
 							bind:value={rebuyAmount}
 						/>
 					</label>
-					<button type="submit" class="ui-btn small">Rebuy</button>
+					<button
+						type="submit"
+						class="ui-btn small"
+						disabled={maxRebuy <= 0 || !connection.connected}
+					>
+						Rebuy
+					</button>
 				</form>
 			{/if}
 			{#if pendingRebuyText(view)}
@@ -1495,8 +1633,9 @@
 							· {reviewClock.bank ? 'time bank ' : ''}{reviewClock.seconds}s
 						</span>
 					{:else}
-						{review.hand.practice ? 'Practice · ' : ''}Blinds {review.hand.small_blind}/{review.hand
-							.big_blind}
+						{review.hand.practice ? 'Practice · ' : ''}Blinds {chips(
+							review.hand.small_blind
+						)}/{chips(review.hand.big_blind)}
 					{/if}
 				</p>
 			</div>
@@ -1536,9 +1675,38 @@
 			</ol>
 		</section>
 	{/if}
-	<p
-		class="play-money col-span-full row-5 text-center text-s text-haze tall:row-6 phone:row-5 side:mt-4"
+	<div
+		class="play-money col-span-full row-5 flex flex-col items-center gap-2 text-center text-s text-haze tall:row-6 phone:row-5 side:mt-4"
 	>
-		Play chips only: they can never be bought, sold or cashed out.
-	</p>
+		<div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+			<p>Play chips only: they can never be bought, sold or cashed out.</p>
+			{#if hand?.commitment}
+				<button
+					type="button"
+					class="deal-pill inline-flex cursor-pointer items-center gap-2 rounded-full border border-deep-slate bg-ink px-3 py-1 text-xs text-mist hover:border-slate hover:text-paper focus-visible:outline-2 focus-visible:outline-gold"
+					aria-expanded={dealOpen}
+					aria-controls="table-deal"
+					onclick={() => (dealOpen = !dealOpen)}
+				>
+					<span>Deal #{hand.hand_no}</span>
+					<code class="font-mono text-green-light">{hand.commitment.slice(0, 8)}…</code>
+				</button>
+			{/if}
+		</div>
+		{#if hand?.commitment && dealOpen}
+			<div
+				id="table-deal"
+				class="deal-drawer ui-inset flex max-w-[680px] flex-wrap items-center justify-center gap-3 px-4 py-2 text-xs text-mist"
+				role="region"
+				aria-label="Deal commitment"
+			>
+				<span>Sealed deck commitment:</span>
+				<code class="commitment font-mono wrap-anywhere text-green-light">{hand.commitment}</code>
+				<button type="button" class="ui-btn small" onclick={copyCommitment}>
+					{dealCopied ? 'Copied' : 'Copy'}
+				</button>
+				<a class="text-gold-light" href={resolve('/fairness')}>How it works</a>
+			</div>
+		{/if}
+	</div>
 </section>

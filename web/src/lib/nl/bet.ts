@@ -42,14 +42,19 @@ export function presets(legal: Legal, hand: HandInfo): Preset[] {
 }
 
 /** The text of the button that bets or raises to `amount`. */
-export function raiseLabel(legal: Legal, amount: number): string {
+export function raiseLabel(
+	legal: Legal,
+	amount: number,
+	format: (n: number) => string = String
+): string {
 	const allIn = amount >= legal.max_to ? ' (all-in)' : '';
-	return legal.raise_kind === 'bet' ? `Bet ${amount}${allIn}` : `Raise to ${amount}${allIn}`;
+	const text = format(amount);
+	return legal.raise_kind === 'bet' ? `Bet ${text}${allIn}` : `Raise to ${text}${allIn}`;
 }
 
 /** The text of the check or call button. */
-export function callLabel(legal: Legal): string {
-	return legal.can_check ? 'Check' : `Call ${legal.call}`;
+export function callLabel(legal: Legal, format: (n: number) => string = String): string {
+	return legal.can_check ? 'Check' : `Call ${format(legal.call)}`;
 }
 
 const VERBS: Record<ActionKind, string> = {
@@ -61,15 +66,19 @@ const VERBS: Record<ActionKind, string> = {
 };
 
 /** One line for the hand log, or null for events that need no line. */
-export function describeEvent(event: TableEvent, nameOf: (seat: number) => string): string | null {
+export function describeEvent(
+	event: TableEvent,
+	nameOf: (seat: number) => string,
+	format: (n: number) => string = String
+): string | null {
 	const who = event.seat === null || event.seat === undefined ? '' : nameOf(event.seat);
 	switch (event.kind) {
 		case 'hand_started':
 			return `Hand #${event.hand_no} · ${who} has the button`;
 		case 'action': {
 			const action = event.action as ActionKind;
-			const amount = action === 'call' ? (event.added ?? 0) : event.amount;
-			const tail = action === 'fold' || action === 'check' ? '' : ` ${amount}`;
+			const amount = action === 'call' ? (event.added ?? 0) : (event.amount ?? 0);
+			const tail = action === 'fold' || action === 'check' ? '' : ` ${format(amount)}`;
 			return `${who} ${VERBS[action]}${tail}${event.all_in ? ' and is all-in' : ''}`;
 		}
 		case 'board':
@@ -77,7 +86,7 @@ export function describeEvent(event: TableEvent, nameOf: (seat: number) => strin
 		case 'timed_out':
 			return `${who} ran out of time`;
 		case 'seated':
-			return `${event.name ?? who} sits down with ${event.amount}`;
+			return `${event.name ?? who} sits down with ${event.amount != null ? format(event.amount) : event.amount}`;
 		case 'left':
 			return `${who} leaves`;
 		case 'sat_out':
@@ -85,9 +94,9 @@ export function describeEvent(event: TableEvent, nameOf: (seat: number) => strin
 		case 'sat_in':
 			return `${who} is back`;
 		case 'rebought':
-			return `${who} adds ${event.amount}`;
+			return `${who} adds ${event.amount != null ? format(event.amount) : event.amount}`;
 		case 'rebuy_dropped':
-			return `${who}’s rebuy of ${event.amount} no longer fits and goes back to the wallet`;
+			return `${who}’s rebuy of ${event.amount != null ? format(event.amount) : event.amount} no longer fits and goes back to the wallet`;
 		case 'disconnected':
 			return `${who} disconnected`;
 		case 'connected':
@@ -109,7 +118,7 @@ export function describeEvent(event: TableEvent, nameOf: (seat: number) => strin
 				? `${event.name ?? who} leaves the tournament`
 				: `${event.name ?? who} is out of the tournament`;
 		case 'level':
-			return `Blinds go up to ${event.added ?? 0}/${event.amount ?? 0}${event.count ? ` ante ${event.count}` : ''}`;
+			return `Blinds go up to ${format(event.added ?? 0)}/${format(event.amount ?? 0)}${event.count ? ` ante ${format(event.count)}` : ''}`;
 		default:
 			return null;
 	}
@@ -119,9 +128,13 @@ export function describeEvent(event: TableEvent, nameOf: (seat: number) => strin
  * One line for each pot of a settled hand, under the table: "Ann wins 300",
  * "Ann and Bob split 600 (main pot)", "Cy wins 200 (side pot)".
  */
-export function potLines(result: HandResult, nameOf: (seat: number) => string): string[] {
+export function potLines(
+	result: HandResult,
+	nameOf: (seat: number) => string,
+	format: (n: number) => string = String
+): string[] {
 	return result.pots.map(
 		(pot, i) =>
-			`${pot.winners.map(nameOf).join(' and ')} ${pot.winners.length > 1 ? 'split' : 'wins'} ${pot.amount}${result.pots.length > 1 ? (i === 0 ? ' (main pot)' : ' (side pot)') : ''}`
+			`${pot.winners.map(nameOf).join(' and ')} ${pot.winners.length > 1 ? 'split' : 'wins'} ${format(pot.amount)}${result.pots.length > 1 ? (i === 0 ? ' (main pot)' : ' (side pot)') : ''}`
 	);
 }

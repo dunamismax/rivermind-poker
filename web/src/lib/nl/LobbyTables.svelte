@@ -3,6 +3,7 @@
 	import { listTables } from './api.ts';
 	import type { NlConnection } from './connection.svelte.ts';
 	import { pips, seatsText, tableChoice, tableDetail, type Pip } from './lobby.ts';
+	import { chips } from './table.ts';
 
 	// The live table list (P4.3): public tables, and private ones the player
 	// is at, most people first, refreshed every few seconds. Quick seat uses
@@ -106,7 +107,9 @@
 			<select class="ui-field w-full" bind:value={bigBlind}>
 				<option value={null}>Any</option>
 				{#each config?.stakes ?? [] as stakes (stakes.big_blind)}
-					<option value={stakes.big_blind}>{stakes.small_blind}/{stakes.big_blind}</option>
+					<option value={stakes.big_blind}>
+						{chips(stakes.small_blind)}/{chips(stakes.big_blind)}
+					</option>
 				{/each}
 			</select>
 		</label>
@@ -122,7 +125,7 @@
 		<p class="empty-list text-s text-mist" role="status">Looking for tables…</p>
 	{:else if tables.length === 0}
 		<p class="empty-list text-s text-mist" role="status">
-			No tables match. Quick seat starts one, or set up your own below.
+			No tables match. Quick seat starts one, or set up your own above.
 		</p>
 	{:else}
 		<ul class="list grid max-h-[520px] gap-4 overflow-auto" aria-label="Open tables">
@@ -143,7 +146,7 @@
 									Blocked player
 								</span>{/if}
 						</span>
-						<span class="detail text-s text-mist">{tableDetail(t)}</span>
+						<span class="detail text-s text-mist">{tableDetail(t, chips)}</span>
 						<span class="seats flex flex-wrap items-center gap-4 text-s text-mist">
 							<span class="pips flex gap-1" aria-hidden="true">
 								{#each pips(t) as pip, i (i)}<span class="pip size-5 rounded-full {PIPS[pip]}"

@@ -1,6 +1,7 @@
 import {
 	expect,
 	handNumber,
+	leaveTable,
 	nameOf,
 	newTableForm,
 	openNewTableForm,
@@ -104,7 +105,7 @@ test('waits in line for a full table', async ({ page, browser, cspViolations }) 
 	await line.getByRole('button', { name: 'Join the waitlist' }).click();
 	await expect(line).toContainText('Number 1 in line');
 	// Bob leaves; when his hand ends the seat is held for Carol.
-	await bob.getByRole('button', { name: 'Leave table' }).click();
+	await leaveTable(bob);
 	await expect(newTableForm(bob)).toBeVisible();
 	await playUntil(
 		page,
@@ -203,10 +204,8 @@ test('makes a table for a friend, whose link waits in line at a full table and l
 		)
 	).toBeLessThan(300);
 	await carol.context().close();
-	await bob.getByRole('button', { name: 'Leave table' }).click();
-	await expect(startButton(bob)).toBeVisible();
-	await page.getByRole('button', { name: 'Leave table' }).click();
-	await expect(startButton(page)).toBeVisible();
+	await leaveTable(bob);
+	await leaveTable(page);
 	await expect(async () => {
 		await bob.goto(link);
 		await expect(bob.getByRole('region', { name: 'Invite closed' })).toBeVisible({ timeout: 2000 });

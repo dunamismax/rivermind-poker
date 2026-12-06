@@ -4,6 +4,7 @@
 	import type { SeatInfo, Turn } from '../protocol-v2.ts';
 	import { avatarClass, botLabel, podName, seatLabel, seatStatus } from './faces.ts';
 	import { clockLeft } from './layout.ts';
+	import { chips } from './table.ts';
 	import type { SeatVoice } from './voice.svelte.ts';
 	import { SEAT_VOICE_TEXT, seatVoiceText } from './voice-words.ts';
 
@@ -198,7 +199,7 @@
 				]}
 			>
 				<span class="sprite chip chip-gold size-7 phone:size-[11px]" aria-hidden="true"
-				></span>{info.stack}
+				></span>{chips(info.stack)}
 				{#if voice && voiceTag}
 					<span
 						class={[
@@ -326,7 +327,7 @@
 			class="won pointer-events-none absolute top-0 left-1/2 z-3 -translate-x-1/2 -translate-y-[60%] animate-rise text-l text-gold [text-shadow:0_1px_2px_var(--color-ink),0_0_6px_rgb(0_0_0/0.6)] phone:text-m"
 			role="status"
 		>
-			+{won}
+			+{chips(won)}
 		</div>{/if}
 </div>
 

@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
 	expect,
 	handNumber,
+	leaveTable,
 	openNewTableForm,
 	noOverflow,
 	playUntil,
@@ -97,7 +98,7 @@ test('a guest practises against RiverMind Hard and changes opponents between han
 	await noOverflow(page);
 
 	// Practice never touches the wallet, whoever the opponent is.
-	await page.getByRole('button', { name: /Leave table/ }).click();
+	await leaveTable(page);
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
 	expect(await balance(page)).toBe(before);
 	// The stored hands name the bot each was played against.
@@ -304,7 +305,7 @@ test('a guest plays RiverMind Lifelike in practice and at a 6-seat cardroom tabl
 	await expect(bot(page).locator('.bot')).toContainText('Bot');
 	await noOverflow(page);
 	await playToHand(page, 2);
-	await page.getByRole('button', { name: /Leave table/ }).click();
+	await leaveTable(page);
 
 	const form = await openNewTableForm(page);
 	await form

@@ -20,7 +20,7 @@
 //      their microphone is held, until their own turn to commit the removal
 //      comes, `hung` seconds after they joined.
 import { expect, type CDPSession, type Page, type TestInfo } from '@playwright/test';
-import { nameOf, seated, sitDown, startButton } from './fixtures.ts';
+import { leaveTable as leaveSeatedTable, nameOf, seated, sitDown } from './fixtures.ts';
 import { card, diagnostics, person, type Person } from './voice.ts';
 
 export const STRANGER_WARNING =
@@ -51,8 +51,7 @@ export async function takeSeat(guest: Page, link: string): Promise<string> {
 }
 
 export async function leaveTable(page: Page): Promise<void> {
-	await page.getByRole('button', { name: 'Leave table' }).click();
-	await expect(startButton(page)).toBeVisible();
+	await leaveSeatedTable(page);
 }
 
 async function listen(one: Person): Promise<void> {

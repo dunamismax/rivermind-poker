@@ -36,7 +36,7 @@ export async function keepPlaying(
  */
 export async function ourTurn(page: Page, timeoutMs = 60_000): Promise<void> {
 	const again = page.getByRole('button', { name: /^Play again with/ });
-	const call = panel(page).getByRole('button', { name: /^(Check|Call \d+)$/ });
+	const call = panel(page).getByRole('button', { name: /^(Check|Call [\d,]+)$/ });
 	await expect(async () => {
 		if (await again.isVisible()) await again.click({ timeout: 1000 }).catch(() => {});
 		await expect(call).toBeEnabled({ timeout: 500 });

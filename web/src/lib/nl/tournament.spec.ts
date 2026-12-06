@@ -13,7 +13,9 @@ import {
 	speedChoice,
 	statusLine,
 	tableToFollow,
+	TOURNAMENT_NOTE,
 	tournamentTag,
+	trophiesLine,
 	yourResult
 } from './tournament.ts';
 
@@ -94,6 +96,11 @@ describe('tournament words', () => {
 			'Registering · 4 of 18 players'
 		);
 		expect(tournamentTag(mtt())).toBe('Level 3 · 2 tables');
+		expect(tournamentTag(mtt({ status: 'registering', entrants: 4 }))).toBe('Tournament · 4/18');
+		expect(TOURNAMENT_NOTE).toContain('Sit & Go and multi-table tournaments');
+		expect(trophiesLine({ played: 3, wins: 1, cashes: 2, prizes: 3900, net: 2900 })).toBe(
+			'Tournaments: 3 played, 1 win, 2 in the money, prizes less entries +2,900'
+		);
 		expect(fieldChoice(18, 9)).toBe('18 players · 2 tables of 9');
 		expect(tableToFollow(mtt({ your_table: 'b' }), 'a')).toBe('b');
 		expect(tableToFollow(mtt({ your_table: 'a' }), 'a')).toBeNull();

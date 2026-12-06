@@ -127,6 +127,11 @@ function setup(saved = true, tableStatus = 201) {
 			const hold = { seat: 1, name: 'Quiet Heron 42', ready: false, until: null };
 			return new Response(JSON.stringify({ table_id: 't3', seat: 1, seated: false, hold }));
 		}
+		if (url === '/api/tournaments') {
+			return new Response(JSON.stringify({ table_id: 'mtt_1', seat: 0, invite: 'priv-code-123' }), {
+				status: 201
+			});
+		}
 		if (tableStatus === 401) {
 			tableStatus = 201; // the retry after a new session succeeds
 			return new Response(JSON.stringify({ detail: 'Your session has ended.' }), { status: 401 });
@@ -501,5 +506,31 @@ describe('NlConnection', () => {
 			seat: 1,
 			reason: 'collusion'
 		});
+	});
+
+	it('stores private MTT invite codes on creation and refreshes balance after rebuy', async () => {
+		const { connection, sockets, timers, requests } = setup();
+		await connection.start();
+		const created = await connection.newTournament({
+			seats: 6,
+			buy_in: 0,
+			level_seconds: 180,
+			bots: 'heuristic',
+			private: true,
+			kind: 'mtt',
+			field: 12
+		});
+		expect(created.invite).toBe('priv-code-123');
+		expect(connection.privateTournamentInvites).toEqual({ mtt_1: 'priv-code-123' });
+		connection.clearPrivateTournamentInvite('mtt_1');
+		expect(connection.privateTournamentInvites).toEqual({});
+
+		sockets[0].open();
+		sockets[0].receive({ type: 'table', table_id: 't1', view: view(2), events: [] });
+		const walletsBefore = requests.filter((r) => r.url === '/api/wallet').length;
+		expect(connection.rebuy(500)).toBe(true);
+		timers.at(-1)?.();
+		await Promise.resolve();
+		expect(requests.filter((r) => r.url === '/api/wallet').length).toBe(walletsBefore + 1);
 	});
 });

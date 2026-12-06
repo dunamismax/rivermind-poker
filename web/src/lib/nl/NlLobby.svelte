@@ -17,14 +17,16 @@
 		FRIEND_NOTE,
 		INVITE_CLOSED_NOTE,
 		inviteLine,
-		inviteShort,
+		inviteShortWeb,
 		practiceBots,
 		practiceNote,
 		PRIVATE_NOTE,
 		SETUP_NOTE,
 		trainedNote,
-		WALLET_HINT
+		WALLET_RELOAD_HINT
 	} from './lobby.ts';
+	import { chips } from './table.ts';
+	import { prizeLine, statusLine } from './tournament.ts';
 	import LobbyTables from './LobbyTables.svelte';
 	import NlReloads from './NlReloads.svelte';
 	import NlTournaments from './NlTournaments.svelte';
@@ -157,7 +159,10 @@
 		joining = true;
 		inviteError = '';
 		try {
-			if (table.free_seats + table.bot_seats > 0 || table.hold) {
+			if (table.tournament) {
+				await connection.registerTournament(table.table_id, invite);
+				invited = null;
+			} else if (table.free_seats + table.bot_seats > 0 || table.hold) {
 				await connection.takeSeat(table.table_id, { invite });
 			} else {
 				await connection.joinWaitlist(table.table_id, invite);
@@ -216,26 +221,36 @@
 		<!-- First: someone who followed a friend's link came for this, and on a phone anything
 		     below the first screen is out of sight. -->
 		{#if invited}
+			{@const shortNote = inviteShortWeb(invited, balance)}
 			<section class="invite ui-gold grid gap-5 px-6 pt-5 pb-6" aria-label="You are invited">
 				<h3 class="text-l text-gold text-shadow-ink">You are invited</h3>
-				<p>{inviteLine(invited)}</p>
+				{#if invited.tournament}
+					<p>{invited.name} · {statusLine(invited.tournament)}</p>
+					<p class="text-s text-mist">{prizeLine(invited.tournament)}</p>
+				{:else}
+					<p>{inviteLine(invited, chips)}</p>
+				{/if}
 				{#if invited.waitlist_position !== null}
 					<p>You are number {invited.waitlist_position} in line for a seat.</p>
 				{:else}
 					<button
 						type="button"
 						class="ui-btn amber"
-						disabled={joining || inviteShort(invited, balance) !== null}
+						disabled={joining || shortNote !== null}
 						onclick={() => accept(invited!)}
 					>
-						{joining
-							? 'Seating…'
-							: invited.free_seats + invited.bot_seats > 0 || invited.hold
-								? 'Take a seat'
-								: 'Join the waitlist'}
+						{#if invited.tournament}
+							{joining ? 'Registering…' : 'Register'}
+						{:else}
+							{joining
+								? 'Seating…'
+								: invited.free_seats + invited.bot_seats > 0 || invited.hold
+									? 'Take a seat'
+									: 'Join the waitlist'}
+						{/if}
 					</button>
-					{#if inviteShort(invited, balance)}
-						<p class="short-chips text-s">{inviteShort(invited, balance)}</p>
+					{#if shortNote}
+						<p class="short-chips text-s">{shortNote}</p>
 					{/if}
 				{/if}
 				{#if inviteError}<p class="error text-red-light" role="alert">{inviteError}</p>{/if}
@@ -342,7 +357,9 @@
 						<span class={fieldLabel}>Blinds</span>
 						<select class="ui-field w-full" bind:value={bigBlind}>
 							{#each config?.stakes ?? [] as stakes (stakes.big_blind)}
-								<option value={stakes.big_blind}>{stakes.small_blind}/{stakes.big_blind}</option>
+								<option value={stakes.big_blind}>
+									{chips(stakes.small_blind)}/{chips(stakes.big_blind)}
+								</option>
 							{/each}
 						</select>
 					</label>
@@ -351,7 +368,7 @@
 						<select class="ui-field w-full" bind:value={buyInBlinds}>
 							{#each BUY_INS as blinds (blinds)}
 								<option value={blinds} disabled={!affordable.includes(blinds)}>
-									{buyInLabel(blinds, bigBlind)}
+									{buyInLabel(blinds, bigBlind, chips)}
 								</option>
 							{/each}
 						</select>
@@ -359,8 +376,8 @@
 				</div>
 				{#if !affordable.length}
 					<p class="short text-mist" role="status">
-						Not enough play chips for these blinds. Pick lower blinds, or come back tomorrow for a
-						top-up.
+						Not enough play chips for these blinds. Pick lower blinds, or claim a free daily bonus
+						or reload in the wallet panel.
 					</p>
 				{/if}
 				<button
@@ -462,7 +479,7 @@
 					<span class="sprite chip chip-gold" aria-hidden="true"></span>
 					<strong>{balance.toLocaleString('en-US')}</strong>
 				</span>
-				<span class="hint text-s text-haze">{WALLET_HINT}</span>
+				<span class="hint text-s text-haze">{WALLET_RELOAD_HINT}</span>
 			</p>
 			<NlReloads {connection} />
 		{/if}

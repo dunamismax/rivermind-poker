@@ -1,4 +1,13 @@
-import { expect, handNumber, noOverflow, seated, sitDown, tableIdOf, test } from './fixtures.ts';
+import {
+	expect,
+	handNumber,
+	leaveTable,
+	noOverflow,
+	seated,
+	sitDown,
+	tableIdOf,
+	test
+} from './fixtures.ts';
 import { keepPlaying, ourTurn, panel } from './review.ts';
 
 // Interactive strategy trainer ("Coach mode", P8.6, P10.6):
@@ -23,7 +32,7 @@ test('coach is unavailable on wallet tables and gives live hints & auto-feedback
 		return res.status;
 	}, walletTableId);
 	expect(status).toBe(403);
-	await page.getByRole('button', { name: /Leave table/ }).click();
+	await leaveTable(page);
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
 
 	// 2. Practice table: open Coach, request a Hint, enable auto-feedback, and act.
@@ -44,11 +53,13 @@ test('coach is unavailable on wallet tables and gives live hints & auto-feedback
 	await dialog.getByLabel('Auto-feedback after each action').check();
 	await dialog.getByRole('button', { name: 'Close' }).click();
 	const call = panel(page)
-		.getByRole('button', { name: /^(Check|Call \d+|Fold)$/ })
+		.getByRole('button', { name: /^(Check|Call [\d,]+|Fold)$/ })
 		.first();
 	await call.click();
 
 	await expect(coachBtn).toContainText(/Solid line|Mixed spot|Unusual line/, { timeout: 10_000 });
+	await expect(coachBtn.locator('.coach-verdict')).toBeVisible();
+	await noOverflow(page);
 	await coachBtn.click();
 	await expect(dialog).toContainText(/1 of 1 decision|0 of 1 decision/);
 	expect(cspViolations).toEqual([]);

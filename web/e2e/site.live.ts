@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import {
 	expect,
 	handNumber,
+	leaveTable,
 	nameOf,
 	noOverflow,
 	playUntil,
@@ -26,8 +27,7 @@ test.afterEach(({ cspViolations }) => {
 });
 
 async function leave(page: Page): Promise<void> {
-	await page.getByRole('button', { name: 'Leave table' }).click();
-	await expect(startButton(page)).toBeVisible();
+	await leaveTable(page);
 }
 
 async function myCards(page: Page): Promise<(string | null)[]> {
@@ -117,7 +117,7 @@ test('a guest practises against RiverMind Easy in one click and resumes after a 
 	const resumed = await handNumber(page);
 	await playUntilHand(page, resumed + 1, LIVE_HAND_MS);
 	expect(await wallet()).toBe(before);
-	await page.getByRole('button', { name: 'Leave table' }).click();
+	await leaveTable(page);
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
 	expect(await wallet()).toBe(before);
 });
@@ -150,7 +150,7 @@ test('continues a hand across a service restart', async ({ page }) => {
 	await expect(panel).toBeVisible({ timeout: 60_000 }); // mid-hand, our turn
 	const hand = await handNumber(page);
 	const cards = await myCards(page);
-	const call = await panel.getByRole('button', { name: /^(Check|Call \d+)$/ }).textContent();
+	const call = await panel.getByRole('button', { name: /^(Check|Call [\d,]+)$/ }).textContent();
 	// The connection's own status, the table's lamp: the page's header shows the same one,
 	// a seat has a `.status` label too, and for a moment after rejoining the player's own
 	// seat reads "Away", until the server sees them connected.
@@ -187,7 +187,7 @@ test('continues a hand across a service restart', async ({ page }) => {
 	// The same hand, the same cards, and still our turn with the same choice.
 	expect(await handNumber(page)).toBe(hand);
 	expect(await myCards(page)).toEqual(cards);
-	await expect(panel.getByRole('button', { name: /^(Check|Call \d+)$/ })).toHaveText(call ?? '');
+	await expect(panel.getByRole('button', { name: /^(Check|Call [\d,]+)$/ })).toHaveText(call ?? '');
 	await playUntilHand(page, hand + 1, LIVE_HAND_MS);
 	await leave(page);
 });

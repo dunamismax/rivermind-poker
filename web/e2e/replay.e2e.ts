@@ -23,7 +23,7 @@ async function reviewAndReturn(page: Page, close: (button: Locator) => Promise<v
 	await ourTurn(page);
 	await expect(review(page).getByText('Your turn at the table')).toBeVisible();
 	await expect(review(page)).toContainText(/\d+s/);
-	const call = panel(page).getByRole('button', { name: /^(Check|Call \d+)$/ });
+	const call = panel(page).getByRole('button', { name: /^(Check|Call [\d,]+)$/ });
 	await expect(call).toBeEnabled();
 	await expect(call).toBeInViewport();
 	const before = await felt(page);
@@ -60,7 +60,7 @@ async function reviewAndReturn(page: Page, close: (button: Locator) => Promise<v
 	await ourTurn(page);
 	const next = await felt(page);
 	await panel(page)
-		.getByRole('button', { name: /^(Check|Call \d+)$/ })
+		.getByRole('button', { name: /^(Check|Call [\d,]+)$/ })
 		.click();
 	await expect.poll(() => felt(page), { timeout: 15_000 }).not.toBe(next);
 }

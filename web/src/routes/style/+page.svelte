@@ -48,6 +48,7 @@
 		'avatar-calling-station',
 		'avatar-medium',
 		'avatar-hard',
+		'avatar-lifelike',
 		'avatar-bot'
 	];
 	let range = $state(40);

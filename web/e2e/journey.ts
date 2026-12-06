@@ -3,7 +3,15 @@
 // heads-up opponent, a finished hand opened from its result, and another hand
 // at the same table, with the wallet unchanged.
 import type { Page } from '@playwright/test';
-import { expect, handNumber, noOverflow, playUntil, seated, tableIdOf } from './fixtures.ts';
+import {
+	expect,
+	handNumber,
+	leaveTable,
+	noOverflow,
+	playUntil,
+	seated,
+	tableIdOf
+} from './fixtures.ts';
 import { checkReview, felt, keepPlaying, ourTurn, panel, review } from './review.ts';
 
 const bot = (page: Page) => page.locator('.seat[data-seat="1"]');
@@ -69,13 +77,13 @@ export async function journey(
 	await ourTurn(page, handMs);
 	const next = await felt(page);
 	await panel(page)
-		.getByRole('button', { name: /^(Check|Call \d+)$/ })
+		.getByRole('button', { name: /^(Check|Call [\d,]+)$/ })
 		.click();
 	await expect.poll(() => felt(page), { timeout: 15_000 }).not.toBe(next);
 	await expect(bot(page)).toContainText('RiverMind Hard');
 
 	// Practice never touched the wallet: the same balance and the same ledger, entry for entry.
-	await page.getByRole('button', { name: /Leave table/ }).click();
+	await leaveTable(page);
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
 	expect(await wallet()).toEqual(before);
 }

@@ -142,7 +142,7 @@ test('plays the turn with the keys, and leaves the keys alone when they are off'
 	await page.keyboard.press('c');
 	await page.waitForTimeout(1500);
 	expect(sent.length).toBe(count);
-	await expect(panel(page).getByRole('button', { name: /^(Check|Call \d+)$/ })).toBeEnabled();
+	await expect(panel(page).getByRole('button', { name: /^(Check|Call [\d,]+)$/ })).toBeEnabled();
 	expect(cspViolations).toEqual([]);
 });
 
@@ -162,8 +162,8 @@ test('acts ahead of the turn, from boxes clear of Fold, Call and Raise', async (
 	const bobName = await nameOf(bob);
 	const boxes = page.getByRole('group', { name: 'Before your turn' });
 	const bobActs = page.locator('.seat.acting').filter({ hasText: bobName });
-	const bobCall = panel(bob).getByRole('button', { name: /^(Check|Call \d+)$/ });
-	const aliceCall = panel(page).getByRole('button', { name: /^(Check|Call \d+)$/ });
+	const bobCall = panel(bob).getByRole('button', { name: /^(Check|Call [\d,]+)$/ });
+	const aliceCall = panel(page).getByRole('button', { name: /^(Check|Call [\d,]+)$/ });
 
 	/** Bob checks or calls once, if it is his turn. */
 	const bobPlays = async () => {

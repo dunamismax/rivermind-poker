@@ -10,7 +10,7 @@ import type {
 } from '../protocol-v2.ts';
 
 export const TOURNAMENT_NOTE =
-	'A Sit & Go: everyone starts with the same tournament chips and the blinds go up every few minutes until one player has them all. The buy-in and prizes are play chips.';
+	'Sit & Go and multi-table tournaments: everyone starts with the same tournament chips and the blinds go up every few minutes until one player has them all. The buy-in and prizes are play chips.';
 export const TOURNAMENT_FILL_NOTE =
 	'Starting early fills the empty seats with these bots; they are labelled, and a place a bot takes pays nothing.';
 export const TOURNAMENT_LEAVE_NOTE =
@@ -137,7 +137,11 @@ export function fieldChoice(players: number, seats: number): string {
 
 /** The table's button for its tournament. */
 export function tournamentTag(info: TournamentInfo): string {
-	if (info.status === 'registering') return `Sit & Go · ${info.entrants}/${info.seats}`;
+	if (info.status === 'registering') {
+		return info.kind === 'mtt'
+			? `Tournament · ${info.entrants}/${info.field ?? info.seats}`
+			: `Sit & Go · ${info.entrants}/${info.seats}`;
+	}
 	if (info.status === 'running' && info.kind === 'mtt') {
 		return `Level ${info.level} · ${info.tables ?? 1} ${info.tables === 1 ? 'table' : 'tables'}`;
 	}
@@ -149,5 +153,5 @@ export function tournamentTag(info: TournamentInfo): string {
 export function trophiesLine(t: TournamentTrophies | null | undefined): string | null {
 	if (!t || t.played === 0) return null;
 	const net = t.net > 0 ? `+${commas(t.net)}` : commas(t.net);
-	return `Sit & Go: ${t.played} played, ${t.wins} ${t.wins === 1 ? 'win' : 'wins'}, ${t.cashes} in the money, prizes less entries ${net}`;
+	return `Tournaments: ${t.played} played, ${t.wins} ${t.wins === 1 ? 'win' : 'wins'}, ${t.cashes} in the money, prizes less entries ${net}`;
 }

@@ -65,9 +65,13 @@ export const FRIEND_NOTE =
 /** The note beside the form's "Private table". */
 export const PRIVATE_NOTE = 'Not listed; share its invite link.';
 
-/** The wallet's top-up rules (`wallet.ts`). */
+/** The wallet's top-up rules (`wallet.ts`), kept for iOS display parity. */
 export const WALLET_HINT =
 	'New players start with 20,000; below 10,000, a visit tops you up once a day.';
+
+/** Web lobby wallet summary reflecting P11.2 free daily bonuses and bust reloads (P12.2). */
+export const WALLET_RELOAD_HINT =
+	'New players start with 20,000 play chips; free daily bonuses and bust reloads are below.';
 
 /** Buy-ins run from 40 to 100 big blinds, the server's default range. */
 export const BUY_INS = [40, 70, 100];
@@ -77,9 +81,13 @@ export function affordableBuyIns(bigBlind: number, balance: number | null): numb
 	return BUY_INS.filter((blinds) => balance === null || blinds * bigBlind <= balance);
 }
 
-/** A buy-in's choice on the form: "4000 (40 big blinds)". */
-export function buyInLabel(blinds: number, bigBlind: number): string {
-	return `${blinds * bigBlind} (${blinds} big blinds)`;
+/** A buy-in's choice on the form: "4,000 (40 big blinds)" when formatted with commas. */
+export function buyInLabel(
+	blinds: number,
+	bigBlind: number,
+	format: (n: number) => string = String
+): string {
+	return `${format(blinds * bigBlind)} (${blinds} big blinds)`;
 }
 
 /** Who sits at a listed table: "2 people · 3 bots · 1 empty · 1 waiting". */
@@ -105,9 +113,9 @@ export function pips(t: TableSummary): Pip[] {
 }
 
 /** A listed table's stakes: "Blinds 50/100 · buy-in 4,000 to 10,000". */
-export function tableDetail(t: TableSummary): string {
+export function tableDetail(t: TableSummary, format: (n: number) => string = String): string {
 	return (
-		`Blinds ${t.small_blind}/${t.big_blind} · buy-in ${t.min_buy_in.toLocaleString('en-US')} to ` +
+		`Blinds ${format(t.small_blind)}/${format(t.big_blind)} · buy-in ${t.min_buy_in.toLocaleString('en-US')} to ` +
 		t.max_buy_in.toLocaleString('en-US')
 	);
 }
@@ -137,9 +145,9 @@ export function tableChoice(t: TableSummary, balance: number | null): TableChoic
 }
 
 /** An invite's table, as the lobby offers it: "Ann's table: blinds 50/100, 1 person seated." */
-export function inviteLine(t: TableSummary): string {
+export function inviteLine(t: TableSummary, format: (n: number) => string = String): string {
 	return (
-		`${t.name}: blinds ${t.small_blind}/${t.big_blind}, ${t.people} ` +
+		`${t.name}: blinds ${format(t.small_blind)}/${format(t.big_blind)}, ${t.people} ` +
 		`${t.people === 1 ? 'person' : 'people'} seated.`
 	);
 }
@@ -154,6 +162,18 @@ export function inviteShort(t: TableSummary, balance: number | null): string | n
 		`Its smallest buy-in is ${t.min_buy_in.toLocaleString('en-US')} play chips, and you have ` +
 		`${balance.toLocaleString('en-US')}. Below 10,000, a visit tops you up once a day; ` +
 		'practice needs no chips.'
+	);
+}
+
+/** Updated web invite shortfall note mentioning P11.2 free daily bonuses and reloads (P12.2). */
+export function inviteShortWeb(t: TableSummary, balance: number | null): string | null {
+	const needed = t.tournament ? t.tournament.buy_in : t.min_buy_in;
+	if (balance === null || balance >= needed) return null;
+	const what = t.tournament ? 'Its buy-in' : 'Its smallest buy-in';
+	return (
+		`${what} is ${needed.toLocaleString('en-US')} play chips, and you have ` +
+		`${balance.toLocaleString('en-US')}. Claim a free daily bonus or reload in the lobby, ` +
+		'or practise with no chips needed.'
 	);
 }
 

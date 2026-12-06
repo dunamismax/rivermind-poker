@@ -1,6 +1,7 @@
 import {
 	expect,
 	handNumber,
+	leaveTable,
 	newTableForm,
 	openNewTableForm,
 	noOverflow,
@@ -210,31 +211,32 @@ test('the board stands inside the felt on a phone at every pixel density', async
 test('bets with the presets and the slider', async ({ page, cspViolations }) => {
 	await sitDown(page, 6);
 	const panel = page.getByRole('group', { name: 'Your action' });
-	const raise = panel.getByRole('button', { name: /^(Bet|Raise to) \d+/ });
+	const raise = panel.getByRole('button', { name: /^(Bet|Raise to) [\d,]+/ });
 	await expect(raise).toBeVisible({ timeout: 15_000 });
-	const pot = panel.getByRole('button', { name: /^Pot: \d+$/ });
-	const amount = Number(/(\d+)$/.exec((await pot.getAttribute('aria-label')) ?? '')?.[1]);
+	const pot = panel.getByRole('button', { name: /^Pot: [\d,]+$/ });
+	const potText = /([\d,]+)$/.exec((await pot.getAttribute('aria-label')) ?? '')?.[1] ?? '';
 	await pot.click();
-	await expect(raise).toHaveText(new RegExp(`^(Bet|Raise to) ${amount}`));
+	await expect(raise).toHaveText(new RegExp(`^(Bet|Raise to) ${potText}`));
 	// A typed amount past the maximum is clamped to the all-in.
-	const allIn = panel.getByRole('button', { name: /^All-in: \d+$/ });
-	const max = Number(/(\d+)$/.exec((await allIn.getAttribute('aria-label')) ?? '')?.[1]);
+	const allIn = panel.getByRole('button', { name: /^All-in: [\d,]+$/ });
+	const maxText = /([\d,]+)$/.exec((await allIn.getAttribute('aria-label')) ?? '')?.[1] ?? '';
+	const max = Number(maxText.replace(/,/g, ''));
 	const box = panel.getByRole('spinbutton');
 	await box.fill(String(max + 5000));
 	await box.blur();
-	await expect(raise).toHaveText(new RegExp(`${max} \\(all-in\\)$`));
-	await panel.getByRole('button', { name: /^Min: \d+$/ }).click();
-	const min = Number(/(\d+)$/.exec((await raise.textContent()) ?? '')?.[1]);
+	await expect(raise).toHaveText(new RegExp(`${maxText} \\(all-in\\)$`));
+	await panel.getByRole('button', { name: /^Min: [\d,]+$/ }).click();
+	const minText = /([\d,]+)$/.exec((await raise.textContent()) ?? '')?.[1] ?? '';
 	await raise.click();
 	await expect(page.getByRole('region', { name: 'Hand log' })).toContainText(
-		new RegExp(`(bets|raises to) ${min}`)
+		new RegExp(`(bets|raises to) ${minText}`)
 	);
 	expect(cspViolations).toEqual([]);
 });
 
 test('sits out, comes back, rebuys and leaves', async ({ page, cspViolations }) => {
 	await sitDown(page, 3, { buyIn: /40 big blinds/ });
-	await expect(page.getByRole('group', { name: /^Your seat/ })).toContainText(/39\d\d|4000/);
+	await expect(page.getByRole('group', { name: /^Your seat/ })).toContainText(/3,9\d\d|4,000/);
 	// The action panel opens above these buttons on the first turn and moves
 	// them; click once it is open, while nothing moves until we act.
 	await expect(page.getByRole('group', { name: 'Your action' })).toBeVisible({ timeout: 15_000 });
@@ -257,7 +259,7 @@ test('sits out, comes back, rebuys and leaves', async ({ page, cspViolations }) 
 			.getByText(/^\+25 after this hand$/)
 			.or(page.getByRole('region', { name: 'Hand log' }).getByText(/adds 25/))
 	).toBeVisible();
-	await page.getByRole('button', { name: 'Leave table' }).click();
+	await leaveTable(page);
 	await expect(startButton(page)).toBeVisible();
 	expect(cspViolations).toEqual([]);
 });
@@ -325,7 +327,7 @@ test('pays buy-ins from the play-chip wallet and cashes out on leaving', async (
 	await sitDown(page, 2, { buyIn: /40 big blinds/ });
 	await expect(page.getByText(/^Play chips only: they can never be bought/)).toBeVisible();
 	await playUntilHand(page, 2);
-	await page.getByRole('button', { name: 'Leave table' }).click();
+	await leaveTable(page);
 	await expect(startButton(page)).toBeVisible();
 	// 16,000 stayed in the wallet; whatever the 4,000 became came back.
 	const ledger = await page.evaluate(async () => (await fetch('/api/wallet')).json());
@@ -333,5 +335,62 @@ test('pays buy-ins from the play-chip wallet and cashes out on leaving', async (
 	const cashOut = ledger.balance - 16_000;
 	expect(kinds).toEqual(cashOut > 0 ? ['grant', 'buy_in', 'cash_out'] : ['grant', 'buy_in']);
 	await expect(wallet).toContainText(ledger.balance.toLocaleString('en-US'));
+	expect(cspViolations).toEqual([]);
+});
+
+test('confirms leaving mid-hand, keeps popovers exclusive and shows deal commitment', async ({
+	page,
+	cspViolations
+}) => {
+	await sitDown(page, 2);
+	await expect(page.getByRole('group', { name: 'Your action' })).toBeVisible({ timeout: 15_000 });
+
+	// Collapsible deal-commitment pill on the active hand matches /fairness (P12.2).
+	const dealPill = page.locator('.deal-pill');
+	await expect(dealPill).toBeVisible();
+	await expect(dealPill).toHaveAttribute('aria-expanded', 'false');
+	await dealPill.click();
+	const drawer = page.getByRole('region', { name: 'Deal commitment' });
+	await expect(drawer).toBeVisible();
+	await expect(drawer.locator('.commitment')).toHaveText(/^[0-9a-f]{64}$/);
+	await dealPill.click();
+	await expect(drawer).toHaveCount(0);
+
+	// Popover mutual exclusion and Escape focus return on a public table (no .share input).
+	const inviteBtn = page.getByRole('button', { name: 'Invite' });
+	if (await inviteBtn.isVisible()) {
+		await inviteBtn.click();
+		const share = page.locator('#table-share');
+		await expect(share).toBeVisible();
+		await expect(share).toBeFocused();
+		const settingsBtn = page.getByRole('button', { name: 'Settings' });
+		await settingsBtn.click();
+		await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+		await expect(share).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
+		await expect(settingsBtn).toBeFocused();
+
+		await inviteBtn.click();
+		await expect(share).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(share).toHaveCount(0);
+		await expect(inviteBtn).toBeFocused();
+	}
+
+	// Mid-hand with a blind in the pot: Leave table asks for confirmation first.
+	await page.getByRole('button', { name: /Leave table/ }).click();
+	const confirm = page.getByRole('alertdialog', { name: 'Leave table' });
+	await expect(confirm).toBeVisible();
+	await expect(confirm).toContainText(/chips in the pot/);
+	await confirm.getByRole('button', { name: 'Stay' }).click();
+	await expect(confirm).toHaveCount(0);
+	await expect(page.getByRole('group', { name: /^Your seat/ })).toBeVisible();
+
+	await page.getByRole('button', { name: /Leave table/ }).click();
+	await expect(confirm).toBeVisible();
+	await confirm.getByRole('button', { name: 'Leave anyway' }).click();
+	await expect(startButton(page)).toBeVisible();
+	await noOverflow(page);
 	expect(cspViolations).toEqual([]);
 });

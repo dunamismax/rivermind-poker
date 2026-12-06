@@ -27,6 +27,7 @@ import type {
 	ActionKind,
 	ClientMessage,
 	NewTableRequest,
+	NewTableResponse,
 	NewTournamentRequest,
 	PracticeResponse,
 	PracticeSetupRequest,
@@ -171,6 +172,8 @@ export class NlConnection {
 	relations = $state<RelationItem[]>([]);
 	/** A private table this page just made, whose invite the table offers at once (P6.7a). */
 	madePrivate = $state<string | null>(null);
+	/** Private MTT invite codes created in this session, keyed by tournament id (P12.2). */
+	privateTournamentInvites = $state<Record<string, string>>({});
 	retries = 0;
 
 	/** Sit as soon as the held seat is ready, with this buy-in (null: as much as fits). */
@@ -241,15 +244,32 @@ export class NlConnection {
 		void this.refreshBalance();
 	}
 
-	/** Make a Sit-and-Go and follow its table, where the player has a seat (P11.6). */
-	async newTournament(request: NewTournamentRequest): Promise<void> {
+	/** Make a Sit-and-Go or multi-table tournament and follow its table where applicable (P11.6). */
+	async newTournament(request: NewTournamentRequest): Promise<NewTableResponse> {
 		const created = await this.#withSession(() => createTournament(request, this.#fetch));
 		void this.refreshBalance();
-		// A multi-table tournament has no table till it starts; the lobby takes the player there.
-		if (request.kind === 'mtt') return;
+		// A multi-table tournament has no table till it starts; keep its invite code in the lobby.
+		if (request.kind === 'mtt') {
+			if (request.private && created.invite) {
+				this.privateTournamentInvites = {
+					...this.privateTournamentInvites,
+					[created.table_id]: created.invite
+				};
+			}
+			return created;
+		}
 		this.#autoSit = null;
 		this.madePrivate = request.private ? created.table_id : null;
 		this.#follow(created.table_id);
+		return created;
+	}
+
+	/** Drop a stored private MTT invite code once it is no longer registering. */
+	clearPrivateTournamentInvite(tableId: string): void {
+		if (!(tableId in this.privateTournamentInvites)) return;
+		const next = { ...this.privateTournamentInvites };
+		delete next[tableId];
+		this.privateTournamentInvites = next;
 	}
 
 	/** Register for a tournament and follow its table (P11.6). */
@@ -407,9 +427,11 @@ export class NlConnection {
 	}
 
 	rebuy(amount: number): boolean {
-		return this.tableId
+		const sent = this.tableId
 			? this.#send({ type: 'rebuy', table_id: this.tableId, amount }, false)
 			: false;
+		if (sent && !this.view?.practice) this.#setTimer(() => void this.refreshBalance(), 500);
+		return sent;
 	}
 
 	/** Send a preset reaction from the player's seat. */
