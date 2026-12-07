@@ -30,7 +30,6 @@ import type {
 	ClientMessage,
 	NewTableRequest,
 	NewTableResponse,
-	NewTournamentRequest,
 	PracticeResponse,
 	Reaction,
 	RelationItem,
@@ -45,6 +44,7 @@ import type {
 } from '../protocol-v2.ts';
 import { rememberDeal } from '../deal.ts';
 import type { ExtendedPracticeRequest, ExtendedPracticeSetupRequest } from './coach-studio.ts';
+import type { ExtendedNewTournamentRequest } from './tournament.ts';
 import {
 	createTable,
 	createTournament,
@@ -400,8 +400,8 @@ export class NlConnection implements TableConnection {
 		void this.refreshBalance();
 	}
 
-	/** Make a Sit-and-Go or multi-table tournament and follow its table where applicable (P11.6). */
-	async newTournament(request: NewTournamentRequest): Promise<NewTableResponse> {
+	/** Make a Sit-and-Go or multi-table tournament and follow its table where applicable (P11.6, P16.2). */
+	async newTournament(request: ExtendedNewTournamentRequest): Promise<NewTableResponse> {
 		const created = await this.#withSession(() => createTournament(request, this.#fetch));
 		void this.refreshBalance();
 		// A multi-table tournament has no table till it starts; keep its invite code in the lobby.

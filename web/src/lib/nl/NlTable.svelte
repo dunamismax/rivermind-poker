@@ -17,8 +17,11 @@
 		fetchDrillProgress,
 		fetchHand,
 		fetchPracticeCoach,
+		fetchTournamentDetail,
 		findHand,
-		recordDrillProgress
+		listTournaments,
+		recordDrillProgress,
+		reenterTournament
 	} from './api.ts';
 	import { formatAmount, formatBlinds, potLines } from './bet.ts';
 	import CoachCard from './CoachCard.svelte';
@@ -94,7 +97,16 @@
 	import { preferences } from './preferences.svelte.ts';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import TournamentPanel from './TournamentPanel.svelte';
-	import { tableToFollow, tournamentTag } from './tournament.ts';
+	import {
+		buyInChoice,
+		clockText,
+		hudStatusBadge,
+		liveTableMetrics,
+		seatBountyMap,
+		tableToFollow,
+		tournamentTag,
+		type TournamentDetailResponse
+	} from './tournament.ts';
 	import { cueForEvents, play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
 	import {
@@ -247,6 +259,121 @@
 		const next = tableToFollow(view.tournament, view.table_id);
 		if (next !== null) connection.watch(next);
 	});
+
+	// Always-visible live tournament HUD, railbird ID and PKO seat bounties (P16.1, P16.2).
+	let resolvedTournamentId = $state<string | null>(null);
+	let tourneyDetail = $state<TournamentDetailResponse | null>(null);
+	let tourneyDockBusy = $state(false);
+	let tourneyDockError = $state('');
+	let tourneyLastFetchAt = 0;
+	let tourneyFetchSeq = 0;
+	let tourneyResolvedForTable: string | null = null;
+
+	async function resolveTournamentId(tableId: string, isMtt: boolean): Promise<string> {
+		if (!isMtt) return tableId;
+		if (tourneyResolvedForTable === tableId && resolvedTournamentId) {
+			return resolvedTournamentId;
+		}
+		try {
+			const all = await listTournaments();
+			const match = all.find(
+				(t) =>
+					t.tournament?.kind === 'mtt' &&
+					(t.tournament.your_table === tableId || t.tournament.table_ids?.includes(tableId))
+			);
+			const id = match?.table_id ?? tableId;
+			tourneyResolvedForTable = tableId;
+			resolvedTournamentId = id;
+			return id;
+		} catch {
+			return tableId;
+		}
+	}
+
+	async function refreshTourneyDetail(force = false): Promise<void> {
+		const t = live.tournament;
+		if (!t) {
+			tourneyDetail = null;
+			resolvedTournamentId = null;
+			tourneyResolvedForTable = null;
+			return;
+		}
+		const nowMs = Date.now();
+		if (!force && nowMs - tourneyLastFetchAt < 1500) return;
+		tourneyLastFetchAt = nowMs;
+		const seq = ++tourneyFetchSeq;
+		const id = await resolveTournamentId(live.table_id, t.kind === 'mtt');
+		if (seq !== tourneyFetchSeq) return;
+		try {
+			const data = await fetchTournamentDetail(id, live.invite);
+			if (seq === tourneyFetchSeq) {
+				tourneyDetail = data;
+				resolvedTournamentId = data.id;
+			}
+		} catch {
+			// Fall back smoothly to TableView tournament fields until next poll.
+		}
+	}
+
+	$effect(() => {
+		const t = live.tournament;
+		const tableId = live.table_id;
+		if (!t) {
+			tourneyDetail = null;
+			resolvedTournamentId = null;
+			tourneyResolvedForTable = null;
+			return;
+		}
+		if (t.kind !== 'mtt') {
+			resolvedTournamentId = tableId;
+			tourneyResolvedForTable = tableId;
+		}
+		void refreshTourneyDetail(true);
+		const timer = setInterval(() => {
+			if (document.hidden) return;
+			const status = live.tournament?.status;
+			if (status === 'finished' || status === 'cancelled') return;
+			void refreshTourneyDetail(false);
+		}, 5000);
+		return () => clearInterval(timer);
+	});
+
+	$effect(() => {
+		const t = live.tournament;
+		if (!t) return;
+		// Refresh live standings, bubble/ITM status and PKO bounties on hand/level/elimination changes.
+		void live.hand?.hand_no;
+		void t.level;
+		void t.left;
+		void t.status;
+		untrack(() => {
+			void refreshTourneyDetail(false);
+		});
+	});
+
+	const HUD_BADGE_TONE: Record<'break' | 'h4h' | 'bubble' | 'itm', string> = {
+		break: 'border-blue-light bg-blue-deep text-blue-light',
+		h4h: 'border-gold bg-amber-deep text-gold-light',
+		bubble: 'border-gold bg-amber-deep text-gold-light',
+		itm: 'border-green-light bg-green-deep text-green-light'
+	};
+
+	async function reentryFromDock(): Promise<void> {
+		if (tourneyDockBusy) return;
+		tourneyDockBusy = true;
+		tourneyDockError = '';
+		try {
+			const res = await reenterTournament(resolvedTournamentId ?? view.table_id);
+			void connection.refreshBalance();
+			void refreshTourneyDetail(true);
+			connection.watch(res.table_id);
+		} catch (e) {
+			tourneyDockError = e instanceof Error ? e.message : String(e);
+		} finally {
+			tourneyDockBusy = false;
+		}
+	}
+
 	function toggleTournament(event: MouseEvent) {
 		tournamentOpener = event.currentTarget as HTMLElement;
 		const next = !tournamentOpen;
@@ -525,6 +652,31 @@
 	const count = $derived(view.settings.seat_count);
 	const mine = $derived(view.you.seat);
 	const me = $derived(mine === null ? null : view.seats[mine]);
+	const tournamentHrefId = $derived(resolvedTournamentId ?? view.table_id);
+	const seatBounties = $derived(seatBountyMap(tourneyDetail, view.table_id));
+	const fallbackTourneyMetrics = $derived(
+		view.tournament ? liveTableMetrics(view.seats, mine) : null
+	);
+	const hudAvgStack = $derived(
+		tourneyDetail?.average_stack ?? fallbackTourneyMetrics?.avgStack ?? 0
+	);
+	const hudRank = $derived(tourneyDetail?.viewer.rank ?? fallbackTourneyMetrics?.rank ?? null);
+	const hudRemaining = $derived(
+		tourneyDetail?.remaining_count ?? view.tournament?.left ?? fallbackTourneyMetrics?.count ?? 0
+	);
+	const hudBadge = $derived(hudStatusBadge(tourneyDetail));
+	const hudIsBba = $derived(tourneyDetail?.ante_mode === 'bba');
+	const hudCountdown = $derived.by(() => {
+		const t = view.tournament;
+		if (!t || t.status !== 'running') return null;
+		if (tourneyDetail?.on_break && tourneyDetail.break_ends_at !== null) {
+			return { label: `Break ${clockText(tourneyDetail.break_ends_at, now)}`, breakMode: true };
+		}
+		if (t.next_level_at !== null) {
+			return { label: `Next ${clockText(t.next_level_at, now)}`, breakMode: false };
+		}
+		return null;
+	});
 	const hand = $derived(view.hand);
 	const result = $derived(hand?.result ?? null);
 	const inHand = $derived(inHandAt(view));
@@ -1156,8 +1308,12 @@
 			: 'grid-cols-[minmax(0,1fr)_360px] grid-rows-[auto_auto_auto_1fr_auto] gap-x-8 gap-y-6 lap:grid-cols-[minmax(0,1fr)_300px] tall:grid-cols-1 tall:grid-rows-none phone:gap-4 side:grid-cols-[minmax(0,1fr)_256px] side:grid-rows-[auto_minmax(0,1fr)_auto_auto_auto] side:gap-x-4 side:gap-y-0 phone:[--zone:calc(176px_+_env(safe-area-inset-bottom))] pocket:[--zone:calc(172px_+_env(safe-area-inset-bottom))]',
 		!compact &&
 			(hasSwitcher
-				? 'phone:[--above:184px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_108px)]'
-				: 'phone:[--above:132px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_56px)]'),
+				? view.tournament
+					? 'phone:[--above:212px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_136px)]'
+					: 'phone:[--above:184px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_108px)]'
+				: view.tournament
+					? 'phone:[--above:160px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_84px)]'
+					: 'phone:[--above:132px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_56px)]'),
 		compact && focused && 'outline-2 outline-gold',
 		compact && !focused && myTurn && 'animate-nudge outline-2 outline-amber'
 	]}
@@ -1220,6 +1376,71 @@
 			>
 				{tournamentTag(view.tournament)}
 			</button>
+			<!-- Always-visible live tournament HUD (P16.1, P16.2): next-level/break clock,
+			     BBA indicator, average stack, viewer rank, bubble/H4H/ITM/break badge & lobby link. -->
+			<div
+				class="tournament-hud flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-deep-slate bg-ink px-3 py-1 text-xs text-paper-shade phone:px-2"
+				role="group"
+				aria-label="Tournament HUD"
+				data-tournament-hud
+			>
+				{#if hudCountdown}
+					<span
+						class={[
+							'whitespace-nowrap',
+							hudCountdown.breakMode ? 'text-blue-light' : 'text-gold-light'
+						]}
+						data-hud-clock
+						aria-live="off"
+					>
+						{hudCountdown.label}
+					</span>
+				{/if}
+				{#if hudIsBba}
+					<span
+						class="rounded-[4px] border border-blue-light bg-blue-deep px-2 text-xs whitespace-nowrap text-blue-light"
+						data-hud-bba
+						title="Big-Blind Ante active"
+					>
+						BBA
+					</span>
+				{/if}
+				{#if view.tournament.status === 'running' && hudAvgStack > 0}
+					<span class="whitespace-nowrap text-mist" data-hud-avg>
+						Avg <strong class="text-paper">{fmt(hudAvgStack)}</strong>
+					</span>
+				{/if}
+				{#if view.tournament.status === 'running' && hudRank !== null && hudRemaining > 0}
+					<span class="whitespace-nowrap text-gold-light" data-hud-rank>
+						{hudRank} / {hudRemaining}
+					</span>
+				{/if}
+				{#if hudBadge}
+					<span
+						class="rounded-[4px] border px-2 text-xs whitespace-nowrap {HUD_BADGE_TONE[
+							hudBadge.kind
+						]}"
+						data-hud-status={hudBadge.kind}
+					>
+						{hudBadge.label}
+					</span>
+				{/if}
+				{#if tourneyDetail?.pko}
+					<span
+						class="rounded-[4px] border border-gold bg-amber-deep px-2 text-xs whitespace-nowrap text-gold-light"
+						data-hud-pko
+					>
+						PKO
+					</span>
+				{/if}
+				<a
+					class="whitespace-nowrap text-gold-light underline hover:text-gold"
+					href={resolve('/tournaments/[id]', { id: tournamentHrefId })}
+					data-hud-lobby
+				>
+					Lobby
+				</a>
+			</div>
 		{/if}
 		<!-- A phone's bar has no room beside voice's buttons: there the hand log's heading has it. -->
 		<button
@@ -1287,7 +1508,7 @@
 				view.settings.big_blind,
 				view.settings.ante,
 				preferences.displayInBb
-			)}
+			)}{#if hudIsBba && view.settings.ante > 0}&#32;BBA{/if}
 		</div>
 		<button
 			type="button"
@@ -1384,10 +1605,20 @@
 				<TournamentPanel
 					info={view.tournament}
 					tableId={view.table_id}
+					tournamentId={tournamentHrefId}
+					detail={tourneyDetail}
 					serverTime={view.server_time}
 					seated={me !== null}
 					onclose={closeTournament}
 					onleft={() => void connection.refreshBalance()}
+					onwatch={(targetTableId) => {
+						closeTournament();
+						connection.watch(targetTableId);
+					}}
+					onrefresh={() => {
+						void connection.refreshBalance();
+						void refreshTourneyDetail(true);
+					}}
 				/>
 			</div>
 		{/if}
@@ -1765,6 +1996,7 @@
 						displayInBb={preferences.displayInBb}
 						noteTag={seatNote?.tag ?? null}
 						noteText={seatNote?.note ?? null}
+						bounty={seatBounties.get(seat) ?? null}
 						onselect={info.kind === 'human' && seat !== mine ? () => pick(seat) : undefined}
 					/>
 					{#if info.bet > 0 && !result}
@@ -1848,6 +2080,27 @@
 							? 'You are watching. Register from the lobby to take a seat.'
 							: 'You are watching this tournament.'}
 					</p>
+					<div class="flex flex-wrap items-center justify-center gap-3">
+						{#if tourneyDetail?.viewer.can_reentry}
+							<button
+								type="button"
+								class="ui-btn small amber reentry-btn"
+								disabled={tourneyDockBusy}
+								onclick={reentryFromDock}
+							>
+								Re-enter · {buyInChoice(tourneyDetail.buy_in)}
+							</button>
+						{/if}
+						<a
+							class="ui-btn small blue no-underline"
+							href={resolve('/tournaments/[id]', { id: tournamentHrefId })}
+						>
+							Tournament lobby
+						</a>
+					</div>
+					{#if tourneyDockError}
+						<p class="text-s text-red-light" role="alert">{tourneyDockError}</p>
+					{/if}
 				{:else if hold?.ready}
 					<p role="status">{joinLine(view, holdLeft, short)}</p>
 					<form

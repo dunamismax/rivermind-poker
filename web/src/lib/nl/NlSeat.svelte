@@ -7,6 +7,7 @@
 	import { clockLeft } from './layout.ts';
 	import { NOTE_TAG_META, type PlayerNoteTag } from './notes.ts';
 	import { type ActionBadge } from './table.ts';
+	import { bountyText } from './tournament.ts';
 	import TableCard from './TableCard.svelte';
 	import type { SeatVoice } from './voice.svelte.ts';
 	import { SEAT_VOICE_TEXT, seatVoiceText } from './voice-words.ts';
@@ -32,6 +33,7 @@
 		displayInBb = false,
 		noteTag = null,
 		noteText = null,
+		bounty = null,
 		onselect
 	}: {
 		info: SeatInfo;
@@ -68,6 +70,8 @@
 		noteTag?: PlayerNoteTag | null;
 		/** Private note text saved by the viewer (used for tooltip & indicator only, P14.2). */
 		noteText?: string | null;
+		/** Live PKO play-chip bounty for this seat in a Progressive Knockout tournament (P16.2). */
+		bounty?: number | null;
 		/** Opens the menu to mute, block, report, tag or note this player; set only for other people. */
 		onselect?: () => void;
 	} = $props();
@@ -377,6 +381,15 @@
 					Bot{#if !info.name.startsWith(botLabel(info.bot))}<span class="kind phone:hidden">
 							· {botLabel(info.bot)}
 						</span>{/if}
+				</span>
+			{/if}
+			{#if bounty !== null && bounty > 0}
+				<span
+					class="bounty border border-gold bg-amber-deep text-gold-light {tag}"
+					data-pko-bounty={bounty}
+					title="PKO play-chip bounty: {bounty.toLocaleString('en-US')} play chips"
+				>
+					{bountyText(bounty)}
 				</span>
 			{/if}
 			{#if status}<span class="status text-paper-shade {tag}">{status}</span>{/if}

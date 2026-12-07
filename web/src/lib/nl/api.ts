@@ -50,9 +50,16 @@ import type {
 	ClubLeaderboardResponse,
 	ClubListResponse,
 	ClubRole,
-	NewTableWithClubRequest,
-	NewTournamentWithClubRequest
+	NewTableWithClubRequest
 } from './clubs.ts';
+import type {
+	CreateScheduledTournamentInput,
+	ExtendedNewTournamentRequest,
+	ScheduledTournamentView,
+	TournamentAddonResponse,
+	TournamentDetailResponse,
+	TournamentReentryResponse
+} from './tournament.ts';
 import type {
 	AllDrillId,
 	DeepCoachAdvice,
@@ -976,11 +983,11 @@ export async function fetchVoiceToken(
 	return value as VoiceTokenResponse;
 }
 
-// Tournaments (P11.6)
+// Tournaments (P11.6, P16.1, P16.2)
 
-/** Make a Sit-and-Go or MTT (optionally club-scoped via `club_id`); the session's player registers. */
+/** Make a Sit-and-Go or MTT (with optional club, preset, BBA, late-reg, re-entry, add-on, PKO); the session's player registers. */
 export async function createTournament(
-	request: NewTournamentWithClubRequest,
+	request: ExtendedNewTournamentRequest,
 	fetcher: typeof fetch = fetch
 ): Promise<NewTableResponse> {
 	const value = await post('/api/tournaments', request, fetcher);
@@ -988,6 +995,92 @@ export async function createTournament(
 		throw new ApiError('Unexpected /api/tournaments response', 201);
 	}
 	return value as unknown as NewTableResponse;
+}
+
+/** Full live tournament lobby detail (`GET /api/tournaments/:id`, P16.1, P16.2). */
+export async function fetchTournamentDetail(
+	id: string,
+	invite: string | null = null,
+	fetcher: typeof fetch = fetch
+): Promise<TournamentDetailResponse> {
+	const query = invite ? `?invite=${encodeURIComponent(invite)}` : '';
+	const value = await body(
+		await fetcher(`/api/tournaments/${encodeURIComponent(id)}${query}`, {
+			credentials: 'same-origin'
+		})
+	);
+	if (
+		!isRecord(value) ||
+		typeof value.id !== 'string' ||
+		!Array.isArray(value.blind_schedule) ||
+		!Array.isArray(value.leaderboard)
+	) {
+		throw new ApiError('Unexpected /api/tournaments/:id response', 200);
+	}
+	return value as unknown as TournamentDetailResponse;
+}
+
+/** Re-enter a running tournament after busting (`POST /api/tournaments/:id/reentry`, P16.2, D-1 play chips). */
+export async function reenterTournament(
+	id: string,
+	fetcher: typeof fetch = fetch
+): Promise<TournamentReentryResponse> {
+	const value = await post(`/api/tournaments/${encodeURIComponent(id)}/reentry`, {}, fetcher);
+	if (!isRecord(value) || typeof value.table_id !== 'string' || typeof value.seat !== 'number') {
+		throw new ApiError('Unexpected re-entry response', 200);
+	}
+	return value as unknown as TournamentReentryResponse;
+}
+
+/** Buy one play-chip add-on in a running tournament (`POST /api/tournaments/:id/addon`, P16.2, D-1 play chips). */
+export async function addonTournament(
+	id: string,
+	fetcher: typeof fetch = fetch
+): Promise<TournamentAddonResponse> {
+	const value = await post(`/api/tournaments/${encodeURIComponent(id)}/addon`, {}, fetcher);
+	if (!isRecord(value) || typeof value.chips !== 'number' || typeof value.cost !== 'number') {
+		throw new ApiError('Unexpected add-on response', 200);
+	}
+	return value as unknown as TournamentAddonResponse;
+}
+
+/** List scheduled recurring/one-shot play-money MTTs (`GET /api/tournaments/scheduled`, P16.2). */
+export async function listScheduledTournaments(
+	fetcher: typeof fetch = fetch
+): Promise<ScheduledTournamentView[]> {
+	const value = await body(
+		await fetcher('/api/tournaments/scheduled', { credentials: 'same-origin' })
+	);
+	const list = isRecord(value) ? value.scheduled : undefined;
+	if (!Array.isArray(list)) {
+		throw new ApiError('Unexpected /api/tournaments/scheduled response', 200);
+	}
+	return list as ScheduledTournamentView[];
+}
+
+/** Schedule a recurring or one-shot play-money MTT (`POST /api/tournaments/scheduled`, P16.2). */
+export async function createScheduledTournament(
+	request: CreateScheduledTournamentInput,
+	fetcher: typeof fetch = fetch
+): Promise<ScheduledTournamentView | null> {
+	const value = await post('/api/tournaments/scheduled', request, fetcher);
+	if (!isRecord(value) || !('scheduled' in value)) {
+		throw new ApiError('Unexpected create scheduled tournament response', 201);
+	}
+	return (value.scheduled as ScheduledTournamentView | null) ?? null;
+}
+
+/** Delete/cancel a scheduled MTT (`DELETE /api/tournaments/scheduled/:id`, P16.2). */
+export async function deleteScheduledTournament(
+	id: string,
+	fetcher: typeof fetch = fetch
+): Promise<void> {
+	await body(
+		await fetcher(`/api/tournaments/scheduled/${encodeURIComponent(id)}`, {
+			method: 'DELETE',
+			credentials: 'same-origin'
+		})
+	);
 }
 
 /** The tournaments to join or follow, and the player's own. */
@@ -1057,10 +1150,12 @@ export async function fetchTournamentBoard(
 	return value as unknown as TournamentBoardResponse;
 }
 
-// Push notifications (P11.5, P14.3)
+// Push notifications (P11.5, P14.3, P16.2)
 
 export interface ExtendedPushPreferences extends PushPreferences {
 	club?: boolean;
+	tournament?: boolean;
+	waitlist?: boolean;
 }
 
 export interface ExtendedPushConfigResponse extends Omit<PushConfigResponse, 'preferences'> {

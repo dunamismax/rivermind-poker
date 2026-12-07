@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { replaceState } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
@@ -119,9 +119,14 @@
 		const params = new URLSearchParams(location.search);
 		invite = params.get('invite');
 		const deepTable = params.get('table');
+		const deepTournament = params.get('tournament');
 		const deepDrill = params.get('drill');
 		const deepSeatsRaw = Number(params.get('seats'));
 		const deepStackRaw = Number(params.get('stack_bb'));
+		if (deepTournament && !deepTable && !invite) {
+			void goto(resolve('/tournaments/[id]', { id: deepTournament }));
+			return;
+		}
 		const onVisibility = () => tabAlert.update(anyMyTurn);
 		document.addEventListener('visibilitychange', onVisibility);
 		void connection

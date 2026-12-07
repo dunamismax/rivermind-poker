@@ -62,7 +62,8 @@ test('every page has no serious or critical issue', async ({ page }) => {
 		'/guest',
 		'/profile',
 		'/settings',
-		'/style'
+		'/style',
+		'/tournaments'
 	]) {
 		await page.goto(path);
 		await page.waitForLoadState('networkidle');

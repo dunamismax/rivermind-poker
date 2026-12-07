@@ -127,7 +127,14 @@
 	let tourneySpeed = $state(180);
 	let tourneyBots = $state('heuristic');
 	const MTT_SEATS = [6, 9];
-	const MTT_BOTS = new Set(['heuristic', 'medium', 'hard', 'random', 'calling_station']);
+	const MTT_BOTS = new Set([
+		'heuristic',
+		'medium',
+		'hard',
+		'lifelike',
+		'random',
+		'calling_station'
+	]);
 	$effect(() => {
 		if (tourneyKind === 'mtt' && !MTT_SEATS.includes(tourneySeats)) tourneySeats = 9;
 	});

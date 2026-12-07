@@ -71,6 +71,8 @@
 			friends: config.preferences.friends,
 			invites: config.preferences.invites,
 			club: Boolean(config.preferences.club),
+			tournament: Boolean(config.preferences.tournament),
+			waitlist: Boolean(config.preferences.waitlist),
 			[key]: on
 		};
 		void act(async () => {
@@ -82,7 +84,9 @@
 		['turn', 'My turn is about to run out while I am away'],
 		['friends', 'Someone asks to be my friend'],
 		['invites', 'A friend invites me to a table'],
-		['club', 'A member opens a game in one of my clubs']
+		['club', 'A member opens a game in one of my clubs'],
+		['tournament', 'A scheduled tournament starts in 5 minutes or moves my table'],
+		['waitlist', 'A waitlisted seat opens for me']
 	];
 </script>
 

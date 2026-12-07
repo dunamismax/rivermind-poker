@@ -144,3 +144,151 @@ test('a private multi-table tournament displays and copies its invite link', asy
 	await noOverflow(page);
 	expect(cspViolations).toEqual([]);
 });
+
+test('always-visible tournament HUD, PKO seat bounties, /tournaments/[id] lobby, railbird switcher, add-on & late reg (P16.1, P16.2)', async ({
+	page,
+	browser,
+	cspViolations
+}) => {
+	test.setTimeout(90_000);
+	await page.goto('/');
+	const section = page.getByRole('region', { name: 'Tournaments' });
+	await section.getByRole('button', { name: 'New tournament' }).click();
+	await section.getByLabel('Kind').selectOption('mtt');
+	await section.getByLabel('Players').selectOption({ label: '12 players · 2 tables of 6' });
+	await section.getByLabel('Seats a table').selectOption('6');
+	await section.getByLabel('Buy-in').selectOption({ label: '1,000 chips' });
+	await section.getByLabel('Late registration').selectOption('3');
+	await section.getByLabel('Synchronized breaks').selectOption('4');
+	await section.getByRole('checkbox', { name: /Big-Blind Ante/ }).check();
+	await section.getByRole('checkbox', { name: /PKO Bounty/ }).check();
+	await section.getByRole('checkbox', { name: /Allow re-entry/ }).check();
+	await section.getByRole('checkbox', { name: /Allow add-on/ }).check();
+	// RiverMind Lifelike is offered in the MTT bot picker when configured on the server;
+	// verify the bot select never rejects valid options and pick heuristic for fast play.
+	const botSelect = section.getByLabel('Empty seats at an early start');
+	await expect(botSelect).toBeVisible();
+	await section.getByRole('button', { name: 'Make it and take a seat' }).click();
+
+	const entry = section
+		.getByRole('listitem')
+		.filter({ hasText: '1,000-chip 12-player PKO tournament' });
+	await expect(entry).toBeVisible();
+	await expect(entry.getByRole('link', { name: 'Lobby' })).toBeVisible();
+	await entry.getByRole('button', { name: 'Start now' }).click();
+
+	const table = page.getByRole('region', { name: 'Table' });
+	await expect(table.getByRole('button', { name: 'Level 1 · 2 tables' })).toBeVisible({
+		timeout: 15_000
+	});
+
+	// Always-visible live tournament HUD in the top bar (P16.1).
+	const hud = table.locator('[data-tournament-hud]');
+	await expect(hud).toBeVisible();
+	await expect(hud.locator('[data-hud-clock]')).toContainText(/Next \d:\d\d/);
+	await expect(hud.locator('[data-hud-bba]')).toHaveText('BBA');
+	await expect(hud.locator('[data-hud-avg]')).toContainText(/Avg /);
+	await expect(hud.locator('[data-hud-rank]')).toContainText(/\d+ \/ 12/);
+	await expect(hud.locator('[data-hud-pko]')).toHaveText('PKO');
+
+	// Live per-seat PKO play-chip bounty badges appear on seats (P16.2).
+	const bountyBadges = table.locator('[data-pko-bounty]');
+	await expect(bountyBadges.first()).toBeVisible({ timeout: 10_000 });
+	await expect(bountyBadges.first()).toContainText('KO 500');
+	await noOverflow(page);
+
+	// Navigate to the dedicated Tournament Lobby (`/tournaments/[id]`) directly from the HUD.
+	const lobbyHref = await hud.locator('[data-hud-lobby]').getAttribute('href');
+	expect(lobbyHref).toMatch(/^\/tournaments\/mtt_/);
+	await hud.locator('[data-hud-lobby]').click();
+	await expect(page).toHaveURL(/\/tournaments\/mtt_/);
+
+	const detail = page.locator('[data-tournament-detail]');
+	await expect(detail).toBeVisible({ timeout: 15_000 });
+	await expect(detail).toContainText('1,500 chips');
+	await expect(detail).toContainText('Starting bounty 500 play chips');
+	await expect(detail).toContainText('Big-Blind Ante (BBA)');
+
+	// Payout tiers & blind schedule with BBA and synchronized break marker.
+	const payouts = detail.locator('[data-payout-tiers]');
+	await expect(payouts).toContainText('1st');
+	const schedule = detail.locator('[data-blind-schedule]');
+	await expect(schedule).toContainText('5-minute synchronized break after Level 4');
+	await expect(schedule).toContainText('150 BBA');
+
+	// Live chip-count leaderboard across all 12 remaining entrants with PKO bounties & Watch links.
+	const leaderboard = detail.locator('[data-tournament-leaderboard]');
+	await expect(leaderboard.locator('[data-leaderboard-row]')).toHaveCount(12);
+	await expect(leaderboard).toContainText('KO 500');
+
+	// Play-chip Add-on works cleanly from the tournament lobby.
+	const addonBtn = detail.locator('.addon-btn');
+	await expect(addonBtn).toBeVisible();
+	await addonBtn.click();
+	await expect(detail).toContainText(/Added 1,500 tournament chips/);
+	await expect(addonBtn).toHaveCount(0);
+
+	// Second player late-registers into the running MTT via `/tournaments/[id]`.
+	const lateGuest = await stranger(browser);
+	try {
+		await lateGuest.goto(lobbyHref!);
+		const lateDetail = lateGuest.locator('[data-tournament-detail]');
+		await expect(lateDetail).toBeVisible({ timeout: 15_000 });
+		const lateRegBtn = lateDetail.getByRole('button', { name: /Late register · 1,000 chips/ });
+		await expect(lateRegBtn).toBeVisible();
+		await lateRegBtn.click();
+		await expect(lateDetail.getByRole('button', { name: 'Open my table' })).toBeVisible({
+			timeout: 15_000
+		});
+		await noOverflow(lateGuest);
+	} finally {
+		await lateGuest.context().close();
+	}
+
+	// MTT Railbird table switcher shows all open tables and lets the user jump to another table.
+	const switcher = detail.locator('[data-railbird-switcher]');
+	await expect(switcher.locator('[data-railbird-table]')).toHaveCount(2);
+	const watchOther = switcher.getByRole('link', { name: 'Watch table' }).first();
+	await expect(watchOther).toBeVisible();
+	await watchOther.click();
+	await expect(page).toHaveURL(/\/\?table=/);
+	await expect(page.getByRole('region', { name: 'Table' })).toBeVisible({ timeout: 15_000 });
+	await noOverflow(page);
+	expect(cspViolations).toEqual([]);
+});
+
+test('scheduled play-money MTTs list recurring events and structure presets configure Hyper-Turbo & Shootout (P16.2)', async ({
+	page,
+	cspViolations
+}) => {
+	await page.goto('/');
+	const section = page.getByRole('region', { name: 'Tournaments' });
+
+	// Scheduled recurring play-money MTTs section displays countdowns & lets hosts schedule/remove.
+	const scheduled = section.locator('[data-scheduled-mtts]');
+	await expect(scheduled).toBeVisible();
+
+	await scheduled.getByRole('button', { name: 'Schedule MTT' }).click();
+	await scheduled.getByLabel('Event name').fill('Test Nightly Turbo');
+	await scheduled.getByRole('button', { name: 'Save scheduled MTT' }).click();
+	const customRow = scheduled.getByRole('listitem').filter({ hasText: 'Test Nightly Turbo' });
+	await expect(customRow).toBeVisible();
+	await expect(customRow.locator('[data-scheduled-countdown]')).toContainText(/Starts in /);
+	await customRow.getByRole('button', { name: 'Remove' }).click();
+	await expect(customRow).toHaveCount(0);
+
+	// Hyper-Turbo preset creates a 500-chip, 90-second-level Sit & Go.
+	await section.getByRole('button', { name: 'New tournament' }).click();
+	await section.getByLabel('Structure').selectOption('hyper');
+	await section.getByRole('button', { name: 'Make it and take a seat' }).click();
+	const table = page.getByRole('region', { name: 'Table' });
+	const hud = table.locator('[data-tournament-hud]');
+	await expect(hud).toBeVisible();
+	await hud.locator('[data-hud-lobby]').click();
+	const detail = page.locator('[data-tournament-detail]');
+	await expect(detail).toContainText('Hyper-Turbo');
+	await expect(detail).toContainText('500 chips');
+	await expect(detail).toContainText('90 s');
+	await noOverflow(page);
+	expect(cspViolations).toEqual([]);
+});

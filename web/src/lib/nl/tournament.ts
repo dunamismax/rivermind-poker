@@ -3,11 +3,239 @@
 // Play money only (D-1): a buy-in and a prize are play chips and nothing else.
 
 import type {
+	NewTournamentRequest,
 	TableSummary,
 	TournamentInfo,
 	TournamentPlace,
+	TournamentStatus,
 	TournamentTrophies
 } from '../protocol-v2.ts';
+
+export type TournamentStructure = 'standard' | 'turbo' | 'hyper' | 'shootout';
+export type AnteMode = 'classic' | 'bba';
+export type ScheduledRecurrence = 'once' | 'daily' | 'weekly';
+
+/** Bots allowed to fill MTT fields, including RiverMind Lifelike personas (P16.1). */
+export const MTT_BOTS: ReadonlySet<string> = new Set([
+	'heuristic',
+	'medium',
+	'hard',
+	'lifelike',
+	'random',
+	'calling_station'
+]);
+
+/** Allowed field sizes for Heads-Up Shootout MTTs (P16.2). */
+export const SHOOTOUT_FIELDS: readonly number[] = [4, 8, 12, 16, 18, 27, 36];
+
+/** Structure preset metadata matching server STRUCTURE_PRESETS (P16.2). */
+export const STRUCTURE_PRESETS: readonly {
+	id: TournamentStructure;
+	label: string;
+	note: string;
+	startStack: number;
+	levelSeconds: number;
+	fixedSeats?: number;
+}[] = [
+	{
+		id: 'standard',
+		label: 'Standard',
+		note: '1,500 chips · 5-min levels',
+		startStack: 1500,
+		levelSeconds: 300
+	},
+	{
+		id: 'turbo',
+		label: 'Turbo',
+		note: '1,500 chips · 3-min levels',
+		startStack: 1500,
+		levelSeconds: 180
+	},
+	{
+		id: 'hyper',
+		label: 'Hyper-Turbo',
+		note: '500 chips · 90-sec levels',
+		startStack: 500,
+		levelSeconds: 90
+	},
+	{
+		id: 'shootout',
+		label: 'Heads-Up Shootout',
+		note: '1,500 chips · 2-seat tables · 3-min levels',
+		startStack: 1500,
+		levelSeconds: 180,
+		fixedSeats: 2
+	}
+];
+
+export interface ExtendedNewTournamentRequest extends NewTournamentRequest {
+	club_id?: string | null;
+	structure?: TournamentStructure | null;
+	ante_mode?: AnteMode | null;
+	break_every_levels?: number | null;
+	break_seconds?: number | null;
+	late_reg_levels?: number | null;
+	reentry_allowed?: boolean | null;
+	max_reentries?: number | null;
+	addon_allowed?: boolean | null;
+	addon_chips?: number | null;
+	addon_cost?: number | null;
+	pko?: boolean | null;
+}
+
+export interface BlindScheduleLevel {
+	level: number;
+	small_blind: number;
+	big_blind: number;
+	ante: number;
+	ante_mode: AnteMode;
+	duration_seconds: number;
+	is_break_after: boolean;
+}
+
+export interface TournamentLeaderboardEntry {
+	rank: number;
+	name: string;
+	ref: string;
+	bot: boolean;
+	chips: number;
+	chips_bb: number;
+	table_id: string | null;
+	seat: number | null;
+	bounty: number | null;
+	bounties_won: number;
+	you: boolean;
+}
+
+export interface TournamentTableRow {
+	table_id: string;
+	name: string;
+	players: number;
+	avg_stack: number;
+	min_stack: number;
+	max_stack: number;
+	hand_in_progress: boolean;
+}
+
+export interface TournamentDetailPlace {
+	place: number;
+	name: string;
+	bot: boolean;
+	prize: number;
+	bounties_won: number;
+	you: boolean;
+}
+
+export interface TournamentViewerState {
+	registered: boolean;
+	seated: boolean;
+	eliminated: boolean;
+	rank: number | null;
+	place: number | null;
+	chips: number | null;
+	bounty: number | null;
+	bounties_won: number;
+	table_id: string | null;
+	status: 'none' | 'registered' | 'playing' | 'bubble' | 'itm' | 'eliminated';
+	reentries_used: number;
+	can_reentry: boolean;
+	can_addon: boolean;
+}
+
+export interface TournamentDetailResponse {
+	id: string;
+	name: string;
+	kind: 'sng' | 'mtt';
+	status: TournamentStatus;
+	private: boolean;
+	club_id: string | null;
+	structure: TournamentStructure;
+	ante_mode: AnteMode;
+	starting_stack: number;
+	buy_in: number;
+	level_seconds: number;
+	break_every_levels: number;
+	break_seconds: number;
+	on_break: boolean;
+	break_ends_at: number | null;
+	late_reg_levels: number;
+	late_reg_open: boolean;
+	reentry_allowed: boolean;
+	max_reentries: number;
+	addon_allowed: boolean;
+	addon_chips: number;
+	addon_cost: number;
+	pko: boolean;
+	starting_bounty: number;
+	hand_for_hand: boolean;
+	bubble: boolean;
+	remaining_count: number;
+	paid_places: number;
+	average_stack: number;
+	average_stack_bb: number;
+	blind_schedule: BlindScheduleLevel[];
+	payout_tiers: { place: number; percent: number; prize: number }[];
+	leaderboard: TournamentLeaderboardEntry[];
+	table_ids: string[];
+	tables: TournamentTableRow[];
+	places: TournamentDetailPlace[];
+	viewer: TournamentViewerState;
+	tournament: TournamentInfo;
+}
+
+export interface ScheduledTournamentView {
+	id: string;
+	name: string;
+	recurrence: ScheduledRecurrence;
+	next_start_at: number;
+	starts_in_seconds: number;
+	seats: number;
+	field: number;
+	buy_in: number;
+	level_seconds: number;
+	structure: TournamentStructure;
+	ante_mode: AnteMode;
+	bots: string | null;
+	late_reg_levels: number;
+	reentry_allowed: boolean;
+	addon_allowed: boolean;
+	pko: boolean;
+	break_every_levels: number;
+	club_id: string | null;
+	active_tournament_id: string | null;
+	registered_count: number;
+	registered: boolean;
+	can_delete: boolean;
+}
+
+export interface CreateScheduledTournamentInput {
+	name: string;
+	recurrence: ScheduledRecurrence;
+	next_start_at: number;
+	seats?: number;
+	field?: number;
+	buy_in?: number;
+	level_seconds?: number;
+	structure?: TournamentStructure;
+	ante_mode?: AnteMode;
+	bots?: string | null;
+	late_reg_levels?: number;
+	reentry_allowed?: boolean;
+	addon_allowed?: boolean;
+	pko?: boolean;
+	break_every_levels?: number;
+	club_id?: string | null;
+}
+
+export interface TournamentReentryResponse {
+	table_id: string;
+	seat: number;
+}
+
+export interface TournamentAddonResponse {
+	chips: number;
+	cost: number;
+}
 
 export const TOURNAMENT_NOTE =
 	'Sit & Go and multi-table tournaments: everyone starts with the same tournament chips and the blinds go up every few minutes until one player has them all. The buy-in and prizes are play chips.';
@@ -108,6 +336,7 @@ export function buyInChoice(chips: number): string {
 
 /** A level length's label. */
 export function speedChoice(seconds: number): string {
+	if (seconds <= 90) return `Hyper-Turbo · ${seconds}-second levels`;
 	return seconds <= 180
 		? `Turbo · ${seconds / 60}-minute levels`
 		: `Regular · ${seconds / 60}-minute levels`;
@@ -154,4 +383,125 @@ export function trophiesLine(t: TournamentTrophies | null | undefined): string |
 	if (!t || t.played === 0) return null;
 	const net = t.net > 0 ? `+${commas(t.net)}` : commas(t.net);
 	return `Tournaments: ${t.played} played, ${t.wins} ${t.wins === 1 ? 'win' : 'wins'}, ${t.cashes} in the money, prizes less entries ${net}`;
+}
+
+/** Human-readable structure preset label (P16.2). */
+export function structureLabel(structure: TournamentStructure): string {
+	switch (structure) {
+		case 'standard':
+			return 'Standard';
+		case 'turbo':
+			return 'Turbo';
+		case 'hyper':
+			return 'Hyper-Turbo';
+		case 'shootout':
+			return 'Heads-Up Shootout';
+	}
+}
+
+/** Human-readable recurrence label for scheduled MTTs (P16.2). */
+export function recurrenceLabel(recurrence: ScheduledRecurrence): string {
+	switch (recurrence) {
+		case 'daily':
+			return 'Daily';
+		case 'weekly':
+			return 'Weekly';
+		case 'once':
+			return 'One-time';
+	}
+}
+
+/** Short level duration label for blind schedules (P16.1). */
+export function durationText(seconds: number): string {
+	if (seconds < 120 || seconds % 60 !== 0) return `${seconds} s`;
+	return `${seconds / 60} min`;
+}
+
+/** Compact countdown label for scheduled tournaments (P16.2). */
+export function countdownText(seconds: number): string {
+	const left = Math.max(0, Math.ceil(seconds));
+	if (left === 0) return 'Starting now';
+	if (left < 3600) {
+		return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+	}
+	const hours = Math.floor(left / 3600);
+	const mins = Math.floor((left % 3600) / 60);
+	if (hours < 24) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+	const days = Math.floor(hours / 24);
+	const remHours = hours % 24;
+	return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+export type TournamentHudBadgeKind = 'break' | 'h4h' | 'bubble' | 'itm';
+
+/** Highest-priority tournament status badge for the live HUD and lobby (P16.1). */
+export function hudStatusBadge(
+	detail: Pick<
+		TournamentDetailResponse,
+		| 'status'
+		| 'on_break'
+		| 'hand_for_hand'
+		| 'bubble'
+		| 'paid_places'
+		| 'remaining_count'
+		| 'late_reg_open'
+	> | null
+): { label: string; kind: TournamentHudBadgeKind } | null {
+	if (!detail || detail.status !== 'running') return null;
+	if (detail.on_break) return { label: 'On break', kind: 'break' };
+	if (detail.hand_for_hand) return { label: 'Hand-for-hand', kind: 'h4h' };
+	if (detail.bubble) return { label: 'Bubble', kind: 'bubble' };
+	if (
+		detail.paid_places > 0 &&
+		!detail.late_reg_open &&
+		detail.remaining_count <= detail.paid_places
+	) {
+		return { label: 'ITM', kind: 'itm' };
+	}
+	return null;
+}
+
+/** Map seat index -> live PKO play-chip bounty for a table from `TournamentDetailResponse` (P16.2). */
+export function seatBountyMap(
+	detail: TournamentDetailResponse | null,
+	tableId: string
+): ReadonlyMap<number, number> {
+	const map = new Map<number, number>();
+	if (!detail || !detail.pko) return map;
+	for (const row of detail.leaderboard) {
+		if (row.table_id === tableId && row.seat !== null && row.bounty !== null && row.bounty > 0) {
+			map.set(row.seat, row.bounty);
+		}
+	}
+	return map;
+}
+
+/** Crisp per-seat PKO play-chip bounty label (P16.2). */
+export function bountyText(amount: number): string {
+	return `KO ${commas(amount)}`;
+}
+
+/** Immediate table-level average stack and viewer rank fallback before detail loads (P16.1). */
+export function liveTableMetrics(
+	seats: readonly ({ stack: number; bet: number } | null)[],
+	yourSeat: number | null
+): { avgStack: number; rank: number | null; count: number } {
+	const stacks: { seat: number; chips: number }[] = [];
+	for (let i = 0; i < seats.length; i++) {
+		const s = seats[i];
+		if (!s) continue;
+		const chips = s.stack + s.bet;
+		if (chips > 0) stacks.push({ seat: i, chips });
+	}
+	if (!stacks.length) return { avgStack: 0, rank: null, count: 0 };
+	const total = stacks.reduce((sum, s) => sum + s.chips, 0);
+	const avgStack = Math.round(total / stacks.length);
+	let rank: number | null = null;
+	if (yourSeat !== null) {
+		const mine = stacks.find((s) => s.seat === yourSeat);
+		if (mine) {
+			rank = 1 + stacks.filter((s) => s.chips > mine.chips).length;
+		}
+	}
+	return { avgStack, rank, count: stacks.length };
 }
