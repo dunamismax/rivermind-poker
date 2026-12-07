@@ -15,6 +15,147 @@
 # crates/: cargo run --release --bin engine-reference -- rules
 # (cargo test fails while it is stale).
 
+# Opt-in private Run It Twice hands (P14.1, rule 14, approved under D-41).
+# Kept in a dedicated section so `rules.json` (standard single-board fixtures)
+# stays byte-identical while every Run It Twice rule is held by hand-worked tests.
+
+[[run_it_twice_hand]]
+name = "run it twice pre-flop all-in split"
+rule = "14.1, 14.2, 14.3"
+stacks = "1000 1000"
+button = 0
+holes = { 0 = "Ah Ad", 1 = "Kh Kd" }
+board = "2c 7d 9h Js 3s"
+board_two = "Kc 4d 8h Ts 6c"
+script = "S0:a S1:c"
+final = "1000 1000"
+pots = [[2000, [1, 0], [1000, 1000]]]
+run1_pots = [[1000, [0], [1000]]]
+run2_pots = [[1000, [1], [1000]]]
+shown = [1, 0]
+mucked = []
+tabled = true
+
+[[run_it_twice_hand]]
+name = "run it twice flop all-in shared flop"
+rule = "14.1, 14.2, 14.3"
+stacks = "1000 1000"
+button = 0
+holes = { 0 = "As Ks", 1 = "Qh Qd" }
+board = "9s 4s 2d 5s 8c"
+board_two = "9s 4s 2d Tc 3h"
+script = "S0:c S1:k S1:b100 S0:a S1:c"
+final = "1000 1000"
+pots = [[2000, [1, 0], [1000, 1000]]]
+run1_pots = [[1000, [0], [1000]]]
+run2_pots = [[1000, [1], [1000]]]
+shown = [1, 0]
+mucked = []
+tabled = true
+
+[[run_it_twice_hand]]
+name = "run it twice turn all-in sweep"
+rule = "14.1, 14.2, 14.3"
+stacks = "1000 1000"
+button = 0
+holes = { 0 = "Ah Ad", 1 = "Kc Qc" }
+board = "2c 7c 9d 4h 3s"
+board_two = "2c 7c 9d 4h 8d"
+script = "S0:c S1:k S1:k S0:k S1:b100 S0:a S1:c"
+final = "2000 0"
+pots = [[2000, [0], [2000]]]
+run1_pots = [[1000, [0], [1000]]]
+run2_pots = [[1000, [0], [1000]]]
+shown = [1, 0]
+mucked = []
+tabled = true
+
+[[run_it_twice_hand]]
+name = "run it twice odd pot chip goes to board 1"
+rule = "14.3, 11.2"
+ante = 1
+stacks = "101 101 101"
+button = 0
+holes = { 1 = "Kh Kd", 2 = "Ah Ad" }
+board = "2c 7d 9h Js 3s"
+board_two = "Kc 4d 8h Ts 6c"
+script = "S0:f S1:c"
+final = "100 101 102"
+pots = [[203, [1, 2], [101, 102]]]
+run1_pots = [[102, [2], [102]]]
+run2_pots = [[101, [1], [101]]]
+shown = [1, 2]
+mucked = []
+tabled = true
+
+[[run_it_twice_hand]]
+name = "run it twice odd chip within board tie goes left of button"
+rule = "14.3, 11.2"
+ante = 1
+stacks = "102 102 102"
+button = 0
+holes = { 1 = "2c 3d", 2 = "2d 3c" }
+board = "Ts Jh Qd Kc Ah"
+board_two = "9s Th Jd Qc Kh"
+script = "S0:f S1:a S2:c"
+final = "101 103 102"
+pots = [[205, [1, 2], [103, 102]]]
+run1_pots = [[103, [1, 2], [52, 51]]]
+run2_pots = [[102, [1, 2], [51, 51]]]
+shown = [1, 2]
+mucked = []
+tabled = true
+
+[[run_it_twice_hand]]
+name = "run it twice multiway side pots split independently"
+rule = "14.3, 9.2"
+stacks = "100 300 600 600 1000"
+button = 4
+holes = { 0 = "Td Tc", 1 = "Ah Ad", 2 = "Kh Kd", 3 = "Qh Qd", 4 = "5c 6d" }
+board = "2c 7d 9h Js 3s"
+board_two = "Qs 8c 4d 5h 6s"
+script = "S2:r200 S3:c S4:c S0:a S1:a S2:a S3:a S4:f"
+final = "0 600 300 900 800"
+pots = [[500, [1, 3], [250, 250]], [700, [1, 3], [350, 350]], [600, [2, 3], [300, 300]]]
+run1_pots = [[250, [1], [250]], [350, [1], [350]], [300, [2], [300]]]
+run2_pots = [[250, [3], [250]], [350, [3], [350]], [300, [3], [300]]]
+shown = [0, 1, 2, 3]
+mucked = []
+tabled = true
+
+[[run_it_twice_hand]]
+name = "run it twice uncalled bet returned before split"
+rule = "14.3, 9.1"
+stacks = "1000 400"
+button = 0
+holes = { 0 = "Ah Ad", 1 = "Kh Kd" }
+board = "2c 7d 9h Js 3s"
+board_two = "Kc 4d 8h Ts 6c"
+script = "S0:a S1:c"
+final = "1000 400"
+pots = [[800, [1, 0], [400, 400]]]
+run1_pots = [[400, [0], [400]]]
+run2_pots = [[400, [1], [400]]]
+uncalled = [0, 600]
+shown = [1, 0]
+mucked = []
+tabled = true
+
+[[run_it_twice_hand]]
+name = "run it twice all-in on river uses single board"
+rule = "14.1"
+stacks = "1000 1000"
+button = 0
+holes = { 0 = "Ah Ad", 1 = "Kh Kd" }
+board = "2c 7d 9h Js 3s"
+board_two = ""
+script = "S0:c S1:k S1:k S0:k S1:k S0:k S1:b100 S0:a S1:c"
+final = "2000 0"
+pots = [[2000, [0], [2000]]]
+shown = [1, 0]
+mucked = []
+tabled = true
+
 [[hand]]
 name = "fold to the big blind"
 rule = "9.1"

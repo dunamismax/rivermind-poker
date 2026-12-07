@@ -206,6 +206,41 @@ The pots add up to the 1,800 contributed. If B has the best hand, B wins the mai
 
 **Example (away).** Three players are dealt in and S0 disconnects. S0 times out or is folded out of three hands in a row, so S0 is sat out when the third ends and is not dealt into the fourth.
 
+## 14. Opt-in private house rules: Run It Twice and Rabbit Hunting
+
+Under settled decision **D-41** (`P14.1`), private home-game tables may enable two strictly opt-in house rules: **Run It Twice** and **Rabbit Hunting**. Neither is ever offered on public cash tables, practice tables, Sit & Go or Multi-Table Tournaments, or global leaderboards; both default to off.
+
+### Run It Twice
+
+14.1. **Eligibility and unanimous consent.** When a private table enables Run It Twice and betting ends under rule 6.4 (at most one non-folded player still holds chips and has matched the current bet) **before the river** (zero, three or four board cards dealt), the remaining live players may unanimously consent to run the remaining board cards twice. If any live player declines, or if betting ends on the river (five board cards already dealt) or by folds (rule 6.5), the hand settles as a single board under rules 9 to 12. All live hands are turned face up before either run is dealt (rule 12.1).
+
+14.2. **Dealing two independent boards from one deck.** Both boards share every street already dealt before the all-in and deal only the remaining streets independently from the same single shuffled 52-card deck (preserving D-8 cryptographic dealing and deal-proof verification). Board 1 uses the standard positions of rule 1.4 (`2n + 1` to `2n + 7`, with its usual burn cards). Board 2 continues immediately from `d[2n + 8]`, burning one card before each remaining street it deals:
+
+| All-in street | Shared prefix | Board 1 remaining positions | Board 2 remaining positions (burns) |
+| --- | --- | --- | --- |
+| Pre-flop (0 cards) | None | Flop `2n+1..2n+3`, turn `2n+5`, river `2n+7` | Burn `2n+8`, flop `2n+9..2n+11`; burn `2n+12`, turn `2n+13`; burn `2n+14`, river `2n+15` |
+| Flop (3 cards) | Flop `2n+1..2n+3` | Turn `2n+5`, river `2n+7` | Burn `2n+8`, turn `2n+9`; burn `2n+10`, river `2n+11` |
+| Turn (4 cards) | Flop + turn | River `2n+7` | Burn `2n+8`, river `2n+9` |
+
+Even at nine seats (`n = 9`) with a pre-flop all-in, a hand uses at most `2n + 16 = 34` cards of the 52-card deck, and every dealt card is strictly distinct.
+
+14.3. **Splitting main and side pots, and odd chips.** Uncalled bets are returned first under rule 9.1, and the main pot and any side pots are formed under rule 9.2. Each pot of size *P* is then split independently into two halves:
+
+- **Board 1** plays for `⌈P / 2⌉ = P − ⌊P / 2⌋` (any odd chip from halving the pot goes to Board 1).
+- **Board 2** plays for `⌊P / 2⌋`.
+
+Within each board's half of each pot, the best five-card hand among the players eligible for that pot wins that half, and any tie within a board distributes odd chips one at a time clockwise from the first seat left of the button (rule 11.2). Because `⌈P / 2⌉ + ⌊P / 2⌋ = P` for every pot, total chips are strictly conserved.
+
+**Example (pre-flop split).** Heads-up, S0 (button) holds A♥ A♦ and S1 holds K♥ K♦, both all-in pre-flop for 1,000 each (pot 2,000). Board 1 is `2♣ 7♦ 9♥ J♠ 3♠` (S0 wins 1,000) and Board 2 is `K♣ 4♦ 8♥ T♠ 6♣` (S1 makes three kings and wins 1,000). Final stacks are 1,000 each.
+
+**Example (odd pot chip and clockwise tie).** Three players post an ante of 1 (blinds 50/100, button S0, stacks 101 each). S0 folds, S1 calls all-in, and S2 is all-in as the big blind for a pot of 203. Board 1 plays for 102 and Board 2 for 101. If S2 wins Board 1 and S1 wins Board 2, S2 receives 102 and S1 receives 101 (final stacks 100, 101, 102). If instead the pot is 205 (Board 1: 103, Board 2: 102) and both boards tie, Board 1's odd chip goes clockwise from left of the button to S1 (52 and 51) while Board 2 splits 51 and 51, giving S1 103 and S2 102.
+
+**Example (multi-way side pots).** Five players build a main pot of 500 (S0–S3), side pot 1 of 700 (S1–S3) and side pot 2 of 600 (S2–S3), with S4 folded. Each pot splits independently: Main 250/250, Side 1 350/350, Side 2 300/300. If S1 wins Main and Side 1 on Board 1 (600), S2 wins Side 2 on Board 1 (300), and S3 makes a set of queens to sweep all three pots on Board 2 (900), final payouts are S0 0, S1 600, S2 300, S3 900.
+
+### Rabbit Hunting
+
+14.4. **Opt-in post-fold reveal.** When a private table enables Rabbit Hunting and a hand ends before the river because every opponent folded (rule 6.5), a seated player may request a reveal of the single next board street that would have been dealt from the same committed deck (rule 1.4: flop `d[2n+1..2n+3]` after a pre-flop fold, turn `d[2n+5]` after a flop fold, or river `d[2n+7]` after a turn fold). Rabbit Hunting never reveals folded hole cards, never changes the pot or payouts, and preserves the committed deck order for D-8 deal-proof transparency.
+
 ## Choices
 
 These are the points where card rooms differ, with the option this game uses.
@@ -223,4 +258,5 @@ These are the points where card rooms differ, with the option this game uses.
 | Timeout action | Check if possible, otherwise fold (rule 13.1) | Always fold | The plan’s default; never folds a free hand. |
 | Time bank | 30 seconds, regaining 2 per hand; not used while disconnected (rule 13.1 and 13.2) | A fixed bank per session, or none | Lets players think on big decisions without letting a missing player stall the table. |
 | Bots and people | Bots fill the seats people leave and give them up to people who want them (rule 2.4) | Separate tables for bots and people; bots only on request | There is always a game to join, and a table of people never waits on a bot. Bots are always labelled (D-7). |
-| Straddles, run it twice, insurance, rake | None | Various | Not part of 1.0; play money has no rake. |
+| Opt-in private house rules (Run It Twice, Rabbit Hunting) | Opt-in per private table only (section 14, D-41); never on public cash, tournaments or leaderboards | Always off, or enabled on public tables | Lets friend home games run it twice (unanimous consent, single committed deck) and rabbit hunt after folds while keeping public cash, tournaments, bots and leaderboards standard. |
+| Straddles, insurance, rake | None | Various | Not part of RiverMind; play money has no rake (D-1). |

@@ -172,6 +172,44 @@ pub fn check_state(state: &HandState, total: i64) -> Result<(), String> {
     } else if live.len() != 1 {
         return Err("a hand without showdown has one player left".into());
     }
+    if result.runs.is_empty() {
+        if state.second_board.is_some() {
+            return Err("second_board set without Run It Twice outcomes".into());
+        }
+    } else {
+        if result.runs.len() != 2 || !result.showdown || !result.tabled || !state.config.run_it_twice {
+            return Err("invalid Run It Twice outcome shape".into());
+        }
+        let Some(board_two) = &state.second_board else {
+            return Err("Run It Twice outcome missing second_board".into());
+        };
+        if result.runs[0].board != state.board || result.runs[1].board != *board_two || board_two.len() != 5 {
+            return Err("Run It Twice boards do not match state".into());
+        }
+        if result.runs[0].pots.len() != result.pots.len() || result.runs[1].pots.len() != result.pots.len() {
+            return Err("Run It Twice pot count mismatch".into());
+        }
+        for (i, pot) in result.pots.iter().enumerate() {
+            let p1 = &result.runs[0].pots[i];
+            let p2 = &result.runs[1].pots[i];
+            let half_two = pot.amount / 2;
+            let half_one = pot.amount - half_two;
+            if p1.amount != half_one || p2.amount != half_two {
+                return Err("Run It Twice pot split mismatch".into());
+            }
+            if p1.shares.iter().sum::<i64>() != p1.amount || p2.shares.iter().sum::<i64>() != p2.amount {
+                return Err("Run It Twice per-run pot shares do not sum to half".into());
+            }
+            if pot.shares.iter().sum::<i64>() != pot.amount {
+                return Err("Run It Twice combined pot shares do not sum to pot".into());
+            }
+        }
+        for seat in 0..state.num_seats() {
+            if result.runs[0].winnings[seat] + result.runs[1].winnings[seat] != result.winnings[seat] {
+                return Err("Run It Twice per-run winnings do not sum to total winnings".into());
+            }
+        }
+    }
     Ok(())
 }
 
@@ -180,6 +218,48 @@ pub fn shuffled_deck(rng: &mut PythonRandom) -> Vec<Card> {
     let mut deck: Vec<Card> = (0..52).collect();
     rng.shuffle(&mut deck);
     deck
+}
+
+/// Play one random hand with opt-in Run It Twice enabled, checking all
+/// standard and Run It Twice invariants after every action.
+pub fn play_random_hand_run_it_twice(
+    num_seats: usize,
+    rng: &mut PythonRandom,
+    check_illegal: bool,
+) -> Result<HandState, String> {
+    let config = random_config(rng).with_run_it_twice(true);
+    let stacks = random_stacks(num_seats, &config, rng);
+    let dealt: Vec<usize> = (0..num_seats).filter(|&s| stacks[s].is_some_and(|s| s > 0)).collect();
+    let button = *rng.choice(&dealt);
+    let deck = shuffled_deck(rng);
+    let mut state = start_hand(config, &stacks, button, &deck).map_err(|e| e.to_string())?;
+    let total: i64 = stacks.iter().flatten().sum();
+    check_state(&state, total)?;
+    let mut steps = 0;
+    while !state.is_over() {
+        let legal = legal_actions(&state).map_err(|e| e.to_string())?;
+        if check_illegal {
+            for bad in illegal_near(&state, &legal) {
+                if apply(&state, bad).is_ok() {
+                    return Err(format!("illegal action accepted: {bad:?}"));
+                }
+            }
+            for option in legal.options() {
+                apply(&state, option).map_err(|e| format!("a legal option was refused: {option:?}: {e}"))?;
+            }
+        }
+        let action = random_action(&state, &legal, rng);
+        if !legal.allows(&action) {
+            return Err(format!("chooser picked an illegal action: {action:?}"));
+        }
+        state = apply(&state, action).map_err(|e| e.to_string())?;
+        check_state(&state, total)?;
+        steps += 1;
+        if steps > MAX_ACTIONS {
+            return Err("the hand did not end".into());
+        }
+    }
+    Ok(state)
 }
 
 /// Play one random hand, checking invariants after every action. With

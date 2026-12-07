@@ -93,12 +93,16 @@ impl std::fmt::Display for IllegalAction {
 
 impl std::error::Error for IllegalAction {}
 
-/// Stakes for one hand, in whole chips.
+/// Stakes and optional house rules for one hand, in whole chips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HandConfig {
     pub small_blind: i64,
     pub big_blind: i64,
     pub ante: i64,
+    /// Opt-in private-table Run It Twice (D-41 / rule 14): when `true` and all
+    /// remaining live players are all-in before the river, deal two independent
+    /// boards for the remaining streets and split each pot half-and-half.
+    pub run_it_twice: bool,
 }
 
 impl HandConfig {
@@ -109,7 +113,13 @@ impl HandConfig {
         if ante < 0 {
             return Err(IllegalAction("ante must not be negative".into()));
         }
-        Ok(HandConfig { small_blind, big_blind, ante })
+        Ok(HandConfig { small_blind, big_blind, ante, run_it_twice: false })
+    }
+
+    /// Return a copy of this configuration with opt-in Run It Twice enabled or disabled.
+    pub fn with_run_it_twice(mut self, enabled: bool) -> HandConfig {
+        self.run_it_twice = enabled;
+        self
     }
 }
 
@@ -202,7 +212,20 @@ impl LegalActions {
     }
 }
 
-/// How a finished hand was settled (rules 9, 11 and 12).
+/// One board's showdown outcome when a hand is run twice (rule 14 / P14.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunOutcome {
+    /// The full 5-card board for this run.
+    pub board: Vec<Card>,
+    /// Evaluator rank per seat for players at showdown on this board.
+    pub hand_ranks: Vec<Option<u16>>,
+    /// Each pot's share awarded on this board (main pot first, then side pots).
+    pub pots: Vec<Pot>,
+    /// Chips won on this board per seat.
+    pub winnings: Vec<i64>,
+}
+
+/// How a finished hand was settled (rules 9, 11, 12 and 14).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandResult {
     /// Seat and amount of an uncalled bet returned before the pots were formed.
@@ -216,10 +239,12 @@ pub struct HandResult {
     pub shown: Vec<usize>,
     /// Seats whose hands were mucked unseen (rule 12.3), in showing order.
     pub mucked: Vec<usize>,
-    /// Evaluator rank per seat for players at showdown.
+    /// Evaluator rank per seat for players at showdown (Board 1 when run twice).
     pub hand_ranks: Vec<Option<u16>>,
     /// Chips won from the pots per seat, not counting a returned uncalled bet.
     pub winnings: Vec<i64>,
+    /// Per-board outcomes when Run It Twice triggered (empty for single-board hands).
+    pub runs: Vec<RunOutcome>,
 }
 
 /// One moment of a hand. Per-seat vectors are indexed by seat number.
@@ -242,6 +267,8 @@ pub struct HandState {
     pub acted_at: Vec<Option<i64>>,
     pub street: Street,
     pub board: Vec<Card>,
+    /// Second 5-card board when opt-in Run It Twice triggered before the river.
+    pub second_board: Option<Vec<Card>>,
     pub current_bet: i64,
     /// The minimum raise increment on this street (rule 7.4).
     pub min_raise: i64,
@@ -352,6 +379,7 @@ pub fn start_hand(
         acted_at: vec![None; num_seats],
         street: Street::Preflop,
         board: Vec::new(),
+        second_board: None,
         current_bet: config.big_blind,
         min_raise: config.big_blind,
         to_act: None,
@@ -461,8 +489,16 @@ fn advance(mut s: HandState, mut start: usize) -> HandState {
         // Rule 6.4: no more betting once at most one player still in has
         // chips and has matched the current bet.
         if active.is_empty() || (active.len() == 1 && s.street_bets[active[0]] >= current) {
-            deal_through(&mut s, Street::River);
-            settle(&mut s, &live, true, true);
+            if s.config.run_it_twice && s.board.len() < 5 {
+                let shared = s.board.len();
+                deal_through(&mut s, Street::River);
+                let board_two = deal_second_board(&s, shared);
+                s.second_board = Some(board_two);
+                settle_run_it_twice(&mut s, &live);
+            } else {
+                deal_through(&mut s, Street::River);
+                settle(&mut s, &live, true, true);
+            }
             return s;
         }
         for step in 0..num_seats {
@@ -506,6 +542,146 @@ fn deal_through(s: &mut HandState, street: Street) {
     s.street = s.street.max(street);
 }
 
+/// Deal the second board for Run It Twice (rule 14.2): shares the `shared`
+/// board cards already dealt before the all-in (0 pre-flop, 3 flop, 4 turn)
+/// and deals each remaining street sequentially from the deck starting right
+/// after Board 1's river (`2 * n + 8`), burning one card before each street.
+fn deal_second_board(s: &HandState, shared: usize) -> Vec<Card> {
+    let n = s.dealt_in.iter().filter(|&&d| d).count();
+    let mut board = s.board[..shared].to_vec();
+    let mut cursor = 2 * n + 8;
+    if board.len() < 3 {
+        cursor += 1; // burn before flop 2
+        board.extend_from_slice(&s.deck[cursor..cursor + 3]);
+        cursor += 3;
+    }
+    if board.len() < 4 {
+        cursor += 1; // burn before turn 2
+        board.push(s.deck[cursor]);
+        cursor += 1;
+    }
+    if board.len() < 5 {
+        cursor += 1; // burn before river 2
+        board.push(s.deck[cursor]);
+    }
+    board
+}
+
+/// Opt-in Rabbit Hunting (rule 14.4 / D-41): for a hand that ended without a
+/// showdown before the river, return the next board street that would have
+/// been dealt from the same committed deck (preserving rule 1.4 burn positions).
+/// Returns `None` if the hand is still in progress, reached showdown, or
+/// already dealt all five board cards.
+pub fn rabbit_hunt_next_street(state: &HandState) -> Option<(Street, Vec<Card>)> {
+    let result = state.result.as_ref()?;
+    if result.showdown || state.board.len() >= 5 {
+        return None;
+    }
+    let n = state.dealt_in.iter().filter(|&&d| d).count();
+    match state.board.len() {
+        0 => Some((Street::Flop, state.deck[2 * n + 1..2 * n + 4].to_vec())),
+        3 => Some((Street::Turn, vec![state.deck[2 * n + 5]])),
+        4 => Some((Street::River, vec![state.deck[2 * n + 7]])),
+        _ => None,
+    }
+}
+
+fn evaluate_board(s: &HandState, live: &[usize], board: &[Card]) -> Vec<Option<u16>> {
+    let mut ranks: Vec<Option<u16>> = vec![None; s.dealt_in.len()];
+    for &seat in live {
+        let hole = s.hole_cards[seat].expect("a live seat has cards");
+        let mut cards = [0u8; 7];
+        cards[0] = hole[0];
+        cards[1] = hole[1];
+        cards[2..7].copy_from_slice(board);
+        ranks[seat] = Some(evaluator::evaluate(&cards));
+    }
+    ranks
+}
+
+fn settle_run_it_twice(s: &mut HandState, live: &[usize]) {
+    let num_seats = s.dealt_in.len();
+    let mut contributions = s.contributions.clone();
+    let uncalled = uncalled_bet(&contributions);
+    if let Some((seat, amount)) = uncalled {
+        contributions[seat] -= amount;
+        s.stacks[seat] += amount;
+        s.contributions[seat] -= amount;
+    }
+    let pots = build_pots(&contributions, live);
+    let board_one = s.board.clone();
+    let board_two = s.second_board.clone().expect("second board dealt");
+    let ranks_one = evaluate_board(s, live, &board_one);
+    let ranks_two = evaluate_board(s, live, &board_two);
+    let (shown, mucked) = show_order(s, live, &pots, &ranks_one, true);
+
+    let mut total_winnings = vec![0i64; num_seats];
+    let mut run_one_winnings = vec![0i64; num_seats];
+    let mut run_two_winnings = vec![0i64; num_seats];
+    let mut run_one_pots = Vec::with_capacity(pots.len());
+    let mut run_two_pots = Vec::with_capacity(pots.len());
+    let mut combined_pots = Vec::with_capacity(pots.len());
+
+    for pot in pots {
+        let half_two = pot.amount / 2;
+        let half_one = pot.amount - half_two;
+
+        let award_half = |half: i64, ranks: &[Option<u16>]| -> Pot {
+            let best = pot.eligible.iter().map(|&i| ranks[i].unwrap()).min().unwrap();
+            let winners: Vec<usize> = pot.eligible.iter().copied().filter(|&i| ranks[i] == Some(best)).collect();
+            let (ordered, shares) = split(half, &winners, s.button, num_seats);
+            Pot { amount: half, eligible: pot.eligible.clone(), winners: ordered, shares }
+        };
+
+        let p1 = award_half(half_one, &ranks_one);
+        let p2 = award_half(half_two, &ranks_two);
+
+        let mut pot_by_seat = vec![0i64; num_seats];
+        for (&seat, &share) in p1.winners.iter().zip(&p1.shares) {
+            run_one_winnings[seat] += share;
+            pot_by_seat[seat] += share;
+        }
+        for (&seat, &share) in p2.winners.iter().zip(&p2.shares) {
+            run_two_winnings[seat] += share;
+            pot_by_seat[seat] += share;
+        }
+        let mut combined_winners: Vec<usize> = (0..num_seats).filter(|&seat| pot_by_seat[seat] > 0).collect();
+        combined_winners.sort_by_key(|&seat| (seat + 2 * num_seats - s.button - 1) % num_seats);
+        let combined_shares: Vec<i64> = combined_winners.iter().map(|&seat| pot_by_seat[seat]).collect();
+
+        for (&seat, &share) in combined_winners.iter().zip(&combined_shares) {
+            total_winnings[seat] += share;
+            s.stacks[seat] += share;
+        }
+
+        run_one_pots.push(p1);
+        run_two_pots.push(p2);
+        combined_pots.push(Pot {
+            amount: pot.amount,
+            eligible: pot.eligible,
+            winners: combined_winners,
+            shares: combined_shares,
+        });
+    }
+
+    let runs = vec![
+        RunOutcome { board: board_one, hand_ranks: ranks_one.clone(), pots: run_one_pots, winnings: run_one_winnings },
+        RunOutcome { board: board_two, hand_ranks: ranks_two, pots: run_two_pots, winnings: run_two_winnings },
+    ];
+    s.to_act = None;
+    s.result = Some(HandResult {
+        uncalled,
+        pots: combined_pots,
+        showdown: true,
+        tabled: true,
+        shown,
+        mucked,
+        hand_ranks: ranks_one,
+        winnings: total_winnings,
+        runs,
+    });
+}
+
 fn settle(s: &mut HandState, live: &[usize], showdown: bool, tabled: bool) {
     let num_seats = s.dealt_in.len();
     let mut contributions = s.contributions.clone();
@@ -519,12 +695,7 @@ fn settle(s: &mut HandState, live: &[usize], showdown: bool, tabled: bool) {
     let mut ranks: Vec<Option<u16>> = vec![None; num_seats];
     let (mut shown, mut mucked) = (Vec::new(), Vec::new());
     if showdown {
-        for &seat in live {
-            let hole = s.hole_cards[seat].expect("a live seat has cards");
-            let mut cards = vec![hole[0], hole[1]];
-            cards.extend_from_slice(&s.board);
-            ranks[seat] = Some(evaluator::evaluate(&cards));
-        }
+        ranks = evaluate_board(s, live, &s.board);
         (shown, mucked) = show_order(s, live, &pots, &ranks, tabled);
     }
     let mut winnings = vec![0i64; num_seats];
@@ -544,8 +715,17 @@ fn settle(s: &mut HandState, live: &[usize], showdown: bool, tabled: bool) {
         awarded.push(Pot { amount: pot.amount, eligible: pot.eligible, winners: ordered, shares });
     }
     s.to_act = None;
-    s.result =
-        Some(HandResult { uncalled, pots: awarded, showdown, tabled, shown, mucked, hand_ranks: ranks, winnings });
+    s.result = Some(HandResult {
+        uncalled,
+        pots: awarded,
+        showdown,
+        tabled,
+        shown,
+        mucked,
+        hand_ranks: ranks,
+        winnings,
+        runs: Vec::new(),
+    });
 }
 
 /// Rule 12: which hands are shown, in order, and which are mucked.

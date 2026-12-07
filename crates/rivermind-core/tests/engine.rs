@@ -5,15 +5,16 @@
 
 use std::path::PathBuf;
 
-use rivermind_core::fuzz::play_random_hand;
+use rivermind_core::cards::cards;
+use rivermind_core::fuzz::{play_random_hand, play_random_hand_run_it_twice};
 use rivermind_core::history::{
     dumps, format_text, hand_record, history_from_dict, history_to_dict, replay, replay_record, state_to_dict,
 };
 use rivermind_core::parity::write_hands;
 use rivermind_core::pots::{build_pots, split, uncalled_bet};
 use rivermind_core::pyrandom::PythonRandom;
-use rivermind_core::rules::{HANDS, RULES_JSON, read_hands, rules_json};
-use rivermind_core::state::{Action, HandConfig, apply, start_hand, timeout_action};
+use rivermind_core::rules::{HANDS, RULES_JSON, read_hands, read_run_it_twice_hands, rules_json};
+use rivermind_core::state::{Action, HandConfig, Street, apply, rabbit_hunt_next_street, start_hand, timeout_action};
 use serde_json::Value;
 
 fn rules_text() -> String {
@@ -176,4 +177,141 @@ fn evaluator_digests_are_pinned() {
         assert_eq!(report["sha256"], sha256);
         assert_eq!(report["hands"], 50_000);
     }
+}
+
+/// Every hand-worked Run It Twice rule hand in `rule-hands.toml` (`[[run_it_twice_hand]]`),
+/// verifying final stacks, both boards, per-run and combined pots/winners/shares,
+/// odd-chip assignment (Board 1 first, then clockwise from left of button), uncalled bets,
+/// JSON record/state round-trips, chip conservation, and readable text output.
+#[test]
+fn run_it_twice_rule_hands() {
+    let hands = read_run_it_twice_hands(HANDS).unwrap();
+    assert!(hands.len() >= 8);
+    for hand in &hands {
+        let state = hand.played().unwrap_or_else(|e| panic!("{}: {e}", hand.name));
+        let result = state.result.as_ref().unwrap_or_else(|| panic!("{}: not over", hand.name));
+        assert_eq!(state.final_stacks(), hand.finals, "{}", hand.name);
+        let initial_sum: i64 = hand.stacks.iter().flatten().sum();
+        let final_sum: i64 = state.final_stacks().iter().flatten().sum();
+        assert_eq!(final_sum, initial_sum, "{}: chip conservation", hand.name);
+
+        if let Some(expected_pots) = &hand.pots {
+            let ours: Vec<(i64, Vec<usize>, Vec<i64>)> =
+                result.pots.iter().map(|p| (p.amount, p.winners.clone(), p.shares.clone())).collect();
+            assert_eq!(&ours, expected_pots, "{}: combined pots", hand.name);
+        }
+        if let Some(expected_r1) = &hand.run1_pots {
+            assert_eq!(result.runs.len(), 2, "{}: expected 2 runs", hand.name);
+            let ours: Vec<(i64, Vec<usize>, Vec<i64>)> =
+                result.runs[0].pots.iter().map(|p| (p.amount, p.winners.clone(), p.shares.clone())).collect();
+            assert_eq!(&ours, expected_r1, "{}: run 1 pots", hand.name);
+        }
+        if let Some(expected_r2) = &hand.run2_pots {
+            assert_eq!(result.runs.len(), 2, "{}: expected 2 runs", hand.name);
+            let ours: Vec<(i64, Vec<usize>, Vec<i64>)> =
+                result.runs[1].pots.iter().map(|p| (p.amount, p.winners.clone(), p.shares.clone())).collect();
+            assert_eq!(&ours, expected_r2, "{}: run 2 pots", hand.name);
+        }
+        if hand.board_two.is_empty() {
+            assert!(state.second_board.is_none(), "{}: expected single board", hand.name);
+            assert!(result.runs.is_empty(), "{}: expected no runs", hand.name);
+        } else {
+            let expected_b1 = cards(&hand.board).unwrap();
+            let expected_b2 = cards(&hand.board_two).unwrap();
+            assert_eq!(state.board, expected_b1, "{}: board 1", hand.name);
+            assert_eq!(state.second_board.as_ref(), Some(&expected_b2), "{}: board 2", hand.name);
+            assert_eq!(result.runs.len(), 2, "{}: runs len", hand.name);
+        }
+        assert_eq!(result.uncalled, hand.uncalled, "{}: uncalled", hand.name);
+        if let Some(shown) = &hand.shown {
+            assert_eq!(&result.shown, shown, "{}: shown", hand.name);
+        }
+        if let Some(mucked) = &hand.mucked {
+            assert_eq!(&result.mucked, mucked, "{}: mucked", hand.name);
+        }
+        if let Some(tabled) = hand.tabled {
+            assert_eq!(result.tabled, tabled, "{}: tabled", hand.name);
+        }
+
+        // JSON record & replay round-trip (preserves both boards & exact state).
+        let record = hand_record(&state);
+        assert_eq!(record["config"]["run_it_twice"], Value::Bool(true), "{}: config flag", hand.name);
+        if !hand.board_two.is_empty() {
+            assert!(record.get("second_board").is_some(), "{}: second_board in record", hand.name);
+            let state_doc = state_to_dict(&state);
+            assert!(state_doc.get("second_board").is_some(), "{}: second_board in state", hand.name);
+            assert_eq!(state_doc["result"]["runs"].as_array().map(Vec::len), Some(2), "{}: runs in state", hand.name);
+        }
+        let replayed = replay_record(&record).unwrap_or_else(|e| panic!("{}: replay_record: {e}", hand.name));
+        assert_eq!(replayed, state, "{}: replay equality", hand.name);
+
+        // Tampering with second_board must fail replay_record.
+        if !hand.board_two.is_empty() {
+            let mut bad = record.clone();
+            bad.as_object_mut().unwrap().remove("second_board");
+            assert!(replay_record(&bad).is_err(), "{}: missing second_board must fail", hand.name);
+        }
+
+        // Plain-text history renders cleanly without panicking.
+        let text = format_text(&state, None);
+        if !hand.board_two.is_empty() {
+            assert!(text.contains("*** Run 1 ***"), "{}: missing Run 1 header", hand.name);
+            assert!(text.contains("*** Run 2 ***"), "{}: missing Run 2 header", hand.name);
+        }
+    }
+}
+
+/// Random legal play with opt-in Run It Twice enabled across 2 to 9 seats:
+/// verifies chip conservation, odd-chip splits, board distinctness, and exact
+/// JSON record replay across 2,400 random hands.
+#[test]
+fn fuzz_invariants_run_it_twice() {
+    let mut ran_twice_count = 0usize;
+    for num_seats in 2..=9usize {
+        let mut rng = PythonRandom::from_text(&format!("engine-rit-test:{num_seats}"));
+        for _ in 0..300 {
+            let state = play_random_hand_run_it_twice(num_seats, &mut rng, false).unwrap();
+            if state.second_board.is_some() {
+                ran_twice_count += 1;
+            }
+            let history = history_from_dict(&history_to_dict(&rivermind_core::history::history_of(&state))).unwrap();
+            assert_eq!(replay(&history).unwrap(), state);
+            assert_eq!(replay_record(&hand_record(&state)).unwrap(), state);
+        }
+    }
+    assert!(ran_twice_count >= 100, "expected plenty of Run It Twice all-ins, got {ran_twice_count}");
+}
+
+/// Opt-in Rabbit Hunting reveals the exact next street from the committed deck
+/// after a fold before the river, and returns `None` in progress, at showdown,
+/// or on the river.
+#[test]
+fn rabbit_hunting_next_street() {
+    let deck: Vec<u8> = (0..52).collect();
+    let cfg = HandConfig::new(50, 100, 0).unwrap();
+    let s0 = start_hand(cfg, &[Some(1000), Some(1000)], 0, &deck).unwrap();
+    assert_eq!(rabbit_hunt_next_street(&s0), None);
+
+    // Fold pre-flop -> flop would be deck[5..8] (2*2 + 1..4).
+    let pre_fold = apply(&s0, Action::FOLD).unwrap();
+    assert_eq!(rabbit_hunt_next_street(&pre_fold), Some((Street::Flop, vec![deck[5], deck[6], deck[7]])));
+
+    // Fold on flop -> turn would be deck[9] (2*2 + 5).
+    let flop = apply(&apply(&s0, Action::CALL).unwrap(), Action::CHECK).unwrap();
+    let flop_fold = apply(&apply(&flop, Action::bet(100)).unwrap(), Action::FOLD).unwrap();
+    assert_eq!(rabbit_hunt_next_street(&flop_fold), Some((Street::Turn, vec![deck[9]])));
+
+    // Fold on turn -> river would be deck[11] (2*2 + 7).
+    let turn = apply(&apply(&flop, Action::CHECK).unwrap(), Action::CHECK).unwrap();
+    let turn_fold = apply(&apply(&turn, Action::bet(100)).unwrap(), Action::FOLD).unwrap();
+    assert_eq!(rabbit_hunt_next_street(&turn_fold), Some((Street::River, vec![deck[11]])));
+
+    // Fold on river -> None (all 5 board cards dealt).
+    let river = apply(&apply(&turn, Action::CHECK).unwrap(), Action::CHECK).unwrap();
+    let river_fold = apply(&apply(&river, Action::bet(100)).unwrap(), Action::FOLD).unwrap();
+    assert_eq!(rabbit_hunt_next_street(&river_fold), None);
+
+    // Showdown -> None.
+    let showdown = apply(&apply(&river, Action::CHECK).unwrap(), Action::CHECK).unwrap();
+    assert_eq!(rabbit_hunt_next_street(&showdown), None);
 }

@@ -75,7 +75,7 @@ impl Game {
     }
 
     pub fn config(&self) -> HandConfig {
-        HandConfig { small_blind: self.small_blind, big_blind: self.big_blind, ante: 0 }
+        HandConfig { small_blind: self.small_blind, big_blind: self.big_blind, ante: 0, run_it_twice: false }
     }
 }
 

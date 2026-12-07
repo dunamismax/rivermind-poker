@@ -65,10 +65,44 @@ fn default_blinds() -> (i64, i64) {
     (50, 100)
 }
 
+/// Expected pot tuple `(amount, winners, shares)` for Run It Twice rule hands.
+pub type ExpectedPotShares = (i64, Vec<usize>, Vec<i64>);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenRunItTwice {
+    name: String,
+    rule: String,
+    #[serde(default = "default_blinds")]
+    blinds: (i64, i64),
+    #[serde(default)]
+    ante: i64,
+    stacks: String,
+    button: usize,
+    #[serde(default)]
+    holes: BTreeMap<String, String>,
+    #[serde(default)]
+    board: String,
+    #[serde(default)]
+    board_two: String,
+    script: String,
+    #[serde(rename = "final")]
+    finals: String,
+    pots: Option<Vec<ExpectedPotShares>>,
+    run1_pots: Option<Vec<ExpectedPotShares>>,
+    run2_pots: Option<Vec<ExpectedPotShares>>,
+    uncalled: Option<(usize, i64)>,
+    shown: Option<Vec<usize>>,
+    mucked: Option<Vec<usize>>,
+    tabled: Option<bool>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
     hand: Vec<Written>,
+    #[serde(default)]
+    run_it_twice_hand: Vec<WrittenRunItTwice>,
 }
 
 /// A rule hand: how to deal and play it, and what the rules say happens.
@@ -140,6 +174,170 @@ pub fn read_hands(text: &str) -> Result<Vec<RuleHand>, String> {
             })
         })
         .collect()
+}
+
+/// A hand-worked Run It Twice rule hand (P14.1 / rule 14).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunItTwiceRuleHand {
+    pub name: String,
+    pub rule: String,
+    pub config: HandConfig,
+    pub stacks: Vec<Option<i64>>,
+    pub button: usize,
+    pub holes: BTreeMap<usize, String>,
+    pub board: String,
+    pub board_two: String,
+    pub script: String,
+    pub finals: Vec<Option<i64>>,
+    pub pots: Option<Vec<ExpectedPotShares>>,
+    pub run1_pots: Option<Vec<ExpectedPotShares>>,
+    pub run2_pots: Option<Vec<ExpectedPotShares>>,
+    pub uncalled: Option<(usize, i64)>,
+    pub shown: Option<Vec<usize>>,
+    pub mucked: Option<Vec<usize>>,
+    pub tabled: Option<bool>,
+}
+
+/// The Run It Twice rule hands of a `rule-hands.toml` document, in order.
+pub fn read_run_it_twice_hands(text: &str) -> Result<Vec<RunItTwiceRuleHand>, String> {
+    let document: Document = toml::from_str(text).map_err(|e| e.to_string())?;
+    let mut names = std::collections::BTreeSet::new();
+    document
+        .run_it_twice_hand
+        .into_iter()
+        .map(|w| {
+            if !names.insert(w.name.clone()) {
+                return Err(format!("{}: named twice", w.name));
+            }
+            let config = HandConfig::new(w.blinds.0, w.blinds.1, w.ante)
+                .map_err(|e| format!("{}: {}", w.name, e.0))?
+                .with_run_it_twice(true);
+            let holes = w
+                .holes
+                .into_iter()
+                .map(|(seat, text)| {
+                    let seat = seat.parse().map_err(|_| format!("{}: hole seat {seat:?}", w.name))?;
+                    Ok((seat, text))
+                })
+                .collect::<Result<_, String>>()?;
+            Ok(RunItTwiceRuleHand {
+                stacks: seats(&w.stacks, &w.name)?,
+                finals: seats(&w.finals, &w.name)?,
+                name: w.name,
+                rule: w.rule,
+                config,
+                button: w.button,
+                holes,
+                board: w.board,
+                board_two: w.board_two,
+                script: w.script,
+                pots: w.pots,
+                run1_pots: w.run1_pots,
+                run2_pots: w.run2_pots,
+                uncalled: w.uncalled,
+                shown: w.shown,
+                mucked: w.mucked,
+                tabled: w.tabled,
+            })
+        })
+        .collect()
+}
+
+/// A 52-card order that deals `holes`, Board 1 (`board_one`) and, when
+/// non-empty, Board 2 (`board_two`) at the exact Run It Twice deck positions
+/// (rule 14.2), sharing any common street prefix (0, 3 or 4 cards).
+pub fn build_deck_run_it_twice(
+    holes: &[[Card; 2]],
+    board_one: &[Card],
+    board_two: &[Card],
+) -> Result<Vec<Card>, String> {
+    if board_two.is_empty() {
+        return build_deck(holes, board_one);
+    }
+    let n = holes.len();
+    if !(2..=9).contains(&n) || board_one.len() != 5 || board_two.len() != 5 {
+        return Err("Run It Twice deck requires 2 to 9 players and two 5-card boards".into());
+    }
+    let shared = if board_one[..4] == board_two[..4] {
+        4
+    } else if board_one[..3] == board_two[..3] {
+        3
+    } else {
+        0
+    };
+    let mut order: Vec<Option<Card>> = vec![None; DECK_SIZE];
+    for (i, hole) in holes.iter().enumerate() {
+        order[i] = Some(hole[0]);
+        order[n + i] = Some(hole[1]);
+    }
+    for (&position, &c) in [2 * n + 1, 2 * n + 2, 2 * n + 3, 2 * n + 5, 2 * n + 7].iter().zip(board_one) {
+        order[position] = Some(c);
+    }
+    let mut cursor = 2 * n + 8;
+    let mut idx = shared;
+    if idx < 3 {
+        cursor += 1; // burn before flop 2
+        for k in 0..3 {
+            order[cursor + k] = Some(board_two[k]);
+        }
+        cursor += 3;
+        idx = 3;
+    }
+    if idx < 4 {
+        cursor += 1; // burn before turn 2
+        order[cursor] = Some(board_two[3]);
+        cursor += 1;
+        idx = 4;
+    }
+    if idx < 5 {
+        cursor += 1; // burn before river 2
+        order[cursor] = Some(board_two[4]);
+    }
+    let mut used = [false; DECK_SIZE];
+    for c in order.iter().flatten() {
+        if *c as usize >= DECK_SIZE || std::mem::replace(&mut used[*c as usize], true) {
+            return Err("cards must be distinct".into());
+        }
+    }
+    let mut fill = (0..DECK_SIZE as Card).filter(|&c| !used[c as usize]);
+    Ok(order.into_iter().map(|c| c.unwrap_or_else(|| fill.next().expect("52 cards"))).collect())
+}
+
+impl RunItTwiceRuleHand {
+    /// The Run It Twice hand dealt and played through its script.
+    pub fn played(&self) -> Result<HandState, String> {
+        let dealt: Vec<bool> = self.stacks.iter().map(|s| s.is_some_and(|s| s > 0)).collect();
+        let mut given = BTreeMap::new();
+        for (&seat, text) in &self.holes {
+            match cards(text).as_deref() {
+                Some(&[a, b]) => given.insert(seat, [a, b]),
+                _ => return Err(format!("{}: hole cards {text:?}", self.name)),
+            };
+        }
+        let board_one = if self.board.is_empty() {
+            Vec::new()
+        } else {
+            cards(&self.board).ok_or_else(|| format!("{}: board {:?}", self.name, self.board))?
+        };
+        let board_two = if self.board_two.is_empty() {
+            Vec::new()
+        } else {
+            cards(&self.board_two).ok_or_else(|| format!("{}: board_two {:?}", self.name, self.board_two))?
+        };
+        let mut used = [false; DECK_SIZE];
+        for &c in given.values().flatten().chain(&board_one).chain(&board_two) {
+            used[c as usize] = true;
+        }
+        let mut spare = (0..DECK_SIZE as Card).filter(|&c| !used[c as usize]);
+        let mut next = || spare.next().expect("enough cards");
+        let hole_list: Vec<[Card; 2]> = deal_order(self.button, &dealt)
+            .into_iter()
+            .map(|seat| given.get(&seat).copied().unwrap_or_else(|| [next(), next()]))
+            .collect();
+        let deck = build_deck_run_it_twice(&hole_list, &board_one, &board_two)?;
+        let state = start_hand(self.config, &self.stacks, self.button, &deck).map_err(|e| e.0)?;
+        play(state, &self.script).map_err(|e| format!("{}: {e}", self.name))
+    }
 }
 
 /// A 52-card order that deals `holes` (each player dealt in, in dealing order,

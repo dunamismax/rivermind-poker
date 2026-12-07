@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 use crate::cards::{Card, card, card_str, pretty};
 use crate::evaluator::describe;
 use crate::state::{
-    Action, ActionKind, ActionRecord, HandConfig, HandResult, HandState, IllegalAction, PostKind, Street, apply,
-    start_hand,
+    Action, ActionKind, ActionRecord, HandConfig, HandResult, HandState, IllegalAction, PostKind, RunOutcome, Street,
+    apply, start_hand,
 };
 
 pub const FORMAT: i64 = 1;
@@ -82,7 +82,14 @@ fn cards_doc(cards: &[Card]) -> Value {
 }
 
 fn config_doc(config: &HandConfig) -> Value {
-    json!({"small_blind": config.small_blind, "big_blind": config.big_blind, "ante": config.ante})
+    let mut doc = Map::new();
+    doc.insert("small_blind".into(), config.small_blind.into());
+    doc.insert("big_blind".into(), config.big_blind.into());
+    doc.insert("ante".into(), config.ante.into());
+    if config.run_it_twice {
+        doc.insert("run_it_twice".into(), Value::Bool(true));
+    }
+    Value::Object(doc)
 }
 
 fn action_doc(action: &Action) -> Value {
@@ -154,8 +161,13 @@ pub fn history_from_dict(data: &Value) -> Result<HandHistory, FormatError> {
     check(data, HISTORY_KIND)?;
     let config = &data["config"];
     let ante = if config.get("ante").is_some() { int(&config["ante"], "ante")? } else { 0 };
+    let run_it_twice = match config.get("run_it_twice") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad("run_it_twice"))?,
+    };
     let config =
-        HandConfig::new(int(&config["small_blind"], "small_blind")?, int(&config["big_blind"], "big_blind")?, ante)?;
+        HandConfig::new(int(&config["small_blind"], "small_blind")?, int(&config["big_blind"], "big_blind")?, ante)?
+            .with_run_it_twice(run_it_twice);
     let actions = data["actions"]
         .as_array()
         .ok_or_else(|| bad("actions"))?
@@ -184,6 +196,9 @@ pub fn hand_record(state: &HandState) -> Value {
     if state.result.is_some() {
         doc["final_stacks"] = optional(&state.final_stacks());
         doc["board"] = cards_doc(&state.board);
+        if let Some(board_two) = &state.second_board {
+            doc["second_board"] = cards_doc(board_two);
+        }
     }
     doc
 }
@@ -201,12 +216,17 @@ pub fn replay_record(data: &Value) -> Result<HandState, FormatError> {
     {
         return Err(FormatError("replay does not reproduce the recorded board".into()));
     }
+    match (data.get("second_board"), &state.second_board) {
+        (Some(recorded), Some(replayed)) if *recorded == cards_doc(replayed) => {}
+        (None, None) => {}
+        _ => return Err(FormatError("replay does not reproduce the recorded second board".into())),
+    }
     Ok(state)
 }
 
 /// A complete, versioned snapshot of a state.
 pub fn state_to_dict(state: &HandState) -> Value {
-    json!({
+    let mut doc = json!({
         "format": FORMAT,
         "kind": STATE_KIND,
         "game": "no_limit_holdem",
@@ -240,11 +260,26 @@ pub fn state_to_dict(state: &HandState) -> Value {
             "all_in": r.all_in,
         })).collect::<Vec<_>>(),
         "result": state.result.as_ref().map_or(Value::Null, result_doc),
+    });
+    if let Some(board_two) = &state.second_board {
+        doc["second_board"] = cards_doc(board_two);
+    }
+    doc
+}
+
+fn run_doc(run: &RunOutcome) -> Value {
+    json!({
+        "board": cards_doc(&run.board),
+        "hand_ranks": optional(&run.hand_ranks),
+        "pots": run.pots.iter().map(|p| json!({
+            "amount": p.amount, "eligible": p.eligible, "winners": p.winners, "shares": p.shares,
+        })).collect::<Vec<_>>(),
+        "winnings": run.winnings,
     })
 }
 
 fn result_doc(result: &HandResult) -> Value {
-    json!({
+    let mut doc = json!({
         "uncalled": result.uncalled.map_or(Value::Null, |(seat, amount)| json!([seat, amount])),
         "pots": result.pots.iter().map(|p| json!({
             "amount": p.amount, "eligible": p.eligible, "winners": p.winners, "shares": p.shares,
@@ -255,7 +290,11 @@ fn result_doc(result: &HandResult) -> Value {
         "mucked": result.mucked,
         "hand_ranks": optional(&result.hand_ranks),
         "winnings": result.winnings,
-    })
+    });
+    if !result.runs.is_empty() {
+        doc["runs"] = Value::Array(result.runs.iter().map(run_doc).collect());
+    }
+    doc
 }
 
 /// Compact, stable JSON text for a document.
@@ -371,23 +410,40 @@ pub fn format_text(state: &HandState, viewer: Option<usize>) -> String {
                 lines.push(format!("S{seat} shows {}", hand(&state.hole_cards[seat].unwrap())));
             }
         }
-        while street < Street::River && state.board.len() >= 3 + street as usize {
-            street = street.next();
-            lines.push(street_header(street, &state.board));
-        }
-        if result.showdown {
-            lines.push("*** Showdown ***".into());
-            let seats: Vec<usize> =
-                if result.tabled { result.shown.clone() } else { [&result.shown[..], &result.mucked[..]].concat() };
-            for seat in seats {
-                let hole = state.hole_cards[seat].unwrap();
-                let rank = result.hand_ranks[seat].unwrap();
-                if result.shown.contains(&seat) {
+        if result.runs.len() == 2 {
+            for (idx, run) in result.runs.iter().enumerate() {
+                lines.push(format!("*** Run {} ***", idx + 1));
+                let mut run_street = street;
+                while run_street < Street::River && run.board.len() >= 3 + run_street as usize {
+                    run_street = run_street.next();
+                    lines.push(street_header(run_street, &run.board));
+                }
+                lines.push(format!("*** Showdown (Run {}) ***", idx + 1));
+                for &seat in &result.shown {
+                    let hole = state.hole_cards[seat].unwrap();
+                    let rank = run.hand_ranks[seat].unwrap();
                     lines.push(format!("S{seat} shows {} ({})", hand(&hole), describe(rank)));
-                } else if visible(seat) {
-                    lines.push(format!("S{seat} mucks {}", hand(&hole)));
-                } else {
-                    lines.push(format!("S{seat} mucks"));
+                }
+            }
+        } else {
+            while street < Street::River && state.board.len() >= 3 + street as usize {
+                street = street.next();
+                lines.push(street_header(street, &state.board));
+            }
+            if result.showdown {
+                lines.push("*** Showdown ***".into());
+                let seats: Vec<usize> =
+                    if result.tabled { result.shown.clone() } else { [&result.shown[..], &result.mucked[..]].concat() };
+                for seat in seats {
+                    let hole = state.hole_cards[seat].unwrap();
+                    let rank = result.hand_ranks[seat].unwrap();
+                    if result.shown.contains(&seat) {
+                        lines.push(format!("S{seat} shows {} ({})", hand(&hole), describe(rank)));
+                    } else if visible(seat) {
+                        lines.push(format!("S{seat} mucks {}", hand(&hole)));
+                    } else {
+                        lines.push(format!("S{seat} mucks"));
+                    }
                 }
             }
         }
