@@ -319,7 +319,10 @@ function nativeLibraryName(): string | null {
  * 1. If `RIVERMIND_NATIVE` is present in `env`: non-empty returns that exact
  *    path (and `load()` fails loudly if invalid); empty string `""` explicitly
  *    disables native lookup and returns `null`.
- * 2. Otherwise, auto-discovers standard local build outputs:
+ * 2. If `env` omits `RIVERMIND_NATIVE` and `process.env.RIVERMIND_NATIVE` is a
+ *    non-empty path (e.g. CI `$RUNNER_TEMP/native/rivermind.node` when a test
+ *    passes a synthetic `env` object), inherit `process.env.RIVERMIND_NATIVE`.
+ * 3. Otherwise, auto-discovers standard local build outputs:
  *    - `web/build/native/rivermind.node` (or `<build>/native/rivermind.node`)
  *    - `crates/target/release/librivermind_node.{dylib,so}`
  *    - `crates/target/debug/librivermind_node.{dylib,so}`
@@ -328,6 +331,9 @@ export function resolveNativePath(env: NodeJS.ProcessEnv = process.env): string 
 	if (env.RIVERMIND_NATIVE !== undefined) {
 		const explicit = env.RIVERMIND_NATIVE;
 		return explicit ? explicit : null;
+	}
+	if (env !== process.env && process.env.RIVERMIND_NATIVE) {
+		return process.env.RIVERMIND_NATIVE;
 	}
 	const roots: string[] = [];
 	const seenRoots = new Set<string>();

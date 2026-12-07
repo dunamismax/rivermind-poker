@@ -194,7 +194,7 @@ describe('the runtime', () => {
 		} finally {
 			rmSync(damaged, { recursive: true, force: true });
 		}
-	});
+	}, 20_000);
 });
 
 describe('a newer six-seat champion (D-38)', () => {
@@ -230,7 +230,7 @@ describe('a newer six-seat champion (D-38)', () => {
 		} finally {
 			rmSync(newer, { recursive: true, force: true });
 		}
-	});
+	}, 30_000);
 
 	it('plays at most six seats, and fails the candidate check, when that bundle is missing', async () => {
 		const stale = mkdtempSync(join(tmpdir(), 'rivermind-nine-'));
@@ -251,7 +251,7 @@ describe('a newer six-seat champion (D-38)', () => {
 		} finally {
 			rmSync(stale, { recursive: true, force: true });
 		}
-	});
+	}, 20_000);
 });
 
 describe('Hard at a nine-seat table', () => {

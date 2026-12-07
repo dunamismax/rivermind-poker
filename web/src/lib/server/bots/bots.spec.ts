@@ -61,6 +61,17 @@ describe('native addon discovery & Rust-backed simple bots (P17.1)', () => {
 		expect(() => nativeMap({ RIVERMIND_NATIVE: join(dir, 'no-addon.node') })).toThrow(
 			/RIVERMIND_NATIVE/
 		);
+		// Synthetic env objects without RIVERMIND_NATIVE inherit process.env.RIVERMIND_NATIVE
+		// (e.g. CI downloading rivermind.node to $RUNNER_TEMP), while explicit "" still disables it.
+		const saved = process.env.RIVERMIND_NATIVE;
+		try {
+			process.env.RIVERMIND_NATIVE = '/tmp/synthetic-rivermind.node';
+			expect(resolveNativePath({})).toBe('/tmp/synthetic-rivermind.node');
+			expect(resolveNativePath({ RIVERMIND_NATIVE: '' })).toBeNull();
+		} finally {
+			if (saved === undefined) delete process.env.RIVERMIND_NATIVE;
+			else process.env.RIVERMIND_NATIVE = saved;
+		}
 	});
 
 	it('scores preflop hands as Chen does', () => {
