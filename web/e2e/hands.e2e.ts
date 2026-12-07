@@ -152,6 +152,8 @@ test('hand history studio filters, bookmarks, personal exports and upgraded repl
 		});
 		return res >= 1;
 	});
+	// Leave the practice table so it stops dealing new hands in the background while we inspect /hands.
+	await leaveTable(page);
 
 	await page.goto('/hands');
 	const studio = page.getByRole('region', { name: 'Filter and export' });
@@ -173,8 +175,26 @@ test('hand history studio filters, bookmarks, personal exports and upgraded repl
 	await studio.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(rows).toHaveCount(totalRows);
 
-	// Open a hand and verify upgraded Replay (stacks, SPR, street jumps, Next decision, Play/Pause, Coach overview).
-	await rows.first().getByRole('button').click();
+	// Pick a hand where hero actually made at least one decision (RiverMind Easy in practice can
+	// occasionally fold SB preflop before hero acts in BB; the Calling bot cash hand always has one).
+	const targetIndex = await page.evaluate(async () => {
+		const list = (await (await fetch('/api/hands?limit=50')).json()) as {
+			hands: { hand_id: string }[];
+		};
+		for (let i = 0; i < list.hands.length; i++) {
+			const stored = (await (await fetch(`/api/hands/${list.hands[i].hand_id}`)).json()) as {
+				seats: { seat: number; you: boolean }[];
+				actions: { seat: number }[];
+			};
+			const mySeat = stored.seats.find((s) => s.you)?.seat;
+			if (mySeat !== undefined && stored.actions.some((a) => a.seat === mySeat)) return i;
+		}
+		return 0;
+	});
+	const targetRow = rows.nth(targetIndex);
+
+	// Open that hand and verify upgraded Replay (stacks, SPR, street jumps, Next decision, Play/Pause, Coach overview).
+	await targetRow.getByRole('button').click();
 	const detail = page.getByRole('region', { name: /^Hand \d+ at / });
 	await expect(detail).toBeVisible();
 	const replay = detail.locator('.replay');
@@ -193,13 +213,16 @@ test('hand history studio filters, bookmarks, personal exports and upgraded repl
 
 	// Next decision jumps to a hero decision step where Coach can be asked.
 	const nextDecision = replay.locator('[data-next-decision]');
-	if (await nextDecision.isEnabled()) {
-		await nextDecision.click();
-		await expect(replay.getByRole('button', { name: 'What would Hard do?' })).toBeVisible();
-	}
+	await expect(nextDecision).toBeEnabled();
+	await nextDecision.click();
+	await expect(replay.getByRole('button', { name: 'What would Hard do?' })).toBeVisible();
 
 	// Play / Pause auto-stepper advances the step and stops cleanly on Pause.
-	await replay.getByRole('button', { name: 'First' }).click();
+	const firstBtn = replay.getByRole('button', { name: 'First' });
+	if (await firstBtn.isEnabled()) {
+		await firstBtn.click();
+	}
+	await expect(replay).toHaveAttribute('data-step', '1');
 	const playBtn = replay.locator('[data-replay-play]');
 	await playBtn.click();
 	await expect(playBtn).toHaveText('Pause');
@@ -232,8 +255,8 @@ test('hand history studio filters, bookmarks, personal exports and upgraded repl
 	await bookmarkBox.getByRole('button', { name: 'Save bookmark' }).click();
 	await expect(bookmarkBox).toContainText('Bookmark saved.');
 	await expect(detail.locator('.meta')).toContainText('Bookmarked');
-	await expect(rows.first()).toContainText('Saved');
-	await expect(rows.first()).toContainText('Bluff');
+	await expect(targetRow).toContainText('Saved');
+	await expect(targetRow).toContainText('Bluff');
 
 	// Filter by bookmarked + advanced tag filter and verify across reload.
 	await studio.getByLabel('Bookmarks').selectOption('true');
@@ -279,8 +302,8 @@ test('hand history studio filters, bookmarks, personal exports and upgraded repl
 
 	// Reload and confirm bookmark persisted, then remove it.
 	await page.reload();
-	await expect(rows.first()).toContainText('Saved');
-	await rows.first().getByRole('button').click();
+	await expect(targetRow).toContainText('Saved');
+	await targetRow.getByRole('button').click();
 	const reloadedDetail = page.getByRole('region', { name: /^Hand \d+ at / });
 	await expect(reloadedDetail.getByLabel('Private study note')).toHaveValue(
 		'Check river sizing and range balance.'
