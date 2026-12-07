@@ -29,6 +29,9 @@ export type MultiwaySearchHandle = object & { readonly __multiwaySearchHandle: u
 /** A table's unified Rust bot (`ServedBot`, P17.1 / P17.2), held by the addon. */
 export type BotHandle = object & { readonly __botHandle: unique symbol };
 
+/** A unified Rust strategy coach (`ServedCoach`, P17.1), held by the addon. */
+export type CoachHandle = object & { readonly __coachHandle: unique symbol };
+
 /**
  * Live tournament context passed to `ServedBot` / `ServedLifelike` for ante-aware
  * `<= 25 bb` Malmuth-Harville ICM and bubble play (P17.2, `crates/rivermind-core/src/icm.rs`).
@@ -85,6 +88,31 @@ export interface NativeBot {
 	botDescribe(bot: BotHandle): string;
 	botNewHand(bot: BotHandle): void;
 	botAct(bot: BotHandle, request: string): Promise<string>;
+}
+
+/** One champion slot passed to `coachOpen` (`crates/rivermind-core/src/coach.rs`). */
+export interface NativeCoachSlotConfig {
+	readonly bundle: string;
+	readonly champion: string;
+	readonly report?: string | null;
+	readonly seats?: number;
+	readonly hasSearch?: boolean;
+	readonly base?: string;
+}
+
+/** Configuration JSON passed to `coachOpen` (`ServedCoach`, P17.1). */
+export interface NativeCoachConfig {
+	readonly heads?: NativeCoachSlotConfig;
+	readonly multi?: NativeCoachSlotConfig;
+	readonly nine?: NativeCoachSlotConfig;
+}
+
+/** Unified Rust blueprint & solver-backed strategy coach (`ServedCoach`, P17.1). */
+export interface NativeCoach {
+	coachOpen(config: string): CoachHandle;
+	coachDescribe(coach: CoachHandle): string;
+	coachAnalyzeDecision(coach: CoachHandle, request: string): Promise<string>;
+	coachAnalyzeHand(coach: CoachHandle, request: string): Promise<string>;
 }
 
 /** Bounded exact postflop solver and PHH/PokerStars parser via `feltprep-engine` (P15.3). */
@@ -269,7 +297,13 @@ export interface ParsedHandSummary {
 }
 
 export interface NativeAddon
-	extends NativeSearch, NativeLifelike, NativeMultiwaySearch, NativeBot, NativeCoachSolver {
+	extends
+		NativeSearch,
+		NativeLifelike,
+		NativeMultiwaySearch,
+		NativeBot,
+		NativeCoach,
+		NativeCoachSolver {
 	map: MapFile;
 }
 
@@ -369,6 +403,30 @@ export function nativeBot(env: NodeJS.ProcessEnv = process.env): NativeBot | nul
 		if (typeof addon[name] !== 'function') return null;
 	}
 	return addon as NativeBot;
+}
+
+/**
+ * The addon's unified `ServedCoach` (P17.1), backed by the shared `Arc<ServingBundle>`
+ * pool, or null when RIVERMIND_NATIVE is unset or an older addon build lacks these exports.
+ */
+export function nativeCoach(env: NodeJS.ProcessEnv = process.env): NativeCoach | null {
+	const path = env.RIVERMIND_NATIVE;
+	if (!path) return null;
+	let addon: Partial<NativeAddon>;
+	try {
+		addon = load(path);
+	} catch {
+		return null;
+	}
+	for (const name of [
+		'coachOpen',
+		'coachDescribe',
+		'coachAnalyzeDecision',
+		'coachAnalyzeHand'
+	] as const) {
+		if (typeof addon[name] !== 'function') return null;
+	}
+	return addon as NativeCoach;
 }
 
 /**

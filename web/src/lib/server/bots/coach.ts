@@ -49,16 +49,26 @@ import {
 } from './abstraction.ts';
 import { depthClass, pseudoHarmonic } from './blueprint.ts';
 import type { Bundle, Graph, Tree } from './bundle.ts';
-import { HARD, isNineEarlyBundle, type Champion, type ChampionPolicy } from './champions.ts';
+import {
+	HARD,
+	isNativeOnlyBundle,
+	isNineEarlyBundle,
+	type Champion,
+	type ChampionPolicy
+} from './champions.ts';
 import { PythonRandom } from './mt.ts';
 import {
+	nativeCoach,
 	nativeCoachSolver,
 	parseHandHistoryNative,
 	solvePostflopNative,
 	type ChosenActionEval,
 	type CoachActionSummary,
+	type CoachHandle,
 	type HeroComboCoach,
 	type ImportedSpotSummary,
+	type NativeCoach,
+	type NativeCoachConfig,
 	type NativeCoachSolver,
 	type ParsedHandSummary,
 	type PostflopCoachRequest,
@@ -1036,20 +1046,20 @@ function inspectChampion(hard: ChampionPolicy | null, view: SeatView): p.CoachBo
 	if (hard === null || view.legal === null || view.holeCards === null) return null;
 	const dealt = view.seatOrder.length;
 	if (dealt === 2) {
+		if (isNativeOnlyBundle(hard.bundle)) return null;
 		return inspectHeadsUp(hard.bundle, hard.champion, view, hard.search !== null);
 	}
 	if (hard.multi !== null && dealt >= 3 && dealt <= hard.multi.champion.seats) {
+		if (isNativeOnlyBundle(hard.multi.bundle)) return null;
 		return inspectMultiway(hard.multi.bundle, hard.multi.champion, view, null);
 	}
 	if (hard.nine !== null && dealt <= NINE_SEATS) {
+		if (isNativeOnlyBundle(hard.nine.bundle)) return null;
 		if (isNineEarlyBundle(hard.nine.bundle)) {
 			if (hard.multi !== null && dealt > hard.multi.champion.seats) {
-				return inspectMultiway(
-					hard.nine.base ?? hard.multi.bundle,
-					hard.nine.champion,
-					view,
-					hard.nine.bundle
-				);
+				const base = hard.nine.base ?? hard.multi.bundle;
+				if (isNativeOnlyBundle(base)) return null;
+				return inspectMultiway(base, hard.nine.champion, view, hard.nine.bundle);
 			}
 		} else if (dealt >= 3) {
 			return inspectMultiway(hard.nine.bundle, hard.nine.champion, view, null);
@@ -1532,8 +1542,101 @@ export interface AnalyzeDeepOptions extends AnalyzeOptions {
 	liveSearch?: boolean;
 	/** Override native solver addon (for deterministic unit tests without rivermind.node). */
 	solver?: NativeCoachSolver | null;
+	/** Override unified Rust `ServedCoach` addon (pass `null` to force TS fallback in tests). */
+	nativeCoach?: NativeCoach | null;
 	/** Wall-clock budget for postflop solve in ms (default 1500, capped at 5000). */
 	timeLimitMs?: number;
+}
+
+type RawNativeCoachAdvice = Omit<p.CoachAdvice, 'street'> & { street: string };
+
+function normalizeNativeAdvice(advice: RawNativeCoachAdvice): p.CoachAdvice {
+	const street = (advice.street === 'preflop' ? STREET_LABELS[PREFLOP] : advice.street) as p.Street;
+	return { ...advice, street };
+}
+
+/**
+ * Unified Rust `ServedCoach` wrapper (`P17.1`, `coachOpen` / `coachAnalyzeDecision` /
+ * `coachAnalyzeHand`), sharing the process-wide `Arc<ServingBundle>` memory-mapped pool.
+ */
+export class NativeBlueprintCoach {
+	readonly config: NativeCoachConfig;
+	private readonly addon: NativeCoach;
+	private readonly handle: CoachHandle;
+
+	constructor(config: NativeCoachConfig, addon: NativeCoach) {
+		this.config = config;
+		this.addon = addon;
+		this.handle = addon.coachOpen(JSON.stringify(config));
+	}
+
+	describe(): Record<string, unknown> {
+		return JSON.parse(this.addon.coachDescribe(this.handle)) as Record<string, unknown>;
+	}
+
+	async analyzeDecision(
+		view: SeatView,
+		options: {
+			actionIndex?: number | null;
+			chosen?: { action: ActionKind; amount: number | null } | null;
+			postflopSolve?: PostflopCoachRequest | null;
+		} = {}
+	): Promise<p.CoachAdvice> {
+		const payload: Record<string, unknown> = {
+			view,
+			actionIndex: options.actionIndex ?? null,
+			chosen: options.chosen ?? null
+		};
+		if (options.postflopSolve) payload.postflopSolve = options.postflopSolve;
+		const raw = await this.addon.coachAnalyzeDecision(this.handle, JSON.stringify(payload));
+		return normalizeNativeAdvice(JSON.parse(raw) as p.CoachAdvice);
+	}
+
+	async analyzeHand(
+		record: Record<string, unknown>,
+		viewerSeat: number,
+		onlyAction: number | null = null
+	): Promise<{ canReplayFromHere: boolean; decisions: p.CoachAdvice[] }> {
+		const raw = await this.addon.coachAnalyzeHand(
+			this.handle,
+			JSON.stringify({ record, viewerSeat, onlyAction })
+		);
+		const parsed = JSON.parse(raw) as {
+			can_replay_from_here: boolean;
+			decisions: p.CoachAdvice[];
+		};
+		return {
+			canReplayFromHere: parsed.can_replay_from_here,
+			decisions: parsed.decisions.map(normalizeNativeAdvice)
+		};
+	}
+}
+
+let cachedEmptyNativeCoach: { addon: NativeCoach; handle: CoachHandle } | null = null;
+
+function resolveNativeCoachHandle(
+	hard: ChampionPolicy | null,
+	override: NativeCoach | null | undefined
+): { addon: NativeCoach; handle: CoachHandle } | null {
+	if (override === null) return null;
+	if (override !== undefined) {
+		try {
+			const cfg = hard ? hard.coachConfig() : {};
+			return { addon: override, handle: override.coachOpen(JSON.stringify(cfg)) };
+		} catch {
+			return null;
+		}
+	}
+	if (hard !== null) return hard.nativeCoachHandle();
+	const addon = nativeCoach();
+	if (addon === null) return null;
+	if (cachedEmptyNativeCoach?.addon === addon) return cachedEmptyNativeCoach;
+	try {
+		cachedEmptyNativeCoach = { addon, handle: addon.coachOpen('{}') };
+		return cachedEmptyNativeCoach;
+	} catch {
+		return null;
+	}
 }
 
 // Compact transparent preflop range priors (PioSOLVER/Equilab syntax) by pot type and aggressor.
@@ -1808,18 +1911,73 @@ function enrichVerdictWithSolver(base: p.CoachVerdict, chosen: ChosenActionEval)
 	};
 }
 
+async function enrichWithPostflopSolver(
+	advice: DeepCoachAdvice,
+	view: SeatView,
+	chosen: { action: ActionKind; amount: number | null } | null,
+	options: { solver?: NativeCoachSolver | null; timeLimitMs?: number }
+): Promise<void> {
+	const built = buildPostflopSolverRequest(view, chosen, options.timeLimitMs);
+	if (built === null) {
+		advice.solver = null;
+		advice.solver_note =
+			'Exact postflop solver covers heads-up postflop spots with chips behind; showing blueprint and fundamentals.';
+		return;
+	}
+	const addon = options.solver !== undefined ? options.solver : nativeCoachSolver();
+	if (addon === null) {
+		advice.solver = null;
+		advice.solver_note =
+			'Exact postflop solver addon is not loaded on this server; showing blueprint and fundamentals.';
+		return;
+	}
+	try {
+		const solved = await solvePostflopNative(built.request, addon);
+		if (solved) {
+			advice.solver = toSolverBreakdown(solved, built.oopRange, built.ipRange);
+			advice.solver_note = null;
+			if (advice.verdict && solved.hero?.chosen_action) {
+				advice.verdict = enrichVerdictWithSolver(advice.verdict, solved.hero.chosen_action);
+			}
+		} else {
+			advice.solver = null;
+			advice.solver_note =
+				'Exact postflop solver addon is not loaded on this server; showing blueprint and fundamentals.';
+		}
+	} catch {
+		advice.solver = null;
+		advice.solver_note =
+			'Postflop subgame exceeded solver budget for this line; showing blueprint and fundamentals.';
+	}
+}
+
 /**
- * Enriched async coaching for Practice Coach and post-hand Replay (P15.3).
+ * Enriched async coaching for Practice Coach and post-hand Replay (P15.3, P17.1).
  * Strictly NEVER called on live competitive wallet/tournament tables.
- * Combines blueprint analysis, optional live HU river search (Practice Coach),
- * and bounded exact postflop `feltprep-engine` solving with graceful fallback.
+ * Routes blueprint & fundamentals analysis through unified Rust `ServedCoach` when
+ * `RIVERMIND_NATIVE` is loaded (eliminating dual `trees.json` parsing), with TS fallback,
+ * optional live HU river search (Practice Coach), and bounded exact postflop `feltprep-engine` solving.
  */
 export async function analyzeDecisionDeep(
 	view: SeatView,
 	hard: ChampionPolicy | null,
 	options: AnalyzeDeepOptions = {}
 ): Promise<DeepCoachAdvice> {
-	const base = analyzeDecision(view, hard, options);
+	let base: p.CoachAdvice;
+	const native = resolveNativeCoachHandle(hard, options.nativeCoach);
+	if (native !== null) {
+		const raw = await native.addon.coachAnalyzeDecision(
+			native.handle,
+			JSON.stringify({
+				view,
+				actionIndex: options.actionIndex ?? null,
+				chosen: options.chosen ?? null
+			})
+		);
+		base = normalizeNativeAdvice(JSON.parse(raw) as p.CoachAdvice);
+	} else {
+		base = analyzeDecision(view, hard, options);
+	}
 	const advice: DeepCoachAdvice = {
 		...base,
 		bot: base.bot ? { ...base.bot, notes: [...base.bot.notes] } : null,
@@ -1856,38 +2014,10 @@ export async function analyzeDecisionDeep(
 
 	// 2. Bounded exact postflop solve via feltprep-engine when available.
 	if (options.solve !== false && view.street >= FLOP) {
-		const built = buildPostflopSolverRequest(view, options.chosen ?? null, options.timeLimitMs);
-		if (built === null) {
-			advice.solver = null;
-			advice.solver_note =
-				'Exact postflop solver covers heads-up postflop spots with chips behind; showing blueprint and fundamentals.';
-		} else {
-			const addon = options.solver !== undefined ? options.solver : nativeCoachSolver();
-			if (addon === null) {
-				advice.solver = null;
-				advice.solver_note =
-					'Exact postflop solver addon is not loaded on this server; showing blueprint and fundamentals.';
-			} else {
-				try {
-					const solved = await solvePostflopNative(built.request, addon);
-					if (solved) {
-						advice.solver = toSolverBreakdown(solved, built.oopRange, built.ipRange);
-						advice.solver_note = null;
-						if (advice.verdict && solved.hero?.chosen_action) {
-							advice.verdict = enrichVerdictWithSolver(advice.verdict, solved.hero.chosen_action);
-						}
-					} else {
-						advice.solver = null;
-						advice.solver_note =
-							'Exact postflop solver addon is not loaded on this server; showing blueprint and fundamentals.';
-					}
-				} catch {
-					advice.solver = null;
-					advice.solver_note =
-						'Postflop subgame exceeded solver budget for this line; showing blueprint and fundamentals.';
-				}
-			}
-		}
+		await enrichWithPostflopSolver(advice, view, options.chosen ?? null, {
+			solver: options.solver,
+			timeLimitMs: options.timeLimitMs
+		});
 	}
 
 	return advice;
@@ -1898,12 +2028,15 @@ export interface AnalyzeHandDeepOptions {
 	/** When true, run exact postflop feltprep-engine solving on targeted postflop HU decision(s). */
 	solve?: boolean;
 	solver?: NativeCoachSolver | null;
+	/** Override unified Rust `ServedCoach` addon (pass `null` to force TS fallback in tests). */
+	nativeCoach?: NativeCoach | null;
 	timeLimitMs?: number;
 }
 
 /**
- * Analyze a finished hand record for Replay Coach with optional `feltprep-engine`
- * postflop solver enrichment (P15.3). Strictly post-hand and viewer-only (D-2).
+ * Analyze a finished hand record for Replay Coach with unified Rust `ServedCoach` (P17.1)
+ * and optional `feltprep-engine` postflop solver enrichment (P15.3). Strictly post-hand
+ * and viewer-only (D-2).
  */
 export async function analyzeHandRecordDeep(
 	record: Record<string, unknown>,
@@ -1943,6 +2076,43 @@ export async function analyzeHandRecordDeep(
 	// so replay remains responsive and bounded under concurrent load.
 	let solvedBudget = onlyAction !== null ? 1 : wantSolve ? 2 : 0;
 
+	const native = resolveNativeCoachHandle(hard, options.nativeCoach);
+	if (native !== null) {
+		const raw = await native.addon.coachAnalyzeHand(
+			native.handle,
+			JSON.stringify({ record, viewerSeat, onlyAction })
+		);
+		const parsed = JSON.parse(raw) as {
+			can_replay_from_here: boolean;
+			decisions: p.CoachAdvice[];
+		};
+		const spotByAction = new Map(spots.map((s) => [s.actionIndex, s]));
+		const decisions: DeepCoachAdvice[] = [];
+		for (const rawAdvice of parsed.decisions) {
+			const base = normalizeNativeAdvice(rawAdvice);
+			const advice: DeepCoachAdvice = {
+				...base,
+				bot: base.bot ? { ...base.bot, notes: [...base.bot.notes] } : null,
+				...(base.verdict ? { verdict: { ...base.verdict } } : {})
+			};
+			const spot = base.action_index !== null ? spotByAction.get(base.action_index) : undefined;
+			const solveThis =
+				wantSolve && solvedBudget > 0 && spot !== undefined && spot.view.street >= FLOP;
+			if (solveThis) {
+				solvedBudget -= 1;
+				await enrichWithPostflopSolver(advice, spot.view, spot.chosen, {
+					solver: options.solver,
+					timeLimitMs: options.timeLimitMs
+				});
+			}
+			decisions.push(advice);
+		}
+		return {
+			canReplayFromHere: dealtCount >= 2 && dealtCount <= 9,
+			decisions
+		};
+	}
+
 	const decisions: DeepCoachAdvice[] = [];
 	for (const spot of spots) {
 		const solveThis = wantSolve && solvedBudget > 0 && spot.view.street >= FLOP;
@@ -1954,6 +2124,7 @@ export async function analyzeHandRecordDeep(
 				solve: solveThis,
 				liveSearch: false,
 				solver: options.solver,
+				nativeCoach: options.nativeCoach,
 				timeLimitMs: options.timeLimitMs
 			})
 		);
