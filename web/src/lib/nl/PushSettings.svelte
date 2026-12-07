@@ -1,8 +1,14 @@
 <script lang="ts">
 	// Push notifications (P11.5): turned on per browser, and which ones the player wants.
 	import { onMount } from 'svelte';
-	import type { PushConfigResponse, PushPreferences } from '../protocol-v2.ts';
-	import { ApiError, fetchPush, setPushPreferences, startSession } from './api.ts';
+	import {
+		ApiError,
+		fetchPush,
+		setPushPreferences,
+		startSession,
+		type ExtendedPushConfigResponse,
+		type ExtendedPushPreferences
+	} from './api.ts';
 	import {
 		currentSubscription,
 		PUSH_NOTE,
@@ -13,14 +19,14 @@
 		turnOn
 	} from './push.ts';
 
-	let config = $state<PushConfigResponse | null>(null);
+	let config = $state<ExtendedPushConfigResponse | null>(null);
 	let supported = $state(true);
 	let here = $state(false);
 	let busy = $state(false);
 	let error = $state('');
 
 	/** What the server offers; a first visit has no session yet, so it makes one. */
-	async function load(): Promise<PushConfigResponse> {
+	async function load(): Promise<ExtendedPushConfigResponse> {
 		try {
 			return await fetchPush();
 		} catch (e) {
@@ -56,18 +62,27 @@
 		}
 	}
 
-	function choose(key: keyof PushPreferences, on: boolean): void {
+	type PushToggleKey = keyof ExtendedPushPreferences;
+
+	function choose(key: PushToggleKey, on: boolean): void {
 		if (!config) return;
-		const next = { ...config.preferences, [key]: on };
+		const next: ExtendedPushPreferences = {
+			turn: config.preferences.turn,
+			friends: config.preferences.friends,
+			invites: config.preferences.invites,
+			club: Boolean(config.preferences.club),
+			[key]: on
+		};
 		void act(async () => {
 			await setPushPreferences(next);
 		});
 	}
 
-	const CHOICES: [keyof PushPreferences, string][] = [
+	const CHOICES: [PushToggleKey, string][] = [
 		['turn', 'My turn is about to run out while I am away'],
 		['friends', 'Someone asks to be my friend'],
-		['invites', 'A friend invites me to a table']
+		['invites', 'A friend invites me to a table'],
+		['club', 'A member opens a game in one of my clubs']
 	];
 </script>
 
@@ -108,7 +123,7 @@
 						<input
 							type="checkbox"
 							class="size-8 accent-gold"
-							checked={config.preferences[key]}
+							checked={Boolean(config.preferences[key])}
 							onchange={(e) => choose(key, e.currentTarget.checked)}
 						/>
 						<span>{label}</span>

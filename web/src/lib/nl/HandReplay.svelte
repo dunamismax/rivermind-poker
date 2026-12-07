@@ -9,10 +9,16 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import TableCard from './TableCard.svelte';
-	import type { CoachRating, HandCoachResponse, HandDetail } from '../protocol-v2.ts';
+	import type { CoachRating, HandDetail } from '../protocol-v2.ts';
 	import { fetchHandCoach, startPracticeSetup } from './api.ts';
 	import CoachCard from './CoachCard.svelte';
 	import { COACH_REPLAY_BUTTON, COACH_REPLAY_LIFELIKE_BUTTON } from './coach.ts';
+	import {
+		PRACTICE_STACK_BBS,
+		type DeepCoachAdvice,
+		type ExtendedHandCoachResponse,
+		type PracticeStackBb
+	} from './coach-studio.ts';
 	import { TAB_ACTIVE_KEY, TAB_TABLES_KEY, TABLE_KEY } from './connection.svelte.ts';
 	import DealCheck from './DealCheck.svelte';
 	import {
@@ -34,17 +40,24 @@
 		roomy = false,
 		lifelikeAvailable = false,
 		seatRefs = null,
+		ephemeral = false,
 		onreplay
 	}: {
 		detail: HandDetail;
 		/** On a page of its own: whole cards and larger text where the screen has room. */
 		roomy?: boolean;
-		/** Whether the server currently serves `RiverMind Lifelike` for heads-up replay setup. */
+		/** Whether the server currently serves `RiverMind Lifelike` for replay setup. */
 		lifelikeAvailable?: boolean;
 		/** Optional live `seat -> public ref` map from an open table for note/tag lookup (P14.2). */
 		seatRefs?: Readonly<Record<number, string>> | null;
+		/** True for ephemeral external hand imports (Q-18): skips stored `/api/hands/:id/coach` & replay setup. */
+		ephemeral?: boolean;
 		/** Optional override for "Play it again from here" (used inside the table's review panel). */
-		onreplay?: (actionIndex: number, bot?: string) => Promise<void> | void;
+		onreplay?: (
+			actionIndex: number,
+			bot?: string,
+			stackBb?: PracticeStackBb | null
+		) => Promise<void> | void;
 	} = $props();
 
 	const steps = $derived(buildReplay(detail));
@@ -75,7 +88,7 @@
 		for (let i = 0; i < index; i++) if (steps[i].kind === 'action') count++;
 		return count;
 	});
-	const isHeadsUp = $derived(detail.seats.length === 2);
+	let replayStackBb = $state<PracticeStackBb | 'hand'>('hand');
 
 	// Play / Pause auto-stepper (P15.1): always user-initiated, slows under reduced motion,
 	// and stops cleanly on manual step, hand switch, end of hand, or unmount.
@@ -126,26 +139,35 @@
 		return () => clearInterval(timer);
 	});
 
-	// Replay coach (P8.6, P10.6, P15.1): fetched asynchronously in the background for the
-	// full-hand verdict overview strip without blocking initial replay render, while the
-	// detailed `CoachCard` opens when the player asks "What would Hard do?" or taps a verdict pill.
-	let coachCache = $state<{ hand: string; data: HandCoachResponse } | null>(null);
+	// Replay coach (P8.6, P10.6, P15.1, P15.3): fetched asynchronously in the background for
+	// the full-hand verdict overview strip without blocking initial replay render, while the
+	// detailed `CoachCard` opens when the player asks "What would Hard do?" or taps a verdict
+	// pill and requests exact `feltprep-engine` postflop solving on demand for postflop spots.
+	let coachCache = $state<{ hand: string; data: ExtendedHandCoachResponse } | null>(null);
+	let solvedDecisions = $state<Record<string, DeepCoachAdvice>>({});
 	let coachLoading = $state(false);
+	let solverLoading = $state(false);
 	let coachError = $state<string | null>(null);
 	let coachOpenHand = $state<string | null>(null);
 	let replaying = $state(false);
 	const coachData = $derived(coachCache?.hand === detail.hand.hand_id ? coachCache.data : null);
+	/** Replay from here supports 2 to 9 seats (P15.3), disabled for ephemeral imports. */
+	const canReplayFromHere = $derived(
+		!ephemeral &&
+			(coachData?.can_replay_from_here ?? (detail.seats.length >= 2 && detail.seats.length <= 9))
+	);
 	const coachCardOpen = $derived(coachOpenHand === detail.hand.hand_id);
 	const coachOverview = $derived(coachData ? coachOverviewItems(steps, coachData.decisions) : []);
-	const currentAdvice = $derived(
-		coachData && viewerActionIndex !== null
-			? (coachData.decisions.find((d) => d.action_index === viewerActionIndex) ?? null)
-			: null
-	);
+	const currentAdvice = $derived.by((): DeepCoachAdvice | null => {
+		if (viewerActionIndex === null) return null;
+		const key = `${detail.hand.hand_id}:${viewerActionIndex}`;
+		if (solvedDecisions[key]) return solvedDecisions[key];
+		return coachData?.decisions.find((d) => d.action_index === viewerActionIndex) ?? null;
+	});
 
 	$effect(() => {
 		const handId = detail.hand.hand_id;
-		if (heroDecisions.length === 0) return;
+		if (ephemeral || heroDecisions.length === 0) return;
 		if (coachCache?.hand === handId) return;
 		let cancelled = false;
 		fetchHandCoach(handId)
@@ -162,10 +184,35 @@
 		};
 	});
 
+	async function loadDeepDecision(handId: string, actionIndex: number) {
+		const key = `${handId}:${actionIndex}`;
+		if (solvedDecisions[key]) return;
+		solverLoading = true;
+		try {
+			const deep = await fetchHandCoach(handId, actionIndex, fetch, {
+				solve: true,
+				method: 'POST'
+			});
+			const hit = deep.decisions.find((d) => d.action_index === actionIndex) ?? deep.decisions[0];
+			if (hit && detail.hand.hand_id === handId) {
+				solvedDecisions = { ...solvedDecisions, [key]: hit };
+			}
+		} catch {
+			// Keep the fast blueprint coaching already displayed if deep solve times out or fails.
+		} finally {
+			solverLoading = false;
+		}
+	}
+
 	async function askCoach() {
+		if (ephemeral) return;
 		const handId = detail.hand.hand_id;
+		const actionIdx = viewerActionIndex;
 		if (coachData) {
 			coachOpenHand = handId;
+			if (actionIdx !== null && step.street !== 'pre-flop') {
+				void loadDeepDecision(handId, actionIdx);
+			}
 			return;
 		}
 		if (coachLoading) return;
@@ -175,6 +222,9 @@
 			const data = await fetchHandCoach(handId);
 			coachCache = { hand: handId, data };
 			coachOpenHand = handId;
+			if (actionIdx !== null && step.street !== 'pre-flop') {
+				void loadDeepDecision(handId, actionIdx);
+			}
 		} catch (e) {
 			coachError = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -182,21 +232,33 @@
 		}
 	}
 
+	// Automatically enrich opened postflop Coach cards as the user steps across decisions.
+	$effect(() => {
+		if (ephemeral || !coachCardOpen || viewerActionIndex === null) return;
+		if (step.street === 'pre-flop') return;
+		const key = `${detail.hand.hand_id}:${viewerActionIndex}`;
+		if (solvedDecisions[key]) return;
+		void loadDeepDecision(detail.hand.hand_id, viewerActionIndex);
+	});
+
 	async function replayFromHere(actionIndex: number, bot?: string) {
-		if (replaying) return;
+		if (ephemeral || replaying) return;
 		stopPlay();
 		replaying = true;
 		coachError = null;
+		const chosenStack = replayStackBb === 'hand' ? null : replayStackBb;
 		try {
 			if (onreplay) {
-				await onreplay(actionIndex, bot);
+				await onreplay(actionIndex, bot, chosenStack);
 				return;
 			}
 			const started = await startPracticeSetup({
 				kind: 'replay',
 				...(bot ? { bot } : {}),
 				hand_id: detail.hand.hand_id,
-				action_index: actionIndex
+				action_index: actionIndex,
+				seats: detail.seats.length,
+				...(chosenStack !== null ? { stack_bb: chosenStack } : {})
 			});
 			try {
 				localStorage.setItem(TABLE_KEY, JSON.stringify(started.table_id));
@@ -548,7 +610,7 @@
 			</div>
 		</div>
 	{/if}
-	{#if viewerActionIndex !== null}
+	{#if !ephemeral && viewerActionIndex !== null}
 		<div class="replay-coach grid gap-3 border-t-2 border-deep-slate pt-3">
 			<div class="flex flex-wrap items-center gap-3">
 				{#if !coachCardOpen}
@@ -561,7 +623,7 @@
 						{coachLoading ? 'Checking…' : 'What would Hard do?'}
 					</button>
 				{/if}
-				{#if isHeadsUp}
+				{#if canReplayFromHere}
 					<button
 						type="button"
 						class="ui-btn small amber"
@@ -580,8 +642,24 @@
 							{replaying ? 'Setting up…' : COACH_REPLAY_LIFELIKE_BUTTON}
 						</button>
 					{/if}
+					<label class="flex items-center gap-1.5 text-xs text-paper-shade">
+						<span>Depth</span>
+						<select
+							class="ui-field py-1 text-xs"
+							aria-label="Replay stack depth"
+							bind:value={replayStackBb}
+						>
+							<option value="hand">Hand stacks</option>
+							{#each PRACTICE_STACK_BBS as depth (depth)}
+								<option value={depth}>{depth} BB</option>
+							{/each}
+						</select>
+					</label>
 				{/if}
 			</div>
+			{#if solverLoading && coachCardOpen}
+				<p class="text-xs text-paper-shade" role="status">Running postflop solver…</p>
+			{/if}
 			{#if coachError}
 				<p class="text-s text-red-light" role="alert">{coachError}</p>
 			{/if}

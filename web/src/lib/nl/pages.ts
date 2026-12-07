@@ -116,7 +116,8 @@ export const PRIVATE_PATHS = [
 	'/stats',
 	'/leaderboard',
 	'/player',
-	'/friends'
+	'/friends',
+	'/clubs'
 ] as const;
 
 /** The sitemap: every public page, by its canonical address. */

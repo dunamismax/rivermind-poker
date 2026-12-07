@@ -5,6 +5,7 @@
 	import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import { MAX_OPEN_TABLES, NlConnection } from '#lib/nl/connection.svelte.ts';
+	import { isAllDrillId } from '#lib/nl/coach-studio.ts';
 	import NlLobby from '#lib/nl/NlLobby.svelte';
 	import NlTable from '#lib/nl/NlTable.svelte';
 	import { fullTitle, publicPage } from '#lib/nl/pages.ts';
@@ -118,9 +119,32 @@
 		const params = new URLSearchParams(location.search);
 		invite = params.get('invite');
 		const deepTable = params.get('table');
+		const deepDrill = params.get('drill');
+		const deepSeatsRaw = Number(params.get('seats'));
+		const deepStackRaw = Number(params.get('stack_bb'));
 		const onVisibility = () => tabAlert.update(anyMyTurn);
 		document.addEventListener('visibilitychange', onVisibility);
-		void connection.start(deepTable).finally(() => (ready = true));
+		void connection
+			.start(deepTable)
+			.then(async () => {
+				if (deepDrill && isAllDrillId(deepDrill) && !deepTable && !invite) {
+					await connection.practiceSetup({
+						kind: 'drill',
+						drill: deepDrill,
+						...(Number.isInteger(deepSeatsRaw) && deepSeatsRaw >= 2 && deepSeatsRaw <= 9
+							? { seats: deepSeatsRaw }
+							: {}),
+						...(Number.isInteger(deepStackRaw) && deepStackRaw >= 10 && deepStackRaw <= 200
+							? { stack_bb: deepStackRaw }
+							: {})
+					});
+					replaceState(resolve('/'), {});
+				}
+			})
+			.catch((e: unknown) => {
+				connection.notify(`Could not start drill: ${e instanceof Error ? e.message : String(e)}`);
+			})
+			.finally(() => (ready = true));
 		return () => {
 			document.removeEventListener('visibilitychange', onVisibility);
 			tabAlert.restore();

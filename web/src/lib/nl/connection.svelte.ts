@@ -32,7 +32,6 @@ import type {
 	NewTableResponse,
 	NewTournamentRequest,
 	PracticeResponse,
-	PracticeSetupRequest,
 	Reaction,
 	RelationItem,
 	RelationKind,
@@ -45,6 +44,7 @@ import type {
 	TableView
 } from '../protocol-v2.ts';
 import { rememberDeal } from '../deal.ts';
+import type { ExtendedPracticeRequest, ExtendedPracticeSetupRequest } from './coach-studio.ts';
 import {
 	createTable,
 	createTournament,
@@ -149,8 +149,11 @@ export interface TableConnection {
 	muckCards(): boolean;
 	leave(): void;
 	refill(): boolean;
-	practice(bot?: string | null): Promise<string | null>;
-	practiceSetup(request: PracticeSetupRequest): Promise<PracticeResponse>;
+	practice(
+		bot?: string | null,
+		options?: Omit<ExtendedPracticeRequest, 'bot'>
+	): Promise<string | null>;
+	practiceSetup(request: ExtendedPracticeSetupRequest): Promise<PracticeResponse>;
 	holdSeat(seat: number): Promise<void>;
 	sit(seat: number, buyIn: number): boolean;
 	giveUpHold(tableId?: string | null): Promise<void>;
@@ -435,13 +438,14 @@ export class NlConnection implements TableConnection {
 	}
 
 	/**
-	 * Practise heads-up at the player's practice table: against RiverMind Easy,
-	 * or the bot of `bot`'s kind (P5.7a). At a table already running, `bot`
-	 * changes the opponent; resolves to the kind still waiting for the hand in
-	 * progress to end, or null.
+	 * Practise at the player's practice table (2, 6, or 9 seats; 20/40/100/200 BB):
+	 * against RiverMind Easy, or the bot of `bot`'s kind (P5.7a, P15.3).
 	 */
-	async practice(bot: string | null = null): Promise<string | null> {
-		const started = await this.#withSession(() => startPractice(this.#fetch, bot));
+	async practice(
+		bot: string | null = null,
+		options: Omit<ExtendedPracticeRequest, 'bot'> = {}
+	): Promise<string | null> {
+		const started = await this.#withSession(() => startPractice(this.#fetch, bot, options));
 		delete this.#autoSit[started.table_id];
 		if (!this.openTables.includes(started.table_id) || !this.#socket) {
 			this.#follow(started.table_id);
@@ -453,9 +457,10 @@ export class NlConnection implements TableConnection {
 
 	/**
 	 * Start a set-up practice hand from a finished hand decision ("Play it again
-	 * from here", P8.6) or a focused basic-strategy drill (P10.6), and follow it.
+	 * from here", P8.6, P15.3) or any of the 10 focused strategy drills (P10.6, P15.3),
+	 * and follow it.
 	 */
-	async practiceSetup(request: PracticeSetupRequest): Promise<PracticeResponse> {
+	async practiceSetup(request: ExtendedPracticeSetupRequest): Promise<PracticeResponse> {
 		const started = await this.#withSession(() => startPracticeSetup(request, this.#fetch));
 		delete this.#autoSit[started.table_id];
 		this.#follow(started.table_id);
@@ -1156,10 +1161,10 @@ class ScopedTableConnection implements TableConnection {
 	refill() {
 		return this.#parent.refillAt(this.#tableId);
 	}
-	practice(bot: string | null = null) {
-		return this.#parent.practice(bot);
+	practice(bot: string | null = null, options: Omit<ExtendedPracticeRequest, 'bot'> = {}) {
+		return this.#parent.practice(bot, options);
 	}
-	practiceSetup(request: PracticeSetupRequest) {
+	practiceSetup(request: ExtendedPracticeSetupRequest) {
 		return this.#parent.practiceSetup(request);
 	}
 	holdSeat(seat: number) {

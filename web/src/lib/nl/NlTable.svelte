@@ -5,27 +5,41 @@
 	import ConnectionStatus from '../components/ConnectionStatus.svelte';
 	import type {
 		BotOption,
-		CoachAdvice,
-		DrillKind,
 		HandDetail,
 		RelationKind,
 		ReportReason,
 		TableView
 	} from '../protocol-v2.ts';
 	import ActionPanel from './ActionPanel.svelte';
-	import { askFriendByRef, fetchConfig, fetchHand, fetchPracticeCoach, findHand } from './api.ts';
+	import {
+		askFriendByRef,
+		fetchConfig,
+		fetchDrillProgress,
+		fetchHand,
+		fetchPracticeCoach,
+		findHand,
+		recordDrillProgress
+	} from './api.ts';
 	import { formatAmount, formatBlinds, potLines } from './bet.ts';
 	import CoachCard from './CoachCard.svelte';
 	import {
 		COACH_SETUP_NOTE,
 		COACH_TITLE,
-		DRILLS,
 		EMPTY_COACH_STATS,
 		RATING_LABELS,
 		coachStatsLine,
 		recordCoachRating,
 		type CoachSessionStats
 	} from './coach.ts';
+	import {
+		ALL_DRILLS,
+		isAllDrillId,
+		masteryStatus,
+		type AllDrillId,
+		type DeepCoachAdvice,
+		type DrillProgressRecord,
+		type PracticeStackBb
+	} from './coach-studio.ts';
 	import type { TableConnection } from './connection.svelte.ts';
 	import { chipFor } from './faces.ts';
 	import { cardKey, formatMadeHand, showdownHighlight } from './hand-name.ts';
@@ -290,14 +304,16 @@
 		}
 	}
 
-	// Practice-only live strategy coach (P10.6): strictly unavailable on wallet / multi-human tables.
+	// Practice-only live strategy coach (P10.6, P15.3): strictly unavailable on wallet / multi-human tables.
 	let coachOpen = $state(false);
 	let coachOpener: HTMLElement | null = null;
 	let liveCoach = $state(false);
-	let coachAdvice = $state<CoachAdvice | null>(null);
+	let coachAdvice = $state<DeepCoachAdvice | null>(null);
 	let coachLoading = $state(false);
 	let coachError = $state('');
 	let coachStats = $state<CoachSessionStats>(EMPTY_COACH_STATS);
+	let drillProgressById = $state<Partial<Record<AllDrillId, DrillProgressRecord>>>({});
+	let drillProgressLoaded = false;
 	/** Pending post-action feedback waiting for the server view to include our action. */
 	let pendingFeedback = $state<{ handNo: number; actionIndex: number } | null>(null);
 	let setupTableInitialized = '';
@@ -313,6 +329,20 @@
 			liveCoach = true;
 		}
 	});
+
+	async function loadDrillProgress() {
+		if (drillProgressLoaded) return;
+		drillProgressLoaded = true;
+		try {
+			const data = await fetchDrillProgress();
+			const map: Partial<Record<AllDrillId, DrillProgressRecord>> = {};
+			for (const entry of data.drills) map[entry.id] = entry.progress;
+			drillProgressById = map;
+		} catch {
+			drillProgressLoaded = false;
+		}
+	}
+
 	// Fetch post-action feedback as soon as the server view confirms our action landed.
 	$effect(() => {
 		const target = pendingFeedback;
@@ -333,7 +363,10 @@
 		const next = !coachOpen;
 		closePopovers();
 		coachOpen = next;
-		if (coachOpen) giveKeys('#table-coach');
+		if (coachOpen) {
+			giveKeys('#table-coach');
+			void loadDrillProgress();
+		}
 	}
 	function closeCoach() {
 		coachOpen = false;
@@ -349,6 +382,20 @@
 			coachAdvice = advice;
 			if (advice.verdict) {
 				coachStats = recordCoachRating(coachStats, advice.verdict.rating);
+				const activeDrill = view.setup?.kind === 'drill' ? view.setup.drill : null;
+				if (activeDrill && isAllDrillId(activeDrill)) {
+					const evLoss = advice.verdict.ev_loss_bb ?? null;
+					recordDrillProgress(activeDrill, advice.verdict.rating, evLoss)
+						.then((updated) => {
+							const map: Partial<Record<AllDrillId, DrillProgressRecord>> = {};
+							for (const entry of updated.drills) map[entry.id] = entry.progress;
+							drillProgressById = map;
+							drillProgressLoaded = true;
+						})
+						.catch(() => {
+							// Keep local session accuracy working if persistence fails transiently.
+						});
+				}
 			}
 		} catch (e) {
 			coachError = e instanceof Error ? e.message : String(e);
@@ -357,12 +404,17 @@
 		}
 	}
 
-	async function startDrillFromTable(drill: DrillKind) {
+	async function startDrillFromTable(drill: AllDrillId) {
 		if (!view.practice) return;
 		coachError = '';
 		coachAdvice = null;
 		try {
-			await connection.practiceSetup({ kind: 'drill', drill, bot: opponent });
+			await connection.practiceSetup({
+				kind: 'drill',
+				drill,
+				bot: opponent,
+				seats: view.seats.length
+			});
 			liveCoach = true;
 		} catch (e) {
 			coachError = e instanceof Error ? e.message : String(e);
@@ -380,31 +432,45 @@
 					kind: 'replay',
 					bot: opponent,
 					hand_id: setup.source_hand_id,
-					action_index: setup.source_action_index
+					action_index: setup.source_action_index,
+					seats: view.seats.length
 				});
-			} else if (setup.kind === 'drill' && setup.drill) {
-				await connection.practiceSetup({ kind: 'drill', drill: setup.drill, bot: opponent });
+			} else if (setup.kind === 'drill' && setup.drill && isAllDrillId(setup.drill)) {
+				await connection.practiceSetup({
+					kind: 'drill',
+					drill: setup.drill,
+					bot: opponent,
+					seats: view.seats.length
+				});
 			}
 		} catch (e) {
 			coachError = e instanceof Error ? e.message : String(e);
 		}
 	}
 
-	async function replayFromReview(actionIndex: number, bot?: string) {
+	async function replayFromReview(
+		actionIndex: number,
+		bot?: string,
+		stackBb?: PracticeStackBb | null
+	) {
 		if (!review) return;
 		const handId = review.hand.hand_id;
+		const handSeats = review.seats.length;
 		review = null;
 		coachAdvice = null;
 		await connection.practiceSetup({
 			kind: 'replay',
 			...(bot ? { bot } : {}),
 			hand_id: handId,
-			action_index: actionIndex
+			action_index: actionIndex,
+			seats: handSeats,
+			...(stackBb ? { stack_bb: stackBb } : {})
 		});
 		liveCoach = true;
 		closePopovers();
 		coachOpen = true;
 		giveKeys('#table-coach');
+		void loadDrillProgress();
 	}
 
 	/**
@@ -1385,15 +1451,23 @@
 					{/if}
 				</div>
 				<div class="grid gap-2 border-t-2 border-deep-slate pt-3">
-					<h3 class="text-s text-gold-light">Focused drills</h3>
+					<h3 class="text-s text-gold-light">Focused drills ({ALL_DRILLS.length})</h3>
 					<div class="flex flex-wrap gap-2">
-						{#each DRILLS as item (item.kind)}
+						{#each ALL_DRILLS as item (item.id)}
+							{@const prog = drillProgressById[item.id]}
+							{@const badge = prog ? masteryStatus(prog) : null}
 							<button
 								type="button"
-								class={['ui-btn small', view.setup?.drill === item.kind && 'amber']}
-								onclick={() => startDrillFromTable(item.kind)}
+								class={['ui-btn small', view.setup?.drill === item.id && 'amber']}
+								data-drill={item.id}
+								onclick={() => startDrillFromTable(item.id)}
 							>
-								{item.shortTitle}
+								<span>{item.shortTitle}</span>
+								{#if prog && prog.attempts > 0 && badge}
+									<span class="ml-1 text-xs text-paper-shade">
+										· {Math.round(prog.mastery_score)}%
+									</span>
+								{/if}
 							</button>
 						{/each}
 					</div>

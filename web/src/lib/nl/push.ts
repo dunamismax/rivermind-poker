@@ -5,7 +5,7 @@
 import { pushSubscribe, pushUnsubscribe } from './api.ts';
 
 export const PUSH_NOTE =
-	'Notifications come only to the browsers you turn them on in: when about 10 seconds of your turn are left while you are away from the table, when someone asks to be your friend, and when a friend invites you to a table. Nothing else, and nothing is ever sold or shown to anyone else.';
+	'Notifications come only to the browsers you turn them on in: when about 10 seconds of your turn are left while you are away from the table, when someone asks to be your friend, when a friend invites you to a table, and optionally when a club member opens a game. Nothing else, and nothing is ever sold or shown to anyone else.';
 export const PUSH_UNSUPPORTED = 'This browser cannot show notifications from a site.';
 export const PUSH_DENIED =
 	'Notifications are blocked for this site in your browser’s settings; allow them there first.';

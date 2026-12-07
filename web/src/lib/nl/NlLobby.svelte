@@ -3,9 +3,18 @@
 	import { onMount } from 'svelte';
 	import PlayingCard from '../components/PlayingCard.svelte';
 	import PolicyLinks from '../components/PolicyLinks.svelte';
-	import type { ConfigResponse, DrillKind, TableSummary } from '../protocol-v2.ts';
-	import { fetchConfig, fetchInvite } from './api.ts';
-	import { DRILLS } from './coach.ts';
+	import type { ConfigResponse, TableSummary } from '../protocol-v2.ts';
+	import { fetchConfig, fetchDrillProgress, fetchInvite } from './api.ts';
+	import {
+		ALL_DRILLS,
+		masteryStatus,
+		PRACTICE_SEAT_COUNTS,
+		PRACTICE_STACK_BBS,
+		type AllDrillId,
+		type DrillProgressResponse,
+		type PracticeSeatCount,
+		type PracticeStackBb
+	} from './coach-studio.ts';
 	import type { NlConnection } from './connection.svelte.ts';
 	import { avatarClass, championLine, seatAvatarClass } from './faces.ts';
 	import { preferences } from './preferences.svelte.ts';
@@ -19,7 +28,6 @@
 		INVITE_CLOSED_NOTE,
 		inviteLine,
 		inviteShortWeb,
-		practiceBots,
 		practiceNote,
 		PRIVATE_NOTE,
 		SETUP_NOTE,
@@ -74,16 +82,46 @@
 
 	let practising = $state(false);
 	let practiceError = $state('');
+	let practiceSeats = $state<PracticeSeatCount>(2);
+	let practiceStackBb = $state<PracticeStackBb>(100);
 	let drillsOpen = $state(false);
+	let drillProgress = $state<DrillProgressResponse | null>(null);
+	let drillProgressLoading = $state(false);
 
-	// Practice (P6.0b): one click to a heads-up hand against RiverMind Easy,
-	// with practice chips, whatever the wallet holds. A trained bot the server
-	// offers is one more click away (P5.7a).
+	const drillProgressMap = $derived(
+		new Map((drillProgress?.drills ?? []).map((entry) => [entry.id, entry.progress]))
+	);
+
+	async function loadDrillProgress() {
+		if (drillProgressLoading) return;
+		drillProgressLoading = true;
+		try {
+			drillProgress = await fetchDrillProgress();
+		} catch {
+			// Drills still launch cleanly even before a session cookie exists.
+		} finally {
+			drillProgressLoading = false;
+		}
+	}
+
+	function toggleDrills() {
+		drillsOpen = !drillsOpen;
+		if (drillsOpen && !drillProgress) {
+			void loadDrillProgress();
+		}
+	}
+
+	// Practice (P6.0b, P15.3): one click to a practice hand against RiverMind Easy
+	// (default 2 seats, 100 BB) or 6/9-seat and 20/40/100/200 BB deep stacks, with
+	// practice chips, whatever the wallet holds.
 	async function practice(bot: string | null = null) {
 		practising = true;
 		practiceError = '';
 		try {
-			await connection.practice(bot);
+			await connection.practice(bot, {
+				seats: practiceSeats,
+				stack_bb: practiceStackBb
+			});
 		} catch (e) {
 			practiceError = `Could not start practice: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
@@ -91,11 +129,16 @@
 		}
 	}
 
-	async function startDrill(drill: DrillKind) {
+	async function startDrill(drill: AllDrillId, supportedSeats: readonly PracticeSeatCount[]) {
 		practising = true;
 		practiceError = '';
+		const seatsForDrill = supportedSeats.includes(practiceSeats) ? practiceSeats : undefined;
 		try {
-			await connection.practiceSetup({ kind: 'drill', drill });
+			await connection.practiceSetup({
+				kind: 'drill',
+				drill,
+				...(seatsForDrill !== undefined ? { seats: seatsForDrill } : {})
+			});
 		} catch (e) {
 			practiceError = `Could not start drill: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
@@ -107,8 +150,10 @@
 	let inviteError = $state('');
 	let joining = $state(false);
 
-	/** The trained bots to practise against: those that play two seats, from the easiest up. */
-	const trained = $derived(practiceBots(config?.bots ?? []));
+	/** The trained bots to practise against at the chosen practice table size, easiest up. */
+	const trained = $derived(
+		(config?.bots ?? []).filter((b) => b.champion && (!b.seats || b.seats.includes(practiceSeats)))
+	);
 	/** The bots that play a table of the chosen size. */
 	const offered = $derived(botsFor(config?.bots ?? [], seats));
 	// A bot that does not play the chosen size gives way to RiverMind Easy.
@@ -405,6 +450,40 @@
 			>
 				{practising ? 'Dealing…' : 'Practice vs bots'}
 			</button>
+			<div
+				class="practice-format grid grid-cols-2 gap-3"
+				role="group"
+				aria-label="Practice table format"
+			>
+				<label class="grid min-w-0 gap-1">
+					<span class="text-xs text-paper-shade">Practice seats</span>
+					<select
+						class="ui-field min-w-0 w-full text-s"
+						name="practice_seats"
+						aria-label="Practice seats"
+						bind:value={practiceSeats}
+					>
+						{#each PRACTICE_SEAT_COUNTS as count (count)}
+							<option value={count}>
+								{count === 2 ? '2 seats (Heads-up)' : `${count} seats`}
+							</option>
+						{/each}
+					</select>
+				</label>
+				<label class="grid min-w-0 gap-1">
+					<span class="text-xs text-paper-shade">Stack depth</span>
+					<select
+						class="ui-field min-w-0 w-full text-s"
+						name="practice_stack_bb"
+						aria-label="Practice stack depth"
+						bind:value={practiceStackBb}
+					>
+						{#each PRACTICE_STACK_BBS as depth (depth)}
+							<option value={depth}>{depth} BB</option>
+						{/each}
+					</select>
+				</label>
+			</div>
 			<p class="note text-s text-mist">{practiceNote(config?.practice_stack)}</p>
 			{#each trained as bot (bot.kind)}
 				<div class="trained ui-inset grid gap-4 px-5 py-4" role="group" aria-label={bot.label}>
@@ -437,9 +516,9 @@
 				class="ui-btn small drills-open w-full"
 				aria-expanded={drillsOpen}
 				aria-controls="practice-drills"
-				onclick={() => (drillsOpen = !drillsOpen)}
+				onclick={toggleDrills}
 			>
-				Strategy drills
+				Strategy drills ({ALL_DRILLS.length})
 			</button>
 			{#if drillsOpen}
 				<div
@@ -448,21 +527,48 @@
 					role="group"
 					aria-label="Focused strategy drills"
 				>
-					<p class="text-s text-mist">
-						Practise focused spots with live Coach mode on — practice chips only, never touching
-						your wallet.
-					</p>
-					{#each DRILLS as item (item.kind)}
+					<div class="flex flex-wrap items-baseline justify-between gap-2 text-s text-mist">
+						<p>
+							Practise focused spots with live Coach mode on — practice chips only, never touching
+							your wallet.
+						</p>
+						{#if drillProgress}
+							<span class="drill-mastery-summary text-xs text-gold-light">
+								{drillProgress.summary.mastered_count}/{ALL_DRILLS.length} mastered · {drillProgress
+									.summary.due_count} due · avg {drillProgress.summary.average_mastery}%
+							</span>
+						{/if}
+					</div>
+					{#each ALL_DRILLS as item (item.id)}
+						{@const prog = drillProgressMap.get(item.id)}
+						{@const badge = prog ? masteryStatus(prog) : null}
 						<button
 							type="button"
-							class="ui-btn small blue w-full justify-between text-left whitespace-normal"
+							class="ui-btn small blue w-full justify-between gap-3 text-left whitespace-normal"
+							data-drill={item.id}
 							disabled={practising}
-							onclick={() => startDrill(item.kind)}
+							onclick={() => startDrill(item.id, item.supported_seats)}
 						>
-							<span class="grid gap-0.5">
-								<span class="text-gold-light">{item.title}</span>
+							<span class="grid min-w-0 gap-0.5">
+								<span class="flex flex-wrap items-center gap-2">
+									<span class="text-gold-light">{item.title}</span>
+									<span class="text-xs text-paper-shade text-shadow-none">
+										{item.supported_seats.join('/')}p · {item.default_stack_bb} BB
+									</span>
+								</span>
 								<span class="text-xs text-mist text-shadow-none">{item.summary}</span>
 							</span>
+							{#if prog && badge}
+								<span class="grid shrink-0 justify-items-end gap-0.5 text-shadow-none">
+									<span class={['rounded-[4px] border px-2 py-0.5 text-xs', badge.tone]}>
+										{badge.label}
+									</span>
+									<span class="text-xs text-paper-shade">
+										{Math.round(prog.mastery_score)}%
+										{#if prog.streak > 0}· {prog.streak} streak{/if}
+									</span>
+								</span>
+							{/if}
 						</button>
 					{/each}
 				</div>
@@ -493,6 +599,7 @@
 			<a class="ui-btn small" href={resolve('/stats')}>Your stats</a>
 			<a class="ui-btn small" href={resolve('/leaderboard')}>Leaderboards</a>
 			<a class="ui-btn small" href={resolve('/friends')}>Friends</a>
+			<a class="ui-btn small" href={resolve('/clubs')}>Clubs</a>
 			<a class="ui-btn small" href={resolve('/rules')}>Rules</a>
 			<a class="ui-btn small" href={resolve('/fairness')}>Fair dealing</a>
 			<a class="ui-btn small" href={resolve('/bots')}>The bots</a>

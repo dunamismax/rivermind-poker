@@ -60,7 +60,7 @@ test('the lobby’s own head names it for link previews, and an invite’s stays
 	expect(shared).toContain('<meta name="robots" content="noindex"');
 	expect(shared).toContain('og:title');
 	expect(shared).not.toContain('secret-code');
-	for (const path of ['/hands', '/guest', '/profile', '/settings', '/style']) {
+	for (const path of ['/hands', '/guest', '/profile', '/settings', '/style', '/clubs']) {
 		const response = await request.get(path);
 		expect(response.headers()['x-robots-tag'], path).toBe('noindex');
 		expect(await response.text(), path).toContain('<meta name="robots" content="noindex"');

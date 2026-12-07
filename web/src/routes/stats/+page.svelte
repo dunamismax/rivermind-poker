@@ -10,10 +10,21 @@
 	import {
 		ApiError,
 		fetchAnalytics,
+		fetchAnalyticsLeaks,
 		fetchConfig,
 		fetchTournamentHistory,
 		startSession
 	} from '#lib/nl/api.ts';
+	import {
+		DRILL_PACK_BY_ID,
+		formatLeakBaseline,
+		formatLeakValue,
+		LEAK_FINDER_NOTE,
+		LEAK_FINDER_TITLE,
+		LEAK_SEVERITY_CLASSES,
+		LEAK_SEVERITY_LABELS,
+		type LeakFinderResponse
+	} from '#lib/nl/coach-studio.ts';
 	import ResultsGraph from '#lib/nl/ResultsGraph.svelte';
 	import TournamentHistorySection from '#lib/nl/TournamentHistorySection.svelte';
 	import { NO_STATS, practiceLine, statLines } from '#lib/nl/stats.ts';
@@ -54,6 +65,7 @@
 	const DEFAULT_STAKES = ['25/50', '50/100', '100/200', '500/1000'];
 
 	let analytics = $state<ExtendedAnalyticsResponse | null>(null);
+	let leakReport = $state<LeakFinderResponse | null>(null);
 	let tournamentHistory = $state<TournamentHistoryResponse | null>(null);
 	let stakesOptions = $state<string[]>(DEFAULT_STAKES);
 	let filters = $state<AnalyticsFilters>(defaultAnalyticsFilters());
@@ -123,6 +135,13 @@
 			}
 			if (seq !== requestSeq) return;
 			analytics = data;
+			fetchAnalyticsLeaks(fetch, snapshot)
+				.then((report) => {
+					if (seq === requestSeq) leakReport = report;
+				})
+				.catch(() => {
+					// Leak finder is non-blocking; analytics remain visible.
+				});
 			if (withMeta) {
 				fetchConfig()
 					.then((c) => {
@@ -301,6 +320,87 @@
 					{/each}
 				</dl>
 			</section>
+
+			{#if leakReport}
+				<section class="leak-finder {panel}" aria-label={LEAK_FINDER_TITLE}>
+					<div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+						<h2 class="text-m text-gold text-shadow-ink">{LEAK_FINDER_TITLE}</h2>
+						<span class="text-xs text-paper-shade">
+							{leakReport.hands_analyzed.toLocaleString('en-US')} hands analyzed
+						</span>
+					</div>
+					<p class="mb-4 text-s text-paper-shade">{LEAK_FINDER_NOTE}</p>
+					{#if !leakReport.sufficient_sample}
+						<div class="ui-inset grid gap-3 px-5 py-4 text-s text-mist">
+							<p>
+								Play at least <strong>{leakReport.min_sample_hands}</strong> competitive wallet
+								hands in this filter (currently {leakReport.hands_analyzed}/{leakReport.min_sample_hands})
+								to unlock automated statistical leak detection.
+							</p>
+							<p>
+								<a class="ui-btn small blue" href="{resolve('/')}?drill=preflop_open">
+									Start preflop opening drill
+								</a>
+							</p>
+						</div>
+					{:else if leakReport.leaks.length === 0}
+						<div class="ui-inset px-5 py-4 text-s text-green-light" role="status">
+							No major statistical leaks detected in this sample — your core frequencies are within
+							winning baselines.
+						</div>
+					{:else}
+						<ul class="grid gap-4">
+							{#each leakReport.leaks as item (item.id)}
+								<li
+									class="leak-card ui-inset grid gap-3 px-5 py-4"
+									data-leak-id={item.id}
+									data-leak-severity={item.severity}
+								>
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<div class="flex flex-wrap items-center gap-2">
+											<h3 class="text-s text-gold-light">{item.title}</h3>
+											<span
+												class={[
+													'rounded-[4px] border px-2 py-0.5 text-xs',
+													LEAK_SEVERITY_CLASSES[item.severity]
+												]}
+											>
+												{LEAK_SEVERITY_LABELS[item.severity]}
+											</span>
+										</div>
+										<span class="text-xs text-paper-shade">
+											Observed <strong class="text-paper">
+												{formatLeakValue(item.observed, item.unit)}
+											</strong>
+											· Baseline {formatLeakBaseline(
+												item.baseline_min,
+												item.baseline_max,
+												item.unit
+											)}
+										</span>
+									</div>
+									<p class="text-s leading-[1.4] text-mist">{item.explanation}</p>
+									{#if item.recommended_drills.length}
+										<div class="flex flex-wrap items-center gap-2">
+											<span class="text-xs text-paper-shade">Recommended drill:</span>
+											{#each item.recommended_drills as drillId (drillId)}
+												{@const meta = DRILL_PACK_BY_ID[drillId]}
+												<a
+													class="ui-btn small blue leak-drill-launch"
+													data-drill={drillId}
+													href="{resolve('/')}?drill={encodeURIComponent(drillId)}"
+												>
+													Practice: {meta ? meta.title : drillId}
+												</a>
+											{/each}
+										</div>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+			{/if}
 
 			<section class="positions {panel}" aria-label={POSITIONS_TITLE}>
 				<h2 class={heading}>{POSITIONS_TITLE}</h2>

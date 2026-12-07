@@ -13,18 +13,13 @@ import type {
 	LeaderboardRank,
 	LeaderboardResponse,
 	ListedRequest,
-	CoachAdvice,
 	ConfigResponse,
 	DeleteGuestRequest,
 	DeleteGuestResponse,
-	HandCoachResponse,
 	StatsResponse,
 	HttpError,
-	NewTableRequest,
 	NewTableResponse,
-	PracticeCoachRequest,
 	PracticeResponse,
-	PracticeSetupRequest,
 	QuickSeatRequest,
 	RelationKind,
 	RelationsResponse,
@@ -42,7 +37,6 @@ import type {
 	ReloadKind,
 	ReloadRequest,
 	WalletResponse,
-	NewTournamentRequest,
 	TournamentBoardResponse,
 	TournamentHistoryResponse,
 	TournamentListResponse,
@@ -50,6 +44,26 @@ import type {
 	PushPreferences,
 	PushSubscribeRequest
 } from '../protocol-v2.ts';
+import type {
+	ClubDetail,
+	ClubLeaderboardPeriod,
+	ClubLeaderboardResponse,
+	ClubListResponse,
+	ClubRole,
+	NewTableWithClubRequest,
+	NewTournamentWithClubRequest
+} from './clubs.ts';
+import type {
+	AllDrillId,
+	DeepCoachAdvice,
+	DrillAttemptRating,
+	DrillProgressResponse,
+	EphemeralImportedHand,
+	ExtendedHandCoachResponse,
+	ExtendedPracticeRequest,
+	ExtendedPracticeSetupRequest,
+	LeakFinderResponse
+} from './coach-studio.ts';
 import type { VoiceTokenResponse } from '../voice/signalling.ts';
 import {
 	exportFilename,
@@ -202,9 +216,9 @@ export async function deleteGuest(fetcher: typeof fetch = fetch): Promise<Delete
 	return value as unknown as DeleteGuestResponse;
 }
 
-/** Start a table with bots; the session's player takes seat 0. */
+/** Start a table with bots (or a club-scoped table via `club_id`); the session's player takes seat 0. */
 export async function createTable(
-	request: NewTableRequest,
+	request: NewTableWithClubRequest,
 	fetcher: typeof fetch = fetch
 ): Promise<NewTableResponse> {
 	const value = await body(
@@ -222,19 +236,25 @@ export async function createTable(
 }
 
 /**
- * The player's practice table (P6.0b): heads-up against a labelled bot with
- * practice chips, whatever the wallet holds. Asking again returns the same table.
- * `bot` chooses the opponent (P5.7a): RiverMind Easy at a new table when left
- * out, and at a table already running, a change of bot once its hand ends.
+ * The player's practice table (P6.0b, P15.3): 2, 6, or 9 seats with selectable
+ * stack depths (20/40/100/200 BB) against labelled bots using practice chips,
+ * whatever the wallet holds.
  */
 export async function startPractice(
 	fetcher: typeof fetch = fetch,
-	bot: string | null = null
+	bot: string | null = null,
+	options: Omit<ExtendedPracticeRequest, 'bot'> = {}
 ): Promise<PracticeResponse> {
 	const init: RequestInit = { method: 'POST', credentials: 'same-origin' };
-	if (bot !== null) {
+	const payload: ExtendedPracticeRequest = {};
+	if (bot !== null) payload.bot = bot;
+	if (options.seats !== undefined && options.seats !== null) payload.seats = options.seats;
+	if (options.stack_bb !== undefined && options.stack_bb !== null) {
+		payload.stack_bb = options.stack_bb;
+	}
+	if (Object.keys(payload).length > 0) {
 		init.headers = { 'content-type': 'application/json' };
-		init.body = JSON.stringify({ bot });
+		init.body = JSON.stringify(payload);
 	}
 	const value = await body(await fetcher('/api/practice', init));
 	if (!isRecord(value) || typeof value.table_id !== 'string' || typeof value.seat !== 'number') {
@@ -245,10 +265,10 @@ export async function startPractice(
 
 /**
  * Start a set-up practice hand from a replay decision ("Play it again from here",
- * P8.6) or a focused basic-strategy drill (P10.6). Never touches the wallet.
+ * P8.6, P15.3) or any of the 10 focused strategy drills (P10.6, P15.3). Never touches the wallet.
  */
 export async function startPracticeSetup(
-	request: PracticeSetupRequest,
+	request: ExtendedPracticeSetupRequest,
 	fetcher: typeof fetch = fetch
 ): Promise<PracticeResponse> {
 	const value = await post('/api/practice/setup', request, fetcher);
@@ -258,37 +278,119 @@ export async function startPracticeSetup(
 	return value as unknown as PracticeResponse;
 }
 
-/** Live practice-only strategy coaching (hint or post-action feedback, P10.6). */
+/** Live practice-only strategy coaching with optional exact postflop solver breakdown (P10.6, P15.3). */
 export async function fetchPracticeCoach(
 	tableId: string,
 	actionIndex: number | null = null,
-	fetcher: typeof fetch = fetch
-): Promise<CoachAdvice> {
-	const payload: PracticeCoachRequest =
-		actionIndex === null ? { table_id: tableId } : { table_id: tableId, action_index: actionIndex };
+	fetcher: typeof fetch = fetch,
+	solve = true
+): Promise<DeepCoachAdvice> {
+	const payload: { table_id: string; action_index?: number; solve?: boolean } =
+		actionIndex === null
+			? { table_id: tableId, solve }
+			: { table_id: tableId, action_index: actionIndex, solve };
 	const value = await post('/api/practice/coach', payload, fetcher);
 	if (!isRecord(value) || !Array.isArray(value.principles)) {
 		throw new ApiError('Unexpected /api/practice/coach response', 200);
 	}
-	return value as unknown as CoachAdvice;
+	return value as unknown as DeepCoachAdvice;
 }
 
-/** Post-hand strategy coaching for the guest's own decisions in a finished hand (P8.6, P10.6). */
+/** Post-hand strategy coaching for the guest's own decisions in a finished hand (P8.6, P10.6, P15.3). */
 export async function fetchHandCoach(
 	handId: string,
 	actionIndex: number | null = null,
-	fetcher: typeof fetch = fetch
-): Promise<HandCoachResponse> {
-	const query = actionIndex === null ? '' : `?action=${encodeURIComponent(String(actionIndex))}`;
-	const value = await body(
-		await fetcher(`/api/hands/${encodeURIComponent(handId)}/coach${query}`, {
-			credentials: 'same-origin'
-		})
-	);
+	fetcher: typeof fetch = fetch,
+	options: { solve?: boolean; method?: 'GET' | 'POST' } = {}
+): Promise<ExtendedHandCoachResponse> {
+	const path = `/api/hands/${encodeURIComponent(handId)}/coach`;
+	let value: unknown;
+	if (options.method === 'POST' || options.solve === true) {
+		const payload: { action_index?: number | null; solve: boolean } = {
+			solve: options.solve ?? true,
+			...(actionIndex === null ? {} : { action_index: actionIndex })
+		};
+		value = await post(path, payload, fetcher);
+	} else {
+		const params = new URLSearchParams();
+		if (actionIndex !== null) params.set('action', String(actionIndex));
+		if (options.solve !== undefined) params.set('solve', options.solve ? '1' : '0');
+		const query = params.toString();
+		value = await body(
+			await fetcher(query ? `${path}?${query}` : path, {
+				credentials: 'same-origin'
+			})
+		);
+	}
 	if (!isRecord(value) || !Array.isArray(value.decisions)) {
 		throw new ApiError('Unexpected /api/hands/coach response', 200);
 	}
-	return value as unknown as HandCoachResponse;
+	return value as unknown as ExtendedHandCoachResponse;
+}
+
+/** Persistent 10-drill catalog and SM-2 mastery progress (P15.3). */
+export async function fetchDrillProgress(
+	fetcher: typeof fetch = fetch
+): Promise<DrillProgressResponse> {
+	const value = await body(
+		await fetcher('/api/drills/progress', { credentials: 'same-origin', cache: 'no-store' })
+	);
+	if (!isRecord(value) || !Array.isArray(value.drills) || !isRecord(value.summary)) {
+		throw new ApiError('Unexpected /api/drills/progress response', 200);
+	}
+	return value as unknown as DrillProgressResponse;
+}
+
+/** Record a strategy drill attempt and return updated SM-2 progress (P15.3). */
+export async function recordDrillProgress(
+	drillId: AllDrillId,
+	rating: DrillAttemptRating,
+	evLossBb: number | null = null,
+	fetcher: typeof fetch = fetch
+): Promise<DrillProgressResponse> {
+	const value = await post(
+		'/api/drills/progress',
+		{ drill_id: drillId, rating, ev_loss_bb: evLossBb },
+		fetcher
+	);
+	if (!isRecord(value) || !Array.isArray(value.drills) || !isRecord(value.summary)) {
+		throw new ApiError('Unexpected /api/drills/progress response', 200);
+	}
+	return value as unknown as DrillProgressResponse;
+}
+
+/** Automated Leak Finder over the player's filtered wallet-table analytics (P15.3). */
+export async function fetchAnalyticsLeaks(
+	fetcher: typeof fetch = fetch,
+	filters: Partial<AnalyticsFilters> = {}
+): Promise<LeakFinderResponse> {
+	const query = analyticsFilterParams(filters).toString();
+	const path = query ? `/api/analytics/leaks?${query}` : '/api/analytics/leaks';
+	const value = await body(await fetcher(path, { credentials: 'same-origin', cache: 'no-store' }));
+	if (!isRecord(value) || !Array.isArray(value.leaks) || typeof value.hands_analyzed !== 'number') {
+		throw new ApiError('Unexpected /api/analytics/leaks response', 200);
+	}
+	return value as unknown as LeakFinderResponse;
+}
+
+/**
+ * Ephemeral PokerStars / PHH external hand history import for private study (P15.3, Q-18).
+ * Parsed in memory only — never saved to hand history, stats, or bot training data.
+ */
+export async function importPracticeHand(
+	text: string,
+	solveSpot: number | null = null,
+	fetcher: typeof fetch = fetch
+): Promise<EphemeralImportedHand> {
+	const value = await post(
+		'/api/practice/import-hand',
+		{ text, ...(solveSpot === null ? {} : { solve_spot: solveSpot }) },
+		fetcher
+	);
+	if (!isRecord(value) || value.ephemeral !== true || !isRecord(value.parsed)) {
+		throw new ApiError('Unexpected /api/practice/import-hand response', 200);
+	}
+	return value as unknown as EphemeralImportedHand;
 }
 
 /** The session's play-chip balance and its newest ledger entries. */
@@ -876,9 +978,9 @@ export async function fetchVoiceToken(
 
 // Tournaments (P11.6)
 
-/** Make a Sit-and-Go; the session's player takes a seat in it. */
+/** Make a Sit-and-Go or MTT (optionally club-scoped via `club_id`); the session's player registers. */
 export async function createTournament(
-	request: NewTournamentRequest,
+	request: NewTournamentWithClubRequest,
 	fetcher: typeof fetch = fetch
 ): Promise<NewTableResponse> {
 	const value = await post('/api/tournaments', request, fetcher);
@@ -955,14 +1057,24 @@ export async function fetchTournamentBoard(
 	return value as unknown as TournamentBoardResponse;
 }
 
-// Push notifications (P11.5)
+// Push notifications (P11.5, P14.3)
 
-function isPushConfig(value: unknown): value is PushConfigResponse {
+export interface ExtendedPushPreferences extends PushPreferences {
+	club?: boolean;
+}
+
+export interface ExtendedPushConfigResponse extends Omit<PushConfigResponse, 'preferences'> {
+	preferences: ExtendedPushPreferences;
+}
+
+function isPushConfig(value: unknown): value is ExtendedPushConfigResponse {
 	return isRecord(value) && 'web_key' in value && isRecord(value.preferences);
 }
 
 /** What the server offers, and what this player chose. */
-export async function fetchPush(fetcher: typeof fetch = fetch): Promise<PushConfigResponse> {
+export async function fetchPush(
+	fetcher: typeof fetch = fetch
+): Promise<ExtendedPushConfigResponse> {
 	const value = await body(await fetcher('/api/push', { credentials: 'same-origin' }));
 	if (!isPushConfig(value)) throw new ApiError('Unexpected /api/push response', 200);
 	return value;
@@ -971,7 +1083,7 @@ export async function fetchPush(fetcher: typeof fetch = fetch): Promise<PushConf
 export async function pushSubscribe(
 	request: PushSubscribeRequest,
 	fetcher: typeof fetch = fetch
-): Promise<PushConfigResponse> {
+): Promise<ExtendedPushConfigResponse> {
 	const value = await post('/api/push/subscriptions', request, fetcher);
 	if (!isPushConfig(value)) throw new ApiError('Unexpected subscribe response', 201);
 	return value;
@@ -980,16 +1092,16 @@ export async function pushSubscribe(
 export async function pushUnsubscribe(
 	endpoint: string,
 	fetcher: typeof fetch = fetch
-): Promise<PushConfigResponse> {
+): Promise<ExtendedPushConfigResponse> {
 	const value = await post('/api/push/unsubscribe', { endpoint }, fetcher);
 	if (!isPushConfig(value)) throw new ApiError('Unexpected unsubscribe response', 200);
 	return value;
 }
 
 export async function setPushPreferences(
-	preferences: PushPreferences,
+	preferences: ExtendedPushPreferences,
 	fetcher: typeof fetch = fetch
-): Promise<PushConfigResponse> {
+): Promise<ExtendedPushConfigResponse> {
 	const value = await body(
 		await fetcher('/api/push/preferences', {
 			method: 'PUT',
@@ -1000,4 +1112,122 @@ export async function setPushPreferences(
 	);
 	if (!isPushConfig(value)) throw new ApiError('Unexpected preferences response', 200);
 	return value;
+}
+
+// Home-Game Clubs (P14.3: play-money only, Q-4 zero club chat)
+
+function isClubDetail(value: unknown): value is ClubDetail {
+	return (
+		isRecord(value) &&
+		typeof value.id === 'string' &&
+		typeof value.name === 'string' &&
+		typeof value.tag === 'string' &&
+		Array.isArray(value.members)
+	);
+}
+
+/** List the player's clubs (or why they cannot create/join clubs yet). */
+export async function fetchClubs(fetcher: typeof fetch = fetch): Promise<ClubListResponse> {
+	const value = await body(
+		await fetcher('/api/clubs', { credentials: 'same-origin', cache: 'no-store' })
+	);
+	if (!isRecord(value) || !Array.isArray(value.clubs)) {
+		throw new ApiError('Unexpected /api/clubs response', 200);
+	}
+	return value as unknown as ClubListResponse;
+}
+
+/** Create a new invite-only play-money Home-Game Club. */
+export async function createClub(
+	name: string,
+	tag: string,
+	fetcher: typeof fetch = fetch
+): Promise<ClubDetail> {
+	const value = await post('/api/clubs', { name, tag }, fetcher);
+	if (!isClubDetail(value)) throw new ApiError('Unexpected create club response', 201);
+	return value;
+}
+
+/** Join an existing Home-Game Club by invite code. */
+export async function joinClub(
+	inviteCode: string,
+	fetcher: typeof fetch = fetch
+): Promise<ClubDetail> {
+	const value = await post('/api/clubs/join', { invite_code: inviteCode }, fetcher);
+	if (!isClubDetail(value)) throw new ApiError('Unexpected join club response', 200);
+	return value;
+}
+
+/** Fetch full detail, member roster and active games for one club. */
+export async function fetchClub(
+	clubId: string,
+	fetcher: typeof fetch = fetch
+): Promise<ClubDetail> {
+	const value = await body(
+		await fetcher(`/api/clubs/${encodeURIComponent(clubId)}`, {
+			credentials: 'same-origin',
+			cache: 'no-store'
+		})
+	);
+	if (!isClubDetail(value)) throw new ApiError('Unexpected /api/clubs detail response', 200);
+	return value;
+}
+
+/** Leave a club (transfers ownership if needed, or deletes if last member). */
+export async function leaveClub(clubId: string, fetcher: typeof fetch = fetch): Promise<void> {
+	const response = await fetcher(`/api/clubs/${encodeURIComponent(clubId)}/leave`, {
+		method: 'POST',
+		credentials: 'same-origin'
+	});
+	if (!response.ok) await body(response);
+}
+
+/** Change a club member's role (owner only). */
+export async function setClubMemberRole(
+	clubId: string,
+	ref: string,
+	role: ClubRole,
+	fetcher: typeof fetch = fetch
+): Promise<ClubDetail> {
+	const value = await post(
+		`/api/clubs/${encodeURIComponent(clubId)}/members/${encodeURIComponent(ref)}/role`,
+		{ role },
+		fetcher
+	);
+	if (!isClubDetail(value)) throw new ApiError('Unexpected club role response', 200);
+	return value;
+}
+
+/** Remove a member from a club (owner or admin removing a regular member). */
+export async function removeClubMember(
+	clubId: string,
+	ref: string,
+	fetcher: typeof fetch = fetch
+): Promise<void> {
+	const response = await fetcher(
+		`/api/clubs/${encodeURIComponent(clubId)}/members/${encodeURIComponent(ref)}`,
+		{
+			method: 'DELETE',
+			credentials: 'same-origin'
+		}
+	);
+	if (!response.ok) await body(response);
+}
+
+/** Fetch season or all-time club standings (strictly hands' net, no reloads). */
+export async function fetchClubLeaderboard(
+	clubId: string,
+	period: ClubLeaderboardPeriod = 'season',
+	fetcher: typeof fetch = fetch
+): Promise<ClubLeaderboardResponse> {
+	const value = await body(
+		await fetcher(
+			`/api/clubs/${encodeURIComponent(clubId)}/leaderboard?period=${encodeURIComponent(period)}`,
+			{ credentials: 'same-origin', cache: 'no-store' }
+		)
+	);
+	if (!isRecord(value) || !Array.isArray(value.entries)) {
+		throw new ApiError('Unexpected club leaderboard response', 200);
+	}
+	return value as unknown as ClubLeaderboardResponse;
 }

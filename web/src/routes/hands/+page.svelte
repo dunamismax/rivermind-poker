@@ -19,9 +19,18 @@
 		fetchHands,
 		fetchHandsBatchExport,
 		fetchStats,
+		importPracticeHand,
 		saveHandBookmark,
 		startSession
 	} from '#lib/nl/api.ts';
+	import CoachCard from '#lib/nl/CoachCard.svelte';
+	import {
+		EPHEMERAL_IMPORT_PRIVACY,
+		EPHEMERAL_IMPORT_TITLE,
+		importedSpotToCoachAdvice,
+		importedToHandDetail,
+		type EphemeralImportedHand
+	} from '#lib/nl/coach-studio.ts';
 	import HandReplay from '#lib/nl/HandReplay.svelte';
 	import {
 		activeFilterCount,
@@ -94,6 +103,63 @@
 	const presetLower = new Set(BOOKMARK_PRESET_TAGS.map((t) => t.toLowerCase()));
 	const customDraftTags = $derived(draftTags.filter((t) => !presetLower.has(t.toLowerCase())));
 	const noteChars = $derived([...draftNote].length);
+
+	// Ephemeral external hand import (P15.3, Q-18): strictly in-memory, never saved to stats or training data.
+	let importOpen = $state(false);
+	let importText = $state('');
+	let importBusy = $state(false);
+	let importError = $state<string | null>(null);
+	let importedHand = $state<EphemeralImportedHand | null>(null);
+	let importedSpotIdx = $state<number>(0);
+	const importedDetail = $derived(importedHand ? importedToHandDetail(importedHand.parsed) : null);
+	const importedAdvice = $derived(
+		importedHand ? importedSpotToCoachAdvice(importedHand, importedSpotIdx) : null
+	);
+
+	async function runImport(solveSpot: number | null = null) {
+		const raw = importText.trim();
+		if (!raw || importBusy) return;
+		importBusy = true;
+		importError = null;
+		try {
+			let res: EphemeralImportedHand;
+			try {
+				res = await importPracticeHand(raw, solveSpot);
+			} catch (e) {
+				if (!(e instanceof ApiError) || e.status !== 401) throw e;
+				await startSession();
+				res = await importPracticeHand(raw, solveSpot);
+			}
+			// If first parse found a solvable postflop spot and caller didn't pick one yet, solve it immediately.
+			if (solveSpot === null && res.solved_spot === null) {
+				const firstSolvable = res.spots.findIndex((s) => s.solvable_heads_up);
+				if (firstSolvable >= 0) {
+					try {
+						res = await importPracticeHand(raw, firstSolvable);
+						importedSpotIdx = firstSolvable;
+					} catch {
+						importedSpotIdx = firstSolvable;
+					}
+				} else {
+					importedSpotIdx = 0;
+				}
+			} else if (solveSpot !== null) {
+				importedSpotIdx = solveSpot;
+			}
+			importedHand = res;
+		} catch (e) {
+			importError = e instanceof Error ? e.message : String(e);
+		} finally {
+			importBusy = false;
+		}
+	}
+
+	function clearImport() {
+		importText = '';
+		importedHand = null;
+		importError = null;
+		importedSpotIdx = 0;
+	}
 
 	const when = (at: number) =>
 		new Date(at * 1000).toLocaleString('en-US', {
@@ -367,13 +433,122 @@
 
 <main class="page mx-auto grid max-w-[900px] gap-8 p-8 text-mist lt-600:p-4">
 	<section class="ui-panel intro {panel}">
-		<h2 class="mb-4 text-l text-gold text-shadow-ink">Your hands</h2>
+		<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+			<h2 class="text-l text-gold text-shadow-ink">Your hands</h2>
+			<button
+				type="button"
+				class={['ui-btn small import-toggle', importOpen && 'blue']}
+				aria-expanded={importOpen}
+				aria-controls="external-hand-import"
+				onclick={() => (importOpen = !importOpen)}
+			>
+				{importOpen ? 'Hide external import' : 'Import external hand'}
+			</button>
+		</div>
 		<p>
 			Every hand you were dealt into, newest first. Filter, bookmark and export your own hands, or
 			open one to step through every street and decision. Folded and mucked hands stay hidden.
 			<a class="text-gold-light" href={resolve('/fairness')}>How dealing works</a>
 		</p>
 	</section>
+
+	{#if importOpen}
+		<section
+			id="external-hand-import"
+			class="ui-panel external-import grid gap-4 {panel}"
+			aria-label={EPHEMERAL_IMPORT_TITLE}
+		>
+			<div class="flex flex-wrap items-baseline justify-between gap-2">
+				<h3 class="text-m text-gold text-shadow-ink">{EPHEMERAL_IMPORT_TITLE}</h3>
+				<span class="tag bg-ink px-2 text-xs text-paper-shade">Never saved (Q-18)</span>
+			</div>
+			<p class="text-s text-paper-shade">{EPHEMERAL_IMPORT_PRIVACY}</p>
+			<form
+				class="grid gap-3"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void runImport(null);
+				}}
+			>
+				<label class="grid gap-1">
+					<span class="text-xs text-paper-shade">Paste PokerStars or PHH hand history</span>
+					<textarea
+						class="ui-field min-h-[120px] w-full font-mono text-xs"
+						name="external_hand"
+						placeholder="Paste a PokerStars hand history or PHH TOML hand..."
+						bind:value={importText}></textarea>
+				</label>
+				<div class="flex flex-wrap items-center gap-3">
+					<button
+						type="submit"
+						class="ui-btn small blue"
+						disabled={importBusy || !importText.trim()}
+					>
+						{importBusy ? 'Parsing & solving…' : 'Parse & study'}
+					</button>
+					{#if importText || importedHand}
+						<button type="button" class="ui-btn small" disabled={importBusy} onclick={clearImport}>
+							Clear
+						</button>
+					{/if}
+				</div>
+			</form>
+			{#if importError}
+				<p class="text-s text-red-light" role="alert">{importError}</p>
+			{/if}
+			{#if importedHand && importedDetail}
+				<div class="imported-study ui-inset grid gap-4 px-5 py-4">
+					<div class="flex flex-wrap items-baseline justify-between gap-2 text-s">
+						<strong class="text-gold-light">
+							{importedHand.parsed.table_name ?? 'External hand'} ({importedHand.parsed.format.toUpperCase()})
+						</strong>
+						<span class="text-xs text-paper-shade">
+							{importedHand.parsed.player_count} players · {importedHand.parsed.pot_type.replace(
+								/_/g,
+								' '
+							)}
+						</span>
+					</div>
+					<p class="text-xs text-haze" role="status">{importedHand.notice}</p>
+					{#if importedHand.parsed.warnings.length}
+						<ul class="grid list-disc gap-1 pl-4 text-xs text-gold">
+							{#each importedHand.parsed.warnings as warn, wi (wi)}
+								<li>{warn}</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if importedHand.spots.length > 0}
+						<div class="flex flex-wrap items-center gap-2" role="group" aria-label="Study spots">
+							<span class="text-xs text-paper-shade">Postflop spots:</span>
+							{#each importedHand.spots as spot, idx (idx)}
+								<button
+									type="button"
+									class="ui-btn small choice"
+									aria-pressed={importedSpotIdx === idx}
+									disabled={importBusy}
+									onclick={() => {
+										importedSpotIdx = idx;
+										if (spot.solvable_heads_up) void runImport(idx);
+									}}
+								>
+									{spot.street_summary}
+									{#if !spot.solvable_heads_up}
+										(unsolvable)
+									{/if}
+								</button>
+							{/each}
+						</div>
+					{/if}
+					<HandReplay detail={importedDetail} roomy ephemeral={true} />
+					{#if importedAdvice}
+						<div class="border-t-2 border-deep-slate pt-4">
+							<CoachCard advice={importedAdvice} />
+						</div>
+					{/if}
+				</div>
+			{/if}
+		</section>
+	{/if}
 
 	{#if stats}
 		<section class="ui-panel stats {panel}" aria-label={STATS_TITLE}>
