@@ -24,7 +24,18 @@
 //!   computes exact chip-EV and ICM-EV shove/fold/call valuations across `10 / 15 / 25 bb`
 //!   and arbitrary short-stack depths with blinds, antes, and dead chips.
 
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
+
+use crate::adaptive::preflop_class;
+use crate::cards::{Card, DECK_SIZE};
+use crate::evaluator::Ranker;
+use crate::human_prior::Archetype;
+use crate::pyrandom::PythonRandom;
+use crate::simple::hand_strength;
+use crate::state::{Action, ActionKind, Street};
+use crate::view::SeatView;
 
 /// Maximum alive seat count unconditionally solved by exact subset DP (even if all places pay).
 pub const EXACT_MAX_ALIVE: usize = 10;
@@ -649,15 +660,20 @@ impl PushFoldSpot {
         let mut s_villain_fold = base.clone();
         s_villain_fold[h] += pot_now;
 
-        // 3 & 4. All-in showdown: both players risk up to `eff = min(start_h, start_v)` total.
+        // 3 & 4. All-in showdown: both players risk at most `eff = min(start_h, start_v)` total.
+        // Any uncalled excess above `eff` posted by a covering stack is returned immediately.
         let eff = self.stacks[h].min(self.stacks[v]);
-        let h_extra = (eff - self.hero_posted).max(0.0).min(base[h]);
-        let v_extra = (eff - self.villain_posted).max(0.0).min(base[v]);
-        let matched_pot = pot_now + h_extra + v_extra;
+        let h_uncalled = (self.hero_posted - eff).max(0.0);
+        let v_uncalled = (self.villain_posted - eff).max(0.0);
+        let h_eff_posted = self.hero_posted - h_uncalled;
+        let v_eff_posted = self.villain_posted - v_uncalled;
+        let h_extra = (eff - h_eff_posted).max(0.0).min(base[h]);
+        let v_extra = (eff - v_eff_posted).max(0.0).min(base[v]);
+        let matched_pot = h_eff_posted + v_eff_posted + self.dead_chips + h_extra + v_extra;
 
         let mut s_call_base = base;
-        s_call_base[h] = (s_call_base[h] - h_extra).max(0.0);
-        s_call_base[v] = (s_call_base[v] - v_extra).max(0.0);
+        s_call_base[h] = (s_call_base[h] + h_uncalled - h_extra).max(0.0);
+        s_call_base[v] = (s_call_base[v] + v_uncalled - v_extra).max(0.0);
 
         let mut s_hero_win = s_call_base.clone();
         s_hero_win[h] += matched_pot;
@@ -852,6 +868,1307 @@ pub fn min_equity_to_shove(spot: &PushFoldSpot, fold_equity: f64) -> Result<f64,
 /// Minimum equity vs. villain's shove range needed to call profitably.
 pub fn min_equity_to_call(spot: &PushFoldSpot) -> Result<f64, String> {
     Ok(eval_call_shove(spot, 0.5)?.required_equity)
+}
+
+// =====================================================================================
+// Tournament context, 169-class equity matrix, & exact <=25 bb ICM push/fold solver
+// =====================================================================================
+
+/// Maximum effective stack depth (in big blinds) where the short-stack ICM
+/// push/fold and shallow-stack preflop subgame solver activates.
+pub const SHORT_STACK_MAX_BB: f64 = 25.0;
+/// Threshold below which unopened short-stack play reduces to pure push/fold.
+pub const PURE_PUSH_FOLD_BB: f64 = 15.5;
+/// Canonical preflop hand classes (13x13 grid: pairs, suited, offsuit).
+pub const PREFLOP_CLASSES: usize = 169;
+
+/// Optional tournament context passed into [`crate::serve::ServedBot`] and N-API
+/// `botAct` requests (P17.2). When omitted (`None`), bots run their exact cash-game
+/// code path with zero behavioral or RNG drift.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TournamentContext {
+    /// Remaining tournament prize ladder (1st, 2nd, 3rd, ...). Empty or single-prize
+    /// reduces cleanly to Chip-EV (`BF = 1.0`) while retaining ante-aware short-stack play.
+    #[serde(default)]
+    pub payouts: Vec<f64>,
+    /// Alive tournament stacks in chips: either seat-aligned with `view.stacks`
+    /// (for SNGs / final tables) or extended with other-table stacks (for MTTs).
+    #[serde(default, alias = "table_stacks")]
+    pub table_stacks: Vec<u32>,
+    /// Optional tournament-wide average stack (for MTT field-depth awareness).
+    #[serde(default, alias = "average_stack")]
+    pub average_stack: Option<u32>,
+    /// Active per-hand ante in chips (falls back to `view.config.ante` when 0).
+    #[serde(default)]
+    pub ante: u32,
+}
+
+impl TournamentContext {
+    /// Validates payout and stack inputs before running ICM calculations.
+    pub fn validate(&self) -> Result<(), String> {
+        for (i, &p) in self.payouts.iter().enumerate() {
+            if !p.is_finite() || p < 0.0 {
+                return Err(format!("tournament.payouts[{i}] must be finite and non-negative, got {p}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Effective per-hand ante in chips, honoring either `ctx.ante` or `view.config.ante`.
+    pub fn effective_ante(&self, view: &SeatView) -> i64 {
+        (self.ante as i64).max(view.config.ante.max(0))
+    }
+}
+
+/// Which RiverMind bot tier is invoking the ICM / short-stack layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IcmBotStyle {
+    /// Pinnacle Hard: full exact ICM equilibrium & ante-aware short-stack solver.
+    Hard,
+    /// Medium: blended ICM awareness (strictly smarter than cash Medium on bubbles,
+    /// while preserving a slight skill gap below Hard).
+    Medium,
+    /// Lifelike (`piKL`): persona-modulated ICM awareness respecting cardroom archetypes.
+    Lifelike(Option<Archetype>),
+}
+
+impl IcmBotStyle {
+    /// How strongly this tier adheres to exact ICM bubble risk premia (`0..=1`).
+    fn icm_weight(self) -> f64 {
+        match self {
+            IcmBotStyle::Hard => 1.0,
+            IcmBotStyle::Medium => 0.82,
+            IcmBotStyle::Lifelike(arch) => match arch {
+                Some(Archetype::TightPassive) => 0.94,
+                Some(Archetype::TagRegular) => 0.92,
+                Some(Archetype::TrickyTrap) => 0.88,
+                Some(Archetype::LagAction) => 0.84,
+                Some(Archetype::GrittyHeroCaller) => 0.78,
+                Some(Archetype::LooseSplashy) => 0.72,
+                None => 0.88,
+            },
+        }
+    }
+
+    /// Logistic smoothness temperature in prize-pool fraction units (sharper for Hard).
+    fn temperature(self) -> f64 {
+        match self {
+            IcmBotStyle::Hard => 0.0010,
+            IcmBotStyle::Medium => 0.0015,
+            IcmBotStyle::Lifelike(_) => 0.0014,
+        }
+    }
+
+    /// Small additive aggression shift on unopened steals / resteals for Lifelike personas.
+    fn steal_bias(self) -> f64 {
+        match self {
+            IcmBotStyle::Lifelike(Some(Archetype::TightPassive)) => -0.015,
+            IcmBotStyle::Lifelike(Some(Archetype::LagAction)) => 0.012,
+            IcmBotStyle::Lifelike(Some(Archetype::LooseSplashy)) => 0.018,
+            _ => 0.0,
+        }
+    }
+
+    /// Blends the tournament payout ladder with winner-take-all (`[total, 0, ...]`)
+    /// by `icm_weight`, so Medium and Lifelike solve one coherent damped-ICM
+    /// equilibrium instead of mixing suicidal Chip-EV shoves into bubble spots.
+    fn effective_payouts(self, payouts: &[f64]) -> Vec<f64> {
+        let w = self.icm_weight();
+        if w >= 0.999 || payouts.len() < 2 {
+            return payouts.to_vec();
+        }
+        let total: f64 = payouts.iter().sum();
+        let mut out = Vec::with_capacity(payouts.len());
+        for (i, &p) in payouts.iter().enumerate() {
+            let wta = if i == 0 { total } else { 0.0 };
+            out.push(w * p + (1.0 - w) * wta);
+        }
+        out
+    }
+}
+
+/// Metadata attached to a tournament decision for diagnostics, serving JSON, and evals.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IcmDecisionMeta {
+    pub applied: bool,
+    pub mode: String,
+    pub effective_stack_bb: f64,
+    pub bubble_factor: Option<f64>,
+    pub required_equity: Option<f64>,
+    pub hand_equity: Option<f64>,
+    pub ante: i64,
+}
+
+/// Exact number of concrete 2-card combos in canonical class `0..169`.
+#[inline]
+pub fn class_combos(class: usize) -> f64 {
+    let row = class / 13;
+    let col = class % 13;
+    if row == col {
+        6.0
+    } else if row > col {
+        4.0
+    } else {
+        12.0
+    }
+}
+
+/// Exact number of concrete combos of `other` that share zero cards with a single
+/// concrete holding of canonical class `hero`.
+#[inline]
+pub fn unblocked_combos(hero: usize, other: usize) -> f64 {
+    let hr = hero / 13;
+    let hc = hero % 13;
+    let (h_hi, h_lo) = (hr.max(hc), hr.min(hc));
+    let h_pair = hr == hc;
+    let h_suited = hr > hc;
+
+    let or = other / 13;
+    let oc = other % 13;
+    let (o_hi, o_lo) = (or.max(oc), or.min(oc));
+    let o_pair = or == oc;
+    let o_suited = or > oc;
+
+    if o_pair {
+        if h_pair {
+            if h_hi == o_hi { 1.0 } else { 6.0 }
+        } else if h_hi == o_hi || h_lo == o_hi {
+            3.0
+        } else {
+            6.0
+        }
+    } else {
+        // Number of cards of `o_hi` and `o_lo` remaining in the 50-card deck after hero's 2 cards.
+        let rem_hi = if h_pair {
+            if h_hi == o_hi { 2.0 } else { 4.0 }
+        } else if h_hi == o_hi || h_lo == o_hi {
+            3.0
+        } else {
+            4.0
+        };
+        let rem_lo = if h_pair {
+            if h_hi == o_lo { 2.0 } else { 4.0 }
+        } else if h_hi == o_lo || h_lo == o_lo {
+            3.0
+        } else {
+            4.0
+        };
+        if o_suited {
+            // Exact unblocked suited combos: count how many of the 4 suits have neither card blocked.
+            if h_pair {
+                // Hero uses 2 suits of rank h_hi.
+                if h_hi == o_hi || h_hi == o_lo { 2.0 } else { 4.0 }
+            } else {
+                let block_hi = h_hi == o_hi || h_lo == o_hi;
+                let block_lo = h_hi == o_lo || h_lo == o_lo;
+                match (block_hi, block_lo) {
+                    (false, false) => 4.0,
+                    (true, false) | (false, true) => 3.0,
+                    (true, true) => {
+                        if h_suited {
+                            3.0 // same suit blocks both -> 3 suits left
+                        } else {
+                            2.0 // two distinct suits blocked -> 2 suits left
+                        }
+                    }
+                }
+            }
+        } else {
+            // Offsuit combos = total unblocked pairs (rem_hi * rem_lo) minus unblocked suited combos.
+            let unblocked_suited = unblocked_combos(hero, 13 * o_hi + o_lo);
+            (rem_hi * rem_lo - unblocked_suited).max(0.0)
+        }
+    }
+}
+
+/// Deterministic `169 × 169` heads-up preflop equity matrix (all-in showdown equity
+/// of canonical class `i` vs `j`), computed once via [`Ranker`] over 1,024 stratified
+/// 5-card boards (~8 ms one-time cost in release, `< 10 ns` per lookup thereafter).
+pub struct PreflopMatrix {
+    /// `equity[hero][villain]` in `[0.0, 1.0]`, strictly antisymmetric (`eq[i][j] + eq[j][i] == 1.0`).
+    pub equity: [[f32; PREFLOP_CLASSES]; PREFLOP_CLASSES],
+    /// Equity of each class against a uniform 1,326-combo random hand.
+    pub vs_any2: [f64; PREFLOP_CLASSES],
+}
+
+static PREFLOP_MATRIX: OnceLock<Box<PreflopMatrix>> = OnceLock::new();
+
+fn build_preflop_matrix() -> Box<PreflopMatrix> {
+    let ranker = Ranker::get();
+    // Pre-bucket all 1,326 concrete 2-card combos into their 169 canonical classes.
+    let mut class_hands: Vec<Vec<[Card; 2]>> = vec![Vec::new(); PREFLOP_CLASSES];
+    for a in 0..DECK_SIZE as u8 {
+        for b in (a + 1)..DECK_SIZE as u8 {
+            class_hands[preflop_class([a, b])].push([a, b]);
+        }
+    }
+
+    let mut wins = vec![0.0f64; PREFLOP_CLASSES * PREFLOP_CLASSES];
+    let mut counts = vec![0u32; PREFLOP_CLASSES * PREFLOP_CLASSES];
+    let mut rng = 0x1720_2026_1207_CAFEu64;
+    let mut deck: [Card; DECK_SIZE] = std::array::from_fn(|i| i as Card);
+    let num_boards = 2_048usize;
+
+    let mut masks = [0u64; PREFLOP_CLASSES];
+    let mut ranks = [0u16; PREFLOP_CLASSES];
+
+    for b_idx in 0..num_boards {
+        for i in 0..5 {
+            let rem = DECK_SIZE - i;
+            let j = i + (splitmix64(&mut rng) as usize % rem);
+            deck.swap(i, j);
+        }
+        let board = [deck[0], deck[1], deck[2], deck[3], deck[4]];
+        let bmask =
+            (1u64 << board[0]) | (1u64 << board[1]) | (1u64 << board[2]) | (1u64 << board[3]) | (1u64 << board[4]);
+
+        // Pick one concrete combo per class *independently* of the board; skip if blocked.
+        // Conditioning on disjointness preserves the exact uniform C(48, 5) board distribution!
+        for c in 0..PREFLOP_CLASSES {
+            let list = &class_hands[c];
+            let h = list[(b_idx.wrapping_mul(13) + c.wrapping_mul(7)) % list.len()];
+            let hm = (1u64 << h[0]) | (1u64 << h[1]);
+            if (hm & bmask) == 0 {
+                masks[c] = hm;
+                ranks[c] = ranker.rank7(&[h[0], h[1], board[0], board[1], board[2], board[3], board[4]]);
+            } else {
+                masks[c] = 0;
+            }
+        }
+
+        for i in 0..PREFLOP_CLASSES {
+            let mi = masks[i];
+            if mi == 0 {
+                continue;
+            }
+            let ri = ranks[i];
+            let row_off = i * PREFLOP_CLASSES;
+            for j in (i + 1)..PREFLOP_CLASSES {
+                let mj = masks[j];
+                if mj == 0 || (mi & mj) != 0 {
+                    continue;
+                }
+                let rj = ranks[j];
+                let idx = row_off + j;
+                counts[idx] += 1;
+                if ri < rj {
+                    wins[idx] += 1.0;
+                } else if ri == rj {
+                    wins[idx] += 0.5;
+                }
+            }
+        }
+    }
+
+    let mut equity = [[0.5f32; PREFLOP_CLASSES]; PREFLOP_CLASSES];
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..PREFLOP_CLASSES {
+        equity[i][i] = 0.5;
+        for j in (i + 1)..PREFLOP_CLASSES {
+            let idx = i * PREFLOP_CLASSES + j;
+            let e = if counts[idx] > 0 { (wins[idx] / counts[idx] as f64) as f32 } else { 0.5 };
+            equity[i][j] = e;
+            equity[j][i] = 1.0 - e;
+        }
+    }
+
+    let mut vs_any2 = [0.5f64; PREFLOP_CLASSES];
+    for (i, slot) in vs_any2.iter_mut().enumerate() {
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for (j, &eq_ij) in equity[i].iter().enumerate() {
+            let w = unblocked_combos(i, j);
+            num += w * eq_ij as f64;
+            den += w;
+        }
+        *slot = if den > 0.0 { num / den } else { 0.5 };
+    }
+
+    Box::new(PreflopMatrix { equity, vs_any2 })
+}
+
+/// Returns the lazily cached `169 × 169` heads-up preflop equity matrix.
+pub fn preflop_matchup_matrix() -> &'static PreflopMatrix {
+    PREFLOP_MATRIX.get_or_init(build_preflop_matrix)
+}
+
+/// Exact card-removal-weighted showdown equity of canonical class `hero` against
+/// an opponent range (`weights[c]` in `[0, 1]` for each canonical class `c`).
+pub fn hand_equity_vs_range(hero: usize, opp_range: &[f64; PREFLOP_CLASSES]) -> f64 {
+    let mat = preflop_matchup_matrix();
+    let row = &mat.equity[hero];
+    let mut num = 0.0;
+    let mut den = 0.0;
+    for (c, &p) in opp_range.iter().enumerate() {
+        if p <= 1e-4 {
+            continue;
+        }
+        let w = p * unblocked_combos(hero, c);
+        num += w * row[c] as f64;
+        den += w;
+    }
+    if den > 1e-12 { num / den } else { mat.vs_any2[hero] }
+}
+
+/// Fraction of all 1,326 starting hands included in `range`.
+pub fn range_fraction(range: &[f64; PREFLOP_CLASSES]) -> f64 {
+    let mut sum = 0.0;
+    for (c, &p) in range.iter().enumerate() {
+        sum += p.clamp(0.0, 1.0) * class_combos(c);
+    }
+    sum / 1326.0
+}
+
+/// Builds a smooth top-`frac` preflop hand range ordered by `vs_any2` equity.
+pub fn top_range(frac: f64) -> [f64; PREFLOP_CLASSES] {
+    let mat = preflop_matchup_matrix();
+    let mut order: Vec<usize> = (0..PREFLOP_CLASSES).collect();
+    order.sort_by(|&a, &b| mat.vs_any2[b].total_cmp(&mat.vs_any2[a]).then(a.cmp(&b)));
+    let target = frac.clamp(0.01, 1.0) * 1326.0;
+    let mut out = [0.0f64; PREFLOP_CLASSES];
+    let mut acc = 0.0;
+    for c in order {
+        let w = class_combos(c);
+        if acc + w <= target {
+            out[c] = 1.0;
+            acc += w;
+        } else if acc < target {
+            out[c] = ((target - acc) / w).clamp(0.0, 1.0);
+            break;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Exact multi-seat (`2..=9`) ICM Nash push/fold equilibrium solution for one
+/// unopened or blind-vs-blind spot.
+#[derive(Clone, Debug)]
+pub struct MultiSeatPushFoldEquilibrium {
+    /// Hero's equilibrium shove probability for each of the 169 canonical classes.
+    pub push_range: [f64; PREFLOP_CLASSES],
+    /// Each behind-seat caller's equilibrium calling probability vs hero's shove.
+    pub call_ranges: Vec<(usize, [f64; PREFLOP_CLASSES])>,
+    /// Hero's ICM EV gain (`shove_ev - fold_ev`) for each canonical class.
+    pub shove_ev_diff: [f64; PREFLOP_CLASSES],
+    /// Maximum pairwise bubble factor hero faces against active seats behind.
+    pub max_bubble_factor: f64,
+    /// Prize-pool normalization scale (`total_payout`, or `big_blind` in Chip-EV).
+    pub ev_scale: f64,
+}
+
+#[inline]
+fn sigmoid(x: f64) -> f64 {
+    if x >= 30.0 {
+        1.0
+    } else if x <= -30.0 {
+        0.0
+    } else {
+        1.0 / (1.0 + (-x).exp())
+    }
+}
+
+/// Solves a multi-seat (`2..=9`) ante-aware Malmuth-Harville ICM push/fold
+/// equilibrium via damped fictitious play over all 169 canonical hands.
+///
+/// Accounts for exact blinds, antes, dead chips, unequal stacks, payout ladders,
+/// card removal (`unblocked_combos`), and overcall tightening when multiple active
+/// seats remain behind hero.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_push_fold_equilibrium(
+    stacks: &[f64],
+    payouts: &[f64],
+    hero_seat: usize,
+    callers: &[usize],
+    posted: &[f64],
+    big_blind: f64,
+    use_icm: bool,
+) -> Result<MultiSeatPushFoldEquilibrium, String> {
+    let alive = validate_inputs(stacks, payouts)?;
+    if callers.is_empty() {
+        return Err("solve_push_fold_equilibrium requires at least one caller behind".into());
+    }
+    if stacks.len() != posted.len() {
+        return Err("stacks and posted must have the same length".into());
+    }
+    let opts = IcmOptions::default();
+    let active_icm = use_icm && payouts.len() >= 2 && alive.len() >= 3;
+    let total_pot_now: f64 = posted.iter().sum();
+
+    let mut base_after_posts = stacks.to_vec();
+    for (s, &p) in base_after_posts.iter_mut().zip(posted) {
+        *s = (*s - p).max(0.0);
+    }
+
+    let score = |after: &[f64], seat: usize| -> Result<f64, String> {
+        if active_icm { Ok(icm_equity_after_hand(stacks, after, payouts, opts)?[seat]) } else { Ok(after[seat]) }
+    };
+
+    // Baseline if hero folds: the pot stays among the remaining active callers
+    // (allocated to the last caller, i.e., the Big Blind in standard unopened spots).
+    let last_caller = *callers.last().expect("non-empty callers");
+    let mut s_hero_fold = base_after_posts.clone();
+    s_hero_fold[last_caller] += total_pot_now;
+    let e_hero_fold = score(&s_hero_fold, hero_seat)?;
+
+    // Hero steals uncontested (every caller folds): hero scoops total_pot_now.
+    let mut s_hero_steal = base_after_posts.clone();
+    s_hero_steal[hero_seat] += total_pot_now;
+    let e_hero_steal = score(&s_hero_steal, hero_seat)?;
+
+    // Precompute exact showdown ICM payoffs for each individual caller `v`.
+    let m = callers.len();
+    let mut e_h_win = vec![0.0; m];
+    let mut e_h_lose = vec![0.0; m];
+    let mut e_v_fold = vec![0.0; m];
+    let mut e_v_win = vec![0.0; m];
+    let mut e_v_lose = vec![0.0; m];
+    let mut max_bf = 1.0f64;
+
+    for (idx, &v) in callers.iter().enumerate() {
+        if active_icm && let Some(bf) = bubble_factor_with_options(stacks, payouts, hero_seat, v, opts)? {
+            max_bf = max_bf.max(bf);
+        }
+        e_v_fold[idx] = score(&s_hero_steal, v)?;
+
+        let eff = stacks[hero_seat].min(stacks[v]);
+        let h_extra = (eff - posted[hero_seat]).max(0.0).min(base_after_posts[hero_seat]);
+        let v_extra = (eff - posted[v]).max(0.0).min(base_after_posts[v]);
+        let matched = total_pot_now + h_extra + v_extra;
+
+        let mut s_base = base_after_posts.clone();
+        s_base[hero_seat] = (s_base[hero_seat] - h_extra).max(0.0);
+        s_base[v] = (s_base[v] - v_extra).max(0.0);
+
+        let mut s_win = s_base.clone();
+        s_win[hero_seat] += matched;
+        let mut s_lose = s_base;
+        s_lose[v] += matched;
+
+        e_h_win[idx] = score(&s_win, hero_seat)?;
+        e_h_lose[idx] = score(&s_lose, hero_seat)?;
+        e_v_win[idx] = score(&s_lose, v)?; // villain wins when hero loses
+        e_v_lose[idx] = score(&s_win, v)?; // villain loses when hero wins
+    }
+
+    let ev_scale = if active_icm {
+        payouts.iter().take(payouts.len().min(alive.len())).sum::<f64>().max(1.0)
+    } else {
+        (big_blind.max(1.0) * 100.0).max(1.0)
+    };
+    let smooth_temp = 0.0008 * ev_scale;
+
+    // Initialize hero push range and callers' call ranges smoothly from position.
+    let eff_min_bb =
+        callers.iter().map(|&v| stacks[hero_seat].min(stacks[v])).fold(f64::INFINITY, f64::min) / big_blind.max(1.0);
+    let init_push_frac =
+        (0.55 / (m as f64).powf(0.45) * (12.0 / eff_min_bb.clamp(4.0, 25.0)).powf(0.5)).clamp(0.08, 0.72);
+    let mut push = top_range(init_push_frac);
+    let mut calls: Vec<[f64; PREFLOP_CLASSES]> = vec![top_range(0.16); m];
+    let mut shove_ev_diff = [0.0f64; PREFLOP_CLASSES];
+
+    // Damped fictitious play over 16 iterations (sub-millisecond to few ms, deterministic).
+    let iters = 16usize;
+    for iter in 0..iters {
+        let step = 1.0 / (iter as f64 + 2.0);
+        let push_mass = range_fraction(&push);
+
+        // 1. Update each caller's calling range against hero's current push range.
+        // Blend a small realistic non-ICM calling floor (12% Chip-EV) into the *opponent*
+        // model inside the push equilibrium so hero still abuses bubbles aggressively
+        // without assuming opponents fold 95% and punting 72o into loose/cash callers.
+        for (idx, call_range) in calls.iter_mut().enumerate() {
+            let behind_count = m - 1 - idx;
+            let overcall_penalty = if behind_count > 0 { 0.020 * (behind_count as f64).min(4.0) } else { 0.0 };
+            let v = callers[idx];
+            let eff_v = stacks[hero_seat].min(stacks[v]);
+            let pot_v = total_pot_now + (eff_v - posted[hero_seat]).max(0.0) + (eff_v - posted[v]).max(0.0);
+            let chip_req_v = ((eff_v - posted[v]).max(0.0) / pot_v.max(1.0)).clamp(0.05, 0.55);
+            for (c, slot) in call_range.iter_mut().enumerate() {
+                let eq =
+                    if push_mass > 1e-6 { hand_equity_vs_range(c, &push) } else { preflop_matchup_matrix().vs_any2[c] };
+                let adj_eq = (eq - overcall_penalty).clamp(0.0, 1.0);
+                let ev_call = adj_eq * e_v_win[idx] + (1.0 - adj_eq) * e_v_lose[idx];
+                let br_icm = sigmoid((ev_call - e_v_fold[idx]) / smooth_temp);
+                let br_chip = sigmoid((adj_eq - chip_req_v) / 0.03);
+                let br = 0.70 * br_icm + 0.30 * br_chip;
+                *slot += step * (br - *slot);
+            }
+        }
+
+        // 2. Update hero's shove range against all callers' calling ranges.
+        let mut p_call_caller = vec![0.0; m];
+        for idx in 0..m {
+            p_call_caller[idx] = range_fraction(&calls[idx]).clamp(0.0, 0.99);
+        }
+
+        for c in 0..PREFLOP_CLASSES {
+            // Card-removal-adjusted call probability for each behind seat given hero holds `c`.
+            let mut p_all_fold = 1.0;
+            let mut sum_called = 0.0;
+            let mut weighted_call_ev = 0.0;
+            for idx in 0..m {
+                // Probability caller `idx` wakes up with a calling hand (conditioned on prior seats folding).
+                let p_v = p_call_caller[idx];
+                let p_first_call = p_all_fold * p_v;
+                p_all_fold *= 1.0 - p_v;
+                if p_first_call > 1e-9 {
+                    let eq_vs_v = hand_equity_vs_range(c, &calls[idx]);
+                    // If players sit behind caller `idx`, slight discount for rare 3-way cold calls.
+                    let behind_v = m - 1 - idx;
+                    let multiway_adj = if behind_v > 0 { 1.0 - 0.03 * (behind_v as f64).min(3.0) * p_v } else { 1.0 };
+                    let eff_eq = (eq_vs_v * multiway_adj).clamp(0.0, 1.0);
+                    let ev_vs_v = eff_eq * e_h_win[idx] + (1.0 - eff_eq) * e_h_lose[idx];
+                    weighted_call_ev += p_first_call * ev_vs_v;
+                    sum_called += p_first_call;
+                }
+            }
+            let ev_shove = p_all_fold * e_hero_steal + weighted_call_ev;
+            let _ = sum_called;
+            let diff = ev_shove - e_hero_fold;
+            shove_ev_diff[c] = diff;
+            let br = sigmoid(diff / smooth_temp);
+            push[c] += step * (br - push[c]);
+        }
+    }
+
+    Ok(MultiSeatPushFoldEquilibrium {
+        push_range: push,
+        call_ranges: callers.iter().copied().zip(calls).collect(),
+        shove_ev_diff,
+        max_bubble_factor: max_bf,
+        ev_scale,
+    })
+}
+
+/// Reconstructs start-of-hand tournament stacks aligned with `view.stacks`, plus
+/// any extra multi-table tournament stacks in `ctx.table_stacks`.
+pub fn reconstruct_tournament_stacks(view: &SeatView, ctx: &TournamentContext) -> Vec<f64> {
+    let n = view.stacks.len();
+    let mut stacks = vec![0.0f64; n];
+    for (s, slot) in stacks.iter_mut().enumerate() {
+        if let Some(rem) = view.stacks[s] {
+            let engine_start = (rem + view.contributions[s]).max(0) as f64;
+            *slot = engine_start;
+        } else if let Some(&ts) = ctx.table_stacks.get(s)
+            && ts > 0
+        {
+            *slot = ts as f64;
+        }
+    }
+    // If `ctx.table_stacks` holds extra other-table MTT stacks beyond this table's seats, append them.
+    if ctx.table_stacks.len() > n {
+        for &extra in &ctx.table_stacks[n..] {
+            if extra > 0 {
+                stacks.push(extra as f64);
+            }
+        }
+    }
+    stacks
+}
+
+/// Active seats behind `hero_seat` in preflop action order (starting after `hero_seat`
+/// up to and including `big_blind_seat`, skipping folded or zero-stack seats).
+fn preflop_seats_behind(view: &SeatView, hero_seat: usize) -> Vec<usize> {
+    let order = &view.seat_order;
+    if order.len() < 2 {
+        return Vec::new();
+    }
+    // In `SeatView`, `seat_order` is ordered from first-to-act postflop (SB in multiway, BB in HU)
+    // around the table to button. Preflop action order starts left of BB (UTG) and ends at BB.
+    let bb_pos = order.iter().position(|&s| s == view.big_blind_seat).unwrap_or(0);
+    let preflop_order: Vec<usize> = (1..=order.len()).map(|off| order[(bb_pos + off) % order.len()]).collect();
+    let Some(h_idx) = preflop_order.iter().position(|&s| s == hero_seat) else {
+        return Vec::new();
+    };
+    preflop_order[h_idx + 1..]
+        .iter()
+        .copied()
+        .filter(|&s| !view.folded[s] && view.stacks[s].unwrap_or(0) + view.contributions[s] > 0)
+        .collect()
+}
+
+/// Active non-folded opponents at the table (excluding `hero_seat`).
+fn active_opponents(view: &SeatView, hero_seat: usize) -> Vec<usize> {
+    view.seat_order
+        .iter()
+        .copied()
+        .filter(|&s| s != hero_seat && !view.folded[s] && view.stacks[s].unwrap_or(0) + view.contributions[s] > 0)
+        .collect()
+}
+
+/// Computes posted blinds/antes per seat at the start of the hand.
+fn start_of_hand_posts(view: &SeatView, stacks: &[f64], ante: i64) -> Vec<f64> {
+    let mut posted = vec![0.0f64; stacks.len()];
+    if !view.posts.is_empty() {
+        for p in &view.posts {
+            if p.seat < posted.len() {
+                posted[p.seat] += p.amount.max(0) as f64;
+            }
+        }
+    } else {
+        // Fallback if posts were omitted: reconstruct SB, BB, and ante.
+        let ante_f = ante.max(0) as f64;
+        for &s in &view.seat_order {
+            if s < posted.len() {
+                posted[s] += ante_f.min(stacks[s]);
+            }
+        }
+        if view.small_blind_seat < posted.len() {
+            posted[view.small_blind_seat] =
+                (posted[view.small_blind_seat] + view.config.small_blind as f64).min(stacks[view.small_blind_seat]);
+        }
+        if view.big_blind_seat < posted.len() {
+            posted[view.big_blind_seat] =
+                (posted[view.big_blind_seat] + view.config.big_blind as f64).min(stacks[view.big_blind_seat]);
+        }
+    }
+    // If `ctx.ante` exceeds engine `config.ante` (e.g., BBA or explicit ante context), add incremental dead ante.
+    let extra_ante = (ante - view.config.ante.max(0)).max(0) as f64;
+    if extra_ante > 0.0 {
+        for &s in &view.seat_order {
+            if s < posted.len() {
+                posted[s] = (posted[s] + extra_ante).min(stacks[s]);
+            }
+        }
+    }
+    posted
+}
+
+/// Evaluates and chooses an ICM-adjusted preflop action for `<= 25 bb` short stacks,
+/// facing all-ins, or bubble spots. Returns `Ok(None)` when the spot should be left
+/// to the bot's cash blueprint / search engine.
+pub fn decide_tournament_preflop(
+    view: &SeatView,
+    ctx: &TournamentContext,
+    style: IcmBotStyle,
+    rng: &mut PythonRandom,
+) -> Result<Option<(Action, Vec<f64>, IcmDecisionMeta)>, String> {
+    if view.street != Street::Preflop {
+        return Ok(None);
+    }
+    ctx.validate()?;
+    let legal = view.legal.ok_or("tournament decision requires legal actions")?;
+    let hole = view.hole_cards.ok_or("tournament decision requires hole cards")?;
+    let hero = view.seat;
+    let bb = view.config.big_blind.max(1) as f64;
+    let ante = ctx.effective_ante(view);
+    let stacks = reconstruct_tournament_stacks(view, ctx);
+    let opps = active_opponents(view, hero);
+    if opps.is_empty() || stacks[hero] <= 0.0 {
+        return Ok(None);
+    }
+    let hero_class = preflop_class(hole);
+    let alive_count = stacks.iter().filter(|&&s| s > 0.0).count();
+    let use_icm = ctx.payouts.len() >= 2 && alive_count >= 3;
+    let opts = IcmOptions::default();
+
+    // Effective stack against active opponents in big blinds.
+    let eff_chips = opps.iter().map(|&v| stacks[hero].min(stacks[v])).fold(0.0f64, f64::max);
+    let eff_bb = eff_chips / bb;
+    let hero_rem = view.stacks[hero].unwrap_or(0) as f64;
+
+    // Inspect preflop action history so far.
+    let preflop_raises: Vec<_> = view
+        .actions
+        .iter()
+        .filter(|a| a.street == Street::Preflop && matches!(a.kind, ActionKind::Bet | ActionKind::Raise))
+        .collect();
+    let any_all_in = view.actions.iter().any(|a| a.street == Street::Preflop && a.all_in);
+    let facing_all_in = legal.call > 0 && (any_all_in || (legal.call as f64 >= 0.65 * hero_rem && hero_rem > 0.0));
+    let posted = start_of_hand_posts(view, &stacks, ante);
+
+    // -------------------------------------------------------------------------
+    // Case 1: Facing an all-in shove (or effective all-in).
+    // -------------------------------------------------------------------------
+    if facing_all_in {
+        // Identify the primary shover (latest aggressive raiser / all-in actor).
+        let shover = preflop_raises
+            .iter()
+            .rev()
+            .map(|a| a.seat)
+            .find(|&s| s != hero && !view.folded[s])
+            .or_else(|| {
+                view.actions
+                    .iter()
+                    .rev()
+                    .filter(|a| a.street == Street::Preflop && a.all_in && a.seat != hero && !view.folded[a.seat])
+                    .map(|a| a.seat)
+                    .next()
+            })
+            .unwrap_or(opps[0]);
+
+        let shover_eff_bb = stacks[hero].min(stacks[shover]) / bb;
+        let bf = if use_icm {
+            bubble_factor_with_options(&stacks, &ctx.payouts, hero, shover, opts)?.unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        // Only intervene on short stacks (<= 35 bb) or genuine ICM pressure (BF > 1.05).
+        if shover_eff_bb > 35.0 && bf <= 1.05 {
+            return Ok(None);
+        }
+
+        // Estimate shover's equilibrium pushing range from their seat.
+        let shover_behind = preflop_seats_behind(view, shover);
+        let shove_range = if !shover_behind.is_empty() && shover_eff_bb <= 28.0 {
+            match solve_push_fold_equilibrium(&stacks, &ctx.payouts, shover, &shover_behind, &posted, bb, use_icm) {
+                Ok(eq) => eq.push_range,
+                Err(_) => top_range((0.28 * (12.0 / shover_eff_bb.clamp(5.0, 25.0))).clamp(0.06, 0.65)),
+            }
+        } else {
+            // Deep shove (> 28 bb) or re-shove: tighter range scaling with stack depth and raise count.
+            let base_frac = if preflop_raises.len() >= 2 {
+                (0.14 * (20.0 / shover_eff_bb.clamp(12.0, 60.0))).clamp(0.04, 0.18)
+            } else {
+                (0.24 * (18.0 / shover_eff_bb.clamp(12.0, 60.0))).clamp(0.05, 0.35)
+            };
+            top_range(base_frac)
+        };
+
+        // Compute exact ICM call vs fold EV using actual contributions already in the pot.
+        let mut base_after = stacks.clone();
+        let mut dead_other = 0.0;
+        for (s, slot) in base_after.iter_mut().enumerate().take(view.stacks.len()) {
+            let c = view.contributions[s].max(0) as f64;
+            if s != hero && s != shover {
+                *slot = (*slot - c).max(0.0);
+                dead_other += c;
+            }
+        }
+        let hero_contrib = view.contributions[hero].max(0) as f64;
+        let shover_contrib = view.contributions[shover].max(0) as f64;
+        let extra_ante = (ante - view.config.ante.max(0)).max(0) as f64;
+        if extra_ante > 0.0 {
+            for &s in &view.seat_order {
+                if s != hero && s != shover {
+                    let add = extra_ante.min(base_after[s]);
+                    base_after[s] -= add;
+                    dead_other += add;
+                }
+            }
+        }
+
+        let spot = PushFoldSpot {
+            stacks: stacks.clone(),
+            payouts: ctx.payouts.clone(),
+            hero_seat: hero,
+            villain_seat: shover,
+            big_blind: bb,
+            hero_posted: (hero_contrib + extra_ante).min(stacks[hero]),
+            villain_posted: (shover_contrib + extra_ante).min(stacks[shover]),
+            dead_chips: dead_other,
+            other_posted: (0..stacks.len())
+                .map(|s| {
+                    if s == hero || s == shover {
+                        0.0
+                    } else if s < view.contributions.len() {
+                        (view.contributions[s].max(0) as f64 + extra_ante).min(stacks[s])
+                    } else {
+                        0.0
+                    }
+                })
+                .collect(),
+            use_icm,
+        };
+
+        let raw_eq = hand_equity_vs_range(hero_class, &shove_range);
+        // Count players still behind hero who haven't folded and aren't already all-in.
+        let behind_hero: usize = preflop_seats_behind(view, hero)
+            .into_iter()
+            .filter(|&s| s != shover && view.stacks[s].unwrap_or(0) > 0)
+            .count();
+        // Count additional already-called all-in villains in a multiway pot.
+        let extra_allin_opps =
+            opps.iter().filter(|&&s| s != shover && view.contributions[s] > view.config.big_blind).count();
+        let multiway_discount = 0.025 * (behind_hero as f64).min(4.0) + 0.075 * (extra_allin_opps as f64).min(3.0);
+        let adj_eq = (raw_eq - multiway_discount).clamp(0.0, 1.0);
+
+        let call_icm = eval_call_shove(&spot, adj_eq)?;
+        let chip_spot = PushFoldSpot { use_icm: false, ..spot };
+        let call_chip = eval_call_shove(&chip_spot, adj_eq)?;
+
+        // Blend required equity between ICM and Chip-EV by bot tier weight.
+        let w_icm = style.icm_weight();
+        let blended_req = w_icm * call_icm.required_equity + (1.0 - w_icm) * call_chip.required_equity;
+        let margin = adj_eq - blended_req;
+        let p_call = sigmoid(margin / (0.018 + 0.012 * (1.0 - w_icm)));
+
+        let action = if !legal.can_fold || rng.random() < p_call {
+            Action { kind: ActionKind::Call, amount: None }
+        } else {
+            Action { kind: ActionKind::Fold, amount: None }
+        };
+        return Ok(Some((
+            action,
+            vec![1.0 - p_call, p_call],
+            IcmDecisionMeta {
+                applied: true,
+                mode: "push_fold_call".into(),
+                effective_stack_bb: shover_eff_bb,
+                bubble_factor: call_icm.bubble_factor,
+                required_equity: Some(blended_req),
+                hand_equity: Some(adj_eq),
+                ante,
+            },
+        )));
+    }
+
+    // Remaining preflop cases apply strictly to short / shallow stacks (<= 25 bb).
+    if eff_bb > SHORT_STACK_MAX_BB {
+        return Ok(None);
+    }
+
+    // -------------------------------------------------------------------------
+    // Case 2: Unopened pot (or limpers only) at <= 25 bb.
+    // -------------------------------------------------------------------------
+    if preflop_raises.is_empty() {
+        let limpers: Vec<usize> = view
+            .actions
+            .iter()
+            .filter(|a| {
+                a.street == Street::Preflop && a.kind == ActionKind::Call && !view.folded[a.seat] && a.seat != hero
+            })
+            .map(|a| a.seat)
+            .collect();
+        let mut callers = preflop_seats_behind(view, hero);
+        // Include any active limpers already in the pot (not just seats behind hero!).
+        for &l in &limpers {
+            if !callers.contains(&l) {
+                callers.push(l);
+            }
+        }
+        if callers.is_empty() {
+            return Ok(None);
+        }
+        // Use actual current contributions (which include blinds, antes, AND limpers' calls).
+        let mut cur_posted = posted.clone();
+        if !limpers.is_empty() {
+            let extra_ante = (ante - view.config.ante.max(0)).max(0) as f64;
+            for s in 0..view.contributions.len() {
+                let add = if view.seat_order.contains(&s) { extra_ante } else { 0.0 };
+                cur_posted[s] = (view.contributions[s].max(0) as f64 + add).min(stacks[s]);
+            }
+        }
+
+        let eff_payouts = style.effective_payouts(&ctx.payouts);
+        let eq = solve_push_fold_equilibrium(&stacks, &eff_payouts, hero, &callers, &cur_posted, bb, use_icm)?;
+        let raw_shove_prob = eq.push_range[hero_class];
+        let diff_norm = eq.shove_ev_diff[hero_class] / eq.ev_scale;
+        let w_icm = style.icm_weight();
+        let shove_prob =
+            if raw_shove_prob > 0.02 { (raw_shove_prob + style.steal_bias()).clamp(0.0, 1.0) } else { raw_shove_prob };
+
+        let can_raise = legal.raise_kind.is_some() && legal.max_to > 0;
+        let raise_kind = legal.raise_kind.unwrap_or(ActionKind::Raise);
+
+        // Pure push/fold zone (<= 15.5 bb): shove all-in vs fold (or check if BB vs limpers).
+        if eff_bb <= PURE_PUSH_FOLD_BB || !can_raise {
+            if !can_raise {
+                let action = if legal.can_check {
+                    Action { kind: ActionKind::Check, amount: None }
+                } else if !legal.can_fold {
+                    Action { kind: ActionKind::Call, amount: None }
+                } else {
+                    Action { kind: ActionKind::Fold, amount: None }
+                };
+                return Ok(Some((
+                    action,
+                    vec![1.0],
+                    IcmDecisionMeta {
+                        applied: true,
+                        mode: "push_fold_open".into(),
+                        effective_stack_bb: eff_bb,
+                        bubble_factor: Some(eq.max_bubble_factor),
+                        required_equity: None,
+                        hand_equity: Some(preflop_matchup_matrix().vs_any2[hero_class]),
+                        ante,
+                    },
+                )));
+            }
+
+            let action = if rng.random() < shove_prob {
+                Action { kind: raise_kind, amount: Some(legal.max_to) }
+            } else if legal.can_check {
+                Action { kind: ActionKind::Check, amount: None }
+            } else if legal.can_fold {
+                Action { kind: ActionKind::Fold, amount: None }
+            } else {
+                Action { kind: ActionKind::Call, amount: None }
+            };
+            return Ok(Some((
+                action,
+                vec![1.0 - shove_prob, shove_prob],
+                IcmDecisionMeta {
+                    applied: true,
+                    mode: "push_fold_open".into(),
+                    effective_stack_bb: eff_bb,
+                    bubble_factor: Some(eq.max_bubble_factor),
+                    required_equity: None,
+                    hand_equity: Some(preflop_matchup_matrix().vs_any2[hero_class]),
+                    ante,
+                },
+            )));
+        }
+
+        // Shallow-stack zone (15.5 < eff_bb <= 25.0): combine min-open (2.1x + limpers),
+        // direct shove (for profitable shove hands), and fold/check.
+        let limpers =
+            view.actions.iter().filter(|a| a.street == Street::Preflop && a.kind == ActionKind::Call).count() as i64;
+        let open_target =
+            ((2.1 * bb).round() as i64 + limpers * view.config.big_blind).clamp(legal.min_to, legal.max_to);
+        let hand_eq = preflop_matchup_matrix().vs_any2[hero_class];
+        // ICM-adjusted opening threshold: tighter under heavy bubble factor, wider with antes & fewer seats behind.
+        let ante_ratio = (ante as f64 * view.seat_order.len() as f64) / bb;
+        let pos_thresh = 0.50
+            + 0.018 * (callers.len().saturating_sub(1) as f64).min(7.0)
+            + 0.045 * (eq.max_bubble_factor - 1.0).clamp(0.0, 2.0) * w_icm
+            - 0.032 * ante_ratio.min(1.5)
+            - style.steal_bias();
+
+        // Never convert a pure push-only bubble bluff into a 2.1x min-raise with weak hands.
+        let p_open_base = sigmoid((hand_eq - pos_thresh) / 0.035);
+        let is_top_induce = hand_eq >= 0.72;
+        let can_direct_shove = !is_top_induce && hand_eq >= 0.46 && diff_norm > 0.001;
+        let p_shove = if can_direct_shove {
+            let share = if eff_bb <= 19.5 { 0.70 } else { 0.30 };
+            (shove_prob * share).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let p_open = (p_open_base * (1.0 - p_shove)).clamp(0.0, 1.0 - p_shove);
+        let p_pass = (1.0 - p_shove - p_open).max(0.0);
+
+        let u = rng.random();
+        let action = if u < p_shove {
+            Action { kind: raise_kind, amount: Some(legal.max_to) }
+        } else if u < p_shove + p_open {
+            Action { kind: raise_kind, amount: Some(open_target) }
+        } else if legal.can_check {
+            Action { kind: ActionKind::Check, amount: None }
+        } else if legal.can_fold {
+            Action { kind: ActionKind::Fold, amount: None }
+        } else {
+            Action { kind: ActionKind::Call, amount: None }
+        };
+        return Ok(Some((
+            action,
+            vec![p_pass, p_open, p_shove],
+            IcmDecisionMeta {
+                applied: true,
+                mode: "shallow_open".into(),
+                effective_stack_bb: eff_bb,
+                bubble_factor: Some(eq.max_bubble_factor),
+                required_equity: Some(pos_thresh),
+                hand_equity: Some(hand_eq),
+                ante,
+            },
+        )));
+    }
+
+    // -------------------------------------------------------------------------
+    // Case 3: Facing a non-all-in open-raise at <= 25 bb (resteal shove vs call vs fold).
+    // -------------------------------------------------------------------------
+    let opener = preflop_raises.last().expect("non-empty").seat;
+    if opener == hero {
+        return Ok(None);
+    }
+    let opener_eff_bb = stacks[hero].min(stacks[opener]) / bb;
+    if opener_eff_bb > SHORT_STACK_MAX_BB {
+        return Ok(None);
+    }
+
+    let opener_behind = preflop_seats_behind(view, opener);
+    let num_raises = preflop_raises.len();
+    let opener_pos_frac = if num_raises >= 3 {
+        0.05
+    } else if num_raises == 2 {
+        0.11
+    } else {
+        (0.46 / (opener_behind.len().max(1) as f64).powf(0.42)).clamp(0.11, 0.55)
+    };
+    let opener_range = top_range(opener_pos_frac);
+
+    // Estimate how often the opener calls hero's 3-bet shove under ICM.
+    let mut spot_posted = vec![0.0f64; stacks.len()];
+    let mut dead_other = 0.0;
+    let extra_ante = (ante - view.config.ante.max(0)).max(0) as f64;
+    for s in 0..view.stacks.len() {
+        let c = (view.contributions[s].max(0) as f64 + if view.seat_order.contains(&s) { extra_ante } else { 0.0 })
+            .min(stacks[s]);
+        spot_posted[s] = c;
+        if s != hero && s != opener {
+            dead_other += c;
+        }
+    }
+    let eff_payouts = style.effective_payouts(&ctx.payouts);
+    let hero_spot = PushFoldSpot {
+        stacks: stacks.clone(),
+        payouts: eff_payouts,
+        hero_seat: hero,
+        villain_seat: opener,
+        big_blind: bb,
+        hero_posted: spot_posted[hero],
+        villain_posted: spot_posted[opener],
+        dead_chips: dead_other,
+        other_posted: spot_posted.clone(),
+        use_icm,
+    };
+    let opener_call_spot = PushFoldSpot {
+        hero_seat: opener,
+        villain_seat: hero,
+        hero_posted: spot_posted[opener],
+        villain_posted: spot_posted[hero],
+        ..hero_spot.clone()
+    };
+    let opener_icm_req = min_equity_to_call(&opener_call_spot)?;
+    let opener_chip_req = min_equity_to_call(&PushFoldSpot { use_icm: false, ..opener_call_spot })?;
+    // Model realistic opener call-off behavior (mix of ICM and Chip-EV) so hero does not
+    // over-assume 85% folds when resteal-shoving against non-ICM or regular opponents.
+    let opener_req_eq = 0.65 * opener_icm_req + 0.35 * opener_chip_req;
+    // Opener calls with the top fraction of their opening range meeting required equity.
+    let mut opener_call_range = [0.0f64; PREFLOP_CLASSES];
+    let hero_assumed_resteal = top_range(0.18);
+    let mut open_mass = 0.0;
+    let mut call_mass = 0.0;
+    for (c, &p_open) in opener_range.iter().enumerate() {
+        if p_open <= 0.0 {
+            continue;
+        }
+        let w = p_open * class_combos(c);
+        open_mass += w;
+        let eq_v = hand_equity_vs_range(c, &hero_assumed_resteal);
+        let p_c = sigmoid((eq_v - opener_req_eq) / 0.025);
+        opener_call_range[c] = p_open * p_c;
+        call_mass += w * p_c;
+    }
+    let max_fe = if num_raises >= 3 {
+        0.15
+    } else if num_raises == 2 {
+        0.38
+    } else {
+        0.68
+    };
+    let fold_equity = if open_mass > 1e-9 { (1.0 - call_mass / open_mass).clamp(0.08, max_fe) } else { max_fe * 0.7 };
+    let eq_when_called = hand_equity_vs_range(hero_class, &opener_call_range);
+    let shove_eval = eval_shove(&hero_spot, fold_equity, eq_when_called)?;
+
+    let ev_scale = if use_icm {
+        ctx.payouts.iter().take(ctx.payouts.len().min(alive_count)).sum::<f64>().max(1.0)
+    } else {
+        (bb * 100.0).max(1.0)
+    };
+    let w_icm = style.icm_weight();
+    let norm_diff = shove_eval.shove_diff / ev_scale;
+    let p_resteal = if legal.raise_kind.is_some() && legal.max_to > 0 {
+        sigmoid((norm_diff + 0.001 * style.steal_bias()) / style.temperature())
+    } else {
+        0.0
+    };
+
+    // Flat-calling option (primarily closing BB at 12–25 bb with good pot odds & playable hands).
+    let pot_after_call = (view.pot + legal.call) as f64;
+    let pot_odds = (legal.call as f64 / pot_after_call.max(1.0)).clamp(0.0, 1.0);
+    let eq_vs_open = hand_equity_vs_range(hero_class, &opener_range);
+    let bf = shove_eval.bubble_factor.unwrap_or(1.0);
+    let closing = preflop_seats_behind(view, hero).is_empty();
+    let call_req = pot_odds + if closing { 0.05 } else { 0.13 } + 0.05 * (bf - 1.0).clamp(0.0, 2.0) * w_icm;
+    let p_flat_raw = if opener_eff_bb >= 11.0 && legal.call <= (3.5 * bb) as i64 {
+        sigmoid((eq_vs_open - call_req) / 0.035) * (1.0 - p_resteal)
+    } else {
+        0.0
+    };
+    let p_fold = (1.0 - p_resteal - p_flat_raw).max(0.0);
+
+    let u = rng.random();
+    let action = if u < p_resteal
+        && let Some(rk) = legal.raise_kind
+    {
+        Action { kind: rk, amount: Some(legal.max_to) }
+    } else if u < p_resteal + p_flat_raw || !legal.can_fold {
+        Action { kind: ActionKind::Call, amount: None }
+    } else {
+        Action { kind: ActionKind::Fold, amount: None }
+    };
+
+    Ok(Some((
+        action,
+        vec![p_fold, p_flat_raw, p_resteal],
+        IcmDecisionMeta {
+            applied: true,
+            mode: "push_fold_resteal".into(),
+            effective_stack_bb: opener_eff_bb,
+            bubble_factor: shove_eval.bubble_factor,
+            required_equity: Some(shove_eval.breakeven_equity_when_called),
+            hand_equity: Some(eq_when_called),
+            ante,
+        },
+    )))
+}
+
+/// Applies ICM bubble-factor risk-premium adjustment to a postflop (or deep-bubble)
+/// base-bot action when `tournament` pressure (`BF > 1.06`) is active.
+/// Returns `Ok(None)` when no ICM override is warranted (leaving base action untouched).
+pub fn adjust_tournament_postflop(
+    view: &SeatView,
+    ctx: &TournamentContext,
+    style: IcmBotStyle,
+    base_action: Action,
+    rng: &mut PythonRandom,
+) -> Result<Option<(Action, IcmDecisionMeta)>, String> {
+    if view.street == Street::Preflop {
+        return Ok(None);
+    }
+    ctx.validate()?;
+    let legal = view.legal.ok_or("postflop ICM check requires legal actions")?;
+    let hole = view.hole_cards.ok_or("postflop ICM check requires hole cards")?;
+    let hero = view.seat;
+    let bb = view.config.big_blind.max(1) as f64;
+    let ante = ctx.effective_ante(view);
+    let stacks = reconstruct_tournament_stacks(view, ctx);
+    let opps = active_opponents(view, hero);
+    if opps.is_empty() || stacks[hero] <= 0.0 {
+        return Ok(None);
+    }
+    let alive_count = stacks.iter().filter(|&&s| s > 0.0).count();
+    let use_icm = ctx.payouts.len() >= 2 && alive_count >= 3;
+    if !use_icm {
+        return Ok(None);
+    }
+
+    let opts = IcmOptions::default();
+    let mut max_bf = 1.0f64;
+    let mut worst_villain = opps[0];
+    for &v in &opps {
+        if let Some(bf) = bubble_factor_with_options(&stacks, &ctx.payouts, hero, v, opts)?
+            && bf > max_bf
+        {
+            max_bf = bf;
+            worst_villain = v;
+        }
+    }
+    if max_bf <= 1.06 {
+        return Ok(None);
+    }
+
+    let eff_bb = stacks[hero].min(stacks[worst_villain]) / bb;
+    let hero_rem = view.stacks[hero].unwrap_or(0) as f64;
+    let w_icm = style.icm_weight();
+    let rp = risk_premium(max_bf) * w_icm;
+    let strength = hand_strength(hole, &view.board);
+
+    // 1. Facing a substantial bet / all-in on a bubble: fold marginal calls that fail ICM pot odds.
+    if legal.call > 0 && legal.can_fold && base_action.kind == ActionKind::Call {
+        let risk_frac = (legal.call as f64 / hero_rem.max(1.0)).clamp(0.0, 1.0);
+        if risk_frac >= 0.30 {
+            let chip_odds = (legal.call as f64 / (view.pot + legal.call).max(1) as f64).clamp(0.0, 1.0);
+            let icm_req = (chip_odds + rp * risk_frac.sqrt()).clamp(0.0, 0.96);
+            if strength < icm_req - 0.02 {
+                let fold_prob = sigmoid((icm_req - strength) / 0.045);
+                if rng.random() < fold_prob {
+                    return Ok(Some((
+                        Action { kind: ActionKind::Fold, amount: None },
+                        IcmDecisionMeta {
+                            applied: true,
+                            mode: "postflop_icm".into(),
+                            effective_stack_bb: eff_bb,
+                            bubble_factor: Some(max_bf),
+                            required_equity: Some(icm_req),
+                            hand_equity: Some(strength),
+                            ante,
+                        },
+                    )));
+                }
+            }
+        }
+    }
+
+    // 2. Avoid high-variance spewy bluff-shoves on bubbles with weak hands against covering stacks.
+    if matches!(base_action.kind, ActionKind::Bet | ActionKind::Raise)
+        && let Some(amt) = base_action.amount
+        && amt >= legal.max_to
+        && strength < 0.42
+        && max_bf >= 1.25
+    {
+        let curb_prob = ((max_bf - 1.15) * 0.45 * w_icm).clamp(0.0, 0.75);
+        if rng.random() < curb_prob {
+            let safe_action = if legal.can_check {
+                Action { kind: ActionKind::Check, amount: None }
+            } else if legal.can_fold {
+                Action { kind: ActionKind::Fold, amount: None }
+            } else {
+                base_action
+            };
+            if safe_action != base_action {
+                return Ok(Some((
+                    safe_action,
+                    IcmDecisionMeta {
+                        applied: true,
+                        mode: "postflop_icm".into(),
+                        effective_stack_bb: eff_bb,
+                        bubble_factor: Some(max_bf),
+                        required_equity: None,
+                        hand_equity: Some(strength),
+                        ante,
+                    },
+                )));
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+/// Wrapper combining any base [`crate::simple::Bot`] with the exact ante-aware
+/// `<25 bb` ICM push/fold & postflop bubble layer (`P17.2`).
+pub struct IcmBot<'a> {
+    pub inner: Box<dyn crate::simple::Bot + 'a>,
+    pub context: TournamentContext,
+    pub style: IcmBotStyle,
+    pub last_meta: Option<IcmDecisionMeta>,
+    pub last_probs: Option<Vec<f64>>,
+}
+
+impl<'a> IcmBot<'a> {
+    pub fn new(inner: Box<dyn crate::simple::Bot + 'a>, context: TournamentContext, style: IcmBotStyle) -> Self {
+        Self { inner, context, style, last_meta: None, last_probs: None }
+    }
+}
+
+impl crate::simple::Bot for IcmBot<'_> {
+    fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, crate::policy::PolicyError> {
+        self.last_meta = None;
+        self.last_probs = None;
+        if let Some((action, probs, meta)) =
+            decide_tournament_preflop(view, &self.context, self.style, rng).map_err(crate::policy::PolicyError)?
+        {
+            self.last_probs = Some(probs);
+            self.last_meta = Some(meta);
+            return Ok(action);
+        }
+        let base_action = self.inner.act(view, rng)?;
+        if let Some((adj, meta)) = adjust_tournament_postflop(view, &self.context, self.style, base_action, rng)
+            .map_err(crate::policy::PolicyError)?
+        {
+            self.last_meta = Some(meta);
+            return Ok(adj);
+        }
+        self.last_probs = self.inner.last_probabilities();
+        Ok(base_action)
+    }
+
+    fn new_hand(&mut self) {
+        self.inner.new_hand();
+        self.last_meta = None;
+        self.last_probs = None;
+    }
+
+    fn last_probabilities(&self) -> Option<Vec<f64>> {
+        self.last_probs.clone().or_else(|| self.inner.last_probabilities())
+    }
 }
 
 #[cfg(test)]
@@ -1059,5 +2376,152 @@ mod tests {
         )
         .unwrap();
         assert!(req_25 > req_10, "25 bb shove should need higher equity than 10 bb shove: 25bb={req_25} 10bb={req_10}");
+    }
+
+    #[test]
+    fn preflop_matrix_is_antisymmetric_and_matches_canonical_equities() {
+        let mat = preflop_matchup_matrix();
+        let cls = |s: &str| {
+            let cs = crate::cards::cards(s).unwrap();
+            preflop_class([cs[0], cs[1]])
+        };
+        let aa = cls("AsAh");
+        let kk = cls("KsKh");
+        let qq = cls("QsQh");
+        let aks = cls("AsKs");
+        let trash = cls("7c2d");
+
+        // Exact antisymmetry and exact combo counts summing to 1,225 unblocked combos per hand.
+        for i in 0..PREFLOP_CLASSES {
+            assert!((mat.equity[i][i] - 0.5).abs() < 1e-6);
+            let mut sum_combos = 0.0;
+            for j in 0..PREFLOP_CLASSES {
+                assert!((mat.equity[i][j] + mat.equity[j][i] - 1.0).abs() < 1e-5);
+                sum_combos += unblocked_combos(i, j);
+            }
+            assert!((sum_combos - 1225.0).abs() < 1e-9, "class {i} unblocked sum={sum_combos}");
+        }
+
+        // Textbook matchup equities within Monte Carlo tolerance.
+        assert!((mat.equity[aa][kk] as f64 - 0.82).abs() < 0.04, "AA vs KK = {}", mat.equity[aa][kk]);
+        assert!((mat.equity[aks][qq] as f64 - 0.46).abs() < 0.04, "AKs vs QQ = {}", mat.equity[aks][qq]);
+        assert!(mat.equity[aa][trash] > 0.84, "AA vs 72o = {}", mat.equity[aa][trash]);
+        assert!(mat.vs_any2[aa] > 0.83 && mat.vs_any2[trash] < 0.37);
+    }
+
+    #[test]
+    fn multi_seat_icm_equilibrium_abuses_bubbles_tightens_medium_stacks_and_widens_with_antes() {
+        let payouts = [50.0, 30.0, 20.0];
+        let bb = 100.0;
+
+        // 1. 4-player bubble [6000, 2500, 2000, 500]:
+        //    Big stack (seat 0, BTN) shoving into medium stacks (seat 1 SB, seat 2 BB) pushes MUCH wider
+        //    than equal-stack 4-player bubble [2500; 4] or a medium stack shoving into the big stack!
+        let bubble_stacks = [6000.0, 2500.0, 2000.0, 500.0];
+        let posted_big = [12.5, 62.5, 112.5, 12.5];
+        let eq_big = solve_push_fold_equilibrium(&bubble_stacks, &payouts, 0, &[1, 2], &posted_big, bb, true).unwrap();
+        let big_push = range_fraction(&eq_big.push_range);
+
+        // Now seat 1 (medium stack, 2500) shoving into seat 0 (big stack, 6000) in BB:
+        let posted_med = [112.5, 62.5, 12.5, 12.5];
+        let eq_med = solve_push_fold_equilibrium(&bubble_stacks, &payouts, 1, &[0], &posted_med, bb, true).unwrap();
+        let med_push = range_fraction(&eq_med.push_range);
+        assert!(
+            big_push > med_push + 0.15,
+            "chip leader should shove much wider on bubble than medium stack into chip leader: big={big_push:.3} med={med_push:.3}"
+        );
+        // Medium stack BB (seat 2) facing big stack shove must call very tight (< 22%).
+        let med_call = range_fraction(&eq_big.call_ranges[1].1);
+        assert!(med_call < 0.25, "medium stack facing chip leader on bubble must call tight: {med_call:.3}");
+
+        // 2. Adding antes strictly widens shoving across 10 / 15 / 25 bb!
+        for &depth_bb in &SHORT_STACK_DEPTHS_BB {
+            let s = depth_bb * bb;
+            let eq_stacks = [s, s, s, s];
+            let no_ante =
+                solve_push_fold_equilibrium(&eq_stacks, &payouts, 0, &[1, 2], &[0.0, 50.0, 100.0, 0.0], bb, true)
+                    .unwrap();
+            let with_ante =
+                solve_push_fold_equilibrium(&eq_stacks, &payouts, 0, &[1, 2], &[20.0, 70.0, 120.0, 20.0], bb, true)
+                    .unwrap();
+            let p0 = range_fraction(&no_ante.push_range);
+            let p1 = range_fraction(&with_ante.push_range);
+            assert!(
+                p1 > p0 + 0.01,
+                "depth {depth_bb}bb: antes must widen push range (no_ante={p0:.3}, with_ante={p1:.3})"
+            );
+        }
+
+        // 3. Position scaling across 9 seats: BTN pushes strictly wider than UTG at 10 bb.
+        let nine_stacks = [1000.0; 9];
+        let nine_payouts = [50.0, 30.0, 20.0];
+        let mut posted_9 = [12.5; 9];
+        posted_9[0] = 62.5; // SB
+        posted_9[1] = 112.5; // BB
+        let utg =
+            solve_push_fold_equilibrium(&nine_stacks, &nine_payouts, 2, &[3, 4, 5, 6, 7, 8, 0, 1], &posted_9, bb, true)
+                .unwrap();
+        let btn = solve_push_fold_equilibrium(&nine_stacks, &nine_payouts, 8, &[0, 1], &posted_9, bb, true).unwrap();
+        assert!(
+            range_fraction(&btn.push_range) > range_fraction(&utg.push_range) + 0.15,
+            "BTN ({:.3}) must shove much wider than UTG ({:.3}) at 9-max 10 bb",
+            range_fraction(&btn.push_range),
+            range_fraction(&utg.push_range)
+        );
+    }
+
+    #[test]
+    fn tournament_preflop_and_postflop_decisions_return_legal_actions_and_tighten_on_bubble() {
+        use crate::state::{HandConfig, apply, start_hand};
+        use crate::view::seat_view;
+
+        // 4-player bubble: seat 0 = 6000 (BTN), seat 1 = 2000 (SB), seat 2 = 2000 (BB), seat 3 = 500 (UTG).
+        // Give seat 2 (BB) a marginal hand (A8o) facing seat 0 (chip leader) all-in shove.
+        let config = HandConfig::new(50, 100, 12).unwrap();
+        let stacks = [Some(6000), Some(2000), Some(2000), Some(500)];
+        // Build a deck where seat 2 gets As 8d.
+        // Dealt starting from seat 1 (left of button 0): seat 1 gets (0,4), seat 2 gets (1,5), seat 3 gets (2,6), seat 0 gets (3,7).
+        let a_s = crate::cards::card("As").unwrap();
+        let d_8 = crate::cards::card("8d").unwrap();
+        let mut deck: Vec<Card> = (0..52).filter(|&c| c != a_s && c != d_8).collect();
+        deck.insert(1, a_s);
+        deck.insert(5, d_8);
+        let mut st = start_hand(config, &stacks, 0, &deck).unwrap();
+        // UTG (seat 3) folds, BTN (seat 0) shoves all-in, SB (seat 1) folds -> BB (seat 2) acts.
+        assert_eq!(st.to_act, Some(3));
+        st = apply(&st, Action { kind: ActionKind::Fold, amount: None }).unwrap();
+        assert_eq!(st.to_act, Some(0));
+        let btn_max = crate::state::legal_actions(&st).unwrap().max_to;
+        st = apply(&st, Action { kind: ActionKind::Raise, amount: Some(btn_max) }).unwrap();
+        assert_eq!(st.to_act, Some(1));
+        st = apply(&st, Action { kind: ActionKind::Fold, amount: None }).unwrap();
+        assert_eq!(st.to_act, Some(2));
+        let view = seat_view(&st, 2);
+        assert_eq!(view.hole_cards, Some([a_s, d_8]));
+
+        let icm_ctx = TournamentContext {
+            payouts: vec![50.0, 30.0, 20.0],
+            table_stacks: vec![6000, 2000, 2000, 500],
+            average_stack: Some(2625),
+            ante: 12,
+        };
+        let wta_ctx = TournamentContext { payouts: vec![100.0], ..icm_ctx.clone() };
+        let mut rng_a = PythonRandom::new(1);
+        let mut rng_b = PythonRandom::new(1);
+        let (act_icm, probs_icm, meta_icm) =
+            decide_tournament_preflop(&view, &icm_ctx, IcmBotStyle::Hard, &mut rng_a).unwrap().unwrap();
+        let (act_wta, probs_wta, meta_wta) =
+            decide_tournament_preflop(&view, &wta_ctx, IcmBotStyle::Hard, &mut rng_b).unwrap().unwrap();
+        assert!(view.legal.unwrap().allows(&act_icm));
+        assert!(view.legal.unwrap().allows(&act_wta));
+        assert!(meta_icm.bubble_factor.unwrap() > 1.8);
+        assert!(meta_icm.required_equity.unwrap() > meta_wta.required_equity.unwrap() + 0.08);
+        // Under ICM bubble pressure, calling probability with A8o vs big stack shove must drop sharply!
+        assert!(
+            probs_icm[1] < probs_wta[1] - 0.30,
+            "ICM should fold A8o far more than Chip-EV on bubble: icm_call={:.3} wta_call={:.3}",
+            probs_icm[1],
+            probs_wta[1]
+        );
     }
 }

@@ -51,13 +51,17 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::cards::{Card, DECK_SIZE, rank, suit};
-use crate::evaluator::evaluate;
+use crate::evaluator::{Ranker, evaluate};
 use crate::search::F;
 
-/// The network file's format name.
+/// The river network file's format name.
 pub const NET_FORMAT: &str = "rivermind-pbs-river-value-1";
-/// The sample file's first eight bytes.
+/// The flop-leaf network file's format name (`P9.6`).
+pub const FLOP_NET_FORMAT: &str = "rivermind-pbs-flop-value-1";
+/// The river sample file's first eight bytes.
 pub const DATA_MAGIC: &[u8; 8] = b"RMPBS001";
+/// The flop-leaf sample file's first eight bytes (`P9.6`).
+pub const FLOP_DATA_MAGIC: &[u8; 8] = b"RMPBSF01";
 /// Strength bins per role.
 pub const BINS: usize = 32;
 /// Inputs besides the bins.
@@ -83,6 +87,82 @@ pub fn strength_percentiles(board: &[Card], hands: &[[Card; 2]]) -> Vec<F> {
     let mut first = 0;
     for i in 1..=n {
         if i == n || ranks[order[i]] != ranks[order[first]] {
+            let p = (first + i) as f64 / 2.0 / n as f64;
+            for &k in &order[first..i] {
+                out[k] = p as F;
+            }
+            first = i;
+        }
+    }
+    out
+}
+
+/// Each hand's deterministic expected showdown-strength percentile on a 3-card
+/// flop `board` among `hands`, computed by evaluating a stratified schedule of
+/// `49 * 4 = 196` `(turn, river)` runouts (covering every unseen turn card four
+/// times, seeded strictly from the sorted flop cards so board card order never
+/// changes a bit) via [`Ranker`] and ranking the mean showdown percentiles into
+/// `[0, 1]` with shared midpoints for ties.
+pub fn flop_strength_percentiles(board: &[Card], hands: &[[Card; 2]]) -> Vec<F> {
+    assert_eq!(board.len(), 3, "a flop board has three cards");
+    let n = hands.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut sorted = [board[0], board[1], board[2]];
+    sorted.sort_unstable();
+    let seed = 0xF10B_0000_0000_0001u64 ^ ((sorted[0] as u64) << 16) ^ ((sorted[1] as u64) << 8) ^ (sorted[2] as u64);
+    let mut rng = SplitMix::new(seed);
+    let unseen: Vec<Card> = (0..DECK_SIZE as Card).filter(|c| !sorted.contains(c)).collect();
+    let ranker = Ranker::get();
+
+    let mut sum_pct = vec![0.0f64; n];
+    let mut seen = vec![0u32; n];
+    let mut active: Vec<(usize, u16)> = Vec::with_capacity(n);
+
+    // 4 stratified rivers per unseen turn card = 196 deterministic runouts.
+    for (ti, &t) in unseen.iter().enumerate() {
+        let mut pool: Vec<Card> = unseen.iter().copied().filter(|&c| c != t).collect();
+        for k in 0..4usize {
+            let pick = k + rng.below(pool.len() - k);
+            pool.swap(k, pick);
+            let r = pool[k];
+            let _ = ti;
+            active.clear();
+            for (idx, h) in hands.iter().enumerate() {
+                if h[0] == t || h[1] == t || h[0] == r || h[1] == r {
+                    continue;
+                }
+                let rk = ranker.rank7(&[h[0], h[1], sorted[0], sorted[1], sorted[2], t, r]);
+                active.push((idx, rk));
+            }
+            let m = active.len();
+            if m == 0 {
+                continue;
+            }
+            // Weakest first: larger evaluator value is weaker.
+            active.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            let mut first = 0usize;
+            for i in 1..=m {
+                if i == m || active[i].1 != active[first].1 {
+                    let p = (first + i) as f64 / 2.0 / m as f64;
+                    for &(idx, _) in &active[first..i] {
+                        sum_pct[idx] += p;
+                        seen[idx] += 1;
+                    }
+                    first = i;
+                }
+            }
+        }
+    }
+
+    let means: Vec<f64> = (0..n).map(|i| if seen[i] > 0 { sum_pct[i] / seen[i] as f64 } else { 0.5 }).collect();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| means[a].total_cmp(&means[b]).then(a.cmp(&b)));
+    let mut out = vec![0.0 as F; n];
+    let mut first = 0usize;
+    for i in 1..=n {
+        if i == n || (means[order[i]] - means[order[first]]).abs() > 1e-12 {
             let p = (first + i) as f64 / 2.0 / n as f64;
             for &k in &order[first..i] {
                 out[k] = p as F;
@@ -343,6 +423,136 @@ pub fn read_samples(path: &Path) -> std::io::Result<Vec<Sample>> {
     Ok(out)
 }
 
+/// Whether a sample file starts with `FLOP_DATA_MAGIC`.
+pub fn is_flop_sample_file(path: &Path) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    let mut magic = [0u8; 8];
+    file.read_exact(&mut magic)?;
+    Ok(&magic == FLOP_DATA_MAGIC)
+}
+
+/// A solved flop-leaf PBS (`P9.6`): 3-card flop board, pot and chips behind
+/// entering the turn, both roles' ranges over `hands_off(board)` (1,176 hands),
+/// and each hand's counterfactual value in chips over the whole hand.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlopSample {
+    pub board: [Card; 3],
+    pub pot: F,
+    pub behind: F,
+    pub ranges: [Vec<F>; 2],
+    pub values: [Vec<F>; 2],
+}
+
+impl FlopSample {
+    /// The network's inputs, targets (pots), and bin masks for this flop PBS.
+    pub fn example(&self, pct: &[F]) -> Example {
+        let x = features(pct, [&self.ranges[0], &self.ranges[1]], self.pot, self.behind, &self.board);
+        let mut y = vec![0.0; OUTPUTS];
+        let mut m = vec![0.0; OUTPUTS];
+        let n = pct.len() as f64;
+        for role in 0..2 {
+            let total: f64 = self.ranges[role].iter().map(|&r| r as f64).sum();
+            let mut num = [0.0f64; BINS];
+            let mut den = [0.0f64; BINS];
+            for (h, &p) in pct.iter().enumerate() {
+                let share = if total > 0.0 { self.ranges[role][h] as f64 / total } else { 0.0 };
+                let w = (1.0 - TARGET_FLOOR) * share + TARGET_FLOOR / n;
+                let v = self.values[role][h] as f64 / self.pot.max(1.0) as f64;
+                let (lo, hi, t) = soft_bin(p);
+                let t = t as f64;
+                num[lo] += w * (1.0 - t) * v;
+                den[lo] += w * (1.0 - t);
+                num[hi] += w * t * v;
+                den[hi] += w * t;
+            }
+            for b in 0..BINS {
+                if den[b] > 0.0 {
+                    y[role * BINS + b] = (num[b] / den[b]) as F;
+                    m[role * BINS + b] = 1.0;
+                }
+            }
+        }
+        Example { x, y, m }
+    }
+
+    /// Weighted training example and total unblocked pair mass for this flop PBS.
+    pub fn weighted_example(&self, pct: &[F], hands: &[[Card; 2]], weighting: Weighting) -> (Example, f64) {
+        let mut e = self.example(pct);
+        let weight = [unblocked(hands, &self.ranges[1]), unblocked(hands, &self.ranges[0])];
+        let pairs: f64 = (0..hands.len()).map(|h| self.ranges[0][h] as f64 * weight[0][h] as f64).sum();
+        if weighting != Weighting::Uniform {
+            for (role, (range, unblocked)) in self.ranges.iter().zip(&weight).enumerate() {
+                let mut mass = [0.0f64; BINS];
+                for (h, &p) in pct.iter().enumerate() {
+                    let w = range[h] as f64 * unblocked[h] as f64;
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let (lo, hi, t) = soft_bin(p);
+                    mass[lo] += w * (1.0 - t as f64);
+                    mass[hi] += w * t as f64;
+                }
+                let total: f64 = mass.iter().sum();
+                for (m, &b) in e.m[role * BINS..(role + 1) * BINS].iter_mut().zip(&mass) {
+                    if *m > 0.0 {
+                        let share = if total > 0.0 { b / total } else { 0.0 };
+                        *m = ((1.0 - SHARE_FLOOR) * share * BINS as f64 + SHARE_FLOOR) as F;
+                    }
+                }
+            }
+        }
+        (e, pairs)
+    }
+}
+
+/// Write or append flop-leaf PBS samples (`FLOP_DATA_MAGIC`).
+pub fn write_flop_samples(path: &Path, samples: &[FlopSample], create: bool) -> std::io::Result<()> {
+    let file =
+        if create { std::fs::File::create(path)? } else { std::fs::OpenOptions::new().append(true).open(path)? };
+    let mut out = BufWriter::new(file);
+    if create {
+        out.write_all(FLOP_DATA_MAGIC)?;
+    }
+    for s in samples {
+        out.write_all(&s.board)?;
+        out.write_all(&(s.ranges[0].len() as u16).to_le_bytes())?;
+        put_f32s(&mut out, &[s.pot, s.behind])?;
+        for v in s.ranges.iter().chain(&s.values) {
+            put_f32s(&mut out, v)?;
+        }
+    }
+    out.flush()
+}
+
+/// Read all flop-leaf PBS samples from a `FLOP_DATA_MAGIC` file.
+pub fn read_flop_samples(path: &Path) -> std::io::Result<Vec<FlopSample>> {
+    let mut input = BufReader::new(std::fs::File::open(path)?);
+    let mut magic = [0u8; 8];
+    input.read_exact(&mut magic)?;
+    if &magic != FLOP_DATA_MAGIC {
+        return Err(std::io::Error::other(format!("{} is not a flop PBS sample file", path.display())));
+    }
+    let mut out = Vec::new();
+    loop {
+        let mut board = [0u8; 3];
+        match input.read_exact(&mut board) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e),
+        }
+        let mut n = [0u8; 2];
+        input.read_exact(&mut n)?;
+        let n = u16::from_le_bytes(n) as usize;
+        let pb = get_f32s(&mut input, 2)?;
+        let r0 = get_f32s(&mut input, n)?;
+        let r1 = get_f32s(&mut input, n)?;
+        let v0 = get_f32s(&mut input, n)?;
+        let v1 = get_f32s(&mut input, n)?;
+        out.push(FlopSample { board, pot: pb[0], behind: pb[1], ranges: [r0, r1], values: [v0, v1] });
+    }
+    Ok(out)
+}
+
 /// A dense layer: `outputs × inputs` weights, row by row, and the biases.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Layer {
@@ -462,16 +672,25 @@ impl ValueNet {
         ValueNet { format: NET_FORMAT.into(), bins: BINS, layers, trained: serde_json::Value::Null }
     }
 
+    /// A fresh flop-leaf PBS value network (`FLOP_NET_FORMAT`), He-initialized from `seed`.
+    pub fn new_flop(hidden: &[usize], seed: u64) -> ValueNet {
+        let mut net = Self::new(hidden, seed);
+        net.format = FLOP_NET_FORMAT.into();
+        net
+    }
+
+    /// True if this network is a flop-leaf PBS value network (`FLOP_NET_FORMAT`).
+    pub fn is_flop(&self) -> bool {
+        self.format == FLOP_NET_FORMAT
+    }
+
     pub fn parameters(&self) -> usize {
         self.layers.iter().map(|l| l.weights.len() + l.biases.len()).sum()
     }
 
-    /// Read a network file, checking its format and shapes.
-    pub fn load(path: &Path) -> Result<ValueNet, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let net: ValueNet = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if net.format != NET_FORMAT || net.bins != BINS {
-            return Err(format!("{} is not a {NET_FORMAT} network with {BINS} bins", path.display()));
+    fn validate_shapes(path: &Path, net: &ValueNet) -> Result<(), String> {
+        if net.bins != BINS {
+            return Err(format!("{} does not have {BINS} bins", path.display()));
         }
         let mut width = INPUTS;
         for l in &net.layers {
@@ -483,6 +702,42 @@ impl ValueNet {
         if width != OUTPUTS || net.layers.is_empty() {
             return Err(format!("{}: the network does not end in {OUTPUTS} outputs", path.display()));
         }
+        Ok(())
+    }
+
+    /// Read a river PBS value network file, checking its format and shapes.
+    pub fn load(path: &Path) -> Result<ValueNet, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let net: ValueNet = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if net.format != NET_FORMAT {
+            return Err(format!("{} is not a {NET_FORMAT} network with {BINS} bins", path.display()));
+        }
+        Self::validate_shapes(path, &net)?;
+        Ok(net)
+    }
+
+    /// Read a flop-leaf PBS value network file (`FLOP_NET_FORMAT`), checking its format and shapes.
+    pub fn load_flop(path: &Path) -> Result<ValueNet, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let net: ValueNet = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if net.format != FLOP_NET_FORMAT {
+            return Err(format!("{} is not a {FLOP_NET_FORMAT} network with {BINS} bins", path.display()));
+        }
+        Self::validate_shapes(path, &net)?;
+        Ok(net)
+    }
+
+    /// Read either a river or flop-leaf PBS value network file, checking its format and shapes.
+    pub fn load_any(path: &Path) -> Result<ValueNet, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let net: ValueNet = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if net.format != NET_FORMAT && net.format != FLOP_NET_FORMAT {
+            return Err(format!(
+                "{} is not a {NET_FORMAT} or {FLOP_NET_FORMAT} network with {BINS} bins",
+                path.display()
+            ));
+        }
+        Self::validate_shapes(path, &net)?;
         Ok(net)
     }
 
@@ -684,6 +939,23 @@ impl ValueNet {
             e.iter_mut().for_each(|v| *v = (*v - shift) * pot);
         }
         (ev, weight)
+    }
+
+    /// Each role's expected value in chips for every hand of `hands` (with
+    /// flop expected-strength percentiles `pct`) at a flop-leaf PBS (`board.len() == 3`),
+    /// shifted by DeepStack's zero-sum correction so the two roles' weighted
+    /// counterfactual values cancel identically, paired with each hand's unblocked
+    /// counterfactual weight.
+    pub fn flop_values(
+        &self,
+        hands: &[[Card; 2]],
+        pct: &[F],
+        ranges: [&[F]; 2],
+        pot: F,
+        behind: F,
+        board: &[Card],
+    ) -> ([Vec<F>; 2], [Vec<F>; 2]) {
+        self.river_values(hands, pct, ranges, pot, behind, board)
     }
 }
 
@@ -937,5 +1209,77 @@ mod tests {
         let exploitability = solve.exploitability();
         assert!(exploitability > 0.0);
         assert!((gained - exploitability).abs() < 1e-3 * (1.0 + exploitability.abs()), "{gained} {exploitability}");
+    }
+
+    #[test]
+    fn flop_percentiles_samples_and_value_net_conserve_zero_sum_and_symmetry() {
+        let flop = cards("AhKd7c").unwrap();
+        let flop_perm = cards("7cAhKd").unwrap();
+        let hands = hands_off(&flop);
+        assert_eq!(hands.len(), 1_176);
+
+        let pct = flop_strength_percentiles(&flop, &hands);
+        let pct_perm = flop_strength_percentiles(&flop_perm, &hands);
+        // Order-invariant, bounded in [0, 1], mean 0.5, top set > top pair > air.
+        assert_eq!(pct, pct_perm);
+        assert!(pct.iter().all(|&p| p.is_finite() && (0.0..=1.0).contains(&p)));
+        let mean: f64 = pct.iter().map(|&p| p as f64).sum::<f64>() / pct.len() as f64;
+        assert!((mean - 0.5).abs() < 1e-5, "{mean}");
+        let find = |t: &str| {
+            let c = cards(t).unwrap();
+            hands.iter().position(|h| (h[0] == c[0] && h[1] == c[1]) || (h[0] == c[1] && h[1] == c[0])).unwrap()
+        };
+        assert!(pct[find("AsAd")] > pct[find("AsQc")]);
+        assert!(pct[find("AsQc")] > pct[find("3s2d")]);
+
+        // FlopSample round-trip and format separation between river and flop nets.
+        let dir = std::env::temp_dir().join(format!("pbs-flop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spath = dir.join("flop.pbs");
+        let r0: Vec<F> = pct.iter().map(|&p| 0.3 + p).collect();
+        let r1: Vec<F> = pct.iter().map(|&p| 1.3 - p).collect();
+        let fs = FlopSample {
+            board: [flop[0], flop[1], flop[2]],
+            pot: 300.0,
+            behind: 900.0,
+            ranges: [r0.clone(), r1.clone()],
+            values: [vec![12.0; hands.len()], vec![-12.0; hands.len()]],
+        };
+        write_flop_samples(&spath, std::slice::from_ref(&fs), true).unwrap();
+        assert!(is_flop_sample_file(&spath).unwrap());
+        assert_eq!(read_flop_samples(&spath).unwrap(), vec![fs]);
+
+        let net = ValueNet::new_flop(&[16], 11);
+        assert!(net.is_flop());
+        let npath = dir.join("flop-net.json");
+        net.save(&npath).unwrap();
+        assert_eq!(ValueNet::load_flop(&npath).unwrap(), net);
+        assert_eq!(ValueNet::load_any(&npath).unwrap(), net);
+        assert!(ValueNet::load(&npath).is_err(), "river loader must reject flop net");
+
+        // Zero-sum conservation and finite values on flop_values.
+        let (ev, w) = net.flop_values(&hands, &pct, [&r0, &r1], 300.0, 900.0, &flop);
+        assert!(ev[0].iter().all(|v| v.is_finite()) && ev[1].iter().all(|v| v.is_finite()));
+        let weighted: f64 = (0..2)
+            .map(|role| {
+                let r = if role == 0 { &r0 } else { &r1 };
+                (0..hands.len()).map(|h| r[h] as f64 * w[role][h] as f64 * ev[role][h] as f64).sum::<f64>()
+            })
+            .sum();
+        let pairs: f64 = (0..hands.len()).map(|h| r0[h] as f64 * w[0][h] as f64).sum();
+        assert!(weighted.abs() / (pairs * 300.0) < 1e-4, "zero-sum residual {weighted}");
+
+        // Symmetric network + identical ranges yield strictly symmetric values (ev[0] == ev[1] == 0).
+        let mut sym = ValueNet::new_flop(&[8], 5);
+        for layer in &mut sym.layers {
+            layer.weights.fill(0.0);
+            layer.biases.fill(0.25);
+        }
+        let (sym_ev, _) = sym.flop_values(&hands, &pct, [&r0, &r0], 300.0, 900.0, &flop);
+        for (&v0, &v1) in sym_ev[0].iter().zip(&sym_ev[1]) {
+            assert!((v0 - v1).abs() < 1e-5);
+            assert!(v0.abs() < 1e-4);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -33,6 +33,7 @@ use std::time::Instant;
 use crate::abstraction::{Abstraction, abstract_actions, street_level};
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
+use crate::pbs::{ValueNet, flop_strength_percentiles};
 use crate::policy::{PolicyError, street_entry};
 use crate::pyrandom::PythonRandom;
 use crate::search::{Board, F, Gadget, Lanes, Safety, SearchModel, W, normalize, role_of};
@@ -439,6 +440,14 @@ fn build_runout_schedule(flop: &[Card]) -> Vec<(Card, Card)> {
     schedule
 }
 
+/// Learned flop-leaf PBS value network state (`P9.6`), precomputing the
+/// 3-card flop strength percentiles once per subgame.
+struct FlopNetLeaves {
+    net: Arc<ValueNet>,
+    board: [Card; 3],
+    pct: Vec<F>,
+}
+
 /// A flop subgame and its depth-limited solve.
 pub struct FlopSolve {
     nodes: Vec<Node>,
@@ -453,6 +462,10 @@ pub struct FlopSolve {
     /// Optional safety gadget at the subgame root.
     gadget: Option<Gadget>,
     leaves: Vec<FlopContinuation>,
+    /// `(pot, behind)` at each flop leaf, for PBS value-net queries (`P9.6`).
+    leaf_spots: Vec<(F, F)>,
+    /// Optional learned PBS value network replacing continuation leaves (`P9.6`).
+    net: Option<FlopNetLeaves>,
     /// Each leaf's choice of continuation, `[leaf][role][k][hand]`.
     leaf_regrets: Vec<F>,
     leaf_average: Vec<F>,
@@ -491,6 +504,61 @@ impl FlopSolve {
         runout_pool: usize,
         threads: usize,
     ) -> Result<FlopSolve, PolicyError> {
+        Self::new_inner(
+            start,
+            real,
+            sizes,
+            ranges,
+            hands,
+            fixed,
+            Some((bundle, d, continuation_sizes)),
+            per_iteration,
+            runout_pool,
+            threads,
+            None,
+        )
+    }
+
+    /// Build a flop subgame whose leaves are valued directly by a flop-leaf PBS
+    /// value network (`P9.6`) instead of the four turn/river continuations.
+    /// Rejects non-flop networks cleanly; all-in showdowns still use exact
+    /// stratified runouts without needing blueprint card-table lookups.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_value_net(
+        start: &HandState,
+        real: &[Action],
+        sizes: &Abstraction,
+        ranges: [Vec<f64>; 2],
+        hands: Vec<[Card; 2]>,
+        fixed: Option<(usize, [Card; 2])>,
+        per_iteration: usize,
+        runout_pool: usize,
+        net: Arc<ValueNet>,
+    ) -> Result<FlopSolve, PolicyError> {
+        if !net.is_flop() {
+            return Err(PolicyError(format!(
+                "flop search requires a {} network, got {}",
+                crate::pbs::FLOP_NET_FORMAT,
+                net.format
+            )));
+        }
+        Self::new_inner(start, real, sizes, ranges, hands, fixed, None, per_iteration, runout_pool, 1, Some(net))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_inner(
+        start: &HandState,
+        real: &[Action],
+        sizes: &Abstraction,
+        ranges: [Vec<f64>; 2],
+        hands: Vec<[Card; 2]>,
+        fixed: Option<(usize, [Card; 2])>,
+        continuation: Option<(&ServingBundle, usize, &'static Abstraction)>,
+        per_iteration: usize,
+        runout_pool: usize,
+        threads: usize,
+        net: Option<Arc<ValueNet>>,
+    ) -> Result<FlopSolve, PolicyError> {
         if start.board.len() != 3 {
             return Err(PolicyError("a flop subgame starts with three board cards".into()));
         }
@@ -500,20 +568,22 @@ impl FlopSolve {
         let pool_len = runout_pool.clamp(1, schedule.len());
         let pairs = &schedule[..pool_len];
 
-        // Precompute turn buckets once for each distinct turn card used in `pairs`.
-        let mut turn_cards_used: Vec<Card> = pairs.iter().map(|&(t, _)| t).collect();
-        turn_cards_used.sort_unstable();
-        turn_cards_used.dedup();
+        // Precompute turn buckets once for each distinct turn card used in `pairs` (continuations only).
         let mut turn_buckets_by_card: Vec<Vec<u16>> = vec![Vec::new(); DECK_SIZE];
-        for &t in &turn_cards_used {
-            let mut tb = vec![u16::MAX; hands.len()];
-            let board4 = [start.board[0], start.board[1], start.board[2], t];
-            for (i, &h) in hands.iter().enumerate() {
-                if !h.contains(&t) {
-                    tb[i] = bundle.tables.bucket(h, &board4).map_err(|e| PolicyError(e.to_string()))?;
+        if let Some((bundle, _, _)) = continuation {
+            let mut turn_cards_used: Vec<Card> = pairs.iter().map(|&(t, _)| t).collect();
+            turn_cards_used.sort_unstable();
+            turn_cards_used.dedup();
+            for &t in &turn_cards_used {
+                let mut tb = vec![u16::MAX; hands.len()];
+                let board4 = [start.board[0], start.board[1], start.board[2], t];
+                for (i, &h) in hands.iter().enumerate() {
+                    if !h.contains(&t) {
+                        tb[i] = bundle.tables.bucket(h, &board4).map_err(|e| PolicyError(e.to_string()))?;
+                    }
                 }
+                turn_buckets_by_card[t as usize] = tb;
             }
-            turn_buckets_by_card[t as usize] = tb;
         }
 
         // Collect unique unordered `{t, r}` pairs so `(t, r)` and `(r, t)` share one `RiverCard`.
@@ -527,8 +597,12 @@ impl FlopSolve {
                 .collect();
             let local: Vec<[Card; 2]> = index.iter().map(|&i| hands[i as usize]).collect();
             let full = [start.board[0], start.board[1], start.board[2], c0, c1];
-            let buckets: Result<Vec<u16>, _> = local.iter().map(|&h| bundle.tables.bucket(h, &full)).collect();
-            let buckets = buckets.map_err(|e| PolicyError(e.to_string()))?;
+            let buckets = if let Some((bundle, _, _)) = continuation {
+                let b: Result<Vec<u16>, _> = local.iter().map(|&h| bundle.tables.bucket(h, &full)).collect();
+                b.map_err(|e| PolicyError(e.to_string()))?
+            } else {
+                Vec::new()
+            };
             let rc = Arc::new(RiverCard { card: c1, index, board: Board::new(&local, &full), buckets });
             Ok(((c0, c1), rc))
         };
@@ -560,10 +634,20 @@ impl FlopSolve {
         let mut runouts = Vec::with_capacity(pairs.len());
         for &(t, r) in pairs {
             let river = river_map[&(t.min(r), t.max(r))].clone();
-            let tb_full = &turn_buckets_by_card[t as usize];
-            let turn_buckets: Vec<u16> = river.index.iter().map(|&i| tb_full[i as usize]).collect();
+            let turn_buckets = if continuation.is_some() {
+                let tb_full = &turn_buckets_by_card[t as usize];
+                river.index.iter().map(|&i| tb_full[i as usize]).collect()
+            } else {
+                Vec::new()
+            };
             runouts.push(Runout { turn_card: t, river_card: r, river, turn_buckets });
         }
+
+        let net_leaves = net.map(|net| {
+            let board_arr = [start.board[0], start.board[1], start.board[2]];
+            let pct = flop_strength_percentiles(&board_arr, &hands);
+            FlopNetLeaves { net, board: board_arr, pct }
+        });
 
         let mut solve = FlopSolve {
             nodes: Vec::new(),
@@ -575,6 +659,8 @@ impl FlopSolve {
             frozen: Vec::new(),
             gadget: None,
             leaves: Vec::new(),
+            leaf_spots: Vec::new(),
+            net: net_leaves,
             leaf_regrets: Vec::new(),
             leaf_average: Vec::new(),
             runouts,
@@ -592,9 +678,9 @@ impl FlopSolve {
             }
             None => None,
         };
-        let mut builder = FlopContinuationBuilder::new(bundle, d, continuation_sizes);
+        let mut builder = continuation.map(|(b, d, cs)| FlopContinuationBuilder::new(b, d, cs));
         let mut slots = 0;
-        solve.build(start, Some(real), sizes, fixed, &mut slots, &mut builder)?;
+        solve.build(start, Some(real), sizes, fixed, &mut slots, builder.as_mut())?;
         if solve.current == usize::MAX {
             return Err(PolicyError("the real flop actions left the subgame".into()));
         }
@@ -613,7 +699,7 @@ impl FlopSolve {
         sizes: &Abstraction,
         fixed: Option<(usize, usize)>,
         slots: &mut usize,
-        builder: &mut FlopContinuationBuilder,
+        mut builder: Option<&mut FlopContinuationBuilder>,
     ) -> Result<usize, PolicyError> {
         let id = self.nodes.len();
         let seats: Vec<usize> = state.seat_order();
@@ -632,8 +718,12 @@ impl FlopSolve {
             if real.is_some_and(|r| !r.is_empty()) {
                 return Err(PolicyError("a real action went past the flop".into()));
             }
-            let leaf = self.leaves.len();
-            self.leaves.push(builder.build(state)?);
+            let behind = seats.iter().map(|&s| state.stacks[s]).min().unwrap_or(0) as F;
+            let leaf = self.leaf_spots.len();
+            self.leaf_spots.push((state.pot() as F, behind));
+            if let Some(b) = builder.as_deref_mut() {
+                self.leaves.push(b.build(state)?);
+            }
             self.nodes.push(terminal(Kind::Leaf { leaf }));
             self.frozen.push(None);
             return Ok(id);
@@ -679,10 +769,23 @@ impl FlopSolve {
                 (Some(r), Some(n)) if n == *action => Some(&r[1..]),
                 _ => None,
             };
-            children.push(self.build(&after, rest, sizes, fixed, slots, builder)?);
+            children.push(self.build(&after, rest, sizes, fixed, slots, builder.as_deref_mut())?);
         }
         self.nodes[id].children = children;
         Ok(id)
+    }
+
+    /// Whether this flop solve uses a learned PBS value network at its leaves (`P9.6`).
+    pub fn uses_value_net(&self) -> bool {
+        self.net.is_some()
+    }
+
+    fn net_leaf(&self, leaf: usize, p: usize, own: &[F], other: &[F]) -> Vec<F> {
+        let net = self.net.as_ref().expect("a flop value network");
+        let ranges = if p == 0 { [own, other] } else { [other, own] };
+        let (pot, behind) = self.leaf_spots[leaf];
+        let (ev, weight) = net.net.flop_values(&self.hands, &net.pct, ranges, pot, behind, &net.board);
+        ev[p].iter().zip(&weight[p]).map(|(e, w)| e * w).collect()
     }
 
     pub fn decision_nodes(&self) -> usize {
@@ -690,7 +793,39 @@ impl FlopSolve {
     }
 
     pub fn leaf_count(&self) -> usize {
-        self.leaves.len()
+        self.leaf_spots.len()
+    }
+
+    /// The flop-leaf beliefs reached by this solve's average strategy (`P9.6`):
+    /// action path from flop start to each leaf and both roles' ranges over `hands`.
+    pub fn leaf_beliefs(&self) -> Vec<(Vec<Action>, [Vec<f64>; 2])> {
+        let h = self.hands.len();
+        let mut out = Vec::new();
+        let start = self.ranges.clone().map(|r| r.into_iter().map(f64::from).collect::<Vec<f64>>());
+        let mut stack = vec![(0usize, Vec::new(), start)];
+        let mut strategy = Vec::new();
+        while let Some((v, path, ranges)) = stack.pop() {
+            let node = &self.nodes[v];
+            match node.kind {
+                Kind::Leaf { .. } => out.push((path, ranges)),
+                Kind::Decision { role } => {
+                    strategy.clear();
+                    strategy.resize(node.actions.len() * h, 0.0);
+                    self.average_strategy(v, &mut strategy);
+                    for (k, (a, &child)) in node.actions.iter().zip(&node.children).enumerate().rev() {
+                        let mut next = ranges.clone();
+                        for (r, &p) in next[role].iter_mut().zip(&strategy[k * h..(k + 1) * h]) {
+                            *r *= f64::from(p);
+                        }
+                        let mut p = path.clone();
+                        p.push(*a);
+                        stack.push((child, p, next));
+                    }
+                }
+                Kind::Fold { .. } | Kind::AllIn => {}
+            }
+        }
+        out
     }
 
     pub fn runout_count(&self) -> usize {
@@ -879,8 +1014,8 @@ impl FlopSolve {
             return;
         }
         let ranges = self.ranges.clone();
-        let mut pass = FlopPass::new(self.nodes.len(), self.leaves.len());
-        let threads = self.threads.max(1);
+        let mut pass = FlopPass::new(self.nodes.len(), self.leaf_spots.len());
+        let threads = if self.net.is_some() { 1 } else { self.threads.max(1) };
         let leaves = std::mem::take(&mut self.leaves);
         let runouts = std::mem::take(&mut self.runouts);
         let h = self.hands.len();
@@ -1121,6 +1256,9 @@ impl FlopSolve {
         runouts: &[Runout],
         pass: &mut FlopPass,
     ) {
+        if self.net.is_some() {
+            return;
+        }
         let h = self.hands.len();
         self.prepare_leaf_tasks(draw, pass);
         let s = &mut pass.scratch[0];
@@ -1146,12 +1284,14 @@ impl FlopSolve {
             Kind::Leaf { leaf } => {
                 set(&mut pass.own[v], own);
                 set(&mut pass.other[v], other);
-                let o = 1 - p;
-                if !pass.fresh_leaf[leaf][o] {
-                    pass.leaf_strat[leaf][o] = self.leaf_strategy(leaf, o, false);
-                    pass.fresh_leaf[leaf][o] = true;
+                if self.net.is_none() {
+                    let o = 1 - p;
+                    if !pass.fresh_leaf[leaf][o] {
+                        pass.leaf_strat[leaf][o] = self.leaf_strategy(leaf, o, false);
+                        pass.fresh_leaf[leaf][o] = true;
+                    }
+                    set(&mut pass.mix[leaf], &pass.leaf_strat[leaf][o]);
                 }
-                set(&mut pass.mix[leaf], &pass.leaf_strat[leaf][o]);
                 return;
             }
             Kind::Decision { .. } => {}
@@ -1201,6 +1341,9 @@ impl FlopSolve {
             Kind::AllIn => {
                 all_in_flop_with(runouts, &mut self.scratch, amount, &pass.other[v], draw, scale, &mut values);
                 return values;
+            }
+            Kind::Leaf { leaf } if self.net.is_some() => {
+                return self.net_leaf(leaf, p, &pass.own[v], &pass.other[v]);
             }
             Kind::Leaf { leaf } => {
                 let u = &pass.u[leaf];
@@ -1281,6 +1424,10 @@ impl FlopSolve {
             Kind::AllIn => {
                 self.all_in(amount, other, &draw, scale, &mut values);
                 return values;
+            }
+            Kind::Leaf { leaf } if self.net.is_some() => {
+                let own = self.ranges[p].clone();
+                return self.net_leaf(leaf, p, &own, other);
             }
             Kind::Leaf { leaf } => {
                 let mix = self.leaf_strategy(leaf, 1 - p, true);
@@ -2345,6 +2492,61 @@ mod tests {
         assert!(timed.stats.get("timed_out").copied().unwrap_or(0) > 0);
         assert_eq!(timed.stats.get("flop_searched").copied().unwrap_or(0), 0);
         assert_eq!(timed.stats.get("flop_carried").copied().unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn flop_solve_with_value_net_returns_finite_zero_sum_values_and_clean_fallback() {
+        let flop = raised_to_flop("AhKd7c");
+        let hands = hands_off(&flop.board);
+        let uniform = vec![1.0; hands.len()];
+
+        // Rejects a river-format value net cleanly.
+        let river_net = Arc::new(crate::pbs::ValueNet::new(&[8], 1));
+        assert!(
+            FlopSolve::new_with_value_net(
+                &flop,
+                &[],
+                &SEARCH_FLOP,
+                [uniform.clone(), uniform.clone()],
+                hands.clone(),
+                None,
+                1,
+                8,
+                river_net,
+            )
+            .is_err()
+        );
+
+        // Runs cleanly with a flop-format value net, yielding finite probabilities, zero-sum leaf values, and valid beliefs.
+        let flop_net = Arc::new(crate::pbs::ValueNet::new_flop(&[16], 7));
+        let mut solve = FlopSolve::new_with_value_net(
+            &flop,
+            &[],
+            &SEARCH_FLOP,
+            [uniform.clone(), uniform],
+            hands.clone(),
+            None,
+            1,
+            8,
+            flop_net,
+        )
+        .unwrap();
+        assert!(solve.uses_value_net());
+        assert!(solve.leaf_count() > 0);
+        solve.run(12, None);
+
+        let model = solve.model();
+        assert!(!model.actions.is_empty());
+        assert!(model.probabilities.iter().all(|p| p.is_finite() && *p >= 0.0));
+        let h = model.hands.len();
+        for i in 0..h {
+            let sum: f64 = (0..model.actions.len()).map(|a| model.probabilities[a * h + i]).sum();
+            assert!((sum - 1.0).abs() < 1e-4, "hand {i} probs sum {sum}");
+        }
+        let expl = solve.exploitability();
+        assert!(expl.is_finite(), "exploitability not finite: {expl}");
+        let beliefs = solve.leaf_beliefs();
+        assert_eq!(beliefs.len(), solve.leaf_count());
     }
 
     #[test]

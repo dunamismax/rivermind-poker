@@ -1372,6 +1372,28 @@ mod tests {
             assert!(ans.contains("\"rng\""), "{ans}");
         }
 
+        // Optional `tournament` context works on `botAct` for Hard/Medium/Lifelike without breaking cash parity.
+        let short_view = r#"{"seat":1,"config":{"smallBlind":50,"bigBlind":100,"ante":12},"holeCards":[48,49],
+            "board":[],"street":0,"button":1,"smallBlindSeat":1,"bigBlindSeat":0,"seatOrder":[0,1],
+            "stacks":[988,1038],"streetBets":[100,50],"contributions":[112,62],"folded":[false,false],
+            "pot":174,"currentBet":100,"toAct":1,"legal":{"seat":1,"canFold":true,"canCheck":false,
+            "call":50,"raiseKind":"raise","minTo":200,"maxTo":1088},
+            "posts":[{"seat":0,"kind":"ante","amount":12,"allIn":false},
+                     {"seat":1,"kind":"ante","amount":12,"allIn":false},
+                     {"seat":1,"kind":"small_blind","amount":50,"allIn":false},
+                     {"seat":0,"kind":"big_blind","amount":100,"allIn":false}],
+            "actions":[],"revealed":[],"isOver":false}"#;
+        let tourn_req = format!(
+            r#"{{"view":{short_view},"rng":{},"tournament":{{"payouts":[65,35],"tableStacks":[1100,1100],"averageStack":1100,"ante":12}}}}"#,
+            serde_json_words(&rng)
+        );
+        let hard_bot = Mutex::new(
+            ServedBot::open(&format!(r#"{{"kind":"hard","heads":{}}}"#, serde_json_str(hu.to_str().unwrap()))).unwrap(),
+        );
+        let tourn_ans = decide_bot(&hard_bot, &tourn_req).unwrap();
+        assert!(tourn_ans.contains("\"icm\""), "{tourn_ans}");
+        assert!(tourn_ans.contains("\"applied\":true"), "{tourn_ans}");
+
         let coach_cfg = format!(
             r#"{{"heads":{{"bundle":{},"champion":"hu-syn","hasSearch":true}}}}"#,
             serde_json_str(hu.to_str().unwrap())

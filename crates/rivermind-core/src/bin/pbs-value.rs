@@ -39,11 +39,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use rivermind_core::abstraction::abstraction_named;
 use rivermind_core::bundle::ServingBundle;
 use rivermind_core::duplicate::{deck_for, seed_int};
 use rivermind_core::pbs::{
-    BINS, Example, Sample, SplitMix, TrainSettings, ValueNet, Weighting, check_down_values, read_samples, soft_bin,
-    strength_percentiles, write_samples,
+    BINS, Example, FLOP_NET_FORMAT, FlopSample, Sample, SplitMix, TrainSettings, ValueNet, Weighting,
+    check_down_values, flop_strength_percentiles, is_flop_sample_file, read_flop_samples, read_samples, soft_bin,
+    strength_percentiles, write_flop_samples, write_samples,
 };
 use rivermind_core::policy::BlueprintPolicy;
 use rivermind_core::pyrandom::PythonRandom;
@@ -85,8 +87,12 @@ struct Generate {
     sigma: f64,
     floor: f64,
     verify: bool,
-    /// Turn-carried targets: a network for the turn solves' leaves, the
-    /// leaves kept a deal and the turn solve's iterations.
+    /// Target street (`"river"` or `"flop"`).
+    street: String,
+    /// Number of turn cards averaged per flop-leaf target when `street == "flop"`.
+    turn_cards: usize,
+    /// Turn-carried targets (or river value net for flop targets): a network for
+    /// the turn solves' leaves, the leaves kept a deal and the turn solve's iterations.
     turn_net: Option<Arc<ValueNet>>,
     turn_leaves: usize,
     turn_iterations: usize,
@@ -249,6 +255,121 @@ fn turn_samples(g: &Generate, bundle: &ServingBundle, deal: u64, net: &Arc<Value
     Ok(out)
 }
 
+/// Flop-leaf PBS targets of one deal (`--street flop`): plays the blueprint to
+/// the start of the turn (the flop's closing state), lifts the flop-closing
+/// ranges over all 1,176 flop hands, solves `g.turn_cards` deterministic unseen
+/// turn cards with `TurnSolve` (using `--turn-net` if given, else continuation
+/// leaves), and averages each hand's solved turn values across unblocked cards.
+fn flop_deal_samples(g: &Generate, bundle: &ServingBundle, deal: u64) -> Result<Vec<FlopSample>, String> {
+    let config = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
+    let stack = g.stacks[(deal % g.stacks.len() as u64) as usize] * config.big_blind;
+    let deck = deck_for(g.seed, deal);
+    let mut bots = [BlueprintPolicy::new(bundle).map_err(|e| e.0)?, BlueprintPolicy::new(bundle).map_err(|e| e.0)?];
+    let mut rngs = [0u64, 1].map(|s| PythonRandom::new(seed_int("pbs-seat", &[g.seed, deal, s])));
+    let mut state = start_hand(config, &[Some(stack), Some(stack)], 0, &deck).map_err(|e| e.0)?;
+    loop {
+        let Some(seat) = state.to_act else { return Ok(Vec::new()) };
+        if state.street == Street::Turn {
+            break;
+        }
+        if state.street > Street::Turn {
+            return Ok(Vec::new());
+        }
+        let action = bots[seat].act(&seat_view(&state, seat), &mut rngs[seat]).map_err(|e| e.0)?;
+        state = apply(&state, action).map_err(|e| e.0)?;
+    }
+    let seat = state.to_act.expect("someone acts");
+    let view = seat_view(&state, seat);
+    let bot = &mut bots[seat];
+    bot.probe(&view, &mut rngs[seat].clone());
+    let d = bot.depth_index(&view);
+    let flop_board = [state.board[0], state.board[1], state.board[2]];
+    let flop_hands = hands_off(&flop_board);
+    let base = blueprint_ranges(bundle, d, &bot.last_path, &flop_board, &flop_hands, g.floor, Street::Turn)
+        .map_err(|e| e.0)?;
+    let behind = state.seat_order().iter().map(|&s| state.stacks[s]).min().unwrap_or(0);
+    let pct = flop_strength_percentiles(&flop_board, &flop_hands);
+    let sizes = turn_sizes_named("search-turn").expect("search-turn sizes");
+    let unseen: Vec<u8> = (0..52u8)
+        .filter(|c| !flop_board.contains(c) && !state.hole_cards.iter().flatten().any(|h| h.contains(c)))
+        .collect();
+    let n_players = state.dealt_in.iter().filter(|&&x| x).count();
+    let mut out = Vec::new();
+    for copy in 0..=g.perturb {
+        let mut ranges = base.clone();
+        if copy > 0 {
+            let mut rng = SplitMix::new(seed_int("pbs-flop-perturb", &[g.seed, deal, copy]));
+            for range in ranges.iter_mut() {
+                let coarse: Vec<f64> = (0..8).map(|_| rng.normal() * g.sigma).collect();
+                for (r, &p) in range.iter_mut().zip(&pct) {
+                    let (lo, _, _) = soft_bin(p);
+                    *r *= (coarse[lo * 8 / BINS] + 0.25 * g.sigma * rng.normal()).exp();
+                }
+            }
+        }
+        let mut rng_cards = SplitMix::new(seed_int("pbs-flop-turns", &[g.seed, deal, copy]));
+        let mut pool = unseen.clone();
+        let k_turns = g.turn_cards.clamp(1, pool.len());
+        let mut sum_val = [vec![0.0f64; flop_hands.len()], vec![0.0f64; flop_hands.len()]];
+        let mut cnt_val = vec![0u32; flop_hands.len()];
+
+        for k in 0..k_turns {
+            let pick = k + rng_cards.below(pool.len() - k);
+            pool.swap(k, pick);
+            let card = pool[k];
+            let mut tstate = state.clone();
+            tstate.board[3] = card;
+            if let Some(at) = tstate.deck.iter().position(|&c| c == card) {
+                tstate.deck.swap(at, 2 * n_players + 5);
+            }
+            let local_idx: Vec<usize> = (0..flop_hands.len()).filter(|&i| !flop_hands[i].contains(&card)).collect();
+            let local_hands: Vec<[u8; 2]> = local_idx.iter().map(|&i| flop_hands[i]).collect();
+            let local_ranges: [Vec<f64>; 2] = [0, 1].map(|role| local_idx.iter().map(|&i| ranges[role][i]).collect());
+            let mut tsolve = match &g.turn_net {
+                Some(net) => TurnSolve::new_with_value_net(
+                    &tstate,
+                    &[],
+                    sizes,
+                    local_ranges,
+                    local_hands,
+                    None,
+                    bundle,
+                    d,
+                    3,
+                    net.clone(),
+                )
+                .map_err(|e| e.0)?,
+                None => {
+                    let abs_name = bundle.manifest["abstraction"].as_str().unwrap_or("hu-m1");
+                    let abs = abstraction_named(abs_name).ok_or_else(|| format!("unknown abstraction {abs_name:?}"))?;
+                    TurnSolve::new(&tstate, &[], sizes, local_ranges, local_hands, None, bundle, d, abs, 3)
+                        .map_err(|e| e.0)?
+                }
+            };
+            tsolve.run(g.turn_iterations, None);
+            let hv = [tsolve.hand_values(0), tsolve.hand_values(1)];
+            for (li, &fi) in local_idx.iter().enumerate() {
+                sum_val[0][fi] += hv[0][li] as f64;
+                sum_val[1][fi] += hv[1][li] as f64;
+                cnt_val[fi] += 1;
+            }
+        }
+        let values: [Vec<F>; 2] = [0, 1].map(|role| {
+            (0..flop_hands.len())
+                .map(|i| if cnt_val[i] > 0 { (sum_val[role][i] / cnt_val[i] as f64) as F } else { 0.0 })
+                .collect()
+        });
+        out.push(FlopSample {
+            board: flop_board,
+            pot: state.pot() as F,
+            behind: behind as F,
+            ranges: ranges.map(|r| r.into_iter().map(|x| x as F).collect()),
+            values,
+        });
+    }
+    Ok(out)
+}
+
 fn generate(args: &[String]) -> Result<(), String> {
     let mut g = Generate {
         bundle: PathBuf::new(),
@@ -262,6 +383,8 @@ fn generate(args: &[String]) -> Result<(), String> {
         sigma: 1.0,
         floor: 0.002,
         verify: true,
+        street: "river".into(),
+        turn_cards: 4,
         turn_net: None,
         turn_leaves: 4,
         turn_iterations: 100,
@@ -288,6 +411,8 @@ fn generate(args: &[String]) -> Result<(), String> {
                     .collect::<Result<_, _>>()?
             }
             "--no-verify" => g.verify = false,
+            "--street" => g.street = value()?,
+            "--turn-cards" => g.turn_cards = num(value()?)? as usize,
             "--turn-net" => turn_net_path = Some(PathBuf::from(value()?)),
             "--turn-leaves" => g.turn_leaves = num(value()?)? as usize,
             "--turn-iterations" => g.turn_iterations = num(value()?)? as usize,
@@ -304,6 +429,9 @@ fn generate(args: &[String]) -> Result<(), String> {
         }
         None => None,
     };
+    if g.street != "river" && g.street != "flop" {
+        return Err(format!("--street must be river or flop, got {:?}", g.street));
+    }
     let bundle = ServingBundle::open(&g.bundle, g.verify).map_err(|e| e.0)?;
     let started = Instant::now();
     let block = 30u64;
@@ -313,33 +441,63 @@ fn generate(args: &[String]) -> Result<(), String> {
     while start < g.deals {
         let end = (start + block).min(g.deals);
         let next = AtomicUsize::new(start as usize);
-        let found: Mutex<Vec<(u64, Vec<Sample>)>> = Mutex::new(Vec::new());
-        let failed: Mutex<Option<String>> = Mutex::new(None);
-        std::thread::scope(|scope| {
-            for _ in 0..g.threads.max(1) {
-                scope.spawn(|| {
-                    loop {
-                        let deal = next.fetch_add(1, Ordering::Relaxed) as u64;
-                        if deal >= end {
-                            return;
+        if g.street == "flop" {
+            let found: Mutex<Vec<(u64, Vec<FlopSample>)>> = Mutex::new(Vec::new());
+            let failed: Mutex<Option<String>> = Mutex::new(None);
+            std::thread::scope(|scope| {
+                for _ in 0..g.threads.max(1) {
+                    scope.spawn(|| {
+                        loop {
+                            let deal = next.fetch_add(1, Ordering::Relaxed) as u64;
+                            if deal >= end {
+                                return;
+                            }
+                            match flop_deal_samples(&g, &bundle, deal) {
+                                Ok(s) => found.lock().expect("samples").push((deal, s)),
+                                Err(e) => *failed.lock().expect("error") = Some(format!("deal {deal}: {e}")),
+                            }
                         }
-                        match deal_samples(&g, &bundle, deal) {
-                            Ok(s) => found.lock().expect("samples").push((deal, s)),
-                            Err(e) => *failed.lock().expect("error") = Some(format!("deal {deal}: {e}")),
-                        }
-                    }
-                });
+                    });
+                }
+            });
+            if let Some(e) = failed.into_inner().expect("error") {
+                return Err(e);
             }
-        });
-        if let Some(e) = failed.into_inner().expect("error") {
-            return Err(e);
+            let mut found = found.into_inner().expect("samples");
+            found.sort_by_key(|(d, _)| *d);
+            let samples: Vec<FlopSample> = found.into_iter().flat_map(|(_, s)| s).collect();
+            write_flop_samples(&g.out, &samples, first).map_err(|e| format!("{}: {e}", g.out.display()))?;
+            first = false;
+            written += samples.len();
+        } else {
+            let found: Mutex<Vec<(u64, Vec<Sample>)>> = Mutex::new(Vec::new());
+            let failed: Mutex<Option<String>> = Mutex::new(None);
+            std::thread::scope(|scope| {
+                for _ in 0..g.threads.max(1) {
+                    scope.spawn(|| {
+                        loop {
+                            let deal = next.fetch_add(1, Ordering::Relaxed) as u64;
+                            if deal >= end {
+                                return;
+                            }
+                            match deal_samples(&g, &bundle, deal) {
+                                Ok(s) => found.lock().expect("samples").push((deal, s)),
+                                Err(e) => *failed.lock().expect("error") = Some(format!("deal {deal}: {e}")),
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(e) = failed.into_inner().expect("error") {
+                return Err(e);
+            }
+            let mut found = found.into_inner().expect("samples");
+            found.sort_by_key(|(d, _)| *d);
+            let samples: Vec<Sample> = found.into_iter().flat_map(|(_, s)| s).collect();
+            write_samples(&g.out, &samples, first).map_err(|e| format!("{}: {e}", g.out.display()))?;
+            first = false;
+            written += samples.len();
         }
-        let mut found = found.into_inner().expect("samples");
-        found.sort_by_key(|(d, _)| *d);
-        let samples: Vec<Sample> = found.into_iter().flat_map(|(_, s)| s).collect();
-        write_samples(&g.out, &samples, first).map_err(|e| format!("{}: {e}", g.out.display()))?;
-        first = false;
-        written += samples.len();
         start = end;
         let secs = started.elapsed().as_secs_f64();
         eprintln!(
@@ -349,7 +507,8 @@ fn generate(args: &[String]) -> Result<(), String> {
         );
     }
     let manifest = json!({
-        "format": "rivermind-pbs-samples-1",
+        "format": if g.street == "flop" { "rivermind-pbs-flop-samples-1" } else { "rivermind-pbs-samples-1" },
+        "street": g.street,
         "file": g.out.file_name().map(|f| f.to_string_lossy().to_string()),
         "sha256": sha256(&g.out)?,
         "samples": written,
@@ -362,10 +521,11 @@ fn generate(args: &[String]) -> Result<(), String> {
         "perturb": g.perturb,
         "sigma": g.sigma,
         "floor": g.floor,
+        "turn_cards": (g.street == "flop").then_some(g.turn_cards),
         "turn_net": turn_net_path.as_ref().map(|p| p.to_string_lossy().to_string()),
         "turn_net_sha256": turn_net_sha,
-        "turn_leaves": g.turn_net.is_some().then_some(g.turn_leaves),
-        "turn_iterations": g.turn_net.is_some().then_some(g.turn_iterations),
+        "turn_leaves": (g.street == "river" && g.turn_net.is_some()).then_some(g.turn_leaves),
+        "turn_iterations": (g.street == "flop" || g.turn_net.is_some()).then_some(g.turn_iterations),
         "seconds": started.elapsed().as_secs_f64(),
         "threads": g.threads,
         "commit": commit(),
@@ -385,6 +545,26 @@ fn examples(samples: &[Sample], weighting: Weighting, reach_cap: f64) -> Vec<Exa
         .map(|s| {
             let hands = hands_off(&s.board);
             s.weighted_example(&strength_percentiles(&s.board, &hands), &hands, weighting)
+        })
+        .collect();
+    if weighting == Weighting::Reach && !out.is_empty() {
+        let mean = out.iter().map(|(_, p)| p).sum::<f64>() / out.len() as f64;
+        if mean > 0.0 {
+            for (e, p) in out.iter_mut() {
+                let scale = (*p / mean).min(reach_cap) as F;
+                e.m.iter_mut().for_each(|m| *m *= scale);
+            }
+        }
+    }
+    out.into_iter().map(|(e, _)| e).collect()
+}
+
+fn flop_examples(samples: &[FlopSample], weighting: Weighting, reach_cap: f64) -> Vec<Example> {
+    let mut out: Vec<(Example, f64)> = samples
+        .iter()
+        .map(|s| {
+            let hands = hands_off(&s.board);
+            s.weighted_example(&flop_strength_percentiles(&s.board, &hands), &hands, weighting)
         })
         .collect();
     if weighting == Weighting::Reach && !out.is_empty() {
@@ -435,21 +615,43 @@ fn train(args: &[String]) -> Result<(), String> {
     if data.is_empty() {
         return Err("usage: pbs-value train <samples.pbs>... --out <net.json>".into());
     }
-    let mut samples = Vec::new();
+    let is_flop = is_flop_sample_file(&data[0]).map_err(|e| format!("{}: {e}", data[0].display()))?;
     let mut sources = Vec::new();
-    for path in &data {
-        samples.extend(read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?);
-        sources.push(json!({"file": path.to_string_lossy(), "sha256": sha256(path)?}));
-    }
-    let train_set = examples(&samples, weighting, reach_cap);
-    drop(samples);
-    let valid_set = match &valid {
-        Some(path) => {
-            examples(&read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?, weighting, reach_cap)
+    let (train_set, valid_set) = if is_flop {
+        let mut samples = Vec::new();
+        for path in &data {
+            samples.extend(read_flop_samples(path).map_err(|e| format!("{}: {e}", path.display()))?);
+            sources.push(json!({"file": path.to_string_lossy(), "sha256": sha256(path)?}));
         }
-        None => Vec::new(),
+        let ts = flop_examples(&samples, weighting, reach_cap);
+        drop(samples);
+        let vs = match &valid {
+            Some(path) => flop_examples(
+                &read_flop_samples(path).map_err(|e| format!("{}: {e}", path.display()))?,
+                weighting,
+                reach_cap,
+            ),
+            None => Vec::new(),
+        };
+        (ts, vs)
+    } else {
+        let mut samples = Vec::new();
+        for path in &data {
+            samples.extend(read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?);
+            sources.push(json!({"file": path.to_string_lossy(), "sha256": sha256(path)?}));
+        }
+        let ts = examples(&samples, weighting, reach_cap);
+        drop(samples);
+        let vs = match &valid {
+            Some(path) => {
+                examples(&read_samples(path).map_err(|e| format!("{}: {e}", path.display()))?, weighting, reach_cap)
+            }
+            None => Vec::new(),
+        };
+        (ts, vs)
     };
-    let mut net = ValueNet::new(&hidden, settings.seed);
+    let mut net =
+        if is_flop { ValueNet::new_flop(&hidden, settings.seed) } else { ValueNet::new(&hidden, settings.seed) };
     eprintln!("{} training examples, {} parameters", train_set.len(), net.parameters());
     let started = Instant::now();
     let mut curve = Vec::new();
@@ -583,6 +785,48 @@ fn measure(net: &ValueNet, s: &Sample) -> Errors {
     e
 }
 
+fn measure_flop(net: &ValueNet, s: &FlopSample) -> Errors {
+    let hands = hands_off(&s.board);
+    let pct = flop_strength_percentiles(&s.board, &hands);
+    let ranges = [&s.ranges[0][..], &s.ranges[1][..]];
+    let (ev, weight) = net.flop_values(&hands, &pct, ranges, s.pot, s.behind, &s.board);
+    let target = s.example(&pct);
+    let down =
+        [check_down_values(&hands, &pct, &s.ranges[1], s.pot), check_down_values(&hands, &pct, &s.ranges[0], s.pot)];
+    let pot = s.pot as f64;
+    let mut e = Errors { samples: 1, ..Errors::default() };
+    let pairs: f64 = (0..hands.len()).map(|h| s.ranges[0][h] as f64 * weight[0][h] as f64).sum();
+    for role in 0..2 {
+        let (mut g_true, mut g_net, mut g_down) = (0.0, 0.0, 0.0);
+        for h in 0..hands.len() {
+            let w = s.ranges[role][h] as f64 * weight[role][h] as f64;
+            if w <= 0.0 {
+                continue;
+            }
+            let truth = s.values[role][h] as f64 / pot;
+            let (lo, hi, t) = soft_bin(pct[h]);
+            let binned =
+                target.y[role * BINS + lo] as f64 * (1.0 - t as f64) + target.y[role * BINS + hi] as f64 * t as f64;
+            e.weight += w;
+            e.net += w * (ev[role][h] as f64 / pot - truth).abs();
+            e.check_down += w * (down[role][h] as f64 / pot - truth).abs();
+            e.bins += w * (binned - truth).abs();
+            g_true += w * truth;
+            g_net += w * ev[role][h] as f64 / pot;
+            g_down += w * down[role][h] as f64 / pot;
+        }
+        if pairs > 0.0 {
+            e.game_net += ((g_net - g_true) / pairs).abs() / 2.0;
+            e.game_check_down += ((g_down - g_true) / pairs).abs() / 2.0;
+        }
+    }
+    if e.weight > 0.0 {
+        e.sample_net = e.net / e.weight;
+        e.sample_check_down = e.check_down / e.weight;
+    }
+    e
+}
+
 fn eval(args: &[String]) -> Result<(), String> {
     let (mut paths, mut out) = (Vec::new(), None);
     let mut it = args.iter();
@@ -596,31 +840,51 @@ fn eval(args: &[String]) -> Result<(), String> {
     let [net_path, data_path] = paths.as_slice() else {
         return Err("usage: pbs-value eval <net.json> <samples.pbs>".into());
     };
-    let net = ValueNet::load(net_path)?;
-    let samples = read_samples(data_path).map_err(|e| format!("{}: {e}", data_path.display()))?;
+    let is_flop = is_flop_sample_file(data_path).map_err(|e| format!("{}: {e}", data_path.display()))?;
+    let net = if is_flop { ValueNet::load_flop(net_path)? } else { ValueNet::load(net_path)? };
     let mut all = Errors::default();
-    // By the stack-to-pot ratio at the river's start.
     let groups = [("spr<1", 0.0, 1.0), ("spr 1-3", 1.0, 3.0), ("spr>=3", 3.0, f64::INFINITY)];
     let mut by = vec![Errors::default(); groups.len()];
     let started = Instant::now();
-    for s in &samples {
-        let e = measure(&net, s);
-        all.add(&e);
-        let spr = s.behind as f64 / s.pot as f64;
-        if let Some(g) = groups.iter().position(|&(_, lo, hi)| spr >= lo && spr < hi) {
-            by[g].add(&e);
+    let per_query = if is_flop {
+        let samples = read_flop_samples(data_path).map_err(|e| format!("{}: {e}", data_path.display()))?;
+        for s in &samples {
+            let e = measure_flop(&net, s);
+            all.add(&e);
+            let spr = s.behind as f64 / s.pot as f64;
+            if let Some(g) = groups.iter().position(|&(_, lo, hi)| spr >= lo && spr < hi) {
+                by[g].add(&e);
+            }
         }
-    }
-    // The network's own speed: one query of each sample's PBS.
-    let timed = Instant::now();
-    for s in &samples {
-        let hands = hands_off(&s.board);
-        let pct = strength_percentiles(&s.board, &hands);
-        let _ = net.river_values(&hands, &pct, [&s.ranges[0], &s.ranges[1]], s.pot, s.behind, &s.board);
-    }
-    let per_query = timed.elapsed().as_secs_f64() / samples.len().max(1) as f64;
+        let timed = Instant::now();
+        for s in &samples {
+            let hands = hands_off(&s.board);
+            let pct = flop_strength_percentiles(&s.board, &hands);
+            let _ = net.flop_values(&hands, &pct, [&s.ranges[0], &s.ranges[1]], s.pot, s.behind, &s.board);
+        }
+        timed.elapsed().as_secs_f64() / samples.len().max(1) as f64
+    } else {
+        let samples = read_samples(data_path).map_err(|e| format!("{}: {e}", data_path.display()))?;
+        for s in &samples {
+            let e = measure(&net, s);
+            all.add(&e);
+            let spr = s.behind as f64 / s.pot as f64;
+            if let Some(g) = groups.iter().position(|&(_, lo, hi)| spr >= lo && spr < hi) {
+                by[g].add(&e);
+            }
+        }
+        let timed = Instant::now();
+        for s in &samples {
+            let hands = hands_off(&s.board);
+            let pct = strength_percentiles(&s.board, &hands);
+            let _ = net.river_values(&hands, &pct, [&s.ranges[0], &s.ranges[1]], s.pot, s.behind, &s.board);
+        }
+        timed.elapsed().as_secs_f64() / samples.len().max(1) as f64
+    };
+    let _ = FLOP_NET_FORMAT;
     let mut report = json!({
         "net": net_path.to_string_lossy(),
+        "net_format": net.format,
         "net_sha256": sha256(net_path)?,
         "samples_file": data_path.to_string_lossy(),
         "samples_sha256": sha256(data_path)?,

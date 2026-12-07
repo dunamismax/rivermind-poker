@@ -29,6 +29,9 @@ use crate::cards::{Card, DECK_SIZE};
 pub use crate::coach::{CoachAdvice, CoachBotMix, CoachVerdict, HandCoachAnalysis, ServedCoach};
 use crate::flop::flop_sizes_named;
 use crate::human_prior::{Archetype, HumanPriorModel};
+use crate::icm::{
+    IcmBotStyle, IcmDecisionMeta, TournamentContext, adjust_tournament_postflop, decide_tournament_preflop,
+};
 use crate::levels::{CoherentMedium, MEDIUM_BP_WEIGHT, MEDIUM_SHARE, Mixed};
 use crate::multiway::{EarlyTable, MultiwayPolicy, NINE_BUNDLE_KIND, load_table};
 use crate::multiway_search::{MultiwaySearchPolicy, MultiwaySearchSettings, describe_settings as describe_mw_settings};
@@ -580,7 +583,7 @@ impl ServedLifelike {
         }
     }
 
-    /// Decide `{"view": …, "rng": [625 words] | "seed": u64, "archetype": 0..5 | null, "session": TableSessionSnapshot | null}`
+    /// Decide `{"view": …, "rng": [625 words] | "seed": u64, "archetype": 0..5 | null, "session": TableSessionSnapshot | null, "tournament": TournamentContext | null}`
     /// and answer `{"action": {"kind", "amount"}, "rng", "probabilities", "entropy", "actionCount", "stats", "seconds"}`.
     pub fn act_json(&mut self, request: &str) -> Result<String, String> {
         #[derive(Deserialize)]
@@ -593,6 +596,8 @@ impl ServedLifelike {
             archetype: Value,
             #[serde(default)]
             session: Option<TableSessionSnapshot>,
+            #[serde(default)]
+            tournament: Option<TournamentContext>,
         }
         let request: Request = serde_json::from_str(request).map_err(|e| format!("a lifelike decision: {e}"))?;
         let view = view_from(request.view)?;
@@ -622,15 +627,47 @@ impl ServedLifelike {
         policy.set_session(request.session);
 
         let started = Instant::now();
-        let decision = policy.decide(&view, &mut rng).map_err(|e| e.to_string())?;
-        let seconds = started.elapsed().as_secs_f64();
         let legal = view.legal.expect("a checked view has legal actions");
-        if !legal.allows(&decision.action) {
-            return Err(format!("lifelike chose {:?}, which the seat may not play", decision.action));
+        if let Some(ctx) = request.tournament.as_ref() {
+            let style = IcmBotStyle::Lifelike(archetype);
+            if let Some((action, probs, meta)) = decide_tournament_preflop(&view, ctx, style, &mut rng)? {
+                let seconds = started.elapsed().as_secs_f64();
+                if !legal.allows(&action) {
+                    return Err(format!("lifelike tournament ICM chose {action:?}, which the seat may not play"));
+                }
+                let entropy: f64 = probs.iter().filter(|&&p| p > 1e-12).map(|&p| -p * p.ln()).sum();
+                let answer = json!({
+                    "action": {"kind": action.kind.name(), "amount": action.amount},
+                    "rng": rng.state(),
+                    "probabilities": probs,
+                    "entropy": entropy,
+                    "actionCount": probs.len(),
+                    "klToHuman": 0.0,
+                    "stats": policy.stats,
+                    "seconds": seconds,
+                    "icm": meta,
+                });
+                return Ok(answer.to_string());
+            }
         }
 
-        let answer = json!({
-            "action": {"kind": decision.action.kind.name(), "amount": decision.action.amount},
+        let decision = policy.decide(&view, &mut rng).map_err(|e| e.to_string())?;
+        let mut action = decision.action;
+        let mut icm_meta: Option<IcmDecisionMeta> = None;
+        if let Some(ctx) = request.tournament.as_ref()
+            && let Some((adj, meta)) =
+                adjust_tournament_postflop(&view, ctx, IcmBotStyle::Lifelike(archetype), action, &mut rng)?
+        {
+            action = adj;
+            icm_meta = Some(meta);
+        }
+        let seconds = started.elapsed().as_secs_f64();
+        if !legal.allows(&action) {
+            return Err(format!("lifelike chose {action:?}, which the seat may not play"));
+        }
+
+        let mut answer = json!({
+            "action": {"kind": action.kind.name(), "amount": action.amount},
             "rng": rng.state(),
             "probabilities": decision.action_probs,
             "entropy": decision.entropy_nats,
@@ -639,6 +676,9 @@ impl ServedLifelike {
             "stats": policy.stats,
             "seconds": seconds,
         });
+        if let Some(meta) = icm_meta {
+            answer["icm"] = json!(meta);
+        }
         Ok(answer.to_string())
     }
 }
@@ -1346,7 +1386,7 @@ impl ServedBot {
         }
     }
 
-    /// Decide `{"view": ..., "rng": [625 words] | "seed": u64, "archetype": ..., "session": ...}`
+    /// Decide `{"view": ..., "rng": [625 words] | "seed": u64, "archetype": ..., "session": ..., "tournament": TournamentContext | null}`
     /// and return a unified JSON response matching all RiverMind bot contracts.
     pub fn act_json(&mut self, request: &str) -> Result<String, String> {
         if let BotBackend::Lifelike(inner) = &mut self.backend {
@@ -1367,6 +1407,8 @@ impl ServedBot {
             seed: Option<u64>,
             #[serde(default)]
             session: Option<TableSessionSnapshot>,
+            #[serde(default)]
+            tournament: Option<TournamentContext>,
         }
         let req: Request = serde_json::from_str(request).map_err(|e| format!("a bot decision: {e}"))?;
         let view = view_from(req.view)?;
@@ -1378,7 +1420,70 @@ impl ServedBot {
 
         let dealt = view.seat_order.len();
         let started = Instant::now();
-        let (action, probabilities, strong, searched, stats) = match &mut self.backend {
+        let icm_style = match &self.backend {
+            BotBackend::Hard { .. } => Some(IcmBotStyle::Hard),
+            BotBackend::Medium { .. } => Some(IcmBotStyle::Medium),
+            _ => None,
+        };
+        let mut icm_meta: Option<IcmDecisionMeta> = None;
+
+        // When optional `tournament` context is supplied, Hard and Medium use the
+        // ante-aware <=25 bb ICM push/fold & bubble solver before falling back to blueprints.
+        if let (Some(ctx), Some(style)) = (req.tournament.as_ref(), icm_style) {
+            ctx.validate()?;
+            if let Some((action, probs, meta)) = decide_tournament_preflop(&view, ctx, style, &mut rng)? {
+                let seconds = started.elapsed().as_secs_f64();
+                let legal = view.legal.expect("a checked view has legal actions");
+                if !legal.allows(&action) {
+                    return Err(format!("{} tournament ICM chose {action:?}, which the seat may not play", self.kind));
+                }
+                let stats = match &self.backend {
+                    BotBackend::Medium { heads, multi, nine, .. } => {
+                        let mut total = BTreeMap::new();
+                        if let Some(h) = heads.as_ref() {
+                            merge_stats(&mut total, h.stats().unwrap_or_default());
+                        }
+                        if let Some(m) = multi.as_ref() {
+                            merge_stats(&mut total, m.stats().unwrap_or_default());
+                        }
+                        if let Some(n) = nine.as_ref() {
+                            merge_stats(&mut total, n.stats().unwrap_or_default());
+                        }
+                        total
+                    }
+                    BotBackend::Hard { heads, multi, nine, .. } => {
+                        let mut total = BTreeMap::new();
+                        if let Some(h) = heads.as_ref() {
+                            merge_stats(&mut total, h.stats());
+                        }
+                        if let Some(m) = multi.as_ref() {
+                            merge_stats(&mut total, m.stats());
+                        }
+                        if let Some(n) = nine.as_ref() {
+                            merge_stats(&mut total, n.stats());
+                        }
+                        total
+                    }
+                    _ => BTreeMap::new(),
+                };
+                let answer = json!({
+                    "action": {"kind": action.kind.name(), "amount": action.amount},
+                    "rng": rng.state(),
+                    "probabilities": probs,
+                    "strong": Value::Null,
+                    "searched": false,
+                    "entropy": Value::Null,
+                    "actionCount": Value::Null,
+                    "klToHuman": Value::Null,
+                    "stats": stats,
+                    "seconds": seconds,
+                    "icm": meta,
+                });
+                return Ok(answer.to_string());
+            }
+        }
+
+        let (mut action, probabilities, strong, searched, stats) = match &mut self.backend {
             BotBackend::Simple { bot, .. } => {
                 let action = bot.act(&view, &mut rng).map_err(|e| e.to_string())?;
                 (action, bot.last_probabilities(), bot.last_strong(), false, bot.stats().unwrap_or_default())
@@ -1451,13 +1556,20 @@ impl ServedBot {
             BotBackend::Lifelike(_) => unreachable!("handled above"),
         };
 
+        if let (Some(ctx), Some(style)) = (req.tournament.as_ref(), icm_style)
+            && let Some((adj, meta)) = adjust_tournament_postflop(&view, ctx, style, action, &mut rng)?
+        {
+            action = adj;
+            icm_meta = Some(meta);
+        }
+
         let seconds = started.elapsed().as_secs_f64();
         let legal = view.legal.expect("a checked view has legal actions");
         if !legal.allows(&action) {
             return Err(format!("{} chose {action:?}, which the seat may not play", self.kind));
         }
 
-        let answer = json!({
+        let mut answer = json!({
             "action": {"kind": action.kind.name(), "amount": action.amount},
             "rng": rng.state(),
             "probabilities": probabilities,
@@ -1469,6 +1581,9 @@ impl ServedBot {
             "stats": stats,
             "seconds": seconds,
         });
+        if let Some(meta) = icm_meta {
+            answer["icm"] = json!(meta);
+        }
         Ok(answer.to_string())
     }
 }
@@ -2247,6 +2362,88 @@ mod tests {
         assert!(ServedBot::open(r#"{"kind":"hard"}"#).is_err());
         assert!(ServedBot::open(r#"{"kind":"medium","bpWeight":2.0}"#).is_err());
         assert!(ServedBot::open(r#"{"kind":"lifelike"}"#).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn served_bot_tournament_context_adjusts_short_stack_bubbles_and_preserves_cash_parity() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-icm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let hu_dir = base.join("hu");
+        let six_dir = base.join("six");
+        synthetic_bundle(&hu_dir, 0, "hu-m1", &[50, 100]).unwrap();
+        synthetic_bundle(&six_dir, 0, "6max-s1", &[50, 100]).unwrap();
+
+        let config = HandConfig::new(50, 100, 12).unwrap();
+        let stacks = [Some(6000), Some(1500), Some(1500), Some(500)];
+        let deck: Vec<Card> = (0..52).collect();
+        let st = start_hand(config, &stacks, 0, &deck).unwrap();
+        let seat = st.to_act.unwrap();
+        let view = seat_view(&st, seat);
+        let words = PythonRandom::new(99).state();
+
+        let tournament = json!({
+            "payouts": [50.0, 30.0, 20.0],
+            "tableStacks": [6000, 1500, 1500, 500],
+            "averageStack": 2375,
+            "ante": 12,
+        });
+        let tournament_snake = json!({
+            "payouts": [50.0, 30.0, 20.0],
+            "table_stacks": [6000, 1500, 1500, 500],
+            "average_stack": 2375,
+            "ante": 12,
+        });
+
+        for kind in ["hard", "medium", "lifelike"] {
+            let mut bot_cash = ServedBot::open(
+                &json!({
+                    "kind": kind,
+                    "heads": hu_dir.to_str().unwrap(),
+                    "multi": six_dir.to_str().unwrap(),
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let mut bot_tourn = ServedBot::open(
+                &json!({
+                    "kind": kind,
+                    "heads": hu_dir.to_str().unwrap(),
+                    "multi": six_dir.to_str().unwrap(),
+                })
+                .to_string(),
+            )
+            .unwrap();
+
+            // Cash request (omitted tournament) emits no "icm" field and matches null tournament identically.
+            let req_omit = json!({"view": view_document(&view), "rng": words}).to_string();
+            let req_null = json!({"view": view_document(&view), "rng": words, "tournament": Value::Null}).to_string();
+            let a_omit: Value = serde_json::from_str(&bot_cash.act_json(&req_omit).unwrap()).unwrap();
+            let a_null: Value = serde_json::from_str(&bot_tourn.act_json(&req_null).unwrap()).unwrap();
+            assert!(a_omit.get("icm").is_none());
+            assert_eq!(a_omit["action"], a_null["action"]);
+            assert_eq!(a_omit["rng"], a_null["rng"]);
+
+            // Tournament request activates ICM short-stack solver and accepts both camelCase and snake_case aliases.
+            let req_t = json!({"view": view_document(&view), "rng": words, "tournament": tournament}).to_string();
+            let req_ts =
+                json!({"view": view_document(&view), "rng": words, "tournament": tournament_snake}).to_string();
+            let a_t: Value = serde_json::from_str(&bot_tourn.act_json(&req_t).unwrap()).unwrap();
+            let a_ts: Value = serde_json::from_str(&bot_tourn.act_json(&req_ts).unwrap()).unwrap();
+            assert_eq!(a_t["icm"]["applied"], json!(true), "{kind}: {a_t}");
+            assert_eq!(a_t["action"], a_ts["action"]);
+            assert_eq!(a_t["icm"], a_ts["icm"]);
+
+            // Invalid negative payout is rejected cleanly.
+            let bad = json!({
+                "view": view_document(&view),
+                "rng": words,
+                "tournament": {"payouts": [-10.0], "tableStacks": [6000, 1500, 1500, 500], "ante": 12}
+            })
+            .to_string();
+            assert!(bot_tourn.act_json(&bad).is_err());
+        }
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -21,7 +21,7 @@ use crate::duplicate::{self, Spec, deck_for, evaluate_on, seed_int};
 use crate::human_prior::Archetype;
 use crate::icm::{
     PushFoldSpot, SHORT_STACK_DEPTHS_BB, bubble_factor, eval_call_shove, eval_shove, icm_equity_exact,
-    icm_equity_monte_carlo, min_equity_to_call, min_equity_to_shove,
+    icm_equity_monte_carlo, min_equity_to_call, min_equity_to_shove, range_fraction, solve_push_fold_equilibrium,
 };
 use crate::lbr;
 use crate::levels::{CoherentMedium, MEDIUM_BP_WEIGHT};
@@ -1217,6 +1217,26 @@ fn check_multiway_icm(cfg: &SuiteConfig, models: &LoadedModels) -> Result<SuiteC
             "chip_min_shove": round2(chip_min_shove * 100.0),
             "icm_min_shove": round2(icm_min_shove * 100.0),
         }));
+    }
+
+    // Multi-seat ICM push/fold Nash equilibrium check: chip leader abuses bubble wider than medium stack into leader.
+    let bubble_eq_stacks = [6_000.0, 2_500.0, 2_000.0, 500.0];
+    let leader_eq = solve_push_fold_equilibrium(
+        &bubble_eq_stacks,
+        &sng_payouts,
+        0,
+        &[1, 2],
+        &[12.5, 62.5, 112.5, 12.5],
+        100.0,
+        true,
+    )?;
+    let med_eq =
+        solve_push_fold_equilibrium(&bubble_eq_stacks, &sng_payouts, 1, &[0], &[112.5, 62.5, 12.5, 12.5], 100.0, true)?;
+    let leader_push_pct = range_fraction(&leader_eq.push_range) * 100.0;
+    let med_push_pct = range_fraction(&med_eq.push_range) * 100.0;
+    let eq_bubble_ok = leader_push_pct > med_push_pct + 15.0;
+    if !eq_bubble_ok {
+        short_stack_ok = false;
     }
 
     // 2. Optional multiway search sanity check when a 6-max or 9-max bundle is loaded.

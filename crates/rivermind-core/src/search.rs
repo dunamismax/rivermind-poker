@@ -1615,7 +1615,10 @@ pub struct SearchPolicy<'a> {
     /// A PBS value network (P9.6, `pbs.rs`) to value the turn search's leaves
     /// with instead of the blueprint's continuations. Offline only: `None`
     /// unless a caller sets it, and nothing served sets it.
+    /// Optional learned PBS value network for turn search's river leaves (`P9.6`).
     pub value_net: Option<Arc<ValueNet>>,
+    /// Optional learned PBS value network for flop search's flop leaves (`P9.6`).
+    pub flop_value_net: Option<Arc<ValueNet>>,
 }
 
 impl<'a> SearchPolicy<'a> {
@@ -1635,6 +1638,7 @@ impl<'a> SearchPolicy<'a> {
             session: None,
             adapt: AdaptConfig::default(),
             value_net: None,
+            flop_value_net: None,
         })
     }
 
@@ -1827,21 +1831,35 @@ impl<'a> SearchPolicy<'a> {
     /// The depth-limited flop solve of `inputs`, holding the seat's own flop
     /// actions fixed for its real hand when `fixed`, stopped at `deadline`.
     fn flop_solve(&self, inputs: &Inputs, fixed: bool, deadline: Option<Instant>) -> Result<FlopSolve, PolicyError> {
-        let mut solve = FlopSolve::new(
-            &inputs.start,
-            &inputs.real,
-            flop_sizes_named(self.settings.flop_sizes)
-                .ok_or_else(|| PolicyError(format!("unknown flop sizes {:?}", self.settings.flop_sizes)))?,
-            inputs.ranges.clone(),
-            inputs.hands.clone(),
-            fixed.then_some((inputs.role, inputs.hole)),
-            &self.blueprint.bundle,
-            inputs.d,
-            self.blueprint.abstraction,
-            self.settings.runouts_per_iteration,
-            self.settings.flop_runout_pool,
-            self.settings.turn_threads.max(1),
-        )?;
+        let sizes = flop_sizes_named(self.settings.flop_sizes)
+            .ok_or_else(|| PolicyError(format!("unknown flop sizes {:?}", self.settings.flop_sizes)))?;
+        let mut solve = match &self.flop_value_net {
+            Some(net) if net.is_flop() => FlopSolve::new_with_value_net(
+                &inputs.start,
+                &inputs.real,
+                sizes,
+                inputs.ranges.clone(),
+                inputs.hands.clone(),
+                fixed.then_some((inputs.role, inputs.hole)),
+                self.settings.runouts_per_iteration,
+                self.settings.flop_runout_pool,
+                net.clone(),
+            )?,
+            _ => FlopSolve::new(
+                &inputs.start,
+                &inputs.real,
+                sizes,
+                inputs.ranges.clone(),
+                inputs.hands.clone(),
+                fixed.then_some((inputs.role, inputs.hole)),
+                &self.blueprint.bundle,
+                inputs.d,
+                self.blueprint.abstraction,
+                self.settings.runouts_per_iteration,
+                self.settings.flop_runout_pool,
+                self.settings.turn_threads.max(1),
+            )?,
+        };
         if self.settings.safety != Safety::None {
             solve = solve.with_blueprint_safety(
                 self.settings.safety,

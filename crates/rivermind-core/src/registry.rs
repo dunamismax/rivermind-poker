@@ -1174,9 +1174,12 @@ pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
     let policy = &lbr.report["policy"];
     if policy["spec"] != c["spec"]
         || policy["settings"] != c["settings"]
+        || policy.get("value_net") != c.get("value_net")
         || policy["blueprint"].get("files") != Some(&current["bundle"]["files"])
     {
-        return Err("the LBR report did not measure the evaluated bot: the same bundle, level and settings".into());
+        return Err(
+            "the LBR report did not measure the evaluated bot: the same bundle, level, value net and settings".into()
+        );
     }
     let entry = lbr_of(registry, name, "bundle").ok_or_else(|| {
         format!(
@@ -1210,6 +1213,9 @@ pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
         ("outcome", outcome),
     ];
     let mut entry = entry;
+    if let Some(vn) = c.get("value_net") {
+        entry.set("value_net", vn.clone());
+    }
     if let Some(by) = s.aivat_by {
         entry.set("gate", dict![("interval", "aivat"), ("by", by)]);
     }

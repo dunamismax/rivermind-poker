@@ -95,7 +95,9 @@ use std::process::ExitCode;
 use rivermind_core::abstraction::{Abstraction, abstraction_named};
 use rivermind_core::cards::cards;
 use rivermind_core::dict;
-use rivermind_core::duplicate::{self, DEFAULT_PLAN, Spec, candidate_for, evaluate_on, render_markdown, shell_join};
+use rivermind_core::duplicate::{
+    self, DEFAULT_PLAN, Spec, candidate_for_with_value_net, evaluate_on, render_markdown, shell_join,
+};
 use rivermind_core::export::{export_any, numpy_pairwise_sum, open_checkpoint};
 use rivermind_core::game::{Game, table_set};
 use rivermind_core::lbr;
@@ -292,6 +294,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
     let (mut deals, mut seed) = (20_000u64, 0u64);
     let mut against: Vec<String> = Vec::new();
     let mut level: Option<String> = None;
+    let mut value_net: Option<PathBuf> = None;
     let mut seats: Option<usize> = None;
     let mut aivat = false;
     let mut tables: Option<PathBuf> = None;
@@ -308,6 +311,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
             "--seed" => seed = number(value()?)?,
             "--against" => against.push(value()?),
             "--level" => level = Some(value()?),
+            "--value-net" => value_net = Some(PathBuf::from(value()?)),
             "--seats" => seats = Some(number(value()?)? as usize),
             "--threads" => threads = number(value()?)? as usize,
             "--aivat" => aivat = true,
@@ -315,7 +319,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let usage = "usage: blueprint evaluate <model> --name NAME [--against OPPONENT@STACK_BB]...";
+    let usage = "usage: blueprint evaluate <model> --name NAME [--against OPPONENT@STACK_BB]... [--level LEVEL] [--value-net NET.json]";
     let (model, name) = (model.ok_or(usage)?, name.ok_or(usage)?);
     if deals == 0 {
         return Err("--deals must be positive".into());
@@ -327,7 +331,7 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
         rivermind_core::train::latest_checkpoint(&model)
             .ok_or(format!("{} is neither a model nor a run with a checkpoint", model.display()))?
     };
-    let candidate = candidate_for(&model, level.as_deref())?;
+    let candidate = candidate_for_with_value_net(&model, level.as_deref(), value_net.as_deref())?;
     let mut plan = Vec::new();
     for item in &against {
         let (opponent, stack) =
@@ -368,6 +372,9 @@ fn evaluate_command(args: &[String]) -> Result<(), String> {
     if let Some(level) = &level {
         argv.extend(["--level".into(), level.clone()]);
     }
+    if let Some(vn) = &value_net {
+        argv.extend(["--value-net".into(), vn.display().to_string()]);
+    }
     if let Some(seats) = seats {
         argv.extend(["--seats".into(), seats.to_string()]);
     }
@@ -399,6 +406,7 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
     let mut sizes: Vec<(i64, i64)> = Vec::new();
     let mut seats: Option<usize> = None;
     let mut level: Option<String> = None;
+    let mut value_net: Option<PathBuf> = None;
     let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -408,6 +416,7 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
             "--name" => name = Some(value()?),
             "--out" => out = PathBuf::from(value()?),
             "--level" => level = Some(value()?),
+            "--value-net" => value_net = Some(PathBuf::from(value()?)),
             "--deals" => settings.deals = number(value()?)?,
             "--seed" => settings.seed = number(value()?)?,
             "--stack" => settings.stack_bb = number(value()?)? as i64,
@@ -419,8 +428,7 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let usage =
-        "usage: blueprint lbr <model> --name NAME [--deals N] [--size 1/2]... [--seats N] [--level search|turn-search]";
+    let usage = "usage: blueprint lbr <model> --name NAME [--deals N] [--size 1/2]... [--seats N] [--level search|turn-search] [--value-net NET.json]";
     let (model, name) = (model.ok_or(usage)?, name.ok_or(usage)?);
     if settings.deals == 0 {
         return Err("--deals must be positive".into());
@@ -453,7 +461,7 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
                 .into(),
         );
     }
-    let spec = candidate_for(&model, level.as_deref())?;
+    let spec = candidate_for_with_value_net(&model, level.as_deref(), value_net.as_deref())?;
     let own = spec.seats()?;
     settings.seats = seats.unwrap_or(own);
     if settings.seats < 2 || settings.seats > own || (settings.seats == 2) != (own == 2) {
@@ -500,6 +508,9 @@ fn lbr_command(args: &[String]) -> Result<(), String> {
     }
     if let Some(level) = &level {
         argv.extend(["--level".into(), level.clone()]);
+    }
+    if let Some(vn) = &value_net {
+        argv.extend(["--value-net".into(), vn.display().to_string()]);
     }
     let command = shell_join(&argv);
     report["command"] = json!(command);

@@ -1558,6 +1558,17 @@ impl TurnSolve {
         gained / 2.0 / self.pairs()
     }
 
+    /// Each hand's best-response value in chips for `role` against the other's
+    /// average strategy, divided by the other's unblocked reach (matching
+    /// `RiverSolve::hand_values` for flop-leaf PBS target generation, `P9.6`).
+    pub fn hand_values(&mut self, role: usize) -> Vec<F> {
+        let other = self.ranges[1 - role].clone();
+        let cfv = self.best_response(0, role, &other);
+        let mut weight = vec![0.0 as F; self.hands.len()];
+        self.board.fold(&other, 1.0, &mut weight);
+        cfv.into_iter().zip(weight).map(|(v, w)| if w > 0.0 { v / w } else { 0.0 }).collect()
+    }
+
     fn pairs(&self) -> f64 {
         self.pairs_of(&self.ranges[0], &self.ranges[1])
     }
