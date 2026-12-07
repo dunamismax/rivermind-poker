@@ -7,6 +7,9 @@ struct RootView: View {
     let multiTable: MultiTableSession
     @State private var showingFriendsInLobby = false
     @State private var showingFriendsOverTable = false
+    @State private var showingClubsInLobby = false
+    @State private var showingClubsOverTable = false
+    @State private var targetClubID: String?
 
     private var activeTable: TableConnection? { multiTable.activeConnection }
 
@@ -21,7 +24,9 @@ struct RootView: View {
                 LobbyView(
                     model: model,
                     table: multiTable.standby,
-                    openFriends: $showingFriendsInLobby
+                    openFriends: $showingFriendsInLobby,
+                    openClubs: $showingClubsInLobby,
+                    openClubID: targetClubID
                 )
             }
         }
@@ -33,6 +38,23 @@ struct RootView: View {
                             Button("Done") { showingFriendsOverTable = false }
                         }
                     }
+            }
+        }
+        .sheet(isPresented: $showingClubsOverTable) {
+            if let config = model.config {
+                NavigationStack {
+                    ClubsView(
+                        lobby: model,
+                        table: multiTable.targetConnection,
+                        config: config,
+                        initialClubID: targetClubID
+                    )
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingClubsOverTable = false }
+                        }
+                    }
+                }
             }
         }
         .task { await model.load() }
@@ -90,12 +112,21 @@ struct RootView: View {
         case let .table(tableID):
             showingFriendsOverTable = false
             showingFriendsInLobby = false
+            showingClubsOverTable = false
+            showingClubsInLobby = false
             multiTable.openOrFocus(tableID)
         case .friends:
             if activeTable != nil {
                 showingFriendsOverTable = true
             } else {
                 showingFriendsInLobby = true
+            }
+        case let .clubs(clubID):
+            targetClubID = clubID
+            if activeTable != nil {
+                showingClubsOverTable = true
+            } else {
+                showingClubsInLobby = true
             }
         }
     }
@@ -122,6 +153,8 @@ struct LobbyView: View {
     let model: LobbyModel
     let table: TableConnection
     @Binding var openFriends: Bool
+    @Binding var openClubs: Bool
+    var openClubID: String?
     @Environment(Preferences.self) private var preferences
     @State private var showingSettings = false
     #if DEBUG
@@ -131,10 +164,18 @@ struct LobbyView: View {
         @State private var showingGallery = false
     #endif
 
-    init(model: LobbyModel, table: TableConnection, openFriends: Binding<Bool> = .constant(false)) {
+    init(
+        model: LobbyModel,
+        table: TableConnection,
+        openFriends: Binding<Bool> = .constant(false),
+        openClubs: Binding<Bool> = .constant(false),
+        openClubID: String? = nil
+    ) {
         self.model = model
         self.table = table
         _openFriends = openFriends
+        _openClubs = openClubs
+        self.openClubID = openClubID
     }
 
     var body: some View {
@@ -170,6 +211,11 @@ struct LobbyView: View {
                 }
                 .navigationDestination(isPresented: $openFriends) {
                     FriendsView(lobby: model, table: table)
+                }
+                .navigationDestination(isPresented: $openClubs) {
+                    if let config = model.config {
+                        ClubsView(lobby: model, table: table, config: config, initialClubID: openClubID)
+                    }
                 }
                 #if DEBUG
                     .navigationDestination(isPresented: $showingGallery) { GalleryView() }
@@ -335,6 +381,12 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.friends")
                 NavigationLink {
+                    ClubsView(lobby: model, table: table, config: config)
+                } label: {
+                    Label("Home-game clubs", systemImage: "person.3")
+                }
+                .accessibilityIdentifier("lobby.clubs")
+                NavigationLink {
                     BotsView(config: config, server: model.server)
                 } label: {
                     Label("The bots", systemImage: "cpu")
@@ -462,19 +514,49 @@ struct PoliciesSection: View {
 
 // MARK: - Practice
 
-/// One-click practice at any balance (P6.0b), and each trained bot with its published
-/// evaluation (D-7, P5.7a).
+/// One-click practice at any balance (P6.0b, P15.3): selectable 2/6/9 seats and
+/// 20/40/100/200 BB stack depths, each trained bot with its published evaluation (D-7, P5.7a),
+/// and all 10 strategy drill packs with persistent SM-2 mastery tracking.
 struct PracticeSection: View {
-    let model: LobbyModel
+    @Bindable var model: LobbyModel
     let table: TableConnection
     let config: ConfigResponse
 
+    private var drills: [DrillPackWithProgress] {
+        model.drillProgress?.drills ?? StrategyDrillCatalog.all
+    }
+
+    private var botsForSeats: [BotOption] {
+        let all = LobbyWords.practiceBots(config.bots)
+        let matching = all.filter { $0.plays(seats: model.practiceSeats) }
+        return matching.isEmpty ? all : matching
+    }
+
     var body: some View {
         Section {
+            Picker("Seats", selection: $model.practiceSeats) {
+                ForEach(PracticeFormat.seatCounts, id: \.self) { n in
+                    Text("\(n)-max").tag(n)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("lobby.practice.seats")
+
+            Picker("Stack depth", selection: $model.practiceStackBB) {
+                ForEach(PracticeFormat.stackBBs, id: \.self) { bb in
+                    Text("\(bb) BB").tag(bb)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("lobby.practice.stack")
+
             Button {
-                Task { await model.startPractice(on: table) }
+                Task {
+                    await model.startPractice(
+                        seats: model.practiceSeats, stackBB: model.practiceStackBB, on: table)
+                }
             } label: {
-                Text(model.busy == .practice(bot: nil) ? "Dealing…" : "Practice vs bots")
+                Text(model.busy == .practice(bot: nil) ? "Dealing…" : "Practice vs bots (\(model.practiceSeats)-max · \(model.practiceStackBB) BB)")
                     .kitFont(Metrics.textL)
             }
             .buttonStyle(.kit(.blue, wide: true))
@@ -484,34 +566,70 @@ struct PracticeSection: View {
             Text(LobbyWords.practiceNote(stack: config.practiceStack))
                 .kitFont(Metrics.textS)
                 .foregroundStyle(Palette.mist.text)
-            ForEach(LobbyWords.practiceBots(config.bots)) { bot in
+            ForEach(botsForSeats) { bot in
                 TrainedBotRow(model: model, table: table, bot: bot)
             }
             DisclosureGroup {
-                ForEach(CoachWords.drills) { drill in
+                if let summary = model.drillProgress?.summary {
+                    Text("\(summary.masteredCount)/\(drills.count) mastered · \(summary.dueCount) due · avg \(Int(summary.averageMastery.rounded()))%")
+                        .kitFont(Metrics.textXS)
+                        .foregroundStyle(Palette.paperShade.text)
+                        .accessibilityIdentifier("lobby.drills.summary")
+                }
+                ForEach(drills) { drill in
+                    let chosenSeats = StrategyDrillCatalog.resolvedSeats(for: drill, preferred: model.practiceSeats)
                     Button {
                         Task {
-                            await model.startPracticeSetup(
-                                PracticeSetupRequest(kind: .drill, drill: drill.kind), on: table)
+                            await model.startPracticeSetupExtended(
+                                PracticeSetupExtendedRequest(
+                                    kind: .drill,
+                                    drill: drill.id,
+                                    seats: chosenSeats,
+                                    stackBB: model.practiceStackBB
+                                ),
+                                on: table)
                         }
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(drill.title).foregroundStyle(Palette.goldLight.color)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(drill.title)
+                                    .foregroundStyle(Palette.goldLight.color)
+                                    .lineLimit(1)
+                                Spacer()
+                                DrillMasteryBadge(progress: drill.progress)
+                            }
                             Text(drill.summary)
                                 .kitFont(Metrics.textXS)
                                 .foregroundStyle(Palette.mist.text)
+                            HStack(spacing: 6) {
+                                Text("\(chosenSeats)-max · \(drill.defaultStackBB < 20 ? "\(drill.defaultStackBB) BB" : "\(model.practiceStackBB) BB")")
+                                if drill.progress.attempts > 0 {
+                                    Text("· \(drill.progress.attempts) reps · streak \(drill.progress.streak)")
+                                }
+                            }
+                            .kitFont(Metrics.textXS)
+                            .foregroundStyle(Palette.paperShade.text)
                         }
                     }
                     .disabled(model.busy != nil)
-                    .accessibilityIdentifier("lobby.drill.\(drill.kind.rawValue)")
+                    .accessibilityIdentifier("lobby.drill.\(drill.id)")
                 }
             } label: {
-                Text("Strategy drills")
-                    .foregroundStyle(Palette.paper.color)
-                    .accessibilityIdentifier("lobby.drills")
+                HStack {
+                    Text("Strategy drills (10 packs)")
+                        .foregroundStyle(Palette.paper.color)
+                    Spacer()
+                    if let due = model.drillProgress?.summary.dueCount, due > 0 {
+                        Tag(text: "\(due) due", colour: Palette.amber, ink: Palette.ink)
+                    }
+                }
+                .accessibilityIdentifier("lobby.drills")
             }
         } header: {
             Text("Practice")
+        }
+        .task {
+            await model.refreshDrillProgress()
         }
     }
 }
@@ -542,7 +660,10 @@ struct TrainedBotRow: View {
                 .kitFont(Metrics.textS)
             }
             Button {
-                Task { await model.startPractice(bot: bot.kind, on: table) }
+                Task {
+                    await model.startPractice(
+                        bot: bot.kind, seats: model.practiceSeats, stackBB: model.practiceStackBB, on: table)
+                }
             } label: {
                 Text(model.busy == .practice(bot: bot.kind) ? "Dealing…" : "Practice vs \(bot.label)")
                     .multilineTextAlignment(.center)

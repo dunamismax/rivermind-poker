@@ -74,12 +74,11 @@ public final class TableModel {
     public private(set) var relations: [RelationItem] = []
     /// A request from the table is under way (the seat menu, holding a seat, the opponent).
     public private(set) var busy = false
-    /// The bots a practice table may switch to: RiverMind Easy and the trained bots for two
-    /// seats, from the server's config whenever it has arrived. A launch straight into a
-    /// remembered table can open it before the lobby has read the config (P6A.3), so this is
-    /// read from the lobby each time, never copied once.
+    /// The bots a practice table may switch to: RiverMind Easy and the trained bots for the
+    /// table's current seat count, from the server's config whenever it has arrived.
     public var opponents: [BotOption] {
-        config()?.bots.filter { $0.kind == "heuristic" || ($0.champion != nil && $0.plays(seats: 2)) } ?? []
+        let seatCount = connection.view?.seats.count ?? 2
+        return config()?.bots.filter { $0.kind == "heuristic" || ($0.champion != nil && $0.plays(seats: seatCount)) } ?? []
     }
     /// The server's config as the lobby holds it, or nil until it has read it.
     private let config: @MainActor () -> ConfigResponse?
@@ -93,13 +92,15 @@ public final class TableModel {
     public var smartAhead = SmartAheadOfTurn()
     /// An all-in runout shown a street at a time (P6A.16): the table draws `runout.shown(view)`.
     public let runout = RunoutStage()
-    /// Practice-only strategy coach state (P10.6). Strictly unused on wallet tables.
+    /// Practice-only strategy coach state (P10.6, P15.3). Strictly unused on wallet tables.
     public var liveCoach = false
-    public private(set) var coachAdvice: CoachAdvice?
+    public private(set) var coachAdvice: DeepCoachAdvice?
     public private(set) var coachLoading = false
     public private(set) var coachError: String?
     public private(set) var coachStats = CoachSessionStats.empty
+    public private(set) var drillProgress: DrillProgressResponse?
     private var pendingCoachAction: (handNo: Int, actionIndex: Int)?
+    private var lastRecordedDrillKey: String?
     private var setupInitializedTable: String?
 
     public init(
@@ -186,8 +187,15 @@ public final class TableModel {
 
     /// Changes the practice opponent; the new bot sits down once the hand under way ends.
     public func playAgainst(_ kind: String) async {
+        let currentSeats = connection.view?.seats.count
         await run {
-            let started = try await self.client.practice(PracticeRequest(bot: kind))
+            let started: PracticeResponse
+            if let currentSeats, currentSeats != 2 {
+                started = try await self.client.practiceExtended(
+                    PracticeExtendedRequest(bot: kind, seats: currentSeats))
+            } else {
+                started = try await self.client.practice(PracticeRequest(bot: kind))
+            }
             self.asked = started.nextBot
             if self.connection.tableID != started.tableID { self.connection.follow(started.tableID) }
         } failed: { error in
@@ -227,20 +235,37 @@ public final class TableModel {
         }
     }
 
-    /// Ask the server for a practice-only live hint (`actionIndex == nil`) or post-action feedback.
+    /// Ask the server for a practice-only live hint (`actionIndex == nil`) or post-action feedback (P10.6, P15.3).
     public func askCoach(actionIndex: Int? = nil) async {
         guard let view = connection.view, view.practice == true else { return }
         coachLoading = true
         coachError = nil
         defer { coachLoading = false }
         do {
-            let advice = try await client.practiceCoach(table: view.tableID, actionIndex: actionIndex)
+            let advice = try await client.practiceCoachDeep(table: view.tableID, actionIndex: actionIndex, solve: true)
             coachAdvice = advice
             if let verdict = advice.verdict {
                 coachStats = coachStats.recording(verdict.rating)
+                if let setup = view.setup, setup.kind == .drill, let drillID = setup.drill?.rawValue {
+                    let key = "\(view.tableID):\(view.hand?.handNo ?? 0):\(actionIndex ?? -1)"
+                    if lastRecordedDrillKey != key {
+                        lastRecordedDrillKey = key
+                        if let updated = try? await client.recordDrillProgress(
+                            drillID: drillID, rating: verdict.rating, evLossBB: verdict.evLossBB)
+                        {
+                            drillProgress = updated.progressResponse
+                        }
+                    }
+                }
             }
         } catch {
             coachError = error.localizedDescription
+        }
+    }
+
+    public func refreshDrillProgress() async {
+        if let progress = try? await client.drillProgress() {
+            drillProgress = progress
         }
     }
 
@@ -254,6 +279,19 @@ public final class TableModel {
         coachAdvice = nil
         do {
             let started = try await client.practiceSetup(request)
+            liveCoach = true
+            connection.follow(started.tableID)
+        } catch {
+            coachError = error.localizedDescription
+        }
+    }
+
+    /// Launch any of the 10 strategy drills or a 2..9 seat replay setup directly on the practice table (P15.3).
+    public func startSetupExtended(_ request: PracticeSetupExtendedRequest) async {
+        coachError = nil
+        coachAdvice = nil
+        do {
+            let started = try await client.practiceSetupExtended(request)
             liveCoach = true
             connection.follow(started.tableID)
         } catch {

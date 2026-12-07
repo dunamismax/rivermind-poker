@@ -157,8 +157,18 @@ public struct APIClient: Sendable {
         try await send("POST", "/api/practice", body: request)
     }
 
+    /// `POST /api/practice` with selectable table size (2/6/9 seats) and stack depth (20/40/100/200 BB, P15.3).
+    public func practiceExtended(_ request: PracticeExtendedRequest) async throws -> PracticeResponse {
+        try await send("POST", "/api/practice", body: request)
+    }
+
     /// `POST /api/practice/setup`: start a set-up practice hand from a replay decision or a focused drill (P8.6, P10.6).
     public func practiceSetup(_ request: PracticeSetupRequest) async throws -> PracticeResponse {
+        try await send("POST", "/api/practice/setup", body: request)
+    }
+
+    /// `POST /api/practice/setup` supporting all 10 drills, 2..9 seats and stack depth (P15.3).
+    public func practiceSetupExtended(_ request: PracticeSetupExtendedRequest) async throws -> PracticeResponse {
         try await send("POST", "/api/practice/setup", body: request)
     }
 
@@ -167,11 +177,63 @@ public struct APIClient: Sendable {
         try await send("POST", "/api/practice/coach", body: PracticeCoachRequest(tableID: table, actionIndex: actionIndex))
     }
 
+    /// `POST /api/practice/coach` decoding `feltprep-engine` postflop solver EV, range matrix & live search (P15.3).
+    public func practiceCoachDeep(table: String, actionIndex: Int? = nil, solve: Bool = true) async throws
+        -> DeepCoachAdvice
+    {
+        try await send(
+            "POST", "/api/practice/coach",
+            body: PracticeCoachExtendedRequest(tableID: table, actionIndex: actionIndex, solve: solve))
+    }
+
     /// `GET /api/hands/{id}/coach`: strategy coaching for the guest's own decisions in a finished hand (P8.6, P10.6).
     public func handCoach(_ id: String, action: Int? = nil) async throws -> HandCoachResponse {
         var query: [URLQueryItem] = []
         if let action { query.append(URLQueryItem(name: "action", value: String(action))) }
         return try await send("GET", "/api/hands/\(Self.segment(id))/coach", query: query)
+    }
+
+    /// `GET /api/hands/{id}/coach` decoding full P15.3 `DeepCoachAdvice` fields.
+    public func handCoachDeep(_ id: String, action: Int? = nil, solve: Bool = false) async throws
+        -> DeepHandCoachResponse
+    {
+        var query: [URLQueryItem] = []
+        if let action { query.append(URLQueryItem(name: "action", value: String(action))) }
+        if solve { query.append(URLQueryItem(name: "solve", value: "true")) }
+        return try await send("GET", "/api/hands/\(Self.segment(id))/coach", query: query)
+    }
+
+    /// `POST /api/hands/{id}/coach`: targeted exact `feltprep-engine` postflop solve for a finished hand (P15.3).
+    public func handCoachSolve(_ id: String, actionIndex: Int? = nil, solve: Bool = true) async throws
+        -> DeepHandCoachResponse
+    {
+        try await send(
+            "POST", "/api/hands/\(Self.segment(id))/coach",
+            body: HandCoachPostRequest(actionIndex: actionIndex, solve: solve))
+    }
+
+    /// `GET /api/drills/progress`: all 10 strategy drill packs with persistent SM-2 mastery state (P15.3).
+    public func drillProgress() async throws -> DrillProgressResponse {
+        try await send("GET", "/api/drills/progress")
+    }
+
+    /// `POST /api/drills/progress`: record one drill decision verdict into SM-2 mastery tracking (P15.3).
+    public func recordDrillProgress(
+        drillID: String, rating: CoachRating, evLossBB: Double? = nil
+    ) async throws -> RecordDrillProgressResponse {
+        try await send(
+            "POST", "/api/drills/progress",
+            body: RecordDrillProgressRequest(drillID: drillID, rating: rating, evLossBB: evLossBB))
+    }
+
+    /// `GET /api/analytics/leaks`: Automated Leak Finder returning up to top 3 leaks vs winning baselines (P15.3).
+    public func analyticsLeaks(filter: StatsFilterQuery = StatsFilterQuery()) async throws -> LeakFinderResponse {
+        try await send("GET", "/api/analytics/leaks", query: filter.queryItems)
+    }
+
+    /// `POST /api/practice/import-hand`: strictly ephemeral PokerStars/PHH import for private study (P15.3, Q-18).
+    public func importPracticeHand(text: String, solveSpot: Int? = nil) async throws -> EphemeralImportedHand {
+        try await send("POST", "/api/practice/import-hand", body: ImportHandRequest(text: text, solveSpot: solveSpot))
     }
 
     /// `GET /api/hands`: the hands this guest played, newest first.

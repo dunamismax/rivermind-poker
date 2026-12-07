@@ -245,6 +245,13 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.push.friends")
                 Toggle("Invites to a table", isOn: pushBinding(push, preferences, \.invites))
                     .accessibilityIdentifier("settings.push.invites")
+                Toggle(
+                    "Club games",
+                    isOn: Binding(
+                        get: { push.clubAlerts },
+                        set: { on in Task { await push.setClub(on) } })
+                )
+                .accessibilityIdentifier("settings.push.club")
             }
             if let error = push.error {
                 Text(error).foregroundStyle(Palette.haze.text)

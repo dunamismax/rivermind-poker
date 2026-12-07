@@ -26,9 +26,10 @@ struct HandReplayView: View {
     @State private var chosen: (hand: String, index: Int)?
     @State private var playing = false
     @State private var playingHandID: String?
-    @State private var coachCache: (hand: String, data: HandCoachResponse)?
+    @State private var coachCache: (hand: String, data: DeepHandCoachResponse)?
     @State private var coachOpenHand: String?
     @State private var coachLoading = false
+    @State private var solvingActionIndex: Int?
     @State private var coachError: String?
     @State private var replaying = false
 
@@ -62,7 +63,7 @@ struct HandReplayView: View {
             let activeStage = HandStudio.activeJumpStage(step)
             let nextDecision = HandStudio.nextDecisionStep(steps, currentIndex: index, viewerSeat: viewerSeat)
             let cachedCoach = coachCache?.hand == detail.hand.handID ? coachCache?.data : nil
-            let overview = cachedCoach.map { HandStudio.coachOverviewItems(steps, decisions: $0.decisions) } ?? []
+            let overview = cachedCoach.map { HandStudio.coachOverviewItems(steps, decisions: $0.decisions.map(\.base)) } ?? []
 
             VStack(alignment: .leading, spacing: 10) {
                 controls(count: steps.count)
@@ -119,8 +120,8 @@ struct HandReplayView: View {
                       coachCache?.hand != detail.hand.handID,
                       !HandStudio.heroDecisionSteps(Replay.steps(detail), viewerSeat: viewerSeat).isEmpty
                 else { return }
-                // Non-blocking background overview fetch (P15.1); errors surface only on explicit tap.
-                if let data = try? await client.handCoach(detail.hand.handID),
+                // Non-blocking background overview fetch (P15.1, P15.3); errors surface only on explicit tap.
+                if let data = try? await client.handCoachDeep(detail.hand.handID),
                    !Task.isCancelled
                 {
                     coachCache = (detail.hand.handID, data)
@@ -269,21 +270,25 @@ struct HandReplayView: View {
         let cached = coachCache?.hand == detail.hand.handID ? coachCache?.data : nil
         let advice = cached?.decisions.first { $0.actionIndex == actionIndex }
         let showingCard = coachOpenHand == detail.hand.handID
+        let canReplay = (2...9).contains(detail.seats.count)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if let client, !showingCard {
                     Button(coachLoading ? "Checking…" : "What would Hard do?") {
-                        if cached != nil {
+                        if let advice {
                             coachOpenHand = detail.hand.handID
+                            if advice.street != .preFlop && advice.solver == nil && advice.solverNote == nil {
+                                Task { await solveAction(actionIndex, using: client) }
+                            }
                         } else {
-                            Task { await loadCoach(using: client) }
+                            Task { await loadCoach(actionIndex: actionIndex, using: client) }
                         }
                     }
                     .buttonStyle(.kit(.blue, small: true))
                     .disabled(coachLoading)
                     .accessibilityIdentifier("replay.coachAsk")
                 }
-                if detail.seats.count == 2, let onReplay {
+                if canReplay, let onReplay {
                     Button(replaying ? "Setting up…" : CoachWords.replayButton) {
                         Task {
                             replaying = true
@@ -314,20 +319,55 @@ struct HandReplayView: View {
                     .foregroundStyle(Palette.redLight.color)
             }
             if showingCard, let advice {
-                CoachCardView(advice: advice, server: client?.server ?? .live)
+                CoachCardView(
+                    advice: advice,
+                    server: client?.server ?? .live,
+                    solvingExact: solvingActionIndex == actionIndex,
+                    onExactSolve: client.map { c in
+                        { await solveAction(actionIndex, using: c) }
+                    }
+                )
             }
         }
         .padding(.top, 6)
     }
 
-    private func loadCoach(using client: APIClient) async {
+    private func loadCoach(actionIndex: Int, using client: APIClient) async {
         coachLoading = true
         coachError = nil
         defer { coachLoading = false }
         do {
-            let data = try await client.handCoach(detail.hand.handID)
+            let data = try await client.handCoachDeep(detail.hand.handID)
             coachCache = (detail.hand.handID, data)
             coachOpenHand = detail.hand.handID
+            if let hit = data.decisions.first(where: { $0.actionIndex == actionIndex }),
+               hit.street != .preFlop, hit.solver == nil, hit.solverNote == nil
+            {
+                await solveAction(actionIndex, using: client)
+            }
+        } catch {
+            coachError = error.localizedDescription
+        }
+    }
+
+    private func solveAction(_ actionIndex: Int, using client: APIClient) async {
+        solvingActionIndex = actionIndex
+        coachError = nil
+        defer { solvingActionIndex = nil }
+        do {
+            let solved = try await client.handCoachSolve(detail.hand.handID, actionIndex: actionIndex, solve: true)
+            if let updated = solved.decisions.first(where: { $0.actionIndex == actionIndex }) {
+                if var existing = coachCache, existing.hand == detail.hand.handID {
+                    if let pos = existing.data.decisions.firstIndex(where: { $0.actionIndex == actionIndex }) {
+                        existing.data.decisions[pos] = updated
+                    } else {
+                        existing.data.decisions.append(updated)
+                    }
+                    coachCache = existing
+                } else {
+                    coachCache = (detail.hand.handID, solved)
+                }
+            }
         } catch {
             coachError = error.localizedDescription
         }

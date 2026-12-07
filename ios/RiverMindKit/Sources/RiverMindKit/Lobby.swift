@@ -36,6 +36,12 @@ public final class LobbyModel {
     }
     /// The new-table form's choices.
     public var form = NewTableForm()
+    /// Selected practice table size (`2`, `6`, or `9` seats, P15.3).
+    public var practiceSeats: Int = 2
+    /// Selected practice stack depth (`20`, `40`, `100`, or `200` BB, P15.3).
+    public var practiceStackBB: Int = 100
+    /// Persistent SM-2 mastery progress across all 10 strategy drill packs (P15.3).
+    public private(set) var drillProgress: DrillProgressResponse?
     /// What the guest asked for that is still on its way, so its button can say so.
     public private(set) var busy: Busy?
     /// The last request the server refused or that failed, in words.
@@ -85,16 +91,28 @@ public final class LobbyModel {
         self.build = build
     }
 
-    /// One-click practice (P6.0b): the guest's practice table, followed by `table`, heads-up
-    /// against RiverMind Easy or the trained bot `bot` (P5.7a), whatever the wallet holds.
-    public func practice(bot: String? = nil, on table: TableConnection) async throws {
-        let started = try await client.practice(PracticeRequest(bot: bot))
+    /// One-click practice (P6.0b, P15.3): the guest's practice table, followed by `table`, at
+    /// 2, 6 or 9 seats and 20/40/100/200 BB against RiverMind Easy or the trained bot `bot`.
+    public func practice(
+        bot: String? = nil, seats: Int? = nil, stackBB: Int? = nil, on table: TableConnection
+    ) async throws {
+        let started: PracticeResponse
+        if seats != nil || stackBB != nil {
+            started = try await client.practiceExtended(
+                PracticeExtendedRequest(bot: bot, seats: seats, stackBB: stackBB))
+        } else {
+            started = try await client.practice(PracticeRequest(bot: bot))
+        }
         if table.tableID != started.tableID || table.status == .idle { table.follow(started.tableID) }
     }
 
     /// The lobby's practice button: as `practice`, with its failure shown.
-    public func startPractice(bot: String? = nil, on table: TableConnection) async {
-        await run(.practice(bot: bot)) { try await self.practice(bot: bot, on: table) }
+    public func startPractice(
+        bot: String? = nil, seats: Int? = nil, stackBB: Int? = nil, on table: TableConnection
+    ) async {
+        await run(.practice(bot: bot)) {
+            try await self.practice(bot: bot, seats: seats, stackBB: stackBB, on: table)
+        }
     }
 
     /// Start a set-up practice hand from a finished replay decision or a focused drill (P8.6, P10.6).
@@ -103,6 +121,20 @@ public final class LobbyModel {
             let started = try await self.client.practiceSetup(request)
             table.follow(started.tableID)
         }
+    }
+
+    /// Start a set-up practice hand from any 2..9 seat replay decision or any of the 10 drills (P15.3).
+    public func startPracticeSetupExtended(_ request: PracticeSetupExtendedRequest, on table: TableConnection) async {
+        await run(.setup) {
+            let started = try await self.client.practiceSetupExtended(request)
+            table.follow(started.tableID)
+        }
+    }
+
+    /// `GET /api/drills/progress`: load the 10-pack strategy drill catalog & SM-2 mastery state (P15.3).
+    public func refreshDrillProgress() async {
+        guard let progress = try? await client.drillProgress() else { return }
+        drillProgress = progress
     }
 
     // MARK: - The wallet and the tables

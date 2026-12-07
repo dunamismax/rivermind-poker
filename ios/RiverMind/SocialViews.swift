@@ -13,6 +13,7 @@ struct AnalyticsView: View {
     let lobby: LobbyModel
     let table: TableConnection
     @State private var analytics = Loaded<DeepAnalyticsResponse>()
+    @State private var leakFinder = Loaded<LeakFinderResponse>()
     @State private var tournamentHistory = Loaded<TournamentHistoryResponse>()
     @State private var handsModel: HandsModel
     @State private var filter = StatsFilterQuery()
@@ -20,6 +21,7 @@ struct AnalyticsView: View {
     @State private var visibleSeries: Set<GraphSeries> = [.net, .ev]
     @State private var selectedHand: Int?
     @State private var positionSplit: PositionSplit = .all
+    @Environment(\.dismiss) private var dismiss
 
     init(lobby: LobbyModel, table: TableConnection) {
         self.lobby = lobby
@@ -46,6 +48,7 @@ struct AnalyticsView: View {
                     }
                 }
                 StatsSection(stats: a.stats)
+                leakFinderSection
                 if a.stats.hands > 0 {
                     evSection(a)
                     graph(a)
@@ -82,12 +85,14 @@ struct AnalyticsView: View {
         .task(id: filter) {
             selectedHand = nil
             await loadAnalytics()
+            await loadLeaks()
         }
         .task {
             await loadTournamentHistory()
         }
         .refreshable {
             await loadAnalytics()
+            await loadLeaks()
             await loadTournamentHistory()
         }
         .accessibilityIdentifier("analytics")
@@ -96,6 +101,113 @@ struct AnalyticsView: View {
     private func loadAnalytics() async {
         let query = filter
         await analytics.run { try await lobby.client.deepAnalytics(filter: query) }
+    }
+
+    private func loadLeaks() async {
+        let query = filter
+        await leakFinder.run { try await lobby.client.analyticsLeaks(filter: query) }
+    }
+
+    @ViewBuilder private var leakFinderSection: some View {
+        if let result = leakFinder.value {
+            Section {
+                if !result.sufficientSample {
+                    let remaining = max(0, result.minSampleHands - result.handsAnalyzed)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Need \(result.minSampleHands) wallet hands for automated leak detection (\(result.handsAnalyzed) analyzed so far).")
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.mist.text)
+                        ProgressView(value: Double(min(result.handsAnalyzed, result.minSampleHands)), total: Double(max(1, result.minSampleHands)))
+                            .tint(Palette.gold.color)
+                        if remaining > 0 {
+                            Text("Play \(remaining) more competitive hands to see your top 3 leaks vs winning baselines.")
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.paperShade.text)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityIdentifier("analytics.leakFinder.insufficient")
+                } else if result.leaks.isEmpty {
+                    Label(
+                        "No major leaks detected across \(result.handsAnalyzed) hands vs winning baselines.",
+                        systemImage: "checkmark.seal.fill"
+                    )
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.greenLight.color)
+                    .accessibilityIdentifier("analytics.leakFinder.clean")
+                } else {
+                    ForEach(result.leaks) { leak in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Tag(
+                                    text: leak.severity.label,
+                                    colour: leakSeverityBackground(leak.severity),
+                                    ink: leakSeverityInk(leak.severity))
+                                Text(leak.title)
+                                    .kitFont(Metrics.textS, weight: .bold)
+                                    .foregroundStyle(Palette.paper.color)
+                                Spacer()
+                            }
+                            HStack(spacing: 8) {
+                                Text("Yours: \(leak.observedFormatted)")
+                                    .foregroundStyle(Palette.goldLight.color)
+                                Text("Baseline: \(leak.baselineFormatted)")
+                                    .foregroundStyle(Palette.paperShade.text)
+                            }
+                            .font(.system(size: Metrics.textXS, weight: .semibold).monospacedDigit())
+                            Text(leak.explanation)
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.mist.text)
+                            if !leak.recommendedDrills.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(leak.recommendedDrills, id: \.self) { drillID in
+                                            Button {
+                                                Task {
+                                                    await lobby.startPracticeSetupExtended(
+                                                        PracticeSetupExtendedRequest(kind: .drill, drill: drillID),
+                                                        on: table)
+                                                    dismiss()
+                                                }
+                                            } label: {
+                                                Label("Drill: \(StrategyDrillCatalog.title(for: drillID))", systemImage: "play.fill")
+                                            }
+                                            .buttonStyle(.kit(.blue, small: true))
+                                            .disabled(lobby.busy != nil)
+                                            .accessibilityIdentifier("analytics.leak.drill.\(leak.id).\(drillID)")
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("analytics.leak.\(leak.id)")
+                    }
+                }
+            } header: {
+                Text("Leak finder")
+            } footer: {
+                Text("Compares your competitive metrics against winning baselines and suggests targeted strategy drills.")
+            }
+            .accessibilityIdentifier("analytics.leakFinder")
+        }
+    }
+
+    private func leakSeverityBackground(_ severity: LeakSeverity) -> RGB {
+        switch severity {
+        case .high: Palette.redDark
+        case .medium: Palette.amber
+        default: Palette.slate
+        }
+    }
+
+    private func leakSeverityInk(_ severity: LeakSeverity) -> RGB {
+        switch severity {
+        case .medium: Palette.ink
+        default: Palette.paper
+        }
     }
 
     private func loadTournamentHistory() async {

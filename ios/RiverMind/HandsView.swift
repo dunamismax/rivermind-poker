@@ -11,6 +11,7 @@ struct HandsView: View {
     let table: TableConnection
     @State private var model: HandsModel
     @State private var showingFilters = false
+    @State private var showingImport = false
     @Environment(Preferences.self) private var preferences
 
     init(lobby: LobbyModel, table: TableConnection) {
@@ -78,7 +79,14 @@ struct HandsView: View {
         .navigationTitle("Your hands")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showingImport = true
+                } label: {
+                    Label("Paste hand", systemImage: "doc.on.clipboard")
+                }
+                .accessibilityIdentifier("hands.import.open")
+
                 Button {
                     showingFilters = true
                 } label: {
@@ -95,6 +103,9 @@ struct HandsView: View {
             HandFiltersSheet(initial: model.filters) { next in
                 Task { await model.applyFilters(next) }
             }
+        }
+        .sheet(isPresented: $showingImport) {
+            ImportHandSheet(client: lobby.client)
         }
         .refreshable { await model.load() }
         .task { if !model.loaded { await model.load() } }
@@ -127,6 +138,14 @@ struct HandsView: View {
                 }
                 .buttonStyle(.kit(chosen: bookmarkedOnly, small: true))
                 .accessibilityIdentifier("hands.filter.bookmarked")
+
+                Button {
+                    showingImport = true
+                } label: {
+                    Label("Paste hand", systemImage: "doc.on.clipboard")
+                }
+                .buttonStyle(.kit(.slate, small: true))
+                .accessibilityIdentifier("hands.import.pill")
 
                 if count > 0 {
                     Button("Clear") {
@@ -418,10 +437,12 @@ struct HandDetailView: View {
                         detail: detail,
                         roomy: true,
                         client: lobby.client,
-                        lifelikeAvailable: lobby.config?.bots.contains(where: { $0.kind == "lifelike" && $0.plays(seats: 2) }) == true
+                        lifelikeAvailable: lobby.config?.bots.contains(where: {
+                            $0.kind == "lifelike" && $0.plays(seats: detail.seats.count)
+                        }) == true
                     ) { actionIndex, bot in
-                        await lobby.startPracticeSetup(
-                            PracticeSetupRequest(
+                        await lobby.startPracticeSetupExtended(
+                            PracticeSetupExtendedRequest(
                                 kind: .replay, bot: bot, handID: detail.hand.handID, actionIndex: actionIndex),
                             on: table)
                     }
@@ -1036,4 +1057,211 @@ struct SafariView: UIViewControllerRepresentable {
 
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+// MARK: - Ephemeral External Hand Import (P15.3, Q-18)
+
+/// Ephemeral PokerStars / PHH hand history import sheet (`POST /api/practice/import-hand`, Q-18):
+/// parses in memory only (never persisted to history, stats, or training data), renders a native
+/// `HandReplayView`, and runs on-demand `feltprep-engine` postflop solves on extracted study spots.
+struct ImportHandSheet: View {
+    let client: APIClient
+    @State private var rawText = ""
+    @State private var imported: EphemeralImportedHand?
+    @State private var loading = false
+    @State private var solvingSpot: Int?
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Paste a PokerStars or PHH hand history to replay and study postflop spots with feltprep-engine. Parsed strictly in memory — never saved to hand history, stats, or bot training data.")
+                        .kitFont(Metrics.textS)
+                        .foregroundStyle(Palette.mist.text)
+                        .accessibilityIdentifier("import.notice")
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Hand history text")
+                                .kitFont(Metrics.textS, weight: .bold)
+                                .foregroundStyle(Palette.goldLight.color)
+                            Spacer()
+                            Button("Paste clipboard") {
+                                if let pasted = UIPasteboard.general.string {
+                                    rawText = pasted
+                                }
+                            }
+                            .buttonStyle(.kit(.slate, small: true))
+                            .accessibilityIdentifier("import.pasteClipboard")
+                            if !rawText.isEmpty {
+                                Button("Clear") {
+                                    rawText = ""
+                                    imported = nil
+                                    error = nil
+                                }
+                                .buttonStyle(.kit(.slate, small: true))
+                                .accessibilityIdentifier("import.clear")
+                            }
+                        }
+
+                        TextEditor(text: $rawText)
+                            .font(.system(size: Metrics.textXS, design: .monospaced))
+                            .frame(minHeight: 120, maxHeight: 180)
+                            .scrollContentBackground(.hidden)
+                            .padding(8)
+                            .background(Palette.ink.color, in: .rect(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(Palette.dusk.color, lineWidth: 1)
+                            )
+                            .foregroundStyle(Palette.paper.color)
+                            .accessibilityLabel("Hand history text")
+                            .accessibilityIdentifier("import.editor")
+
+                        Button {
+                            Task { await parseHand(solveSpot: nil) }
+                        } label: {
+                            Label(
+                                loading && solvingSpot == nil ? "Parsing…" : "Parse & study hand",
+                                systemImage: "wand.and.stars"
+                            )
+                        }
+                        .buttonStyle(.kit(.amber, small: true, wide: true))
+                        .disabled(loading || rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("import.parse")
+                    }
+
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.redLight.color)
+                            .accessibilityIdentifier("import.error")
+                    }
+
+                    if let result = imported {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 6) {
+                                Tag(text: "Ephemeral", colour: Palette.gold, ink: Palette.ink)
+                                Tag(text: result.parsed.format.uppercased(), colour: Palette.blueDeep, ink: Palette.blueLight)
+                                Text("\(result.parsed.playerCount) players · \(result.parsed.potType.replacingOccurrences(of: "_", with: " "))")
+                                    .kitFont(Metrics.textXS)
+                                    .foregroundStyle(Palette.paperShade.text)
+                                Spacer()
+                            }
+
+                            Text(result.notice)
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.haze.text)
+
+                            if !result.parsed.warnings.isEmpty {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    ForEach(result.parsed.warnings, id: \.self) { warning in
+                                        Text("• \(warning)")
+                                            .kitFont(Metrics.textXS)
+                                            .foregroundStyle(Palette.gold.color)
+                                    }
+                                }
+                            }
+
+                            if let detail = CoachSolverWords.syntheticHandDetail(from: result.parsed, rawText: rawText) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Ephemeral replay")
+                                        .kitFont(Metrics.textS, weight: .bold)
+                                        .foregroundStyle(Palette.goldLight.color)
+                                    HandReplayView(detail: detail, roomy: false)
+                                        .padding(10)
+                                        .kitFrame(.inset)
+                                }
+                                .accessibilityIdentifier("import.replay")
+                            }
+
+                            if !result.spots.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Postflop study spots (\(result.spots.count))")
+                                        .kitFont(Metrics.textS, weight: .bold)
+                                        .foregroundStyle(Palette.goldLight.color)
+                                    ForEach(Array(result.spots.enumerated()), id: \.offset) { idx, spot in
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            HStack(spacing: 6) {
+                                                Tag(text: spot.street.capitalized, colour: Palette.ink, ink: Palette.goldLight)
+                                                Text(spot.board)
+                                                    .font(.system(size: Metrics.textS, weight: .semibold, design: .monospaced))
+                                                    .foregroundStyle(Palette.paper.color)
+                                                Spacer()
+                                                if let potBB = spot.startingPotBB {
+                                                    Text("Pot \(CoachCardView.formatDecimal(potBB)) BB")
+                                                        .kitFont(Metrics.textXS)
+                                                        .foregroundStyle(Palette.paperShade.text)
+                                                }
+                                            }
+                                            Text(spot.streetSummary)
+                                                .kitFont(Metrics.textXS)
+                                                .foregroundStyle(Palette.mist.text)
+                                            if spot.solvableHeadsUp {
+                                                Button {
+                                                    Task { await parseHand(solveSpot: idx) }
+                                                } label: {
+                                                    Label(
+                                                        solvingSpot == idx ? "Solving…" : result.solvedSpotIndex == idx ? "Re-solve spot" : "Solve with feltprep-engine",
+                                                        systemImage: "cpu"
+                                                    )
+                                                }
+                                                .buttonStyle(.kit(result.solvedSpotIndex == idx ? .slate : .blue, small: true, wide: true))
+                                                .disabled(loading)
+                                                .accessibilityIdentifier("import.spot.solve.\(idx)")
+                                            } else if let reason = spot.unsolvableReason {
+                                                Text(reason)
+                                                    .kitFont(Metrics.textXS)
+                                                    .foregroundStyle(Palette.haze.text)
+                                            }
+                                        }
+                                        .padding(10)
+                                        .kitFrame(.inset)
+                                        .accessibilityIdentifier("import.spot.\(idx)")
+                                    }
+                                }
+                            } else {
+                                Text("No postflop study spots were found in this hand.")
+                                    .kitFont(Metrics.textS)
+                                    .foregroundStyle(Palette.paperShade.text)
+                            }
+
+                            if let solved = result.solvedSpot {
+                                CoachSolverSection(solver: solved)
+                            }
+                        }
+                        .accessibilityIdentifier("import.result")
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Paste hand")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("import.done")
+                }
+            }
+            .kitPage()
+        }
+        .accessibilityIdentifier("import.sheet")
+    }
+
+    private func parseHand(solveSpot: Int?) async {
+        loading = true
+        solvingSpot = solveSpot
+        error = nil
+        defer {
+            loading = false
+            solvingSpot = nil
+        }
+        do {
+            imported = try await client.importPracticeHand(text: rawText, solveSpot: solveSpot)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 }

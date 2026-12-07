@@ -8,17 +8,112 @@ import Observation
 // build's, sent through Apple's sandbox) or a production one (TestFlight and the App
 // Store), and is taken back when they turn them off, sign out or delete the guest.
 
+/// Extended push preferences adding opt-in `club` game alerts (`push_settings.club`, P14.3)
+/// without modifying generated `ProtocolV2.PushPreferences`.
+public struct ExtendedPushPreferences: Codable, Sendable, Hashable {
+    public var turn: Bool
+    public var friends: Bool
+    public var invites: Bool
+    public var club: Bool
+
+    public init(turn: Bool, friends: Bool, invites: Bool, club: Bool = false) {
+        self.turn = turn
+        self.friends = friends
+        self.invites = invites
+        self.club = club
+    }
+
+    public init(base: PushPreferences, club: Bool = false) {
+        self.turn = base.turn
+        self.friends = base.friends
+        self.invites = base.invites
+        self.club = club
+    }
+
+    public var base: PushPreferences {
+        PushPreferences(turn: turn, friends: friends, invites: invites)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case turn, friends, invites, club
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        turn = try c.decode(Bool.self, forKey: .turn)
+        friends = try c.decode(Bool.self, forKey: .friends)
+        invites = try c.decode(Bool.self, forKey: .invites)
+        club = try c.decodeIfPresent(Bool.self, forKey: .club) ?? false
+    }
+}
+
+/// Extended `GET /api/push` response decoding `preferences.club` (P14.3).
+public struct ExtendedPushConfigResponse: Codable, Sendable, Hashable {
+    public var webKey: String?
+    public var apns: Bool
+    public var preferences: ExtendedPushPreferences
+    public var subscriptions: Int
+
+    public init(webKey: String? = nil, apns: Bool, preferences: ExtendedPushPreferences, subscriptions: Int) {
+        self.webKey = webKey
+        self.apns = apns
+        self.preferences = preferences
+        self.subscriptions = subscriptions
+    }
+
+    public init(base: PushConfigResponse, club: Bool = false) {
+        self.webKey = base.webKey
+        self.apns = base.apns
+        self.preferences = ExtendedPushPreferences(base: base.preferences, club: club)
+        self.subscriptions = base.subscriptions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case webKey = "web_key"
+        case apns
+        case preferences
+        case subscriptions
+    }
+}
+
 /// What `AppPush` asks of the server: `APIClient`, or a test's stand-in.
 public protocol PushService: Sendable {
     func pushConfig() async throws -> PushConfigResponse
     func subscribeApns(token: String, sandbox: Bool) async throws -> PushConfigResponse
     func unsubscribePush(endpoint: String) async throws -> PushConfigResponse
     func setPushPreferences(_ preferences: PushPreferences) async throws -> PushConfigResponse
+    func extendedPushConfig() async throws -> ExtendedPushConfigResponse
+    func subscribeApnsExtended(token: String, sandbox: Bool) async throws -> ExtendedPushConfigResponse
+    func unsubscribePushExtended(endpoint: String) async throws -> ExtendedPushConfigResponse
+    func setExtendedPushPreferences(_ preferences: ExtendedPushPreferences) async throws -> ExtendedPushConfigResponse
+}
+
+public extension PushService {
+    func extendedPushConfig() async throws -> ExtendedPushConfigResponse {
+        ExtendedPushConfigResponse(base: try await pushConfig())
+    }
+
+    func subscribeApnsExtended(token: String, sandbox: Bool) async throws -> ExtendedPushConfigResponse {
+        ExtendedPushConfigResponse(base: try await subscribeApns(token: token, sandbox: sandbox))
+    }
+
+    func unsubscribePushExtended(endpoint: String) async throws -> ExtendedPushConfigResponse {
+        ExtendedPushConfigResponse(base: try await unsubscribePush(endpoint: endpoint))
+    }
+
+    func setExtendedPushPreferences(_ preferences: ExtendedPushPreferences) async throws -> ExtendedPushConfigResponse {
+        ExtendedPushConfigResponse(base: try await setPushPreferences(preferences.base), club: preferences.club)
+    }
 }
 
 extension APIClient: PushService {
     /// `GET /api/push`: what the server offers, and what this player chose.
     public func pushConfig() async throws -> PushConfigResponse {
+        try await send("GET", "/api/push")
+    }
+
+    /// `GET /api/push` decoding opt-in `club` game alerts (P14.3).
+    public func extendedPushConfig() async throws -> ExtendedPushConfigResponse {
         try await send("GET", "/api/push")
     }
 
@@ -29,13 +124,30 @@ extension APIClient: PushService {
             body: PushSubscribeRequest(kind: .apns, endpoint: token, sandbox: sandbox ? true : nil))
     }
 
+    public func subscribeApnsExtended(token: String, sandbox: Bool) async throws -> ExtendedPushConfigResponse {
+        try await send(
+            "POST", "/api/push/subscriptions",
+            body: PushSubscribeRequest(kind: .apns, endpoint: token, sandbox: sandbox ? true : nil))
+    }
+
     /// `POST /api/push/unsubscribe`: forget this phone's token.
     public func unsubscribePush(endpoint: String) async throws -> PushConfigResponse {
         try await send("POST", "/api/push/unsubscribe", body: PushUnsubscribeRequest(endpoint: endpoint))
     }
 
+    public func unsubscribePushExtended(endpoint: String) async throws -> ExtendedPushConfigResponse {
+        try await send("POST", "/api/push/unsubscribe", body: PushUnsubscribeRequest(endpoint: endpoint))
+    }
+
     /// `PUT /api/push/preferences`.
     public func setPushPreferences(_ preferences: PushPreferences) async throws -> PushConfigResponse {
+        try await send("PUT", "/api/push/preferences", body: preferences)
+    }
+
+    /// `PUT /api/push/preferences` including opt-in `club` alerts (P14.3).
+    public func setExtendedPushPreferences(_ preferences: ExtendedPushPreferences) async throws
+        -> ExtendedPushConfigResponse
+    {
         try await send("PUT", "/api/push/preferences", body: preferences)
     }
 }
@@ -58,7 +170,7 @@ public protocol PushPermission {
 public final class AppPush {
     /// The app's own words for its settings.
     public static let note =
-        "Notifications come only to the phones you turn them on in: when about 10 seconds of your turn are left while you are away from the table, when someone asks to be your friend, and when a friend invites you to a table. Nothing else, and nothing is ever sold or shown to anyone else."
+        "Notifications come only to the phones you turn them on in: when about 10 seconds of your turn are left while you are away from the table, when someone asks to be your friend, when a friend invites you to a table, and (if turned on) when a home-game club opens a game. Nothing else, and nothing is ever sold or shown to anyone else."
     public static let denied = "Notifications are off for RiverMind in the phone’s Settings; allow them there first."
 
     /// Whether the server offers the app's notifications.
@@ -67,6 +179,8 @@ public final class AppPush {
     public private(set) var enabled: Bool
     /// Which kinds the player wants, as the server keeps them for every device of theirs.
     public private(set) var preferences: PushPreferences?
+    /// Opt-in Home-Game Club game alerts (`push_settings.club`, P14.3).
+    public private(set) var clubAlerts: Bool = false
     public private(set) var token: String?
     public private(set) var error: String?
     private let service: any PushService
@@ -87,7 +201,7 @@ public final class AppPush {
     /// Look at what the server offers; when it offers APNs and the person turned them on
     /// here, register again (the token can change, and the server may have forgotten it).
     public func start() async {
-        guard let config = try? await service.pushConfig() else { return }
+        guard let config = try? await service.extendedPushConfig() else { return }
         apply(config)
         guard offered, enabled else { return }
         if await permission.request() { permission.register() } else { setEnabled(false) }
@@ -115,12 +229,26 @@ public final class AppPush {
 
     /// Change which kinds come, for every device of the player's.
     public func set(_ preferences: PushPreferences) async {
+        await setExtended(ExtendedPushPreferences(base: preferences, club: clubAlerts))
+    }
+
+    /// Change the opt-in Club games notification toggle (`push_settings.club`, P14.3).
+    public func setClub(_ on: Bool) async {
+        let base = preferences ?? PushPreferences(turn: true, friends: true, invites: true)
+        await setExtended(ExtendedPushPreferences(base: base, club: on))
+    }
+
+    /// Change all notification preferences including `club` (P14.3).
+    public func setExtended(_ extended: ExtendedPushPreferences) async {
         let before = self.preferences
-        self.preferences = preferences
+        let beforeClub = self.clubAlerts
+        self.preferences = extended.base
+        self.clubAlerts = extended.club
         do {
-            apply(try await service.setPushPreferences(preferences))
+            apply(try await service.setExtendedPushPreferences(extended))
         } catch {
             self.preferences = before
+            self.clubAlerts = beforeClub
             self.error = error.localizedDescription
         }
     }
@@ -131,7 +259,7 @@ public final class AppPush {
         token = hex
         guard offered, enabled else { return }
         do {
-            apply(try await service.subscribeApns(token: hex, sandbox: sandbox))
+            apply(try await service.subscribeApnsExtended(token: hex, sandbox: sandbox))
         } catch {
             self.error = error.localizedDescription
         }
@@ -148,13 +276,14 @@ public final class AppPush {
 
     private func forget() async {
         guard let token else { return }
-        if let config = try? await service.unsubscribePush(endpoint: token) { apply(config) }
+        if let config = try? await service.unsubscribePushExtended(endpoint: token) { apply(config) }
         self.token = nil
     }
 
-    private func apply(_ config: PushConfigResponse) {
+    private func apply(_ config: ExtendedPushConfigResponse) {
         offered = config.apns
-        preferences = config.preferences
+        preferences = config.preferences.base
+        clubAlerts = config.preferences.club
     }
 
     private func setEnabled(_ on: Bool) {
@@ -171,6 +300,8 @@ public enum AppRoute: Sendable, Hashable {
     case table(String)
     /// Open the friends screen (`/friends`).
     case friends
+    /// Open Home-Game Clubs (`/clubs` or `/clubs?club=<id>`).
+    case clubs(String?)
 
     public static func parse(_ url: URL) -> AppRoute? {
         parse(url.absoluteString)
@@ -193,6 +324,11 @@ public enum AppRoute: Sendable, Hashable {
         let path = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         if path == "friends" {
             return .friends
+        }
+        if path == "clubs" {
+            let clubID = components.queryItems?.first(where: { $0.name == "club" })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return .clubs((clubID?.isEmpty == false) ? clubID : nil)
         }
         return nil
     }
