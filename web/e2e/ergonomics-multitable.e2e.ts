@@ -84,7 +84,8 @@ test('switches to BB mode, uses street-aware presets, ±BB steppers, mouse wheel
 	await expect(bbCheck).toBeChecked();
 	const pre1 = page.getByLabel('Preflop preset 1 in big blinds');
 	await pre1.fill('2.5');
-	await pre1.dispatchEvent('change');
+	await pre1.blur();
+	await expect(pre1).toHaveValue('2.5');
 	await page.getByRole('button', { name: 'Reset presets' }).click();
 	await expect(pre1).toHaveValue('2');
 	await bbCheck.uncheck();

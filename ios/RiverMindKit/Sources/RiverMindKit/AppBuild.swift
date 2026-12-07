@@ -14,7 +14,7 @@ import Foundation
 /// `web/src/lib/server/api/app-sessions/`, which the server's tests replay
 /// (`AppSessionRecordingTests.swift`, AGENTS.md).
 public enum AppBuild {
-    public static let number = 19
+    public static let number = 20
 
     /// The header the server reads the kind of client from.
     public static let clientHeaderName = "RiverMind-Client"

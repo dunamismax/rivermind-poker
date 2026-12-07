@@ -392,7 +392,7 @@ struct HandDetailView: View {
     @State private var exportError: String?
 
     var body: some View {
-        ScrollView {
+        ScrollView(.vertical, showsIndicators: true) {
             if let detail = model.open, detail.hand.handID == handID {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(HandWords.meta(detail.hand))
@@ -768,7 +768,7 @@ struct HandExportSheet: View {
                         .accessibilityIdentifier("hand.export.copy")
                     }
 
-                    ScrollView {
+                    ScrollView(.vertical, showsIndicators: true) {
                         Text(file.content)
                             .kitFont(Metrics.textXS, design: .monospaced)
                             .foregroundStyle(Palette.paper.color)

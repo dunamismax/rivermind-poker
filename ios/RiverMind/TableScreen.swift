@@ -1252,7 +1252,7 @@ struct ReviewPanel: View {
             .font(.system(size: Metrics.textS))
             .lineLimit(1)
             .accessibilityIdentifier("review.line")
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: true) {
                 HandReplayView(
                     detail: detail,
                     client: lobby.client,

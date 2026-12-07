@@ -129,7 +129,7 @@ test('shows made-hand readout, stable seat plate on action pills, time bank, ric
 
 	// Enriched hand log records dealt board cards (Flop: ...) and pot winner/amount lines.
 	const log = page.getByRole('region', { name: 'Hand log' });
-	await expect(log).toContainText(/Flop: [2-9TJQKA][♠♥♦♣]/);
+	await expect(log).toContainText(/Flop: (?:10|[2-9TJQKA])[♠♥♦♣]/);
 	await expect(log).toContainText(/(wins|split) [\d,]+/);
 	await noOverflow(page);
 	expect(cspViolations).toEqual([]);
