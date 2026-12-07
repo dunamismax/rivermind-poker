@@ -411,6 +411,18 @@ struct HandDetailView: View {
     @State private var exportError: String?
 
     var body: some View {
+        scrollContent
+            .navigationTitle(navigationTitleText)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbarItems }
+            .sheet(isPresented: $showingBookmarkEditor) { bookmarkSheet }
+            .sheet(isPresented: $showingExportSheet) { exportSheet }
+            .task(id: handID) { await loadHand() }
+            .kitPage()
+            .accessibilityIdentifier("hand.detail")
+    }
+
+    private var scrollContent: some View {
         ScrollView(.vertical, showsIndicators: true) {
             if let detail = model.open, detail.hand.handID == handID {
                 detailContent(detail)
@@ -422,29 +434,29 @@ struct HandDetailView: View {
                 ProgressView().padding(40)
             }
         }
-        .navigationTitle(navigationTitleText)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { toolbarItems }
-        .sheet(isPresented: $showingBookmarkEditor) {
-            BookmarkEditorSheet(
-                initial: model.openBookmark,
-                onSave: { tags, note in
-                    _ = try await model.saveBookmark(handID: handID, tags: tags, note: note)
-                },
-                onDelete: model.openBookmark != nil
-                    ? { try await model.deleteBookmark(handID: handID) }
-                    : nil
-            )
+    }
+
+    private var bookmarkSheet: some View {
+        var deleteAction: (() async throws -> Void)?
+        if model.openBookmark != nil {
+            deleteAction = { try await model.deleteBookmark(handID: handID) }
         }
-        .sheet(isPresented: $showingExportSheet) {
-            HandExportSheet(model: model, handID: handID, initialFile: defaultExport)
-        }
-        .task(id: handID) {
-            await model.show(handID)
-            defaultExport = try? await model.exportHand(handID, format: .pokerstars)
-        }
-        .kitPage()
-        .accessibilityIdentifier("hand.detail")
+        return BookmarkEditorSheet(
+            initial: model.openBookmark,
+            onSave: { tags, note in
+                _ = try await model.saveBookmark(handID: handID, tags: tags, note: note)
+            },
+            onDelete: deleteAction
+        )
+    }
+
+    private var exportSheet: some View {
+        HandExportSheet(model: model, handID: handID, initialFile: defaultExport)
+    }
+
+    private func loadHand() async {
+        await model.show(handID)
+        defaultExport = try? await model.exportHand(handID, format: .pokerstars)
     }
 
     private var navigationTitleText: String {
