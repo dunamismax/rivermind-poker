@@ -12,6 +12,7 @@
 	import {
 		ApiError,
 		deleteHandBookmark,
+		fetchAccount,
 		fetchConfig,
 		fetchHand,
 		fetchHandExport,
@@ -41,6 +42,7 @@
 		type HandStudioSummary
 	} from '#lib/nl/hand-studio.ts';
 	import { NO_STATS, STATS_NOTE, STATS_TITLE, practiceLine, statLines } from '#lib/nl/stats.ts';
+	import { playerNotes } from '#lib/nl/notes.svelte.ts';
 	import type { StatsResponse } from '#lib/protocol-v2.ts';
 
 	const DEFAULT_STAKES = ['25/50', '50/100', '100/200', '500/1000'];
@@ -169,6 +171,9 @@
 					.catch(() => {
 						// Defaults still work cleanly without config.
 					});
+				fetchAccount()
+					.then((a) => playerNotes.sync(a.signed_in))
+					.catch(() => playerNotes.sync(false));
 			}
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);

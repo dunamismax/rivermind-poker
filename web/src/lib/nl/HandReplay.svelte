@@ -26,11 +26,14 @@
 		streetJumpTargets
 	} from './hand-studio.ts';
 	import { buildReplay, stageOf, stepForKey } from './replay.ts';
+	import { NOTE_TAG_META, noteTooltip } from './notes.ts';
+	import { playerNotes } from './notes.svelte.ts';
 
 	let {
 		detail,
 		roomy = false,
 		lifelikeAvailable = false,
+		seatRefs = null,
 		onreplay
 	}: {
 		detail: HandDetail;
@@ -38,6 +41,8 @@
 		roomy?: boolean;
 		/** Whether the server currently serves `RiverMind Lifelike` for heads-up replay setup. */
 		lifelikeAvailable?: boolean;
+		/** Optional live `seat -> public ref` map from an open table for note/tag lookup (P14.2). */
+		seatRefs?: Readonly<Record<number, string>> | null;
 		/** Optional override for "Play it again from here" (used inside the table's review panel). */
 		onreplay?: (actionIndex: number, bot?: string) => Promise<void> | void;
 	} = $props();
@@ -399,6 +404,14 @@
 			{@const acting = step.acting === seat.seat}
 			{@const startStack = startingStacks.get(seat.seat) ?? null}
 			{@const liveStack = liveSeatStack(step, seat.seat, startingStacks)}
+			{@const seatNote = playerNotes.forSeat({
+				ref: seatRefs?.[seat.seat] ?? (seat as { ref?: string | null }).ref ?? null,
+				name: seat.name,
+				kind: seat.kind,
+				you: seat.you
+			})}
+			{@const noteTagMeta = seatNote?.tag ? NOTE_TAG_META[seatNote.tag] : null}
+			{@const seatNoteHint = noteTooltip(seatNote)}
 			<li
 				class={[
 					'grid items-center border-b-2 border-deep-slate px-2 py-2',
@@ -422,6 +435,30 @@
 						>
 							{seat.name}
 						</span>
+						{#if noteTagMeta}
+							<span
+								class={[
+									'note-tag inline-flex items-center gap-1 rounded-[4px] border px-2 text-xs',
+									noteTagMeta.badgeClass
+								]}
+								data-note-tag={noteTagMeta.id}
+								title={seatNoteHint ?? noteTagMeta.description}
+							>
+								<span
+									class={['inline-block size-3 rounded-full', noteTagMeta.dotClass]}
+									aria-hidden="true"
+								></span>
+								{noteTagMeta.label}
+							</span>
+						{:else if seatNoteHint}
+							<span
+								class="note-tag inline-flex items-center gap-1 rounded-[4px] border border-gold bg-ink px-2 text-xs text-gold-light"
+								data-note-tag="note"
+								title={seatNoteHint}
+							>
+								Note
+							</span>
+						{/if}
 						{#if seat.kind === 'bot'}<span class={tag}>Bot</span>{/if}
 						{#if seat.you}<span class={goldTag}>You</span>{/if}
 						{#if detail.button === seat.seat}<span class={tag}>Button</span>{/if}

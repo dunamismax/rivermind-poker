@@ -137,6 +137,7 @@ export interface TableConnection {
 	readonly status: ConnectionStatus;
 	readonly clockOffset: number;
 	readonly balance: number | null;
+	readonly signedIn: boolean;
 	readonly relations: RelationItem[];
 	madePrivate: string | null;
 	act(action: ActionKind, amount?: number): boolean;
@@ -215,6 +216,8 @@ export class NlConnection implements TableConnection {
 	player = $state<Player | null>(null);
 	/** Play chips in the wallet, not counting chips at the table (P4.2). */
 	balance = $state<number | null>(null);
+	/** Whether the current session is signed in to an account (P11.1, P14.2). */
+	signedIn = $state(false);
 	/** Active / focused table ID in this tab (`null` when no tables are open). */
 	tableId = $state<string | null>(null);
 	/** Ordered open tables in this tab (up to `MAX_OPEN_TABLES`, P13.4). */
@@ -584,6 +587,7 @@ export class NlConnection implements TableConnection {
 		const session = await startSession(legacy?.token ?? null, this.#fetch);
 		this.player = { player_id: session.player_id, name: session.name };
 		this.balance = session.balance;
+		this.signedIn = session.signed_in === true;
 		if (legacy) this.#remove(this.#storage, LEGACY_PLAYER_KEY);
 	}
 
@@ -1112,6 +1116,9 @@ class ScopedTableConnection implements TableConnection {
 	}
 	get balance() {
 		return this.#parent.balance;
+	}
+	get signedIn() {
+		return this.#parent.signedIn;
 	}
 	get relations() {
 		return this.#parent.relations;

@@ -1,12 +1,21 @@
 <script lang="ts">
-	// Your analytics (P11.3): the stats of /hands and more, from the same wallet hands: what
-	// play has won hand by hand, 3-bets, showdowns, aggression by street, the figures by
-	// position, the biggest pots won, runs of hands and play-money milestones.
+	// Your analytics (P11.3, P15.2): deep leak analytics from your wallet hands —
+	// filterable by window, stakes, table size and opponent mix; multi-series results
+	// graph (Net, All-in EV, Showdown blue line, Non-showdown red line); all 10 expanded
+	// leak metrics; HU vs 6/9-max positional split; street AF/AFq; biggest pots;
+	// individual tournament history; and play-money milestones.
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
-	import { ApiError, fetchAnalytics, startSession } from '#lib/nl/api.ts';
+	import {
+		ApiError,
+		fetchAnalytics,
+		fetchConfig,
+		fetchTournamentHistory,
+		startSession
+	} from '#lib/nl/api.ts';
 	import ResultsGraph from '#lib/nl/ResultsGraph.svelte';
+	import TournamentHistorySection from '#lib/nl/TournamentHistorySection.svelte';
 	import { NO_STATS, practiceLine, statLines } from '#lib/nl/stats.ts';
 	import {
 		ANALYTICS_NOTE,
@@ -15,22 +24,70 @@
 		BADGES_NOTE,
 		BADGES_TITLE,
 		NO_POTS,
-		positionRows,
 		potLine,
 		POSITIONS_TITLE,
 		POTS_TITLE,
 		streakLines,
-		streetRows,
 		STREETS_TITLE
 	} from '#lib/nl/analytics.ts';
-	import type { AnalyticsResponse } from '#lib/protocol-v2.ts';
+	import {
+		defaultAnalyticsFilters,
+		evSummaryLines,
+		extendedStreetRows,
+		hasActiveAnalyticsFilter,
+		leakLines,
+		LEAKS_NOTE,
+		LEAKS_TITLE,
+		NO_FILTERED_STATS,
+		positionRowsFrom,
+		STATS_OPPONENT_LABELS,
+		STATS_OPPONENTS,
+		STATS_SIZE_LABELS,
+		STATS_SIZES,
+		STATS_WINDOW_LABELS,
+		STATS_WINDOWS,
+		type AnalyticsFilters,
+		type ExtendedAnalyticsResponse
+	} from '#lib/nl/deep-analytics.ts';
+	import type { TournamentHistoryResponse } from '#lib/protocol-v2.ts';
 
-	let analytics = $state<AnalyticsResponse | null>(null);
+	const DEFAULT_STAKES = ['25/50', '50/100', '100/200', '500/1000'];
+
+	let analytics = $state<ExtendedAnalyticsResponse | null>(null);
+	let tournamentHistory = $state<TournamentHistoryResponse | null>(null);
+	let stakesOptions = $state<string[]>(DEFAULT_STAKES);
+	let filters = $state<AnalyticsFilters>(defaultAnalyticsFilters());
+	let loading = $state(true);
 	let error = $state<string | null>(null);
+	let requestSeq = 0;
+
+	const filtered = $derived(hasActiveAnalyticsFilter(filters));
 	const stats = $derived(analytics ? statLines(analytics.stats) : []);
 	const more = $derived(analytics ? analyticsLines(analytics) : []);
-	const positions = $derived(analytics ? positionRows(analytics) : []);
-	const streets = $derived(analytics ? streetRows(analytics) : []);
+	const evLines = $derived(analytics ? evSummaryLines(analytics) : []);
+	const leaks = $derived(analytics ? leakLines(analytics) : []);
+	const huPositions = $derived(
+		analytics?.hu_positions ? positionRowsFrom(analytics.hu_positions, true) : []
+	);
+	const ringPositions = $derived(
+		analytics ? positionRowsFrom(analytics.ring_positions ?? analytics.positions, false) : []
+	);
+	const huHands = $derived(
+		(analytics?.hu_positions ?? []).reduce((sum, row) => sum + row.hands, 0)
+	);
+	const ringHands = $derived(
+		(analytics?.ring_positions ?? analytics?.positions ?? []).reduce(
+			(sum, row) => sum + row.hands,
+			0
+		)
+	);
+	const showHuTable = $derived(
+		huPositions.length > 0 && (filters.size === 'hu' || (filters.size === 'all' && huHands > 0))
+	);
+	const showRingTable = $derived(
+		filters.size !== 'hu' && (ringHands > 0 || filters.size !== 'all' || !showHuTable)
+	);
+	const streets = $derived(analytics ? extendedStreetRows(analytics) : []);
 	const streaks = $derived(analytics ? streakLines(analytics.streaks) : []);
 	const pots = $derived(analytics?.biggest_pots ?? []);
 	const badges = $derived(analytics?.badges ?? []);
@@ -40,19 +97,70 @@
 	const heading = 'mb-4 text-m text-gold text-shadow-ink';
 	const when = (at: number) =>
 		new Date(at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+	const toneClass = (tone?: 'gold' | 'blue' | 'red' | 'green' | 'neutral') =>
+		tone === 'gold'
+			? 'text-gold'
+			: tone === 'blue'
+				? 'text-blue-light'
+				: tone === 'red'
+					? 'text-red-light'
+					: tone === 'green'
+						? 'text-green-light'
+						: 'text-paper';
 
-	onMount(async () => {
+	async function loadAnalytics(snapshot: AnalyticsFilters, withMeta = false) {
+		const seq = ++requestSeq;
+		loading = true;
+		error = null;
 		try {
+			let data: ExtendedAnalyticsResponse;
 			try {
-				analytics = await fetchAnalytics();
+				data = await fetchAnalytics(fetch, snapshot);
 			} catch (e) {
 				if (!(e instanceof ApiError) || e.status !== 401) throw e;
 				await startSession();
-				analytics = await fetchAnalytics();
+				data = await fetchAnalytics(fetch, snapshot);
+			}
+			if (seq !== requestSeq) return;
+			analytics = data;
+			if (withMeta) {
+				fetchConfig()
+					.then((c) => {
+						if (c.stakes.length) {
+							stakesOptions = c.stakes.map((s) => `${s.small_blind}/${s.big_blind}`);
+						}
+					})
+					.catch(() => {
+						// Default stakes options remain available.
+					});
+				fetchTournamentHistory()
+					.then((h) => {
+						tournamentHistory = h;
+					})
+					.catch(() => {
+						// Tournament history is non-blocking.
+					});
 			}
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			if (seq === requestSeq) {
+				error = e instanceof Error ? e.message : String(e);
+			}
+		} finally {
+			if (seq === requestSeq) loading = false;
 		}
+	}
+
+	function applyFilters() {
+		void loadAnalytics({ ...filters });
+	}
+
+	function clearFilters() {
+		filters = defaultAnalyticsFilters();
+		void loadAnalytics({ ...filters });
+	}
+
+	onMount(() => {
+		void loadAnalytics({ ...filters }, true);
 	});
 </script>
 
@@ -70,13 +178,92 @@
 	<section class="intro {panel}">
 		<h2 class={heading}>{ANALYTICS_TITLE}</h2>
 		<p>{ANALYTICS_NOTE}{practice ? ` ${practice}` : ''}</p>
+		<form
+			class="analytics-filters mt-5 grid grid-cols-4 gap-3 lt-600:grid-cols-2"
+			aria-label="Filter analytics"
+			onsubmit={(e) => {
+				e.preventDefault();
+				applyFilters();
+			}}
+		>
+			<label class="grid min-w-0 gap-1">
+				<span class="text-xs text-paper-shade">Window</span>
+				<select
+					class="ui-field min-w-0 w-full"
+					name="window"
+					aria-label="Time window"
+					bind:value={filters.window}
+					onchange={applyFilters}
+				>
+					{#each STATS_WINDOWS as w (w)}
+						<option value={w}>{STATS_WINDOW_LABELS[w]}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="grid min-w-0 gap-1">
+				<span class="text-xs text-paper-shade">Stakes</span>
+				<select
+					class="ui-field min-w-0 w-full"
+					name="stakes"
+					aria-label="Stakes"
+					bind:value={filters.stakes}
+					onchange={applyFilters}
+				>
+					<option value="">All stakes</option>
+					{#each stakesOptions as s (s)}
+						<option value={s}>{s}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="grid min-w-0 gap-1">
+				<span class="text-xs text-paper-shade">Table size</span>
+				<select
+					class="ui-field min-w-0 w-full"
+					name="size"
+					aria-label="Table size"
+					bind:value={filters.size}
+					onchange={applyFilters}
+				>
+					{#each STATS_SIZES as sz (sz)}
+						<option value={sz}>{STATS_SIZE_LABELS[sz]}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="grid min-w-0 gap-1">
+				<span class="text-xs text-paper-shade">Opponents</span>
+				<select
+					class="ui-field min-w-0 w-full"
+					name="opponents"
+					aria-label="Opponents"
+					bind:value={filters.opponents}
+					onchange={applyFilters}
+				>
+					{#each STATS_OPPONENTS as opp (opp)}
+						<option value={opp}>{STATS_OPPONENT_LABELS[opp]}</option>
+					{/each}
+				</select>
+			</label>
+		</form>
+		{#if filtered}
+			<div class="mt-3 flex flex-wrap items-center justify-between gap-3 text-s text-paper-shade">
+				<span>Showing filtered hands</span>
+				<button type="button" class="ui-btn small" onclick={clearFilters}>Clear filters</button>
+			</div>
+		{/if}
 		{#if error}<p class="error mt-4 text-red-light" role="alert">{error}</p>{/if}
-		{#if !analytics && !error}<p class="mt-4" role="status">Loading…</p>{/if}
+		{#if loading && !error}<p class="mt-4 text-s text-paper-shade" role="status">Loading…</p>{/if}
 	</section>
 
 	{#if analytics}
 		{#if analytics.stats.hands === 0}
-			<section class={panel}><p>{NO_STATS}</p></section>
+			<section class={panel}>
+				<p>{filtered ? NO_FILTERED_STATS : NO_STATS}</p>
+				{#if filtered}
+					<p class="mt-4">
+						<button type="button" class="ui-btn small" onclick={clearFilters}>Clear filters</button>
+					</p>
+				{/if}
+			</section>
 		{:else}
 			<section class="figures {panel}" aria-label="Figures">
 				<dl class="grid grid-cols-4 gap-4 lt-600:grid-cols-3 lt-460:grid-cols-2">
@@ -87,59 +274,127 @@
 						</div>
 					{/each}
 				</dl>
+				<dl
+					class="ev-summary mt-4 grid grid-cols-4 gap-4 lt-600:grid-cols-2"
+					aria-label="All-in EV and showdown breakdown"
+				>
+					{#each evLines as line (line.key)}
+						<div class="ui-inset grid gap-1 px-4 py-3 text-center" title={line.about}>
+							<dt class="text-s text-paper-shade">{line.label}</dt>
+							<dd class={['stat-' + line.key, 'text-l', toneClass(line.tone)]}>{line.value}</dd>
+						</div>
+					{/each}
+				</dl>
 			</section>
 
 			<ResultsGraph points={analytics.graph} />
 
+			<section class="leaks {panel}" aria-label={LEAKS_TITLE}>
+				<h2 class={heading}>{LEAKS_TITLE}</h2>
+				<p class="mb-4 text-s text-paper-shade">{LEAKS_NOTE}</p>
+				<dl class="grid grid-cols-5 gap-3 lt-600:grid-cols-3 lt-460:grid-cols-2">
+					{#each leaks as line (line.key)}
+						<div class="ui-inset grid gap-1 px-3 py-3 text-center" title={line.about}>
+							<dt class="text-xs text-paper-shade">{line.label}</dt>
+							<dd class="leak-{line.key} text-m text-paper">{line.value}</dd>
+						</div>
+					{/each}
+				</dl>
+			</section>
+
 			<section class="positions {panel}" aria-label={POSITIONS_TITLE}>
 				<h2 class={heading}>{POSITIONS_TITLE}</h2>
-				<div class="overflow-x-auto">
-					<table class="w-full text-left text-s">
-						<thead class="text-paper-shade">
-							<tr>
-								<th scope="col" class="py-2 pr-4 font-[400]">Position</th>
-								<th scope="col" class="py-2 pr-4 text-right font-[400]">Hands</th>
-								<th scope="col" class="py-2 pr-4 text-right font-[400]">VPIP</th>
-								<th scope="col" class="py-2 pr-4 text-right font-[400]">PFR</th>
-								<th scope="col" class="py-2 text-right font-[400]">BB/100</th>
-							</tr>
-						</thead>
-						<tbody class="text-paper">
-							{#each positions as row (row.position)}
-								<tr class="border-t-2 border-deep-slate">
-									<th scope="row" class="py-2 pr-4 font-[400]">{row.name}</th>
-									<td class="py-2 pr-4 text-right">{row.hands}</td>
-									<td class="py-2 pr-4 text-right">{row.vpip}</td>
-									<td class="py-2 pr-4 text-right">{row.pfr}</td>
-									<td class="py-2 text-right">{row.bb}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
+				<div class="grid gap-6">
+					{#if showHuTable}
+						<div data-positions="hu">
+							<h3 class="mb-2 text-s text-gold-light">Heads-up (2 seats)</h3>
+							<div class="overflow-x-auto">
+								<table class="w-full text-left text-s">
+									<thead class="text-paper-shade">
+										<tr>
+											<th scope="col" class="py-2 pr-4 font-[400]">Position</th>
+											<th scope="col" class="py-2 pr-4 text-right font-[400]">Hands</th>
+											<th scope="col" class="py-2 pr-4 text-right font-[400]">VPIP</th>
+											<th scope="col" class="py-2 pr-4 text-right font-[400]">PFR</th>
+											<th scope="col" class="py-2 text-right font-[400]">BB/100</th>
+										</tr>
+									</thead>
+									<tbody class="text-paper">
+										{#each huPositions as row (row.position)}
+											<tr class="border-t-2 border-deep-slate">
+												<th scope="row" class="py-2 pr-4 font-[400]">{row.name}</th>
+												<td class="py-2 pr-4 text-right">{row.hands}</td>
+												<td class="py-2 pr-4 text-right">{row.vpip}</td>
+												<td class="py-2 pr-4 text-right">{row.pfr}</td>
+												<td class="py-2 text-right">{row.bb}</td>
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							</div>
+						</div>
+					{/if}
+					{#if showRingTable}
+						<div data-positions="ring">
+							<h3 class="mb-2 text-s text-gold-light">6/9-max (3–9 seats)</h3>
+							<div class="overflow-x-auto">
+								<table class="w-full text-left text-s">
+									<thead class="text-paper-shade">
+										<tr>
+											<th scope="col" class="py-2 pr-4 font-[400]">Position</th>
+											<th scope="col" class="py-2 pr-4 text-right font-[400]">Hands</th>
+											<th scope="col" class="py-2 pr-4 text-right font-[400]">VPIP</th>
+											<th scope="col" class="py-2 pr-4 text-right font-[400]">PFR</th>
+											<th scope="col" class="py-2 text-right font-[400]">BB/100</th>
+										</tr>
+									</thead>
+									<tbody class="text-paper">
+										{#each ringPositions as row (row.position)}
+											<tr class="border-t-2 border-deep-slate">
+												<th scope="row" class="py-2 pr-4 font-[400]">{row.name}</th>
+												<td class="py-2 pr-4 text-right">{row.hands}</td>
+												<td class="py-2 pr-4 text-right">{row.vpip}</td>
+												<td class="py-2 pr-4 text-right">{row.pfr}</td>
+												<td class="py-2 text-right">{row.bb}</td>
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							</div>
+						</div>
+					{/if}
 				</div>
 			</section>
 
 			<div class="grid grid-cols-2 gap-8 lt-600:grid-cols-1">
 				<section class="streets {panel}" aria-label={STREETS_TITLE}>
 					<h2 class={heading}>{STREETS_TITLE}</h2>
-					<table class="w-full text-left text-s">
-						<thead class="text-paper-shade">
-							<tr>
-								<th scope="col" class="py-2 pr-4 font-[400]">Street</th>
-								<th scope="col" class="py-2 pr-4 text-right font-[400]">Seen</th>
-								<th scope="col" class="py-2 text-right font-[400]" title="Aggression factor">AF</th>
-							</tr>
-						</thead>
-						<tbody class="text-paper">
-							{#each streets as row (row.street)}
-								<tr class="border-t-2 border-deep-slate">
-									<th scope="row" class="py-2 pr-4 font-[400]">{row.name}</th>
-									<td class="py-2 pr-4 text-right">{row.seen}</td>
-									<td class="py-2 text-right">{row.af}</td>
+					<div class="overflow-x-auto">
+						<table class="w-full text-left text-s">
+							<thead class="text-paper-shade">
+								<tr>
+									<th scope="col" class="py-2 pr-4 font-[400]">Street</th>
+									<th scope="col" class="py-2 pr-4 text-right font-[400]">Seen</th>
+									<th scope="col" class="py-2 pr-4 text-right font-[400]" title="Aggression factor">
+										AF
+									</th>
+									<th scope="col" class="py-2 text-right font-[400]" title="Aggression frequency">
+										AFq
+									</th>
 								</tr>
-							{/each}
-						</tbody>
-					</table>
+							</thead>
+							<tbody class="text-paper">
+								{#each streets as row (row.street)}
+									<tr class="border-t-2 border-deep-slate">
+										<th scope="row" class="py-2 pr-4 font-[400]">{row.name}</th>
+										<td class="py-2 pr-4 text-right">{row.seen}</td>
+										<td class="py-2 pr-4 text-right">{row.af}</td>
+										<td class="py-2 text-right">{row.afq}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
 					<ul class="mt-6 grid gap-1 text-s">
 						{#each streaks as line (line)}<li>{line}</li>{/each}
 					</ul>
@@ -168,6 +423,10 @@
 					{/if}
 				</section>
 			</div>
+		{/if}
+
+		{#if tournamentHistory}
+			<TournamentHistorySection history={tournamentHistory} />
 		{/if}
 
 		<section class="badges {panel}" aria-label={BADGES_TITLE}>

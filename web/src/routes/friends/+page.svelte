@@ -12,7 +12,8 @@
 		dismissFriendInvite,
 		fetchFriends,
 		removeFriend,
-		startSession
+		startSession,
+		type ExtendedFriendsResponse
 	} from '#lib/nl/api.ts';
 	import {
 		ADD_LABEL,
@@ -23,9 +24,8 @@
 		inviteText,
 		NO_FRIENDS
 	} from '#lib/nl/friends.ts';
-	import type { FriendsResponse } from '#lib/protocol-v2.ts';
 
-	let list = $state<FriendsResponse | null>(null);
+	let list = $state<ExtendedFriendsResponse | null>(null);
 	let error = $state<string | null>(null);
 	let name = $state('');
 	let busy = $state(false);
@@ -36,7 +36,7 @@
 	const panel = 'ui-panel px-8 pt-6 pb-8 lt-600:px-4';
 	const heading = 'mb-4 text-m text-gold text-shadow-ink';
 
-	async function run(task: () => Promise<FriendsResponse>, done?: string) {
+	async function run(task: () => Promise<ExtendedFriendsResponse>, done?: string) {
 		busy = true;
 		error = null;
 		notice = null;
@@ -162,7 +162,15 @@
 									{friendLine(friend)}
 								</span>
 							</span>
-							<span class="flex gap-3">
+							<span class="flex flex-wrap gap-3">
+								{#if friend.status === 'friends' && friend.table_id}
+									<a
+										class="ui-btn small gold watch-friend"
+										href="{resolve('/')}?table={encodeURIComponent(friend.table_id)}"
+									>
+										Watch / Join
+									</a>
+								{/if}
 								{#if friend.status === 'incoming'}
 									<button
 										type="button"

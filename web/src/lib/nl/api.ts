@@ -4,7 +4,7 @@
 
 import type {
 	AccountResponse,
-	AnalyticsResponse,
+	Friend,
 	FriendInviteRequest,
 	FriendRequest,
 	FriendsResponse,
@@ -60,6 +60,17 @@ import {
 	type HandStudioFilters,
 	type HandStudioListResponse
 } from './hand-studio.ts';
+import {
+	analyticsFilterParams,
+	type AnalyticsFilters,
+	type ExtendedAnalyticsResponse
+} from './deep-analytics.ts';
+import {
+	sanitizeNoteRecord,
+	type NoteImportItem,
+	type PlayerNoteRecord,
+	type PlayerNoteTag
+} from './notes.ts';
 
 export class ApiError extends Error {
 	constructor(
@@ -482,22 +493,34 @@ export async function removeRelation(
 // Hand histories (P4.6): the hands this player was dealt into.
 
 /** This player's finished hands, newest first; `before` (a hand id) asks for the next page. */
-/** The guest's competitive stats (P6.2). */
-export async function fetchStats(fetcher: typeof fetch = fetch): Promise<StatsResponse> {
-	const value = await body(await fetcher('/api/stats', { credentials: 'same-origin' }));
+/** The guest's competitive stats (P6.2, P15.2). */
+export async function fetchStats(
+	fetcher: typeof fetch = fetch,
+	filters: Partial<AnalyticsFilters> = {}
+): Promise<StatsResponse> {
+	const query = analyticsFilterParams(filters);
+	const suffix = query.size ? `?${query}` : '';
+	const value = await body(await fetcher(`/api/stats${suffix}`, { credentials: 'same-origin' }));
 	if (!isRecord(value) || typeof value.hands !== 'number' || typeof value.net !== 'number') {
 		throw new ApiError('Unexpected /api/stats response', 200);
 	}
 	return value as unknown as StatsResponse;
 }
 
-/** The deeper figures (P11.3), from the same hands as the stats. */
-export async function fetchAnalytics(fetcher: typeof fetch = fetch): Promise<AnalyticsResponse> {
-	const value = await body(await fetcher('/api/analytics', { credentials: 'same-origin' }));
+/** The deeper figures (P11.3, P15.2), from the same hands as the stats. */
+export async function fetchAnalytics(
+	fetcher: typeof fetch = fetch,
+	filters: Partial<AnalyticsFilters> = {}
+): Promise<ExtendedAnalyticsResponse> {
+	const query = analyticsFilterParams(filters);
+	const suffix = query.size ? `?${query}` : '';
+	const value = await body(
+		await fetcher(`/api/analytics${suffix}`, { credentials: 'same-origin' })
+	);
 	if (!isRecord(value) || !isRecord(value.stats) || !Array.isArray(value.graph)) {
 		throw new ApiError('Unexpected /api/analytics response', 200);
 	}
-	return value as unknown as AnalyticsResponse;
+	return value as unknown as ExtendedAnalyticsResponse;
 }
 
 /** A page of a leaderboard (P11.3). */
@@ -535,7 +558,17 @@ export async function setListed(
 	return value;
 }
 
-function isFriends(value: unknown): value is FriendsResponse {
+/** Friend entry extended with optional public `table_id` (P14.2). */
+export interface FriendWithTable extends Friend {
+	table_id?: string | null;
+}
+
+/** Friends response extended with `table_id` per friend (P14.2). */
+export interface ExtendedFriendsResponse extends FriendsResponse {
+	friends: FriendWithTable[];
+}
+
+function isFriends(value: unknown): value is ExtendedFriendsResponse {
 	return isRecord(value) && Array.isArray(value.friends) && Array.isArray(value.invites);
 }
 
@@ -544,7 +577,7 @@ async function friendsCall(
 	method: string,
 	request?: unknown,
 	fetcher: typeof fetch = fetch
-): Promise<FriendsResponse> {
+): Promise<ExtendedFriendsResponse> {
 	const value = await body(
 		await fetcher(path, {
 			method,
@@ -559,8 +592,8 @@ async function friendsCall(
 	return value;
 }
 
-/** Friends, requests and invites to tables (P11.4). */
-export function fetchFriends(fetcher: typeof fetch = fetch): Promise<FriendsResponse> {
+/** Friends, requests and invites to tables (P11.4, P14.2). */
+export function fetchFriends(fetcher: typeof fetch = fetch): Promise<ExtendedFriendsResponse> {
 	return friendsCall('/api/friends', 'GET', undefined, fetcher);
 }
 
@@ -568,30 +601,101 @@ export function fetchFriends(fetcher: typeof fetch = fetch): Promise<FriendsResp
 export function askFriend(
 	username: string,
 	fetcher: typeof fetch = fetch
-): Promise<FriendsResponse> {
+): Promise<ExtendedFriendsResponse> {
 	const request: FriendRequest = { username };
 	return friendsCall('/api/friends', 'POST', request, fetcher);
 }
 
-export function acceptFriend(ref: string, fetcher: typeof fetch = fetch): Promise<FriendsResponse> {
+/** One-tap friend request by seat public reference (P14.2). */
+export function askFriendByRef(
+	ref: string,
+	fetcher: typeof fetch = fetch
+): Promise<ExtendedFriendsResponse> {
+	return friendsCall('/api/friends', 'POST', { ref }, fetcher);
+}
+
+export function acceptFriend(
+	ref: string,
+	fetcher: typeof fetch = fetch
+): Promise<ExtendedFriendsResponse> {
 	return friendsCall(`/api/friends/${encodeURIComponent(ref)}/accept`, 'POST', undefined, fetcher);
 }
 
 /** Decline a request, cancel one, or stop being friends. */
-export function removeFriend(ref: string, fetcher: typeof fetch = fetch): Promise<FriendsResponse> {
+export function removeFriend(
+	ref: string,
+	fetcher: typeof fetch = fetch
+): Promise<ExtendedFriendsResponse> {
 	return friendsCall(`/api/friends/${encodeURIComponent(ref)}`, 'DELETE', undefined, fetcher);
 }
 
 export function dismissFriendInvite(
 	code: string,
 	fetcher: typeof fetch = fetch
-): Promise<FriendsResponse> {
+): Promise<ExtendedFriendsResponse> {
 	return friendsCall(
 		`/api/friends/invites/${encodeURIComponent(code)}`,
 		'DELETE',
 		undefined,
 		fetcher
 	);
+}
+
+// Private player notes & 6 color tags (P14.2, Q-4: visible ONLY to their author)
+
+function parseNoteList(value: unknown, path: string): PlayerNoteRecord[] {
+	const raw = isRecord(value) ? value.notes : undefined;
+	if (!Array.isArray(raw)) throw new ApiError(`Unexpected ${path} response`, 200);
+	const out: PlayerNoteRecord[] = [];
+	for (const entry of raw) {
+		const clean = sanitizeNoteRecord(entry);
+		if (clean) out.push(clean);
+	}
+	return out;
+}
+
+/** List all private player notes authored by the current player (`GET /api/notes`). */
+export async function fetchNotes(fetcher: typeof fetch = fetch): Promise<PlayerNoteRecord[]> {
+	const value = await body(
+		await fetcher('/api/notes', { credentials: 'same-origin', cache: 'no-store' })
+	);
+	return parseNoteList(value, '/api/notes');
+}
+
+/** Create, update or clear a private note & tag on `ref` (`PUT /api/notes/:ref`). */
+export async function savePlayerNote(
+	ref: string,
+	tag: PlayerNoteTag | null,
+	note: string,
+	fetcher: typeof fetch = fetch
+): Promise<PlayerNoteRecord | null> {
+	const value = await body(
+		await fetcher(`/api/notes/${encodeURIComponent(ref)}`, {
+			method: 'PUT',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ tag, note })
+		})
+	);
+	if (!isRecord(value) || typeof value.ref !== 'string') {
+		throw new ApiError('Unexpected /api/notes response', 200);
+	}
+	return sanitizeNoteRecord(value);
+}
+
+/** Delete a private note on `ref` (`DELETE /api/notes/:ref`). */
+export function deletePlayerNote(ref: string, fetcher: typeof fetch = fetch): Promise<void> {
+	return remove(`/api/notes/${encodeURIComponent(ref)}`, fetcher);
+}
+
+/** Bulk-import local guest notes after Google sign-in (`POST /api/notes/import`). */
+export async function importPlayerNotes(
+	notes: readonly NoteImportItem[],
+	overwrite = false,
+	fetcher: typeof fetch = fetch
+): Promise<PlayerNoteRecord[]> {
+	const value = await post('/api/notes/import', { notes: [...notes], overwrite }, fetcher);
+	return parseNoteList(value, '/api/notes/import');
 }
 
 /** Invite a friend to a table the player is at. */

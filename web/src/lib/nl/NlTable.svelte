@@ -13,7 +13,7 @@
 		TableView
 	} from '../protocol-v2.ts';
 	import ActionPanel from './ActionPanel.svelte';
-	import { fetchConfig, fetchHand, fetchPracticeCoach, findHand } from './api.ts';
+	import { askFriendByRef, fetchConfig, fetchHand, fetchPracticeCoach, findHand } from './api.ts';
 	import { formatAmount, formatBlinds, potLines } from './bet.ts';
 	import CoachCard from './CoachCard.svelte';
 	import {
@@ -83,6 +83,15 @@
 	import { tableToFollow, tournamentTag } from './tournament.ts';
 	import { cueForEvents, play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
+	import {
+		isNamedAccount,
+		MAX_NOTE_LENGTH,
+		NOTE_TAG_META,
+		noteCharCount,
+		PLAYER_NOTE_TAGS,
+		type PlayerNoteTag
+	} from './notes.ts';
+	import { playerNotes } from './notes.svelte.ts';
 	import { TabAlert } from './tab-alert.ts';
 	import TableCard from './TableCard.svelte';
 	import { tableThemeCardUrls } from './theme-cards.ts';
@@ -847,14 +856,46 @@
 		}
 	}
 
-	// Safety (P4.5): the menu for another person's seat, and the reactions row.
+	// Safety (P4.5), private player notes & color tags, and in-table social shortcuts (P14.2).
+	let syncedNotesMode: boolean | null = null;
+	$effect(() => {
+		const signed = connection.signedIn;
+		if (syncedNotesMode === signed) return;
+		syncedNotesMode = signed;
+		void playerNotes.sync(signed).catch(() => null);
+	});
+	$effect(() => {
+		for (const seat of view.seats) {
+			if (seat && seat.kind === 'human' && seat.ref) {
+				playerNotes.rememberName(seat.ref, seat.name);
+			}
+		}
+	});
+	const liveSeatRefs = $derived.by(() => {
+		const refs: Record<number, string> = {};
+		for (const seat of view.seats) {
+			if (seat && seat.kind === 'human' && seat.ref) refs[seat.seat] = seat.ref;
+		}
+		return refs;
+	});
+
 	let picked = $state<number | null>(null);
 	const pickedInfo = $derived(picked === null ? null : view.seats[picked]);
 	const pickedRelation = $derived(connection.relationOf(pickedInfo?.ref ?? null));
+	const pickedSavedNote = $derived(playerNotes.get(pickedInfo?.ref ?? null));
+	const pickedNamed = $derived(isNamedAccount(pickedInfo?.name));
 	let reason = $state<ReportReason>('abuse');
 	let reported = $state<string | null>(null);
+	let menuNotice = $state<string | null>(null);
+	let menuError = $state<string | null>(null);
+	let draftTag = $state<PlayerNoteTag | null>(null);
+	let draftNote = $state('');
+	let noteSaving = $state(false);
+	let friendState = $state<Record<string, 'sent' | 'friends'>>({});
 	let busy = $state(false);
 	let reacting = $state(false);
+	const draftChars = $derived(noteCharCount(draftNote));
+	const menuStatus = $derived(reported ?? menuNotice);
 	$effect.pre(() => {
 		// The menu closes when its player leaves the seat.
 		if (picked !== null && (!pickedInfo || pickedInfo.kind !== 'human')) picked = null;
@@ -864,10 +905,16 @@
 	let playerOpener: HTMLElement | null = null;
 	function pick(seat: number) {
 		reported = null;
+		menuNotice = null;
+		menuError = null;
 		const next = picked === seat ? null : seat;
 		closePopovers();
 		picked = next;
 		if (picked !== null) {
+			const target = view.seats[picked];
+			const existing = playerNotes.get(target?.ref ?? null);
+			draftTag = existing?.tag ?? null;
+			draftNote = existing?.note ?? '';
 			playerOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			giveKeys('.player-menu');
 		}
@@ -900,12 +947,82 @@
 	function sendReport() {
 		const seat = picked;
 		if (seat === null) return;
+		menuNotice = null;
+		menuError = null;
 		void safetyTask(async () => {
 			const recorded = await connection.report(seat, reason);
 			reported = recorded
 				? 'Thanks: the report was sent for review.'
 				: 'You already reported this today; it counts once.';
 		});
+	}
+
+	async function persistNote(tag: PlayerNoteTag | null, noteText: string) {
+		const info = pickedInfo;
+		if (!info?.ref || noteSaving) return;
+		if (noteCharCount(noteText) > MAX_NOTE_LENGTH) {
+			menuError = `Note must be at most ${MAX_NOTE_LENGTH} characters.`;
+			return;
+		}
+		noteSaving = true;
+		reported = null;
+		menuError = null;
+		try {
+			const saved = await playerNotes.save(info.ref, tag, noteText, info.name);
+			draftTag = saved?.tag ?? null;
+			draftNote = saved?.note ?? '';
+			menuNotice = saved ? 'Private note saved.' : 'Private note cleared.';
+		} catch (e) {
+			menuError = e instanceof Error ? e.message : String(e);
+		} finally {
+			noteSaving = false;
+		}
+	}
+
+	function toggleNoteTag(tag: PlayerNoteTag) {
+		const next = draftTag === tag ? null : tag;
+		draftTag = next;
+		void persistNote(next, draftNote);
+	}
+
+	async function clearPickedNote() {
+		const info = pickedInfo;
+		if (!info?.ref || noteSaving) return;
+		noteSaving = true;
+		reported = null;
+		menuError = null;
+		try {
+			await playerNotes.remove(info.ref);
+			draftTag = null;
+			draftNote = '';
+			menuNotice = 'Private note cleared.';
+		} catch (e) {
+			menuError = e instanceof Error ? e.message : String(e);
+		} finally {
+			noteSaving = false;
+		}
+	}
+
+	async function addPickedFriend() {
+		const info = pickedInfo;
+		if (!info?.ref || busy) return;
+		busy = true;
+		reported = null;
+		menuNotice = null;
+		menuError = null;
+		try {
+			const res = await askFriendByRef(info.ref);
+			const link = res.friends.find((f) => f.ref === info.ref);
+			const nowFriends = link?.status === 'friends';
+			friendState = { ...friendState, [info.ref]: nowFriends ? 'friends' : 'sent' };
+			menuNotice = nowFriends
+				? `You and ${info.name} are now friends.`
+				: `Friend request sent to ${info.name}.`;
+		} catch (e) {
+			menuError = e instanceof Error ? e.message : String(e);
+		} finally {
+			busy = false;
+		}
 	}
 
 	const note = 'note text-green-light text-shadow-ink';
@@ -1285,19 +1402,127 @@
 		{/if}
 		{#if picked !== null && pickedInfo}
 			<div
-				class="player-menu ui-inset {popover} grid w-[min(100%,460px)] gap-4 text-mist outline-none"
+				class="player-menu ui-inset {popover} grid max-h-[min(640px,calc(100svh_-_120px))] w-[min(100%,460px)] gap-4 overflow-y-auto text-mist outline-none"
 				role="dialog"
 				aria-label="Player {pickedInfo.name}"
 				tabindex="-1"
 			>
-				<p class="who-menu">
-					<strong class="text-gold-light">{pickedInfo.name}</strong>{#if pickedRelation}<span
-							class={note}
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<p class="who-menu flex min-w-0 items-center gap-2">
+						{#if draftTag}
+							<span
+								class={[
+									'inline-block size-4 shrink-0 rounded-full',
+									NOTE_TAG_META[draftTag].dotClass
+								]}
+								aria-hidden="true"
+							></span>
+						{/if}
+						<strong class="truncate text-gold-light">
+							{pickedInfo.name}
+						</strong>{#if pickedRelation}<span class={note}>
+								{` · ${relationText(pickedRelation)}`}
+							</span>{/if}
+					</p>
+					<button type="button" class="ui-btn small" onclick={closePlayer}>Close</button>
+				</div>
+				{#if pickedNamed && pickedInfo.ref}
+					{@const fStatus = friendState[pickedInfo.ref] ?? null}
+					<div class="menu-row social-row flex flex-wrap items-center gap-3">
+						<a
+							class="ui-btn small view-profile"
+							href="{resolve('/player')}?name={encodeURIComponent(pickedInfo.name)}"
+							target="_blank"
+							rel="noopener"
 						>
-							{` · ${relationText(pickedRelation)}`}
-						</span>{/if}
-				</p>
-				<div class="menu-row flex flex-wrap items-center gap-4">
+							View profile
+						</a>
+						<button
+							type="button"
+							class="ui-btn small green add-friend"
+							disabled={busy || fStatus !== null}
+							onclick={addPickedFriend}
+						>
+							{fStatus === 'friends'
+								? 'Friends'
+								: fStatus === 'sent'
+									? 'Request sent'
+									: 'Add friend'}
+						</button>
+					</div>
+				{/if}
+				{#if pickedInfo.ref}
+					<div class="player-notes grid gap-3 border-t-2 border-deep-slate pt-3">
+						<div class="flex items-baseline justify-between gap-2">
+							<span class="text-s text-gold-light">Private tag &amp; note</span>
+							<span class="text-xs text-haze">{draftChars}/{MAX_NOTE_LENGTH}</span>
+						</div>
+						<div
+							class="note-tags flex flex-wrap gap-2"
+							role="group"
+							aria-label="Color tag for {pickedInfo.name}"
+						>
+							{#each PLAYER_NOTE_TAGS as tagId (tagId)}
+								{@const meta = NOTE_TAG_META[tagId]}
+								{@const active = draftTag === tagId}
+								<button
+									type="button"
+									class={[
+										'ui-btn small flex items-center gap-2 px-3',
+										active ? 'outline-2 outline-gold text-paper' : 'text-mist'
+									]}
+									data-note-tag-option={tagId}
+									aria-pressed={active}
+									title={meta.description}
+									disabled={noteSaving}
+									onclick={() => toggleNoteTag(tagId)}
+								>
+									<span
+										class={['inline-block size-3 shrink-0 rounded-full', meta.dotClass]}
+										aria-hidden="true"
+									></span>
+									<span>{meta.label}</span>
+								</button>
+							{/each}
+						</div>
+						<form
+							class="grid gap-2"
+							onsubmit={(e) => {
+								e.preventDefault();
+								void persistNote(draftTag, draftNote);
+							}}
+						>
+							<label class="grid gap-1">
+								<span class="sr-only">Private note for {pickedInfo.name}</span>
+								<textarea
+									class="ui-field min-h-[60px] w-full resize-y py-2"
+									rows="2"
+									maxlength={MAX_NOTE_LENGTH}
+									placeholder="Private note (only you see this)"
+									bind:value={draftNote}></textarea>
+							</label>
+							<div class="flex flex-wrap items-center gap-3">
+								<button type="submit" class="ui-btn small amber" disabled={noteSaving}>
+									{noteSaving ? 'Saving…' : 'Save note'}
+								</button>
+								{#if pickedSavedNote || draftTag !== null || draftNote.trim() !== ''}
+									<button
+										type="button"
+										class="ui-btn small"
+										disabled={noteSaving}
+										onclick={clearPickedNote}
+									>
+										Clear note
+									</button>
+								{/if}
+								<span class="text-xs text-haze">
+									Private to you — never visible to {pickedInfo.name}.
+								</span>
+							</div>
+						</form>
+					</div>
+				{/if}
+				<div class="menu-row flex flex-wrap items-center gap-4 border-t-2 border-deep-slate pt-3">
 					<button
 						type="button"
 						class="ui-btn small"
@@ -1316,7 +1541,6 @@
 					>
 						{pickedRelation === 'block' ? 'Unblock' : 'Block'}
 					</button>
-					<button type="button" class="ui-btn small" onclick={closePlayer}>Close</button>
 				</div>
 				<p class="hint text-s text-paper-shade">
 					Muting hides their reactions. Blocking also keeps quick seat from seating you together.
@@ -1372,7 +1596,8 @@
 				{#if reason === 'voice'}<p class="hint text-s text-paper-shade" data-report="voice">
 						{VOICE_REPORT_NOTE}
 					</p>{/if}
-				{#if reported}<p class={note} role="status">{reported}</p>{/if}
+				{#if menuError}<p class="text-s text-red-light" role="alert">{menuError}</p>{/if}
+				{#if menuStatus}<p class={note} role="status">{menuStatus}</p>{/if}
 			</div>
 		{/if}
 	</div>
@@ -1443,6 +1668,8 @@
 			</div>
 			{#each view.seats as info, seat (seat)}
 				{#if info}
+					{@const seatNote =
+						info.kind === 'human' && seat !== mine ? playerNotes.get(info.ref) : null}
 					<NlSeat
 						{info}
 						place={placeClass(seat, mine, count)}
@@ -1462,6 +1689,8 @@
 						timeBank={seat === mine ? myTimeBank : null}
 						bigBlind={view.settings.big_blind}
 						displayInBb={preferences.displayInBb}
+						noteTag={seatNote?.tag ?? null}
+						noteText={seatNote?.note ?? null}
 						onselect={info.kind === 'human' && seat !== mine ? () => pick(seat) : undefined}
 					/>
 					{#if info.bet > 0 && !result}
@@ -1895,7 +2124,12 @@
 					{/if}
 				</p>
 			</div>
-			<HandReplay detail={review} {lifelikeAvailable} onreplay={replayFromReview} />
+			<HandReplay
+				detail={review}
+				{lifelikeAvailable}
+				seatRefs={liveSeatRefs}
+				onreplay={replayFromReview}
+			/>
 		</section>
 	{:else if !compact}
 		<section

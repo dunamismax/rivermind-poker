@@ -14,6 +14,7 @@
 	import {
 		deleteGuest,
 		fetchAccount,
+		fetchTournamentHistory,
 		fetchWallet,
 		googleSignInHref,
 		setListed,
@@ -21,13 +22,22 @@
 		signOut,
 		startSession
 	} from '#lib/nl/api.ts';
-	import type { AccountResponse, SessionResponse, WalletResponse } from '#lib/protocol-v2.ts';
+	import { playerNotes } from '#lib/nl/notes.svelte.ts';
+	import TournamentHistorySection from '#lib/nl/TournamentHistorySection.svelte';
+	import type {
+		AccountResponse,
+		SessionResponse,
+		TournamentHistoryResponse,
+		WalletResponse
+	} from '#lib/protocol-v2.ts';
 	import { netLine, reloadedLine } from '#lib/nl/reload.ts';
 
 	let guest = $state<SessionResponse | null>(null);
 	let account = $state<AccountResponse | null>(null);
 	/** The bankroll (P11.2): what play won or lost, apart from the free chips. */
 	let wallet = $state<WalletResponse | null>(null);
+	/** Finished tournaments and trophy summary (P11.6, P15.2). */
+	let tournamentHistory = $state<TournamentHistoryResponse | null>(null);
 	let error = $state<string | null>(null);
 	/** What came back from a sign-in, shown once. */
 	let notice = $state<string | null>(null);
@@ -95,6 +105,9 @@
 			account = await fetchAccount();
 			chosen = account.username ?? '';
 			wallet = await fetchWallet().catch(() => null);
+			tournamentHistory = await fetchTournamentHistory().catch(() => null);
+			// Automatically import local guest notes into a signed-in account (P14.2).
+			void playerNotes.sync(account.signed_in).catch(() => null);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		}
@@ -142,8 +155,10 @@
 			const wasAccount = signedIn;
 			await turnOff().catch(() => null);
 			done = { ...(await deleteGuest()), account: wasAccount };
+			playerNotes.clearLocal();
 			guest = null;
 			account = null;
+			tournamentHistory = null;
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -230,6 +245,9 @@
 					<a class="text-gold-light" href={resolve('/stats')}>Your stats and graph</a>
 					<a class="text-gold-light" href={resolve('/leaderboard')}>Leaderboards</a>
 				</p>
+				{#if tournamentHistory && (tournamentHistory.results.length > 0 || tournamentHistory.trophies.played > 0)}
+					<TournamentHistorySection history={tournamentHistory} embedded />
+				{/if}
 			{:else if !error}
 				<p class="mt-6" role="status">Loading your profile…</p>
 			{/if}

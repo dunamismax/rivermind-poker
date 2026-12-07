@@ -5,6 +5,7 @@
 	import { botLabel, podName, seatAvatarClass, seatLabel, seatStatus } from './faces.ts';
 	import { cardKey } from './hand-name.ts';
 	import { clockLeft } from './layout.ts';
+	import { NOTE_TAG_META, type PlayerNoteTag } from './notes.ts';
 	import { type ActionBadge } from './table.ts';
 	import TableCard from './TableCard.svelte';
 	import type { SeatVoice } from './voice.svelte.ts';
@@ -29,6 +30,8 @@
 		timeBank = null,
 		bigBlind = 0,
 		displayInBb = false,
+		noteTag = null,
+		noteText = null,
 		onselect
 	}: {
 		info: SeatInfo;
@@ -61,7 +64,11 @@
 		bigBlind?: number;
 		/** Display stack and won amounts in big blinds (P13.1). */
 		displayInBb?: boolean;
-		/** Opens the menu to mute, block or report this player; set only for other people. */
+		/** Private color tag saved by the viewer for this human opponent (P14.2). */
+		noteTag?: PlayerNoteTag | null;
+		/** Private note text saved by the viewer (used for tooltip & indicator only, P14.2). */
+		noteText?: string | null;
+		/** Opens the menu to mute, block, report, tag or note this player; set only for other people. */
 		onselect?: () => void;
 	} = $props();
 
@@ -76,6 +83,13 @@
 	const label = $derived(seatLabel(info, me));
 	const frame = $derived(acting ? 'ui-glow' : me ? 'ui-gold' : 'ui-panel');
 	const dim = $derived(info.folded || info.sitting_out);
+	const tagMeta = $derived(noteTag ? NOTE_TAG_META[noteTag] : null);
+	const noteHint = $derived.by(() => {
+		const trimmed = noteText?.trim() ?? '';
+		if (tagMeta && trimmed) return `${tagMeta.label}: ${trimmed}`;
+		if (tagMeta) return `${tagMeta.label} (${tagMeta.description})`;
+		return trimmed || null;
+	});
 
 	// On phones (`phone:`, which is also a tablet held upright, where `tab:` then
 	// adjusts it) the other players are compact pods centred on their place, with a
@@ -212,17 +226,37 @@
 			]}
 			aria-hidden="true"
 		></span>
+		{#if tagMeta}
+			<!-- Private color tag accent strip on the plate edge (0px flow shift, P14.2). -->
+			<span
+				class={[
+					'note-ring pointer-events-none absolute inset-y-1 left-0 w-[3px] rounded-full',
+					tagMeta.barClass
+				]}
+				data-note-tag={tagMeta.id}
+				aria-hidden="true"
+			></span>
+		{/if}
 		<div class="who min-w-0 flex-1">
 			{#if onselect}
 				<button
 					type="button"
 					class="name pick block w-full cursor-pointer truncate text-left text-shadow-ink hover:text-gold-light hover:underline focus-visible:text-gold-light focus-visible:underline"
-					title={info.name}
+					title={noteHint ? `${info.name} · ${noteHint}` : info.name}
 					aria-haspopup="dialog"
 					aria-label="{info.name}: mute, block or report"
 					onclick={onselect}
 				>
-					{info.name}
+					{#if tagMeta}<span
+							class={[
+								'note-dot mr-2 inline-block size-4 shrink-0 rounded-full align-middle [box-shadow:0_0_0_1px_var(--color-ink)] phone:mr-1 phone:size-3',
+								tagMeta.dotClass
+							]}
+							aria-hidden="true"
+						></span>{:else if noteHint}<span
+							class="note-dot mr-2 inline-block size-4 shrink-0 rounded-full border border-gold bg-ink align-middle phone:mr-1 phone:size-3"
+							aria-hidden="true"
+						></span>{/if}{info.name}
 				</button>
 			{:else}
 				<div class={['name truncate text-shadow-ink', me && 'text-gold']} title={info.name}>
