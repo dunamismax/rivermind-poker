@@ -429,12 +429,16 @@ export async function claimReload(
 	return value as unknown as WalletResponse;
 }
 
-/** The lobby's filters (P4.3). Unset filters match every table. */
+/** The lobby's filters (P4.3, P13.3). Unset filters match every table. */
 export interface TableFilters {
 	seats?: number | null;
 	big_blind?: number | null;
 	/** Only tables with a seat to take. */
 	open?: boolean;
+	/** Filter by stack depth tier in big blinds (e.g. 200 for deep-stack cash tables, P13.3). */
+	max_buy_in_bb?: number | null;
+	/** Filter by whether the cash table posts a per-hand ante (P13.3). */
+	ante?: boolean | null;
 }
 
 function isSummary(value: unknown): value is TableSummary {
@@ -450,6 +454,9 @@ export async function listTables(
 	if (filters.seats) query.set('seats', String(filters.seats));
 	if (filters.big_blind) query.set('big_blind', String(filters.big_blind));
 	if (filters.open) query.set('open', 'true');
+	if (filters.max_buy_in_bb) query.set('max_buy_in_bb', String(filters.max_buy_in_bb));
+	if (filters.ante === true) query.set('ante', 'true');
+	else if (filters.ante === false) query.set('ante', 'false');
 	const search = query.size ? `?${query}` : '';
 	const value = await body(await fetcher(`/api/tables${search}`, { credentials: 'same-origin' }));
 	const tables = isRecord(value) ? (value as Partial<TableListResponse>).tables : undefined;

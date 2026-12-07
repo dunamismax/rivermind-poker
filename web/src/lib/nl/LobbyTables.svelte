@@ -3,6 +3,7 @@
 	import { listTables } from './api.ts';
 	import type { NlConnection } from './connection.svelte.ts';
 	import { pips, seatsText, tableChoice, tableDetail, type Pip } from './lobby.ts';
+	import { isDeepStackTable } from './cash-home.ts';
 	import { chips } from './table.ts';
 
 	// The live table list (P4.3): public tables, and private ones the player
@@ -22,16 +23,30 @@
 	let seats = $state<number | null>(null);
 	let bigBlind = $state<number | null>(null);
 	let openOnly = $state(false);
+	let deepOnly = $state(false);
+	let antesOnly = $state(false);
 	let tables = $state<TableSummary[] | null>(null);
 	let busy = $state<string | null>(null);
 	let error = $state('');
 
 	async function refresh(): Promise<void> {
-		const filters = { seats, big_blind: bigBlind, open: openOnly };
+		const filters = {
+			seats,
+			big_blind: bigBlind,
+			open: openOnly,
+			max_buy_in_bb: deepOnly ? 200 : null,
+			ante: antesOnly ? true : null
+		};
 		try {
 			const listed = await listTables(filters);
 			// Ignore an answer to filters that have changed since.
-			if (filters.seats === seats && filters.big_blind === bigBlind && filters.open === openOnly) {
+			if (
+				filters.seats === seats &&
+				filters.big_blind === bigBlind &&
+				filters.open === openOnly &&
+				filters.max_buy_in_bb === (deepOnly ? 200 : null) &&
+				filters.ante === (antesOnly ? true : null)
+			) {
 				tables = listed;
 			}
 		} catch (e) {
@@ -40,7 +55,7 @@
 	}
 
 	$effect(() => {
-		void [seats, bigBlind, openOnly];
+		void [seats, bigBlind, openOnly, deepOnly, antesOnly];
 		void refresh();
 		const timer = setInterval(() => void refresh(), REFRESH_MS);
 		return () => clearInterval(timer);
@@ -88,11 +103,7 @@
 		their seats to people.
 	</p>
 
-	<div
-		class="filters grid grid-cols-[1fr_1fr_auto] items-end gap-6 lt-460:grid-cols-[1fr_1fr]"
-		role="group"
-		aria-label="Filters"
-	>
+	<div class="filters grid grid-cols-2 items-end gap-x-6 gap-y-4" role="group" aria-label="Filters">
 		<label>
 			<span class={fieldLabel}>Seats</span>
 			<select class="ui-field w-full" bind:value={seats}>
@@ -113,12 +124,20 @@
 				{/each}
 			</select>
 		</label>
-		<label
-			class="check flex min-h-20 cursor-pointer items-center gap-4 text-paper-shade lt-460:col-span-full"
-		>
-			<input type="checkbox" class="size-10 accent-gold" bind:checked={openOnly} />
-			<span>Has a seat</span>
-		</label>
+		<div class="col-span-full flex flex-wrap items-center gap-x-6 gap-y-2">
+			<label class="check flex min-h-16 cursor-pointer items-center gap-3 text-paper-shade">
+				<input type="checkbox" class="size-10 accent-gold" bind:checked={openOnly} />
+				<span>Has a seat</span>
+			</label>
+			<label class="check flex min-h-16 cursor-pointer items-center gap-3 text-paper-shade">
+				<input type="checkbox" class="size-10 accent-gold" bind:checked={deepOnly} />
+				<span>200 BB deep</span>
+			</label>
+			<label class="check flex min-h-16 cursor-pointer items-center gap-3 text-paper-shade">
+				<input type="checkbox" class="size-10 accent-gold" bind:checked={antesOnly} />
+				<span>Antes</span>
+			</label>
+		</div>
 	</div>
 
 	{#if tables === null}
@@ -136,11 +155,23 @@
 					data-table={t.table_id}
 				>
 					<div class="info grid min-w-0 gap-2">
-						<span class="name truncate text-paper">
-							{t.name}{#if t.private}<span class="tag ml-4 bg-gold px-3 text-s text-ink">
+						<span class="name flex flex-wrap items-center gap-x-2 gap-y-1 text-paper">
+							<span class="min-w-0 truncate">{t.name}</span>{#if t.private}<span
+									class="tag rounded-[4px] bg-gold px-3 text-s text-ink"
+								>
 									Private
+								</span>{/if}{#if isDeepStackTable(t)}<span
+									class="tag deep-tag rounded-[4px] border border-blue-light bg-blue-deep px-2 text-xs text-blue-light"
+									data-deep-pill
+								>
+									200 BB
+								</span>{/if}{#if t.ante && t.ante > 0}<span
+									class="tag ante-tag rounded-[4px] border border-gold bg-amber-deep px-2 text-xs text-gold-light"
+									data-ante-pill
+								>
+									Ante {chips(t.ante)}
 								</span>{/if}{#if t.blocked}<span
-									class="tag blocked ml-4 bg-red-dark px-3 text-s text-white"
+									class="tag blocked rounded-[4px] bg-red-dark px-3 text-s text-white"
 									title="Someone you blocked, or who blocked you, sits here"
 								>
 									Blocked player

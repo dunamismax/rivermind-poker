@@ -27,6 +27,7 @@
 import type {
 	ActMessage,
 	ActionKind,
+	AutoRebuyConfig,
 	ClientMessage,
 	NewTableRequest,
 	NewTableResponse,
@@ -142,8 +143,15 @@ export interface TableConnection {
 	madePrivate: string | null;
 	act(action: ActionKind, amount?: number): boolean;
 	sitOut(): boolean;
+	sitOutNextBb(enabled: boolean): boolean;
 	sitIn(): boolean;
 	rebuy(amount: number): boolean;
+	setAutoRebuy(config: AutoRebuyConfig): boolean;
+	hostPause(paused: boolean): boolean;
+	hostBot(seat: number, bot: string | null): boolean;
+	hostKick(seat: number): boolean;
+	runItTwiceVote(accept: boolean): boolean;
+	rabbitHunt(): boolean;
 	react(reaction: Reaction): boolean;
 	showCards(): boolean;
 	muckCards(): boolean;
@@ -650,6 +658,15 @@ export class NlConnection implements TableConnection {
 		return this.#send(tableId, { type: 'sit_out', table_id: tableId }, false);
 	}
 
+	/** Toggle sitting out automatically right before posting the next big blind (P13.1). */
+	sitOutNextBb(enabled: boolean): boolean {
+		return this.tableId ? this.sitOutNextBbAt(this.tableId, enabled) : false;
+	}
+
+	sitOutNextBbAt(tableId: string, enabled: boolean): boolean {
+		return this.#send(tableId, { type: 'sit_out_next_bb', table_id: tableId, enabled }, false);
+	}
+
 	sitIn(): boolean {
 		return this.tableId ? this.sitInAt(this.tableId) : false;
 	}
@@ -667,6 +684,70 @@ export class NlConnection implements TableConnection {
 		if (sent && !this.views[tableId]?.practice)
 			this.#setTimer(() => void this.refreshBalance(), 500);
 		return sent;
+	}
+
+	/** Configure cash-table between-hand auto-top-up (P13.3). */
+	setAutoRebuy(config: AutoRebuyConfig): boolean {
+		return this.tableId ? this.setAutoRebuyAt(this.tableId, config) : false;
+	}
+
+	setAutoRebuyAt(tableId: string, config: AutoRebuyConfig): boolean {
+		return this.#send(
+			tableId,
+			{
+				type: 'set_auto_rebuy',
+				table_id: tableId,
+				mode: config.mode,
+				...(config.target != null ? { target: config.target } : {}),
+				...(config.threshold != null ? { threshold: config.threshold } : {})
+			},
+			false
+		);
+	}
+
+	/** Private table host control: pause or resume dealing between hands (P14.1). */
+	hostPause(paused: boolean): boolean {
+		return this.tableId ? this.hostPauseAt(this.tableId, paused) : false;
+	}
+
+	hostPauseAt(tableId: string, paused: boolean): boolean {
+		return this.#send(tableId, { type: 'host_pause', table_id: tableId, paused }, false);
+	}
+
+	/** Private table host control: add, swap, or remove (null) a bot in `seat` (P14.1). */
+	hostBot(seat: number, bot: string | null): boolean {
+		return this.tableId ? this.hostBotAt(this.tableId, seat, bot) : false;
+	}
+
+	hostBotAt(tableId: string, seat: number, bot: string | null): boolean {
+		return this.#send(tableId, { type: 'host_bot', table_id: tableId, seat, bot }, false);
+	}
+
+	/** Private table host control: cleanly remove a seated human player (P14.1). */
+	hostKick(seat: number): boolean {
+		return this.tableId ? this.hostKickAt(this.tableId, seat) : false;
+	}
+
+	hostKickAt(tableId: string, seat: number): boolean {
+		return this.#send(tableId, { type: 'host_kick', table_id: tableId, seat }, false);
+	}
+
+	/** Vote Yes/No on unanimous Run It Twice during a private-table all-in prompt (P14.1). */
+	runItTwiceVote(accept: boolean): boolean {
+		return this.tableId ? this.runItTwiceVoteAt(this.tableId, accept) : false;
+	}
+
+	runItTwiceVoteAt(tableId: string, accept: boolean): boolean {
+		return this.#send(tableId, { type: 'run_it_twice_vote', table_id: tableId, accept }, false);
+	}
+
+	/** Reveal the next board street after an uncontested pre-river fold on a private table (P14.1). */
+	rabbitHunt(): boolean {
+		return this.tableId ? this.rabbitHuntAt(this.tableId) : false;
+	}
+
+	rabbitHuntAt(tableId: string): boolean {
+		return this.#send(tableId, { type: 'rabbit_hunt', table_id: tableId }, false);
 	}
 
 	/** Send a preset reaction from the player's seat. */
@@ -1140,11 +1221,32 @@ class ScopedTableConnection implements TableConnection {
 	sitOut() {
 		return this.#parent.sitOutAt(this.#tableId);
 	}
+	sitOutNextBb(enabled: boolean) {
+		return this.#parent.sitOutNextBbAt(this.#tableId, enabled);
+	}
 	sitIn() {
 		return this.#parent.sitInAt(this.#tableId);
 	}
 	rebuy(amount: number) {
 		return this.#parent.rebuyAt(this.#tableId, amount);
+	}
+	setAutoRebuy(config: AutoRebuyConfig) {
+		return this.#parent.setAutoRebuyAt(this.#tableId, config);
+	}
+	hostPause(paused: boolean) {
+		return this.#parent.hostPauseAt(this.#tableId, paused);
+	}
+	hostBot(seat: number, bot: string | null) {
+		return this.#parent.hostBotAt(this.#tableId, seat, bot);
+	}
+	hostKick(seat: number) {
+		return this.#parent.hostKickAt(this.#tableId, seat);
+	}
+	runItTwiceVote(accept: boolean) {
+		return this.#parent.runItTwiceVoteAt(this.#tableId, accept);
+	}
+	rabbitHunt() {
+		return this.#parent.rabbitHuntAt(this.#tableId);
 	}
 	react(reaction: Reaction) {
 		return this.#parent.reactAt(this.#tableId, reaction);

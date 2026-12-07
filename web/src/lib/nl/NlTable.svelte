@@ -4,6 +4,7 @@
 	import { RUNOUT_BEAT } from '../engine/runout.ts';
 	import ConnectionStatus from '../components/ConnectionStatus.svelte';
 	import type {
+		AutoRebuyMode,
 		BotOption,
 		HandDetail,
 		RelationKind,
@@ -46,7 +47,15 @@
 	import type { TableConnection } from './connection.svelte.ts';
 	import { chipFor } from './faces.ts';
 	import { cardKey, formatMadeHand, showdownHighlight } from './hand-name.ts';
-	import { inviteLink as inviteLinkFor } from './lobby.ts';
+	import { botsFor, inviteLink as inviteLinkFor } from './lobby.ts';
+	import {
+		autoRebuyBadge,
+		effectiveMinBuyIn as effectiveMinBuyInAt,
+		isRatHoled as isRatHoledAt,
+		rabbitStreetLabel,
+		ratHoleNotice,
+		runItTwiceLines
+	} from './cash-home.ts';
 	import FriendInviteList from './FriendInviteList.svelte';
 	import HandReplay from './HandReplay.svelte';
 	import { betClass, clockLeft, placeClass, sideClass } from './layout.ts';
@@ -170,6 +179,8 @@
 		}
 		if (openHand !== hand.hand_no) return;
 		openHand = null;
+		// Run It Twice renders both completed boards side-by-side immediately.
+		if (hand.second_board?.length) return;
 		const boards = runoutBoards(live);
 		if (!boards.length) return;
 		const handNo = hand.hand_no;
@@ -217,6 +228,9 @@
 	let tournamentOpener: HTMLElement | null = null;
 	let sharing = $state(false);
 	let sharingOpener: HTMLElement | null = null;
+	let hostOpen = $state(false);
+	let hostOpener: HTMLElement | null = null;
+	let kickConfirmSeat = $state<number | null>(null);
 	let leaveConfirm = $state<LeaveWarning>(null);
 	let leaveOpener: HTMLElement | null = null;
 	let dealOpen = $state(false);
@@ -227,6 +241,8 @@
 		coachOpen = false;
 		tournamentOpen = false;
 		sharing = false;
+		hostOpen = false;
+		kickConfirmSeat = null;
 		picked = null;
 		leaveConfirm = null;
 	}
@@ -396,6 +412,20 @@
 	function closeSharing() {
 		sharing = false;
 		sharingOpener?.focus({ preventScroll: true });
+	}
+
+	function toggleHost(event: MouseEvent) {
+		if (!isPrivateHost) return;
+		hostOpener = event.currentTarget as HTMLElement;
+		const next = !hostOpen;
+		closePopovers();
+		hostOpen = next;
+		if (hostOpen) giveKeys('#table-host');
+	}
+	function closeHost() {
+		hostOpen = false;
+		kickConfirmSeat = null;
+		hostOpener?.focus({ preventScroll: true });
 	}
 
 	function requestLeave(event: MouseEvent) {
@@ -634,6 +664,10 @@
 			closeSharing();
 			return;
 		}
+		if (event.key === 'Escape' && hostOpen) {
+			closeHost();
+			return;
+		}
 		if (event.key === 'Escape' && picked !== null) {
 			closePlayer();
 			return;
@@ -683,6 +717,20 @@
 	const nameOf = (seat: number) => nameAt(view, seat);
 	const fmt = (n: number) => formatAmount(n, view.settings.big_blind, preferences.displayInBb);
 	const board = $derived(Array.from({ length: 5 }, (_, i) => hand?.board[i]));
+	const secondBoard = $derived(
+		hand?.second_board?.length ? Array.from({ length: 5 }, (_, i) => hand.second_board![i]) : null
+	);
+	const ritVote = $derived(hand?.run_it_twice_vote ?? null);
+	const ritSecondsLeft = $derived(ritVote ? Math.max(0, Math.ceil(ritVote.deadline - now)) : 0);
+	const ritRunLines = $derived(
+		result?.runs && result.runs.length === 2 ? runItTwiceLines(result.runs, nameOf, fmt) : []
+	);
+	const rabbitHunt = $derived(hand?.rabbit_hunt ?? null);
+	const rabbitCards = $derived(rabbitHunt?.cards ?? []);
+	const canRabbitHunt = $derived(Boolean(view.you.can_rabbit_hunt && !inHand && !rabbitHunt));
+	const isCashTable = $derived(!view.practice && !view.tournament);
+	const isPrivateHost = $derived(view.private && isCashTable && Boolean(view.you.host));
+	const seatRows = $derived(view.seats.map((info, seat) => ({ seat, info })));
 	const lines = $derived(
 		richLogLines(activeRunout ? runoutLog(connection.log) : connection.log, view, fmt)
 	);
@@ -958,10 +1006,13 @@
 	// RiverMind Easy, or a trained bot the server offers for two seats. Also tracks
 	// whether `lifelike` is offered for replay setup from in-table hand review.
 	let opponents = $state<BotOption[]>([]);
+	let allBots = $state<BotOption[]>([]);
 	const lifelikeAvailable = $derived(opponents.some((b) => b.kind === 'lifelike'));
+	const hostBots = $derived(botsFor(allBots, count));
 	onMount(() => {
 		fetchConfig()
 			.then((config) => {
+				allBots = config.bots;
 				opponents = config.bots.filter(
 					(b) => b.kind === 'heuristic' || (b.champion && (!b.seats || b.seats.includes(2)))
 				);
@@ -1045,22 +1096,72 @@
 	$effect.pre(() => {
 		if (leaveConfirm !== null && !me) leaveConfirm = null;
 	});
+	$effect.pre(() => {
+		if (hostOpen && !isPrivateHost) {
+			hostOpen = false;
+			kickConfirmSeat = null;
+		}
+	});
 	const busted = $derived(bustedAt(view));
 
-	// Seating from the table (P4.3): a spectator can hold an empty seat, take
-	// any seat, or wait in line; a held seat waits for its player to buy in.
+	// Cash-table auto-top-up drawer state (P13.3): persists from server `view.you.auto_rebuy`.
+	let autoRebuyOpen = $state(false);
+	let autoRebuyMode = $state<AutoRebuyMode>('off');
+	let autoRebuyTarget = $state(0);
+	let autoRebuyThreshold = $state(0);
+	const autoRebuyTag = $derived(autoRebuyBadge(view.you.auto_rebuy, fmt));
+	let syncedAutoRebuyKey = '';
+	$effect.pre(() => {
+		const cfg = view.you.auto_rebuy;
+		const key = `${view.table_id}:${cfg?.mode ?? 'off'}:${cfg?.target ?? ''}:${cfg?.threshold ?? ''}:${view.settings.max_buy_in}:${view.settings.min_buy_in}`;
+		if (key === syncedAutoRebuyKey) return;
+		syncedAutoRebuyKey = key;
+		autoRebuyMode = cfg?.mode ?? 'off';
+		autoRebuyTarget = cfg?.target ?? view.settings.max_buy_in;
+		autoRebuyThreshold = cfg?.threshold ?? view.settings.min_buy_in;
+	});
+	function toggleAutoRebuy() {
+		autoRebuyOpen = !autoRebuyOpen;
+		if (autoRebuyOpen) {
+			const cfg = view.you.auto_rebuy;
+			autoRebuyMode = cfg?.mode ?? 'off';
+			autoRebuyTarget = cfg?.target ?? view.settings.max_buy_in;
+			autoRebuyThreshold = cfg?.threshold ?? view.settings.min_buy_in;
+		}
+	}
+	function saveAutoRebuy(event: SubmitEvent) {
+		event.preventDefault();
+		const maxStack = view.settings.max_buy_in;
+		const clampedTarget = Math.max(1, Math.min(maxStack, Math.floor(autoRebuyTarget || maxStack)));
+		const clampedThreshold = Math.max(
+			1,
+			Math.min(clampedTarget, Math.floor(autoRebuyThreshold || view.settings.min_buy_in))
+		);
+		const sent = connection.setAutoRebuy(
+			autoRebuyMode === 'off'
+				? { mode: 'off' }
+				: autoRebuyMode === 'full_stack'
+					? { mode: 'full_stack', target: clampedTarget }
+					: { mode: 'below_threshold', target: clampedTarget, threshold: clampedThreshold }
+		);
+		if (sent) autoRebuyOpen = false;
+	}
+
+	// Seating from the table (P4.3, P13.3 rat-holing floor): a spectator can hold an empty
+	// seat, take any seat, or wait in line; a held seat waits for its player to buy in.
 	const hold = $derived(view.you.hold);
 	const room = $derived(hasSeatRoom(view));
 	const holdLeft = $derived(hold?.until ? Math.max(0, Math.ceil(hold.until - now)) : null);
+	const effectiveMin = $derived(effectiveMinBuyInAt(view));
+	const ratHoled = $derived(isRatHoledAt(view));
+	const ratHoleText = $derived(ratHoleNotice(view, fmt));
 	const most = $derived(Math.min(view.settings.max_buy_in, connection.balance ?? Infinity));
 	let buyIn = $state(0);
 	$effect.pre(() => {
-		const low = view.settings.min_buy_in;
+		const low = effectiveMin;
 		if (buyIn < low || buyIn > view.settings.max_buy_in) buyIn = Math.max(low, most);
 	});
-	const short = $derived(
-		connection.balance !== null && connection.balance < view.settings.min_buy_in
-	);
+	const short = $derived(connection.balance !== null && connection.balance < effectiveMin);
 	let seating = $state(false);
 
 	async function seatTask(task: () => Promise<unknown>) {
@@ -1366,6 +1467,18 @@
 				Invite
 			</button>
 		{/if}
+		{#if isPrivateHost}
+			<button
+				type="button"
+				class={['ui-btn small host-open side:px-2', view.paused && 'amber']}
+				aria-expanded={hostOpen}
+				aria-controls="table-host"
+				onclick={toggleHost}
+			>
+				Host{#if view.paused}
+					· Paused{/if}
+			</button>
+		{/if}
 		{#if view.tournament}
 			<button
 				type="button"
@@ -1577,6 +1690,130 @@
 					<span class={note}>This private table is not listed: anyone with the link can join.</span>
 				{/if}
 				{#if me && !view.practice}<FriendInviteList tableId={view.table_id} />{/if}
+			</div>
+		{/if}
+		{#if isPrivateHost && hostOpen}
+			<div
+				id="table-host"
+				class="table-host ui-inset {popover} grid max-h-[min(640px,calc(100svh_-_120px))] w-[min(100%,520px)] gap-4 overflow-y-auto text-mist outline-none pocket:fixed pocket:top-[calc(max(4px,env(safe-area-inset-top))_+_48px)] pocket:max-h-[calc(100svh_-_64px)]"
+				role="dialog"
+				aria-label="Host controls"
+				tabindex="-1"
+			>
+				<div class="flex items-center justify-between gap-4">
+					<h2 class="text-m text-gold text-shadow-ink">Host controls</h2>
+					<button type="button" class="ui-btn small" onclick={closeHost}>Close</button>
+				</div>
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-deep-slate bg-ink px-4 py-3"
+				>
+					<div class="grid gap-1">
+						<span class="text-s text-paper">
+							{view.paused ? 'Dealing is paused between hands.' : 'Dealing is active.'}
+						</span>
+						<span class="text-xs text-mist">
+							Pausing takes effect as soon as any hand under way finishes.
+						</span>
+					</div>
+					<button
+						type="button"
+						class={['ui-btn small', view.paused ? 'green' : 'amber']}
+						disabled={!connection.connected}
+						onclick={() => connection.hostPause(!view.paused)}
+					>
+						{view.paused ? 'Resume dealing' : 'Pause dealing'}
+					</button>
+				</div>
+				<div class="grid gap-2">
+					<h3 class="text-s text-gold-light">Seats &amp; bots</h3>
+					<ul class="grid gap-2" aria-label="Table seats">
+						{#each seatRows as row (row.seat)}
+							<li
+								class="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-deep-slate bg-ink px-3 py-2 text-s"
+								data-host-seat={row.seat}
+							>
+								<span class="min-w-0 truncate text-paper">
+									Seat {row.seat + 1}: {row.info ? row.info.name : 'Empty'}{#if row.info?.host}<span
+											class="ml-2 rounded-[4px] border border-gold bg-amber-deep px-2 text-xs text-gold-light"
+										>
+											Host
+										</span>{/if}
+								</span>
+								{#if row.info && row.info.kind === 'human'}
+									{#if row.seat !== mine}
+										{#if kickConfirmSeat === row.seat}
+											<div class="flex flex-wrap items-center gap-2">
+												<span class="text-xs text-red-light">Kick {row.info.name}?</span>
+												<button
+													type="button"
+													class="ui-btn small red"
+													disabled={!connection.connected}
+													onclick={() => {
+														connection.hostKick(row.seat);
+														kickConfirmSeat = null;
+													}}
+												>
+													Confirm kick
+												</button>
+												<button
+													type="button"
+													class="ui-btn small"
+													onclick={() => (kickConfirmSeat = null)}
+												>
+													Cancel
+												</button>
+											</div>
+										{:else}
+											<button
+												type="button"
+												class="ui-btn small red"
+												disabled={!connection.connected}
+												onclick={() => (kickConfirmSeat = row.seat)}
+											>
+												Kick
+											</button>
+										{/if}
+									{/if}
+								{:else}
+									<div class="flex flex-wrap items-center gap-2">
+										<select
+											class="ui-field min-w-0 text-s"
+											aria-label="Seat {row.seat + 1} bot"
+											value={row.info?.bot ?? ''}
+											disabled={!connection.connected}
+											onchange={(e) => connection.hostBot(row.seat, e.currentTarget.value || null)}
+										>
+											<option value="">Empty</option>
+											{#each hostBots as bot (bot.kind)}
+												<option value={bot.kind}>{bot.label}</option>
+											{/each}
+										</select>
+										{#if row.info?.kind === 'bot'}
+											<button
+												type="button"
+												class="ui-btn small"
+												disabled={!connection.connected}
+												onclick={() => connection.hostBot(row.seat, null)}
+											>
+												Remove
+											</button>
+										{/if}
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</div>
+				{#if view.settings.allow_run_it_twice || view.settings.allow_rabbit_hunt}
+					<p class="border-t border-deep-slate pt-2 text-xs text-haze">
+						House rules active: {[
+							view.settings.allow_run_it_twice ? 'Run It Twice' : null,
+							view.settings.allow_rabbit_hunt ? 'Rabbit Hunting' : null
+						]
+							.filter(Boolean)
+							.join(' · ')} (excluded from public leaderboards).
+					</p>
+				{/if}
 			</div>
 		{/if}
 		{#if settingsOpen}
@@ -1933,10 +2170,21 @@
 					'centre absolute left-1/2 z-1 grid -translate-1/2 justify-items-center text-center',
 					compact
 						? 'top-[48%] gap-2 [--k:0.75]'
-						: 'top-[48%] gap-4 [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.7]'
+						: secondBoard
+							? 'top-[48%] gap-1.5 [--k:1] lap:[--k:0.8] phone:top-1/2 phone:gap-1 phone:[--k:0.85] tab:[--k:1] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.55]'
+							: 'top-[48%] gap-4 [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.7]'
 				]}
 			>
-				<div class="pot-line flex min-h-16 items-center gap-5">
+				<div class="pot-line flex min-h-16 flex-wrap items-center justify-center gap-x-5 gap-y-1">
+					{#if view.paused}
+						<span
+							class="paused-banner rounded-full border border-gold bg-ink px-4 py-1 text-s whitespace-nowrap text-gold-light [box-shadow:var(--elevation-1)] phone:px-3 phone:text-xs"
+							role="status"
+							data-paused-banner
+						>
+							Dealing paused by host
+						</span>
+					{/if}
 					{#if hand && !result}
 						<span class="sprite pot-pile" aria-hidden="true"></span>
 						{#key hand.pot}
@@ -1954,21 +2202,70 @@
 				     fills the window but for the page's 4px sides and the 16px rail, hence
 				     100vw − 40px; wider windows never need more than 6px. 355 is five cards' width
 				     in card units. -->
-				<div
-					class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card]:[--lap:max(6px,(355_*_var(--card-a)_-_100vw_+_40px)_/_4)] phone:[&>.card+.card]:ml-[calc(-1*var(--lap))] phone:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]"
-					role="group"
-					aria-label="Board"
-				>
-					{#each board as card, i (i)}
-						{@const isWin = card ? hl.board.has(cardKey(card)) : false}
-						<TableCard {card} highlight={isWin} dimmed={hl.active && Boolean(card) && !isWin} />
-					{/each}
-				</div>
+				{#if secondBoard}
+					<div class="rit-boards grid justify-items-center gap-1" data-rit-boards>
+						<span class="text-xs text-gold-light text-shadow-ink">Board 1</span>
+						<div
+							class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card]:[--lap:max(6px,(355_*_var(--card-a)_-_100vw_+_40px)_/_4)] phone:[&>.card+.card]:ml-[calc(-1*var(--lap))] phone:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]"
+							role="group"
+							aria-label="Board 1"
+							data-board="1"
+						>
+							{#each board as card, i (i)}
+								<TableCard {card} />
+							{/each}
+						</div>
+						<span class="text-xs text-gold-light text-shadow-ink">Board 2</span>
+						<div
+							class="board board-second flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card]:[--lap:max(6px,(355_*_var(--card-a)_-_100vw_+_40px)_/_4)] phone:[&>.card+.card]:ml-[calc(-1*var(--lap))] phone:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]"
+							role="group"
+							aria-label="Board 2"
+							data-board="2"
+						>
+							{#each secondBoard as card, i (i)}
+								<TableCard {card} />
+							{/each}
+						</div>
+					</div>
+				{:else}
+					<div
+						class="board flex gap-4 lap:gap-2 phone:gap-0 phone:[&>.card]:[--lap:max(6px,(355_*_var(--card-a)_-_100vw_+_40px)_/_4)] phone:[&>.card+.card]:ml-[calc(-1*var(--lap))] phone:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]"
+						role="group"
+						aria-label="Board"
+					>
+						{#each board as card, i (i)}
+							{@const isWin = card ? hl.board.has(cardKey(card)) : false}
+							<TableCard {card} highlight={isWin} dimmed={hl.active && Boolean(card) && !isWin} />
+						{/each}
+					</div>
+				{/if}
+				{#if rabbitHunt && rabbitCards.length > 0}
+					<div
+						class="rabbit-hunt-reveal grid justify-items-center gap-1 rounded-[8px] border border-dashed border-gold bg-[rgb(12_13_21/0.92)] px-3 py-1.5"
+						role="status"
+						data-rabbit-hunt
+					>
+						<span class="text-xs text-gold-light">
+							Rabbit hunt ({rabbitStreetLabel(rabbitHunt.street)}) · pot unchanged
+						</span>
+						<div class="flex gap-2 [--k:0.75] phone:[--k:0.65]">
+							{#each rabbitCards as card (cardKey(card))}
+								<TableCard {card} />
+							{/each}
+						</div>
+					</div>
+				{/if}
 				<div
 					class="result min-h-14 text-gold text-shadow-ink phone:max-w-[300px] phone:text-s pocket:max-w-[calc(100vw-208px)]"
 					role="status"
 				>
-					{#each winners as line (line.key)}<div>{line.text}</div>{/each}
+					{#if ritRunLines.length > 0}
+						{#each ritRunLines as line (line.run)}
+							<div data-rit-run={line.run}>{line.text}</div>
+						{/each}
+					{:else}
+						{#each winners as line (line.key)}<div>{line.text}</div>{/each}
+					{/if}
 				</div>
 			</div>
 			{#each view.seats as info, seat (seat)}
@@ -2103,6 +2400,15 @@
 					{/if}
 				{:else if hold?.ready}
 					<p role="status">{joinLine(view, holdLeft, short)}</p>
+					{#if ratHoleText}
+						<p
+							class="rat-hole-note rounded-[6px] border border-gold bg-ink px-3 py-2 text-s text-gold-light"
+							role="status"
+							data-rat-hole-notice
+						>
+							{ratHoleText}
+						</p>
+					{/if}
 					<form
 						class="buy-in flex flex-wrap items-center justify-center gap-4"
 						onsubmit={(e) => {
@@ -2116,7 +2422,7 @@
 								class="ui-field w-65 text-right"
 								type="number"
 								inputmode="numeric"
-								min={view.settings.min_buy_in}
+								min={effectiveMin}
 								max={view.settings.max_buy_in}
 								step="1"
 								bind:value={buyIn}
@@ -2134,9 +2440,22 @@
 							Give up
 						</button>
 					</form>
-					<p class="hint text-s text-haze">{buyInHint(view)}</p>
+					<p class="hint text-s text-haze">
+						{ratHoled
+							? `Buy in for ${chips(effectiveMin)} to ${chips(view.settings.max_buy_in)} play chips.`
+							: buyInHint(view)}
+					</p>
 				{:else if hold}
 					<p role="status">{joinLine(view, holdLeft, short)}</p>
+					{#if ratHoleText}
+						<p
+							class="rat-hole-note rounded-[6px] border border-gold bg-ink px-3 py-2 text-s text-gold-light"
+							role="status"
+							data-rat-hole-notice
+						>
+							{ratHoleText}
+						</p>
+					{/if}
 					<button
 						type="button"
 						class="ui-btn small"
@@ -2157,6 +2476,15 @@
 					</button>
 				{:else}
 					<p role="status">{joinLine(view, holdLeft, short)}</p>
+					{#if ratHoleText}
+						<p
+							class="rat-hole-note rounded-[6px] border border-gold bg-ink px-3 py-2 text-s text-gold-light"
+							role="status"
+							data-rat-hole-notice
+						>
+							{ratHoleText}
+						</p>
+					{/if}
 					{#if room}
 						<button
 							type="button"
@@ -2223,7 +2551,50 @@
 				{/if}
 			</div>
 		{:else}
-			{#if offersPre && preOptions.length > 0}
+			{#if ritVote}
+				<div
+					class="rit-offer ui-gold grid justify-items-center gap-3 px-5 py-3 text-center text-paper"
+					role="group"
+					aria-label="Run it twice"
+					data-rit-offer
+				>
+					<div class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+						<strong class="text-gold-light text-shadow-ink">Run it twice?</strong>
+						<span class="text-s text-gold-light" data-rit-countdown>{ritSecondsLeft}s</span>
+						<span class="text-s text-paper-shade" data-rit-progress>
+							{ritVote.accepted.length}/{ritVote.seats.length} accepted
+						</span>
+					</div>
+					{#if ritVote.can_vote}
+						<div class="flex flex-wrap items-center justify-center gap-3">
+							<button
+								type="button"
+								class="ui-btn small green"
+								disabled={!connection.connected}
+								onclick={() => connection.runItTwiceVote(true)}
+							>
+								Yes
+							</button>
+							<button
+								type="button"
+								class="ui-btn small red"
+								disabled={!connection.connected}
+								onclick={() => connection.runItTwiceVote(false)}
+							>
+								No
+							</button>
+						</div>
+					{:else if mine !== null && ritVote.accepted.includes(mine)}
+						<p class="text-s text-green-light" role="status">
+							You voted Yes — waiting for other all-in players…
+						</p>
+					{:else}
+						<p class="text-s text-mist" role="status">
+							All-in players are voting on running it twice…
+						</p>
+					{/if}
+				</div>
+			{:else if offersPre && preOptions.length > 0}
 				<!-- Above the waiting line where the dock stands at the screen's foot, and at the
 				     dock's foot on a wide screen: where the panel's sizes and slider rise, never
 				     where Fold, Call or Raise land. -->
@@ -2248,50 +2619,64 @@
 					{/each}
 				</div>
 			{/if}
-			<div
-				class="waiting ui-inset flex min-h-32 flex-wrap items-center justify-center gap-x-4 gap-y-2 px-6 py-2 text-center text-mist phone:min-h-28 phone:py-1 phone:text-s"
-			>
-				<p role="status">{dockLine(view) || '\u00a0'}</p>
-				{#if bankReserve}
-					<span
-						class="time-bank rounded-full bg-deep-slate px-3 py-0 text-xs leading-8 whitespace-nowrap text-mist"
-						title="Time bank reserve"
-						data-time-bank
-					>
-						{bankReserve}
-					</span>
-				{/if}
-				{#if canShow}
-					<button
-						type="button"
-						class="ui-btn small amber"
-						disabled={!connection.connected}
-						onclick={() => connection.showCards()}
-					>
-						Show cards
-					</button>
-				{/if}
-				{#if canMuck}
-					<button
-						type="button"
-						class="ui-btn small"
-						disabled={!connection.connected}
-						onclick={() => connection.muckCards()}
-					>
-						Muck
-					</button>
-				{/if}
-				{#if result && hand && dealtIn}
-					<button
-						type="button"
-						class="ui-btn small"
-						disabled={reviewLoading}
-						onclick={() => openReview(hand.hand_no)}
-					>
-						Review hand
-					</button>
-				{/if}
-			</div>
+			{#if !ritVote}
+				<div
+					class="waiting ui-inset flex min-h-32 flex-wrap items-center justify-center gap-x-4 gap-y-2 px-6 py-2 text-center text-mist phone:min-h-28 phone:py-1 phone:text-s"
+				>
+					<p role="status">
+						{view.paused && !inHand ? 'Dealing paused by host.' : dockLine(view) || '\u00a0'}
+					</p>
+					{#if bankReserve}
+						<span
+							class="time-bank rounded-full bg-deep-slate px-3 py-0 text-xs leading-8 whitespace-nowrap text-mist"
+							title="Time bank reserve"
+							data-time-bank
+						>
+							{bankReserve}
+						</span>
+					{/if}
+					{#if canShow}
+						<button
+							type="button"
+							class="ui-btn small amber"
+							disabled={!connection.connected}
+							onclick={() => connection.showCards()}
+						>
+							Show cards
+						</button>
+					{/if}
+					{#if canMuck}
+						<button
+							type="button"
+							class="ui-btn small"
+							disabled={!connection.connected}
+							onclick={() => connection.muckCards()}
+						>
+							Muck
+						</button>
+					{/if}
+					{#if canRabbitHunt}
+						<button
+							type="button"
+							class="ui-btn small blue rabbit-hunt-btn"
+							disabled={!connection.connected}
+							onclick={() => connection.rabbitHunt()}
+						>
+							Rabbit hunt
+						</button>
+					{/if}
+					{#if result && hand && dealtIn}
+						<button
+							type="button"
+							class="ui-btn small"
+							disabled={reviewLoading}
+							onclick={() => openReview(hand.hand_no)}
+						>
+							Review hand
+						</button>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 	</div>
 
@@ -2301,7 +2686,7 @@
 				'tools flex flex-wrap items-center justify-center gap-4',
 				compact
 					? 'col-1 gap-2'
-					: 'col-2 row-3 tall:col-1 tall:row-2 tall:justify-start phone:min-h-(--zone) phone:content-start phone:justify-center phone:gap-3 phone:pt-2 side:col-2 side:row-2 side:min-h-0 side:overflow-y-auto side:pt-0',
+					: 'col-2 row-3 tall:col-1 tall:row-2 tall:justify-start phone:min-h-(--zone) phone:content-start phone:justify-center phone:gap-3 phone:pt-2 side:col-2 side:row-2 side:max-h-[76px] side:min-h-0 side:gap-2 side:overflow-y-auto side:pt-0',
 				!compact && (review ? 'phone:row-4' : 'phone:row-3')
 			]}
 		>
@@ -2313,6 +2698,24 @@
 				<button type="button" class="ui-btn small" onclick={() => connection.sitOut()}>
 					<span>Sit out<span class="pocket:sr-only side:sr-only">&#32;next hand</span></span>
 				</button>
+				{#if isCashTable && !me.leaving}
+					<label
+						class={[
+							'ui-btn small sit-out-next-bb flex cursor-pointer items-center gap-2 px-3',
+							view.you.sit_out_next_bb && 'outline-2 outline-gold text-gold-light'
+						]}
+						data-sit-out-next-bb={view.you.sit_out_next_bb ? 'true' : 'false'}
+					>
+						<input
+							type="checkbox"
+							class="size-8 accent-gold"
+							checked={Boolean(view.you.sit_out_next_bb)}
+							disabled={!connection.connected}
+							onchange={(e) => connection.sitOutNextBb(e.currentTarget.checked)}
+						/>
+						<span><span class="side:sr-only">Sit out&#32;</span>Next BB</span>
+					</label>
+				{/if}
 			{/if}
 			{#if view.practice && opponents.length > 1}
 				<button
@@ -2363,7 +2766,7 @@
 			<!-- React stands beside the first button, and the rebuy after them: where the row is
 			     too narrow for all three, the amount and its button wrap together. The rows a
 			     button opens come last, whatever opened them. -->
-			{#if rebuyRoom > 0 && !me.leaving && !view.practice && !view.tournament}
+			{#if rebuyRoom > 0 && !me.leaving && isCashTable}
 				<form
 					class="rebuy flex items-center gap-3"
 					onsubmit={(e) => {
@@ -2392,8 +2795,83 @@
 					</button>
 				</form>
 			{/if}
+			{#if isCashTable && !me.leaving}
+				<button
+					type="button"
+					class={[
+						'ui-btn small auto-rebuy-open',
+						autoRebuyTag && 'outline-2 outline-gold text-gold-light'
+					]}
+					aria-expanded={autoRebuyOpen}
+					aria-controls="auto-rebuy-panel"
+					data-auto-rebuy-mode={view.you.auto_rebuy?.mode ?? 'off'}
+					onclick={toggleAutoRebuy}
+				>
+					Auto-top-up{#if autoRebuyTag}
+						· {autoRebuyTag}{/if}
+				</button>
+			{/if}
 			{#if pendingRebuyText(view)}
 				<span class={note}>{pendingRebuyText(view)}</span>
+			{/if}
+			{#if isCashTable && !me.leaving && autoRebuyOpen}
+				<form
+					id="auto-rebuy-panel"
+					class="auto-rebuy-panel ui-inset order-last grid flex-[1_1_100%] gap-3 p-4 text-left text-mist"
+					aria-label="Auto-top-up"
+					onsubmit={saveAutoRebuy}
+				>
+					<div class="flex flex-wrap items-end gap-3">
+						<label class="grid min-w-[140px] flex-1 gap-1">
+							<span class="text-xs text-paper-shade">Auto-top-up mode</span>
+							<select
+								class="ui-field w-full text-s"
+								aria-label="Auto-top-up mode"
+								bind:value={autoRebuyMode}
+							>
+								<option value="off">Off</option>
+								<option value="below_threshold">Below threshold</option>
+								<option value="full_stack">Full stack</option>
+							</select>
+						</label>
+						{#if autoRebuyMode === 'below_threshold'}
+							<label class="grid w-44 gap-1">
+								<span class="text-xs text-paper-shade">Below (chips)</span>
+								<input
+									class="ui-field w-full text-right text-s"
+									type="number"
+									inputmode="numeric"
+									min="1"
+									max={view.settings.max_buy_in}
+									step="1"
+									bind:value={autoRebuyThreshold}
+								/>
+							</label>
+						{/if}
+						{#if autoRebuyMode !== 'off'}
+							<label class="grid w-44 gap-1">
+								<span class="text-xs text-paper-shade">Target stack</span>
+								<input
+									class="ui-field w-full text-right text-s"
+									type="number"
+									inputmode="numeric"
+									min="1"
+									max={view.settings.max_buy_in}
+									step="1"
+									bind:value={autoRebuyTarget}
+								/>
+							</label>
+						{/if}
+						<button type="submit" class="ui-btn small amber" disabled={!connection.connected}>
+							Save
+						</button>
+					</div>
+					<p class="text-xs text-haze">
+						Automatically tops up between hands from your play-chip wallet (max {chips(
+							view.settings.max_buy_in
+						)}).
+					</p>
+				</form>
 			{/if}
 			{#if reacting}
 				<div

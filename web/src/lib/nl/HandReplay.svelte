@@ -32,6 +32,7 @@
 		streetJumpTargets
 	} from './hand-studio.ts';
 	import { buildReplay, stageOf, stepForKey } from './replay.ts';
+	import { runItTwiceLines } from './cash-home.ts';
 	import { NOTE_TAG_META, noteTooltip } from './notes.ts';
 	import { playerNotes } from './notes.svelte.ts';
 
@@ -77,6 +78,20 @@
 	const spr = $derived(stepSpr(step, startingStacks));
 	/** Five places: the cards dealt so far, then empty slots. */
 	const board = $derived(Array.from({ length: 5 }, (_, place) => step.board[place]));
+	const secondBoard = $derived(
+		index === last && detail.second_board?.length
+			? Array.from({ length: 5 }, (_, place) => detail.second_board![place])
+			: null
+	);
+	const replayRitLines = $derived(
+		index === last && detail.runs && detail.runs.length === 2
+			? runItTwiceLines(
+					detail.runs,
+					(s) => detail.seats.find((item) => item.seat === s)?.name ?? `Seat ${s + 1}`,
+					(n) => n.toLocaleString('en-US')
+				)
+			: []
+	);
 	/** Seat number of the viewer in this hand. */
 	const viewerSeat = $derived(detail.seats.find((s) => s.you)?.seat ?? null);
 	const heroDecisions = $derived(heroDecisionSteps(steps, viewerSeat));
@@ -455,12 +470,34 @@
 				: '[&>.card]:[--lap:max(24px,(355_*_var(--card-a)_-_100cqw)_/_4)] [&>.card+.card]:ml-[calc(-1*var(--lap))] [&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]'
 		]}
 		role="group"
-		aria-label="Board"
+		aria-label={secondBoard ? 'Board 1' : 'Board'}
 	>
 		{#each board as card, i (i)}
 			<TableCard {card} />
 		{/each}
 	</div>
+	{#if secondBoard}
+		<div class="grid gap-1" data-replay-rit>
+			<span class="text-xs text-gold-light">Board 2 (Run It Twice)</span>
+			<div
+				class={[
+					'board flex [container-type:inline-size]',
+					roomy
+						? 'gap-2 lt-600:[&>.card]:[--lap:max(14px,(355_*_var(--card-a)_+_16px_-_100cqw)_/_4)] lt-600:[&>.card+.card]:ml-[calc(-1*var(--lap))] lt-600:[&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]'
+						: '[&>.card]:[--lap:max(24px,(355_*_var(--card-a)_-_100cqw)_/_4)] [&>.card+.card]:ml-[calc(-1*var(--lap))] [&>.card+.slot]:[clip-path:inset(0_0_0_var(--lap))]'
+				]}
+				role="group"
+				aria-label="Board 2"
+			>
+				{#each secondBoard as card, i (i)}
+					<TableCard {card} />
+				{/each}
+			</div>
+			{#each replayRitLines as line (line.run)}
+				<p class="text-s text-gold">{line.text}</p>
+			{/each}
+		</div>
+	{/if}
 	<ul class="seats grid gap-1">
 		{#each step.seats as seat (seat.seat)}
 			{@const acting = step.acting === seat.seat}

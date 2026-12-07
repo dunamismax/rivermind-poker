@@ -670,4 +670,64 @@ describe('NlConnection', () => {
 		expect(connection.openTables).toEqual(['t1', 't2', 't3']);
 		expect(connection.tableId).toBe('t1');
 	});
+
+	it('sends sit_out_next_bb, set_auto_rebuy, host controls, run_it_twice_vote and rabbit_hunt messages', async () => {
+		const { connection, sockets } = setup();
+		await connection.start();
+		sockets[0].open();
+		sockets[0].receive({ type: 'table', table_id: 't1', view: view(1), events: [] });
+
+		expect(connection.sitOutNextBb(true)).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({
+			type: 'sit_out_next_bb',
+			table_id: 't1',
+			enabled: true
+		});
+
+		expect(
+			connection.setAutoRebuy({ mode: 'below_threshold', threshold: 6000, target: 10000 })
+		).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({
+			type: 'set_auto_rebuy',
+			table_id: 't1',
+			mode: 'below_threshold',
+			target: 10000,
+			threshold: 6000
+		});
+
+		expect(connection.hostPause(true)).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({
+			type: 'host_pause',
+			table_id: 't1',
+			paused: true
+		});
+
+		expect(connection.hostBot(2, 'heuristic')).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({
+			type: 'host_bot',
+			table_id: 't1',
+			seat: 2,
+			bot: 'heuristic'
+		});
+
+		expect(connection.hostKick(1)).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({
+			type: 'host_kick',
+			table_id: 't1',
+			seat: 1
+		});
+
+		expect(connection.runItTwiceVote(true)).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({
+			type: 'run_it_twice_vote',
+			table_id: 't1',
+			accept: true
+		});
+
+		expect(connection.rabbitHunt()).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({
+			type: 'rabbit_hunt',
+			table_id: 't1'
+		});
+	});
 });

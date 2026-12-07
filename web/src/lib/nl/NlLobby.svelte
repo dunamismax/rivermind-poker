@@ -19,10 +19,8 @@
 	import { avatarClass, championLine, seatAvatarClass } from './faces.ts';
 	import { preferences } from './preferences.svelte.ts';
 	import {
-		affordableBuyIns,
 		botNote,
 		botsFor,
-		BUY_INS,
 		buyInLabel,
 		FRIEND_NOTE,
 		INVITE_CLOSED_NOTE,
@@ -34,6 +32,17 @@
 		trainedNote,
 		WALLET_RELOAD_HINT
 	} from './lobby.ts';
+	import {
+		affordableBuyInsForDepth,
+		anteChoicesFor,
+		anteOptionLabel,
+		buyInOptionsForDepth,
+		MAX_TABLE_NAME_LENGTH,
+		PRIVATE_ACTION_SECONDS,
+		PRIVATE_BUY_IN_DEPTHS,
+		PRIVATE_TIME_BANK_SECONDS,
+		PUBLIC_BUY_IN_DEPTHS
+	} from './cash-home.ts';
 	import { chips } from './table.ts';
 	import { prizeLine, statusLine } from './tournament.ts';
 	import LobbyTables from './LobbyTables.svelte';
@@ -61,12 +70,78 @@
 	let bots = $state('heuristic');
 	let privateTable = $state(false);
 	let bigBlind = $state(100);
+	let maxBuyInBb = $state(100);
+	let ante = $state(0);
 	let buyInBlinds = $state(100);
-	const affordable = $derived(affordableBuyIns(bigBlind, balance));
-	// Keep the choice within the wallet: the largest buy-in it covers.
+	// Private home-game custom setup (P14.1, strictly sent & shown only when `privateTable` is true).
+	let customName = $state('');
+	let useCustomBlinds = $state(false);
+	let customSmallBlind = $state(25);
+	let customBigBlind = $state(50);
+	let customAnte = $state(0);
+	let actionSeconds = $state<number>(20);
+	let timeBankSeconds = $state<number>(30);
+	let useSeatMix = $state(false);
+	let seatMix = $state<(string | null)[]>([null, null, null, null, null, null]);
+	let allowRunItTwice = $state(false);
+	let allowRabbitHunt = $state(false);
+
+	const effectiveBigBlind = $derived(
+		privateTable && useCustomBlinds
+			? Math.max(2, Math.min(10_000, Math.floor(customBigBlind || 2)))
+			: bigBlind
+	);
+	const effectiveDepth = $derived(
+		privateTable
+			? Math.max(40, Math.min(200, Math.floor(maxBuyInBb || 100)))
+			: maxBuyInBb === 200
+				? 200
+				: 100
+	);
+	const depthChoices = $derived(
+		privateTable ? [...PRIVATE_BUY_IN_DEPTHS] : [...PUBLIC_BUY_IN_DEPTHS]
+	);
+	const buyInChoices = $derived(buyInOptionsForDepth(effectiveDepth));
+	const anteChoices = $derived(anteChoicesFor(effectiveBigBlind));
+	const affordable = $derived(affordableBuyInsForDepth(effectiveBigBlind, effectiveDepth, balance));
+	const seatMixRows = $derived(seatMix.slice(1, seats));
+
+	// Keep public depth clamped to public tiers (100 or 200 BB) when switching back from Private.
+	$effect(() => {
+		if (!privateTable && maxBuyInBb !== 100 && maxBuyInBb !== 200) {
+			maxBuyInBb = 100;
+		}
+	});
+	// Keep standard ante selection valid whenever big blind changes.
+	$effect(() => {
+		if (!anteChoices.includes(ante)) ante = 0;
+	});
+	// Keep buy-in blinds inside the depth's affordable choices.
 	$effect(() => {
 		if (affordable.length && !affordable.includes(buyInBlinds)) buyInBlinds = affordable.at(-1)!;
 	});
+	// Keep per-seat bot mix length & bot compatibility synced with `seats` and `offered`.
+	$effect(() => {
+		const targetLen = seats;
+		const validKinds = new Set(offered.map((b) => b.kind));
+		if (seatMix.length !== targetLen || seatMix[0] !== null) {
+			const next: (string | null)[] = Array.from({ length: targetLen }, (_, idx) => {
+				if (idx === 0) return null;
+				const prev = seatMix[idx] ?? null;
+				return prev && validKinds.has(prev) ? prev : null;
+			});
+			seatMix = next;
+		} else if (seatMix.some((k, idx) => idx > 0 && k !== null && !validKinds.has(k))) {
+			seatMix = seatMix.map((k, idx) => (idx > 0 && k !== null && validKinds.has(k) ? k : null));
+		}
+	});
+	function toggleSeatMix(enabled: boolean) {
+		useSeatMix = enabled;
+		if (enabled) {
+			const seed = bots === 'none' ? null : bots;
+			seatMix = Array.from({ length: seats }, (_, idx) => (idx === 0 ? null : seed));
+		}
+	}
 	/** The form for a table of one's own opens under its button (P6A.1). */
 	let setupOpen = $state(false);
 	let starting = $state(false);
@@ -188,12 +263,36 @@
 		starting = true;
 		error = '';
 		try {
+			const bb = effectiveBigBlind;
+			const resolvedAnte =
+				privateTable && useCustomBlinds
+					? Math.max(0, Math.min(bb, Math.floor(customAnte || 0)))
+					: ante;
+			const resolvedSmall =
+				privateTable && useCustomBlinds
+					? Math.max(
+							1,
+							Math.min(bb, Math.floor(customSmallBlind || Math.max(1, Math.floor(bb / 2))))
+						)
+					: null;
+			const trimmedName = privateTable ? customName.trim() : '';
+			const resolvedSeatBots =
+				privateTable && useSeatMix ? [null, ...seatMix.slice(1, seats)] : null;
 			await connection.newTable({
 				seats,
-				bots: bots === 'none' ? null : bots,
-				big_blind: bigBlind,
-				buy_in: buyInBlinds * bigBlind,
-				private: privateTable
+				bots: resolvedSeatBots ? null : bots === 'none' ? null : bots,
+				big_blind: bb,
+				buy_in: buyInBlinds * bb,
+				private: privateTable,
+				...(effectiveDepth !== 100 ? { max_buy_in_bb: effectiveDepth } : {}),
+				...(resolvedAnte > 0 ? { ante: resolvedAnte } : {}),
+				...(privateTable && trimmedName ? { name: trimmedName } : {}),
+				...(privateTable && resolvedSmall !== null ? { small_blind: resolvedSmall } : {}),
+				...(privateTable && actionSeconds !== 20 ? { action_seconds: actionSeconds } : {}),
+				...(privateTable && timeBankSeconds !== 30 ? { time_bank_seconds: timeBankSeconds } : {}),
+				...(resolvedSeatBots ? { seat_bots: resolvedSeatBots } : {}),
+				...(privateTable && allowRunItTwice ? { allow_run_it_twice: true } : {}),
+				...(privateTable && allowRabbitHunt ? { allow_rabbit_hunt: true } : {})
 			});
 		} catch (e) {
 			error = `Could not start a table: ${e instanceof Error ? e.message : String(e)}`;
@@ -403,27 +502,211 @@
 					</span>
 				</label>
 				<div class="stakes grid grid-cols-[1fr_1.6fr] gap-6 lt-460:grid-cols-[1fr]">
-					<label>
-						<span class={fieldLabel}>Blinds</span>
-						<select class="ui-field w-full" bind:value={bigBlind}>
-							{#each config?.stakes ?? [] as stakes (stakes.big_blind)}
-								<option value={stakes.big_blind}>
-									{chips(stakes.small_blind)}/{chips(stakes.big_blind)}
-								</option>
-							{/each}
-						</select>
-					</label>
-					<label>
+					{#if !privateTable || !useCustomBlinds}
+						<label>
+							<span class={fieldLabel}>Blinds</span>
+							<select class="ui-field w-full" bind:value={bigBlind}>
+								{#each config?.stakes ?? [] as stakes (stakes.big_blind)}
+									<option value={stakes.big_blind}>
+										{chips(stakes.small_blind)}/{chips(stakes.big_blind)}
+									</option>
+								{/each}
+							</select>
+						</label>
+					{/if}
+					<label class={privateTable && useCustomBlinds ? 'col-span-full' : ''}>
 						<span class={fieldLabel}>Buy-in</span>
 						<select class="ui-field w-full" bind:value={buyInBlinds}>
-							{#each BUY_INS as blinds (blinds)}
+							{#each buyInChoices as blinds (blinds)}
 								<option value={blinds} disabled={!affordable.includes(blinds)}>
-									{buyInLabel(blinds, bigBlind, chips)}
+									{buyInLabel(blinds, effectiveBigBlind, chips)}
 								</option>
 							{/each}
 						</select>
 					</label>
 				</div>
+				<div class="depth-ante grid grid-cols-2 gap-6 lt-460:grid-cols-1">
+					<label>
+						<span class={fieldLabel}>Stack depth</span>
+						<select class="ui-field w-full" aria-label="Stack depth" bind:value={maxBuyInBb}>
+							{#each depthChoices as depth (depth)}
+								<option value={depth}>
+									{depth === 100
+										? '40–100 BB (Standard)'
+										: depth === 200
+											? '40–200 BB (Deep)'
+											: `40–${depth} BB`}
+								</option>
+							{/each}
+						</select>
+					</label>
+					{#if !privateTable || !useCustomBlinds}
+						<label>
+							<span class={fieldLabel}>Ante</span>
+							<select class="ui-field w-full" aria-label="Ante" bind:value={ante}>
+								{#each anteChoices as value (value)}
+									<option {value}>{anteOptionLabel(value, effectiveBigBlind, chips)}</option>
+								{/each}
+							</select>
+						</label>
+					{/if}
+				</div>
+				{#if privateTable}
+					<fieldset
+						class="private-setup ui-inset grid min-w-0 gap-5 p-5"
+						aria-label="Private home-game settings"
+					>
+						<legend class="px-1 text-gold text-shadow-ink">Home game settings</legend>
+						<label class="grid gap-2">
+							<span class="text-s text-paper-shade">Custom table name</span>
+							<input
+								type="text"
+								class="ui-field w-full"
+								maxlength={MAX_TABLE_NAME_LENGTH}
+								placeholder="Optional (e.g. Friday Night Poker)"
+								bind:value={customName}
+							/>
+						</label>
+						<label class="flex cursor-pointer items-center gap-3 text-s text-paper-shade">
+							<input type="checkbox" class="size-8 accent-gold" bind:checked={useCustomBlinds} />
+							<span>Custom blinds &amp; ante</span>
+						</label>
+						{#if useCustomBlinds}
+							<div class="grid grid-cols-3 gap-3 lt-460:grid-cols-1">
+								<label class="grid gap-1">
+									<span class="text-xs text-paper-shade">Small blind</span>
+									<input
+										type="number"
+										class="ui-field w-full"
+										min="1"
+										max={effectiveBigBlind}
+										step="1"
+										bind:value={customSmallBlind}
+									/>
+								</label>
+								<label class="grid gap-1">
+									<span class="text-xs text-paper-shade">Big blind</span>
+									<input
+										type="number"
+										class="ui-field w-full"
+										min="2"
+										max="10000"
+										step="1"
+										bind:value={customBigBlind}
+									/>
+								</label>
+								<label class="grid gap-1">
+									<span class="text-xs text-paper-shade">Custom ante</span>
+									<input
+										type="number"
+										class="ui-field w-full"
+										min="0"
+										max={effectiveBigBlind}
+										step="1"
+										bind:value={customAnte}
+									/>
+								</label>
+							</div>
+						{/if}
+						<div class="grid grid-cols-2 gap-4 lt-460:grid-cols-1">
+							<label class="grid gap-1">
+								<span class="text-xs text-paper-shade">Action clock</span>
+								<select
+									class="ui-field w-full"
+									aria-label="Action clock"
+									bind:value={actionSeconds}
+								>
+									{#each PRIVATE_ACTION_SECONDS as sec (sec)}
+										<option value={sec}>{sec}s{sec === 20 ? ' (default)' : ''}</option>
+									{/each}
+								</select>
+							</label>
+							<label class="grid gap-1">
+								<span class="text-xs text-paper-shade">Time bank</span>
+								<select class="ui-field w-full" aria-label="Time bank" bind:value={timeBankSeconds}>
+									{#each PRIVATE_TIME_BANK_SECONDS as sec (sec)}
+										<option value={sec}>
+											{sec === 0 ? 'Off (0s)' : `${sec}s${sec === 30 ? ' (default)' : ''}`}
+										</option>
+									{/each}
+								</select>
+							</label>
+						</div>
+						<div class="grid gap-3 border-t border-deep-slate pt-3">
+							<label class="flex cursor-pointer items-center gap-3 text-s text-paper-shade">
+								<input
+									type="checkbox"
+									class="size-8 accent-gold"
+									checked={useSeatMix}
+									onchange={(e) => toggleSeatMix(e.currentTarget.checked)}
+								/>
+								<span>Customize bots per seat</span>
+							</label>
+							{#if useSeatMix}
+								<div class="grid grid-cols-2 gap-3 lt-460:grid-cols-1">
+									<div
+										class="flex items-center justify-between rounded-[6px] border border-deep-slate bg-ink px-3 py-2 text-xs text-gold-light"
+									>
+										<span>Seat 1</span>
+										<span>You (Host)</span>
+									</div>
+									{#each seatMixRows as chosenBot, idx (idx)}
+										<label class="grid gap-1">
+											<span class="text-xs text-paper-shade">Seat {idx + 2}</span>
+											<select
+												class="ui-field w-full text-s"
+												aria-label="Seat {idx + 2} bot"
+												value={chosenBot ?? ''}
+												onchange={(e) => {
+													const val = e.currentTarget.value || null;
+													seatMix = seatMix.map((item, i) => (i === idx + 1 ? val : item));
+												}}
+											>
+												<option value="">Open seat</option>
+												{#each offered as bot (bot.kind)}
+													<option value={bot.kind}>{bot.label}</option>
+												{/each}
+											</select>
+										</label>
+									{/each}
+								</div>
+							{/if}
+						</div>
+						<div
+							class="house-rules grid gap-3 border-t border-deep-slate pt-3"
+							role="group"
+							aria-label="Private house rules"
+						>
+							<span class="text-xs text-gold-light">Opt-in house rules (private tables only)</span>
+							<label class="flex cursor-pointer items-start gap-3 text-s text-paper-shade">
+								<input
+									type="checkbox"
+									class="mt-1 size-8 accent-gold"
+									bind:checked={allowRunItTwice}
+								/>
+								<span>
+									Run It Twice
+									<span class="block text-xs text-mist">
+										Unanimous two-board all-in runouts (excluded from public leaderboards).
+									</span>
+								</span>
+							</label>
+							<label class="flex cursor-pointer items-start gap-3 text-s text-paper-shade">
+								<input
+									type="checkbox"
+									class="mt-1 size-8 accent-gold"
+									bind:checked={allowRabbitHunt}
+								/>
+								<span>
+									Rabbit Hunting
+									<span class="block text-xs text-mist">
+										Reveal the next board street after an uncontested fold (pot unchanged).
+									</span>
+								</span>
+							</label>
+						</div>
+					</fieldset>
+				{/if}
 				{#if !affordable.length}
 					<p class="short text-mist" role="status">
 						Not enough play chips for these blinds. Pick lower blinds, or claim a free daily bonus

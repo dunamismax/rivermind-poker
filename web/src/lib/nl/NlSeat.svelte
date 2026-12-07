@@ -385,6 +385,19 @@
 						</span>{/if}
 				</span>
 			{/if}
+			{#if info.host}
+				<span class="host-tag border border-gold bg-ink text-gold-light {tag}" data-host-badge>
+					Host
+				</span>
+			{/if}
+			{#if info.sit_out_next_bb && !info.sitting_out}
+				<span
+					class="sit-out-bb-tag border border-gold bg-ink text-gold-light {tag}"
+					data-sit-out-bb-badge
+				>
+					Next BB
+				</span>
+			{/if}
 			{#if bounty !== null && bounty > 0}
 				<span
 					class="bounty border border-gold bg-amber-deep text-gold-light {tag}"

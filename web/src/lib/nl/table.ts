@@ -229,6 +229,43 @@ export function richLogLines(
 			});
 			continue;
 		}
+		if (event.kind === 'table_paused') {
+			out.push({
+				key: `${event.seq}`,
+				seq: event.seq,
+				text:
+					event.reason === 'paused' ? 'Host paused dealing between hands' : 'Host resumed dealing'
+			});
+			continue;
+		}
+		if (event.kind === 'host_changed' && event.name) {
+			out.push({
+				key: `${event.seq}`,
+				seq: event.seq,
+				text: `${event.name} is now the table host`
+			});
+			continue;
+		}
+		if (event.kind === 'run_it_twice_resolved') {
+			out.push({
+				key: `${event.seq}`,
+				seq: event.seq,
+				text:
+					event.reason === 'accepted'
+						? 'Running it twice (two boards dealt)'
+						: 'Running it once (single board)'
+			});
+			continue;
+		}
+		if (event.kind === 'rabbit_hunt' && event.cards && event.cards.length > 0) {
+			const street = event.street === 'flop' ? 'Flop' : event.street === 'turn' ? 'Turn' : 'River';
+			out.push({
+				key: `${event.seq}`,
+				seq: event.seq,
+				text: `Rabbit hunt (${street}): ${event.cards.map(shortCard).join(' ')}`
+			});
+			continue;
+		}
 		const text = describeEvent(event, (seat) => event.who ?? nameOf(view, seat), format);
 		if (text !== null) out.push({ key: `${event.seq}`, seq: event.seq, text });
 	}
