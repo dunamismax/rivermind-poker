@@ -55,6 +55,15 @@ class Settings {
 	get autoMuckLosing() {
 		return this.current.autoMuckLosing;
 	}
+	get displayInBb() {
+		return this.current.displayInBb;
+	}
+	get preflopPresets() {
+		return this.current.preflopPresets;
+	}
+	get postflopPresets() {
+		return this.current.postflopPresets;
+	}
 	/** How long the table's moves take, against their drawn length: 0 when nothing moves. */
 	get motion(): number {
 		return this.reduced ? 0 : motionFactor(this.current.speed);

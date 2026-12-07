@@ -194,7 +194,7 @@ test('acts ahead of the turn, from boxes clear of Fold, Call and Raise', async (
 			})
 		);
 	const boxRects = await rects('label', boxes);
-	expect(boxRects).toHaveLength(2);
+	expect(boxRects.length).toBeGreaterThanOrEqual(3);
 	await bobPlays();
 	await ourTurn(page);
 	// Every move that ends, ended: the panel's slide, the bets' landing.

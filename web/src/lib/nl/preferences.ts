@@ -21,6 +21,12 @@ export type DeckColors = (typeof DECK_COLORS)[number];
 export const FELTS = ['emerald', 'navy', 'slate', 'burgundy'] as const;
 export type FeltPalette = (typeof FELTS)[number];
 
+/** Default preflop open-raise presets in big blinds (P13.1). */
+export const DEFAULT_PREFLOP_PRESETS: readonly number[] = [2, 2.5, 3, 4];
+
+/** Default postflop bet/raise presets as pot percentages (P13.1). */
+export const DEFAULT_POSTFLOP_PRESETS: readonly number[] = [33, 50, 75, 100, 125];
+
 export type Preferences = {
 	back: CardBack;
 	/** Four-colour (default) or classic two-colour card faces (P13.2). */
@@ -38,6 +44,12 @@ export type Preferences = {
 	shortcuts: boolean;
 	/** Auto-muck losing hands at non-all-in showdowns (P8.1). */
 	autoMuckLosing: boolean;
+	/** Show table stacks, bets, pots, blinds and action buttons in big blinds (P13.1). */
+	displayInBb: boolean;
+	/** Custom preflop open-raise preset multiples of big blind (P13.1). */
+	preflopPresets: number[];
+	/** Custom postflop bet/raise preset percentages of pot (P13.1). */
+	postflopPresets: number[];
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -49,7 +61,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
 	sound: true,
 	soundVolume: 1,
 	shortcuts: true,
-	autoMuckLosing: true
+	autoMuckLosing: true,
+	displayInBb: false,
+	preflopPresets: [...DEFAULT_PREFLOP_PRESETS],
+	postflopPresets: [...DEFAULT_POSTFLOP_PRESETS]
 };
 
 export const PREFERENCES_KEY = 'rivermind.settings';
@@ -85,6 +100,35 @@ export const SPEED_HINT =
 export const AUTO_MUCK_HINT =
 	'Hide losing hands automatically at showdown (you can still choose Show cards before the next hand). Winning hands and all-in showdowns are always shown.';
 
+export const DISPLAY_BB_HINT =
+	'Display stacks, bets, pots, blinds and action labels in big blinds (for example, 42.5 BB) instead of raw chips.';
+
+/** Validate and sort preflop open-raise BB multiples (1 to 5 entries, 2..25 BB in 0.5 BB steps). */
+export function normalizePreflopPresets(raw: unknown): number[] {
+	if (!Array.isArray(raw)) return [...DEFAULT_PREFLOP_PRESETS];
+	const unique = new Set<number>();
+	for (const item of raw) {
+		if (typeof item !== 'number' || !Number.isFinite(item)) continue;
+		const snapped = Math.round(Math.max(2, Math.min(25, item)) * 2) / 2;
+		unique.add(snapped);
+	}
+	const sorted = [...unique].sort((a, b) => a - b).slice(0, 5);
+	return sorted.length > 0 ? sorted : [...DEFAULT_PREFLOP_PRESETS];
+}
+
+/** Validate and sort postflop pot-percentage presets (1 to 5 entries, 10%..500% in integer steps). */
+export function normalizePostflopPresets(raw: unknown): number[] {
+	if (!Array.isArray(raw)) return [...DEFAULT_POSTFLOP_PRESETS];
+	const unique = new Set<number>();
+	for (const item of raw) {
+		if (typeof item !== 'number' || !Number.isFinite(item)) continue;
+		const snapped = Math.round(Math.max(10, Math.min(500, item)));
+		unique.add(snapped);
+	}
+	const sorted = [...unique].sort((a, b) => a - b).slice(0, 5);
+	return sorted.length > 0 ? sorted : [...DEFAULT_POSTFLOP_PRESETS];
+}
+
 /** Each duration of the table's motion is multiplied by this; at zero nothing moves. */
 export function motionFactor(speed: Speed): number {
 	return speed === 'normal' ? 1 : speed === 'fast' ? 0.5 : 0;
@@ -95,7 +139,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** Preferences as stored, with anything missing or malformed at its default. */
 export function parsePreferences(text: string | null): Preferences {
-	const prefs: Preferences = { ...DEFAULT_PREFERENCES };
+	const prefs: Preferences = {
+		...DEFAULT_PREFERENCES,
+		preflopPresets: [...DEFAULT_PREFLOP_PRESETS],
+		postflopPresets: [...DEFAULT_POSTFLOP_PRESETS]
+	};
 	if (text === null) return prefs;
 	let stored: unknown;
 	try {
@@ -123,6 +171,13 @@ export function parsePreferences(text: string | null): Preferences {
 	}
 	if (typeof stored.shortcuts === 'boolean') prefs.shortcuts = stored.shortcuts;
 	if (typeof stored.autoMuckLosing === 'boolean') prefs.autoMuckLosing = stored.autoMuckLosing;
+	if (typeof stored.displayInBb === 'boolean') prefs.displayInBb = stored.displayInBb;
+	if (Array.isArray(stored.preflopPresets)) {
+		prefs.preflopPresets = normalizePreflopPresets(stored.preflopPresets);
+	}
+	if (Array.isArray(stored.postflopPresets)) {
+		prefs.postflopPresets = normalizePostflopPresets(stored.postflopPresets);
+	}
 	return prefs;
 }
 
@@ -136,7 +191,10 @@ export function serializePreferences(prefs: Preferences): string {
 		sound: prefs.sound,
 		soundVolume: prefs.soundVolume,
 		shortcuts: prefs.shortcuts,
-		autoMuckLosing: prefs.autoMuckLosing
+		autoMuckLosing: prefs.autoMuckLosing,
+		displayInBb: prefs.displayInBb,
+		preflopPresets: prefs.preflopPresets,
+		postflopPresets: prefs.postflopPresets
 	});
 }
 

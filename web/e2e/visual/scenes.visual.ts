@@ -202,7 +202,7 @@ CONFIGS.forEach(({ size, density }, run) => {
 			const panel = page.getByRole('group', { name: 'Your action' });
 			await firstTurn(page);
 			await shoot(page, file('table-2'));
-			await panel.getByRole('button', { name: /^Pot: [\d,]+$/ }).click();
+			await panel.getByRole('button', { name: /^3× BB: [\d,]+$/ }).click();
 			await shoot(page, file('dock'));
 			const result = page.locator('.result');
 			await playUntil(page, () => result.isVisible(), 120_000);

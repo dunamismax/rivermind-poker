@@ -1,13 +1,15 @@
-// The browser side of the no-limit table (protocol v2, P3.6). The page first
-// asks the server who this browser is (`POST /api/session`, P4.1), which sets
-// the session cookie that authenticates everything after. One WebSocket says
-// hello and follows the player's table. Each
+// The browser side of the no-limit table (protocol v2, P3.6, multi-tabling P13.4).
+// The page first asks the server who this browser is (`POST /api/session`, P4.1),
+// which sets the session cookie that authenticates everything after. One WebSocket
+// says hello and follows up to 4 open tables simultaneously in a single tab. Each
 // `table` message carries this player's whole view, so the newest one is all
-// the page needs; its events feed the hand log. Actions carry the view's `seq`,
-// so an action meant for an earlier turn is refused rather than misapplied.
-// After a dropped connection or a server restart the socket says hello again
-// and rejoins with backoff. The table is kept in localStorage so a reload
-// rejoins it; the player lives in the cookie, which the page cannot read.
+// the page needs; its events feed that table's hand log. Actions carry the view's
+// `seq`, so an action meant for an earlier turn is refused rather than misapplied.
+// After a dropped connection or a server restart the socket says hello again and
+// rejoins every open table with backoff. Per-tab routing lives in sessionStorage
+// (and `/?table=<id>` deep links take priority), so opening a second tab never
+// clobbers the first tab's table; localStorage's `TABLE_KEY` remains as fallback
+// for brand-new tabs.
 //
 // The lobby (P4.3) seats the player over HTTP: quick seat, a seat at a listed
 // or invited table, or a place on a waitlist. A seat that is not free yet (a
@@ -68,6 +70,10 @@ import { chips, nameOf } from './table.ts';
 /** Where a Phase 3 page kept its player and bearer token, until P4.1. */
 export const LEGACY_PLAYER_KEY = 'rivermind.nl.player';
 export const TABLE_KEY = 'rivermind.nl.table';
+/** Per-tab multi-table routing keys in sessionStorage (P13.4). */
+export const TAB_TABLES_KEY = 'rivermind.nl.tab.tables';
+export const TAB_ACTIVE_KEY = 'rivermind.nl.tab.active';
+export const MAX_OPEN_TABLES = 4;
 export const MAX_BACKOFF_MS = 8000;
 export const LOG_LIMIT = 60;
 export const CLOSED_TABLE_MESSAGE = 'That table has closed. Start a new one.';
@@ -112,11 +118,51 @@ export type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeIt
 export interface ConnectionOptions {
 	connect?: () => SocketLike;
 	storage?: Storage | null;
+	sessionStorage?: Storage | null;
 	fetcher?: typeof fetch;
 	setTimer?: (callback: () => void, ms: number) => unknown;
 	clearTimer?: (handle: unknown) => void;
 	/** Seconds since the epoch, for the clock offset. */
 	now?: () => number;
+}
+
+/** Scoped table connection surface consumed by `NlTable.svelte` (single or multi-table). */
+export interface TableConnection {
+	readonly tableId: string | null;
+	readonly view: TableView | null;
+	readonly log: LoggedEvent[];
+	readonly reactions: Record<number, ShownReaction>;
+	readonly pending: boolean;
+	readonly connected: boolean;
+	readonly status: ConnectionStatus;
+	readonly clockOffset: number;
+	readonly balance: number | null;
+	readonly relations: RelationItem[];
+	madePrivate: string | null;
+	act(action: ActionKind, amount?: number): boolean;
+	sitOut(): boolean;
+	sitIn(): boolean;
+	rebuy(amount: number): boolean;
+	react(reaction: Reaction): boolean;
+	showCards(): boolean;
+	muckCards(): boolean;
+	leave(): void;
+	refill(): boolean;
+	practice(bot?: string | null): Promise<string | null>;
+	practiceSetup(request: PracticeSetupRequest): Promise<PracticeResponse>;
+	holdSeat(seat: number): Promise<void>;
+	sit(seat: number, buyIn: number): boolean;
+	giveUpHold(tableId?: string | null): Promise<void>;
+	takeSeat(tableId: string, request?: SeatRequest): Promise<void>;
+	joinWaitlist(tableId: string, invite?: string | null): Promise<number>;
+	leaveWaitlist(tableId: string): Promise<void>;
+	watch(tableId: string): void;
+	relationOf(ref: string | null): RelationKind | null;
+	relate(seat: number, kind: RelationKind): Promise<void>;
+	unrelate(ref: string): Promise<void>;
+	report(seat: number, reason: ReportReason): Promise<boolean>;
+	notify(text: string): void;
+	refreshBalance(): Promise<void>;
 }
 
 const OPEN = 1;
@@ -138,12 +184,24 @@ function defaultStorage(): Storage | null {
 	}
 }
 
+function defaultSessionStorage(): Storage | null {
+	try {
+		return globalThis.sessionStorage ?? null;
+	} catch {
+		return null;
+	}
+}
+
 function legacyToken(value: unknown): value is { token: string } {
 	return (
 		typeof value === 'object' &&
 		value !== null &&
 		typeof (value as Record<string, unknown>).token === 'string'
 	);
+}
+
+function isStringArray(value: unknown): value is string[] {
+	return Array.isArray(value) && value.every((item) => typeof item === 'string' && item.length > 0);
 }
 
 /** The name in the event's seat when it happened: before this change, unless it is the arrival. */
@@ -153,24 +211,30 @@ function whoWas(event: TableEvent, before: TableView | null, after: TableView): 
 	return before?.seats[event.seat]?.name ?? after.seats[event.seat]?.name ?? null;
 }
 
-export class NlConnection {
+export class NlConnection implements TableConnection {
 	player = $state<Player | null>(null);
 	/** Play chips in the wallet, not counting chips at the table (P4.2). */
 	balance = $state<number | null>(null);
+	/** Active / focused table ID in this tab (`null` when no tables are open). */
 	tableId = $state<string | null>(null);
-	view = $state<TableView | null>(null);
-	/** Recent public events at the table, oldest first. */
-	log = $state<LoggedEvent[]>([]);
+	/** Ordered open tables in this tab (up to `MAX_OPEN_TABLES`, P13.4). */
+	openTables = $state<string[]>([]);
+	/** True while the lobby is shown to add another table alongside open tables (P13.4). */
+	browsingLobby = $state(false);
+	/** Latest server view per open table id. */
+	views = $state<Record<string, TableView>>({});
+	/** Recent public events per open table id, oldest first. */
+	logs = $state<Record<string, LoggedEvent[]>>({});
+	/** Seat -> shown reaction, per open table id. */
+	reactionsByTable = $state<Record<string, Record<number, ShownReaction>>>({});
+	/** In-flight action pending flag per open table id. */
+	pendingByTable = $state<Record<string, boolean>>({});
 	status = $state<ConnectionStatus>('idle');
 	connected = $state(false);
-	/** An action was sent and the table has not answered yet. */
-	pending = $state(false);
 	notice = $state<{ id: number; text: string } | null>(null);
 	closedMessage = $state<string | null>(null);
 	/** Local clock minus the server's, in seconds, for the turn timers. */
 	clockOffset = $state(0);
-	/** Seat -> the reaction showing beside it (P4.5). */
-	reactions = $state<Record<number, ShownReaction>>({});
 	/** Everyone this player muted or blocked. */
 	relations = $state<RelationItem[]>([]);
 	/** A private table this page just made, whose invite the table offers at once (P6.7a). */
@@ -179,16 +243,34 @@ export class NlConnection {
 	privateTournamentInvites = $state<Record<string, string>>({});
 	retries = 0;
 
-	/** Sit as soon as the held seat is ready, with this buy-in (null: as much as fits). */
-	#autoSit: { buyIn: number | null } | null = null;
+	/** Active table's view (backwards-compatible single-table accessor). */
+	get view(): TableView | null {
+		return this.tableId ? (this.views[this.tableId] ?? null) : null;
+	}
+	/** Active table's hand log. */
+	get log(): LoggedEvent[] {
+		return this.tableId ? (this.logs[this.tableId] ?? []) : [];
+	}
+	/** Active table's reactions. */
+	get reactions(): Record<number, ShownReaction> {
+		return this.tableId ? (this.reactionsByTable[this.tableId] ?? {}) : {};
+	}
+	/** Active table's pending flag. */
+	get pending(): boolean {
+		return this.tableId ? Boolean(this.pendingByTable[this.tableId]) : false;
+	}
+
+	/** Sit as soon as the held seat is ready, per table id (null buyIn: as much as fits). */
+	#autoSit: Record<string, { buyIn: number | null }> = {};
 	#socket: SocketLike | null = null;
 	#timer: unknown = null;
 	#notices = 0;
-	/** The last deal commitment remembered (P7.9). */
-	#remembered = '';
+	/** The last deal commitment remembered per table id (P7.9). */
+	#remembered: Record<string, string> = {};
 	#reactionIds = 0;
 	#connect: () => SocketLike;
 	#storage: Storage | null;
+	#tabStorage: Storage | null;
 	#fetch: typeof fetch;
 	#setTimer: (callback: () => void, ms: number) => unknown;
 	#clearTimer: (handle: unknown) => void;
@@ -197,6 +279,14 @@ export class NlConnection {
 	constructor(options: ConnectionOptions = {}) {
 		this.#connect = options.connect ?? sameOriginSocket;
 		this.#storage = options.storage === undefined ? defaultStorage() : options.storage;
+		// When a caller injects a custom storage (such as unit tests) without passing
+		// sessionStorage, avoid leaking across tests through global sessionStorage.
+		this.#tabStorage =
+			options.sessionStorage !== undefined
+				? options.sessionStorage
+				: options.storage === undefined
+					? defaultSessionStorage()
+					: null;
 		this.#fetch = options.fetcher ?? ((...args) => fetch(...args));
 		this.#setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
 		this.#clearTimer =
@@ -211,19 +301,21 @@ export class NlConnection {
 
 	#sendVisibility(): void {
 		const socket = this.#socket;
-		const tableId = this.tableId;
-		if (!socket || !tableId || !this.connected || typeof document === 'undefined') return;
+		if (!socket || !this.connected || typeof document === 'undefined') return;
 		const visible = document.visibilityState !== 'hidden';
-		socket.send(JSON.stringify({ type: 'visibility', table_id: tableId, visible }));
+		for (const tableId of this.openTables) {
+			socket.send(JSON.stringify({ type: 'visibility', table_id: tableId, visible }));
+		}
 	}
 
 	/**
 	 * Find out who this browser is (making a player on the first visit), then
-	 * rejoin the table saved by an earlier page load. Returns whether there was one.
+	 * rejoin either an explicit `/?table=<id>` deep link, this tab's own open
+	 * tables from sessionStorage, or the fallback table saved in localStorage.
 	 */
-	async start(): Promise<boolean> {
+	async start(initialTableId: string | null = null): Promise<boolean> {
 		if (this.#storage?.getItem(LEGACY_SEAT_KEY) != null) {
-			this.#remove(LEGACY_SEAT_KEY);
+			this.#remove(this.#storage, LEGACY_SEAT_KEY);
 			this.closedMessage = LEGACY_CLOSED_MESSAGE;
 		}
 		try {
@@ -232,16 +324,71 @@ export class NlConnection {
 		} catch {
 			// The server may be restarting; the socket retries, and its welcome names the player.
 		}
-		const tableId = this.#load(TABLE_KEY, (v): v is string => typeof v === 'string');
-		if (!tableId) return false;
-		this.#follow(tableId);
+
+		const tabTables = this.#load(this.#tabStorage, TAB_TABLES_KEY, isStringArray) ?? [];
+		const tabActive = this.#load(
+			this.#tabStorage,
+			TAB_ACTIVE_KEY,
+			(v): v is string => typeof v === 'string' && v.length > 0
+		);
+
+		const cleanInitial = initialTableId?.trim() || null;
+		if (cleanInitial) {
+			const merged = tabTables.includes(cleanInitial)
+				? tabTables.slice(0, MAX_OPEN_TABLES)
+				: [...tabTables.slice(-(MAX_OPEN_TABLES - 1)), cleanInitial];
+			this.#openMany(merged, cleanInitial);
+			return true;
+		}
+
+		if (tabTables.length > 0) {
+			const clamped = tabTables.slice(0, MAX_OPEN_TABLES);
+			const active = tabActive && clamped.includes(tabActive) ? tabActive : clamped[0];
+			this.#openMany(clamped, active);
+			return true;
+		}
+
+		const fallback = this.#load(
+			this.#storage,
+			TABLE_KEY,
+			(v): v is string => typeof v === 'string'
+		);
+		if (!fallback) return false;
+		this.#follow(fallback);
 		return true;
+	}
+
+	/** Show the lobby while keeping currently open tables live in the switcher (P13.4). */
+	openLobbyToAdd(): void {
+		if (this.openTables.length >= MAX_OPEN_TABLES) {
+			this.notify(`You can have at most ${MAX_OPEN_TABLES} tables open at once.`);
+			return;
+		}
+		this.browsingLobby = true;
+	}
+
+	/** Return from the add-table lobby to the active open table. */
+	cancelLobby(): void {
+		this.browsingLobby = false;
+	}
+
+	/** Switch focus to an already-open table in this tab (P13.4). */
+	focusTable(tableId: string): void {
+		if (!this.openTables.includes(tableId)) return;
+		this.tableId = tableId;
+		this.browsingLobby = false;
+		this.#persistTables();
+	}
+
+	/** Return a `TableConnection` scoped to a specific open table (for multi-table tiles). */
+	slot(tableId: string): TableConnection {
+		return new ScopedTableConnection(this, tableId);
 	}
 
 	/** Start a table with bots and sit at it. */
 	async newTable(request: NewTableRequest): Promise<void> {
 		const created = await this.#withSession(() => createTable(request, this.#fetch));
-		this.#autoSit = null;
+		delete this.#autoSit[created.table_id];
 		this.madePrivate = request.private ? created.table_id : null;
 		this.#follow(created.table_id);
 		void this.refreshBalance();
@@ -261,7 +408,7 @@ export class NlConnection {
 			}
 			return created;
 		}
-		this.#autoSit = null;
+		delete this.#autoSit[created.table_id];
 		this.madePrivate = request.private ? created.table_id : null;
 		this.#follow(created.table_id);
 		return created;
@@ -280,7 +427,7 @@ export class NlConnection {
 		await this.#withSession(() => registerTournament(tableId, invite, this.#fetch));
 		void this.refreshBalance();
 		if (tableId.startsWith('mtt_')) return; // its table opens at the start
-		this.#autoSit = null;
+		delete this.#autoSit[tableId];
 		this.#follow(tableId);
 	}
 
@@ -292,8 +439,12 @@ export class NlConnection {
 	 */
 	async practice(bot: string | null = null): Promise<string | null> {
 		const started = await this.#withSession(() => startPractice(this.#fetch, bot));
-		this.#autoSit = null;
-		if (this.tableId !== started.table_id || !this.#socket) this.#follow(started.table_id);
+		delete this.#autoSit[started.table_id];
+		if (!this.openTables.includes(started.table_id) || !this.#socket) {
+			this.#follow(started.table_id);
+		} else {
+			this.focusTable(started.table_id);
+		}
 		return started.next_bot ?? null;
 	}
 
@@ -303,16 +454,20 @@ export class NlConnection {
 	 */
 	async practiceSetup(request: PracticeSetupRequest): Promise<PracticeResponse> {
 		const started = await this.#withSession(() => startPracticeSetup(request, this.#fetch));
-		this.#autoSit = null;
+		delete this.#autoSit[started.table_id];
 		this.#follow(started.table_id);
 		return started;
 	}
 
 	/** A fresh practice stack, for a player out of chips at a practice table. */
 	refill(): boolean {
-		const view = this.view;
+		return this.tableId ? this.refillAt(this.tableId) : false;
+	}
+
+	refillAt(tableId: string): boolean {
+		const view = this.views[tableId];
 		if (!view?.practice) return false;
-		return this.rebuy(view.settings.max_buy_in);
+		return this.rebuyAt(tableId, view.settings.max_buy_in);
 	}
 
 	/** A seat at the busiest matching table, or a new table with bots. */
@@ -328,7 +483,8 @@ export class NlConnection {
 	async takeSeat(tableId: string, request: SeatRequest = {}): Promise<void> {
 		const seat = await this.#withSession(() => takeSeat(tableId, request, this.#fetch));
 		if (request.hold_only) {
-			if (this.tableId !== tableId) this.#follow(tableId);
+			if (!this.openTables.includes(tableId)) this.#follow(tableId);
+			else this.focusTable(tableId);
 			return;
 		}
 		this.#arrive(seat, request.buy_in ?? null);
@@ -336,30 +492,63 @@ export class NlConnection {
 
 	/** Follow a table without a seat, or go back to the one the player has. */
 	watch(tableId: string): void {
-		this.#autoSit = null;
+		delete this.#autoSit[tableId];
 		this.#follow(tableId);
+	}
+
+	/** Replace one open table slot with another (e.g. MTT table move). */
+	replaceTable(oldId: string, nextId: string): void {
+		if (oldId === nextId) return;
+		if (this.openTables.length <= 1) {
+			this.#follow(nextId);
+			return;
+		}
+		delete this.#autoSit[oldId];
+		delete this.#autoSit[nextId];
+		const already = this.openTables.includes(nextId);
+		const updated = already
+			? this.openTables.filter((id) => id !== oldId)
+			: this.openTables.map((id) => (id === oldId ? nextId : id));
+		this.#dropTableData(oldId);
+		this.openTables = updated;
+		if (this.tableId === oldId) this.tableId = nextId;
+		this.#persistTables();
+		if (this.#socket?.readyState === OPEN) {
+			if (!already) this.#socket.send(JSON.stringify({ type: 'join_table', table_id: nextId }));
+		} else {
+			this.#open();
+		}
 	}
 
 	/** From the table: hold an empty seat, to buy in with `sit`. */
 	async holdSeat(seat: number): Promise<void> {
-		const tableId = this.tableId;
-		if (tableId)
-			await this.#withSession(() => takeSeat(tableId, { seat, hold_only: true }, this.#fetch));
+		if (this.tableId) await this.holdSeatAt(this.tableId, seat);
+	}
+
+	async holdSeatAt(tableId: string, seat: number): Promise<void> {
+		await this.#withSession(() => takeSeat(tableId, { seat, hold_only: true }, this.#fetch));
 	}
 
 	/** Sit in the seat held for the player, buying in for `buyIn`. */
 	sit(seat: number, buyIn: number): boolean {
-		const tableId = this.tableId;
-		if (!tableId) return false;
-		const sent = this.#send({ type: 'sit', table_id: tableId, seat, buy_in: buyIn }, false);
-		if (sent) setTimeout(() => void this.refreshBalance(), 500);
+		return this.tableId ? this.sitAt(this.tableId, seat, buyIn) : false;
+	}
+
+	sitAt(tableId: string, seat: number, buyIn: number): boolean {
+		const sent = this.#send(
+			tableId,
+			{ type: 'sit', table_id: tableId, seat, buy_in: buyIn },
+			false
+		);
+		if (sent) this.#setTimer(() => void this.refreshBalance(), 500);
 		return sent;
 	}
 
 	/** Give up the seat held at `tableId` (the current table by default). */
 	async giveUpHold(tableId: string | null = this.tableId): Promise<void> {
-		this.#autoSit = null;
-		if (tableId) await giveUpSeat(tableId, this.#fetch);
+		if (!tableId) return;
+		delete this.#autoSit[tableId];
+		await giveUpSeat(tableId, this.#fetch);
 	}
 
 	async joinWaitlist(tableId: string, invite: string | null = null): Promise<number> {
@@ -371,7 +560,8 @@ export class NlConnection {
 	}
 
 	#arrive(seat: SeatResponse, buyIn: number | null): void {
-		this.#autoSit = seat.seated ? null : { buyIn };
+		if (seat.seated) delete this.#autoSit[seat.table_id];
+		else this.#autoSit[seat.table_id] = { buyIn };
 		this.#follow(seat.table_id);
 		void this.refreshBalance();
 	}
@@ -390,11 +580,11 @@ export class NlConnection {
 	}
 
 	async #session(): Promise<void> {
-		const legacy = this.#load(LEGACY_PLAYER_KEY, legacyToken);
+		const legacy = this.#load(this.#storage, LEGACY_PLAYER_KEY, legacyToken);
 		const session = await startSession(legacy?.token ?? null, this.#fetch);
 		this.player = { player_id: session.player_id, name: session.name };
 		this.balance = session.balance;
-		if (legacy) this.#remove(LEGACY_PLAYER_KEY);
+		if (legacy) this.#remove(this.#storage, LEGACY_PLAYER_KEY);
 	}
 
 	/** Read the wallet again, as after leaving a table. */
@@ -406,56 +596,99 @@ export class NlConnection {
 		}
 	}
 
-	/** Leave the table: give up the seat, forget the table and close the socket. */
+	/** Leave the active table (closing the socket only when the last table closes). */
 	leave(): void {
-		const tableId = this.tableId;
-		if (tableId) this.#send({ type: 'leave_table', table_id: tableId }, false);
+		if (this.tableId) {
+			this.leaveTable(this.tableId);
+			return;
+		}
 		this.#stop();
 	}
 
+	/** Leave a specific open table (P13.4): keeps remaining open tables live on the shared socket. */
+	leaveTable(tableId: string): void {
+		this.#send(tableId, { type: 'leave_table', table_id: tableId }, false);
+		const remaining = this.openTables.filter((id) => id !== tableId);
+		if (remaining.length === 0) {
+			this.#stop();
+			return;
+		}
+		this.#dropTableData(tableId);
+		this.openTables = remaining;
+		if (this.tableId === tableId) this.tableId = remaining[0];
+		this.browsingLobby = false;
+		this.#persistTables();
+		void this.refreshBalance();
+	}
+
 	act(action: ActionKind, amount?: number): boolean {
-		const view = this.view;
+		return this.tableId ? this.actAt(this.tableId, action, amount) : false;
+	}
+
+	actAt(tableId: string, action: ActionKind, amount?: number): boolean {
+		const view = this.views[tableId];
 		if (!view || !view.you.legal) return false;
 		const message: ActMessage = { type: 'act', table_id: view.table_id, seq: view.seq, action };
 		if (amount !== undefined) message.amount = amount;
-		return this.#send(message, true);
+		return this.#send(tableId, message, true);
 	}
 
 	sitOut(): boolean {
-		return this.tableId ? this.#send({ type: 'sit_out', table_id: this.tableId }, false) : false;
+		return this.tableId ? this.sitOutAt(this.tableId) : false;
+	}
+
+	sitOutAt(tableId: string): boolean {
+		return this.#send(tableId, { type: 'sit_out', table_id: tableId }, false);
 	}
 
 	sitIn(): boolean {
-		return this.tableId ? this.#send({ type: 'sit_in', table_id: this.tableId }, false) : false;
+		return this.tableId ? this.sitInAt(this.tableId) : false;
+	}
+
+	sitInAt(tableId: string): boolean {
+		return this.#send(tableId, { type: 'sit_in', table_id: tableId }, false);
 	}
 
 	rebuy(amount: number): boolean {
-		const sent = this.tableId
-			? this.#send({ type: 'rebuy', table_id: this.tableId, amount }, false)
-			: false;
-		if (sent && !this.view?.practice) this.#setTimer(() => void this.refreshBalance(), 500);
+		return this.tableId ? this.rebuyAt(this.tableId, amount) : false;
+	}
+
+	rebuyAt(tableId: string, amount: number): boolean {
+		const sent = this.#send(tableId, { type: 'rebuy', table_id: tableId, amount }, false);
+		if (sent && !this.views[tableId]?.practice)
+			this.#setTimer(() => void this.refreshBalance(), 500);
 		return sent;
 	}
 
 	/** Send a preset reaction from the player's seat. */
 	react(reaction: Reaction): boolean {
-		return this.tableId
-			? this.#send({ type: 'react', table_id: this.tableId, reaction }, false)
-			: false;
+		return this.tableId ? this.reactAt(this.tableId, reaction) : false;
+	}
+
+	reactAt(tableId: string, reaction: Reaction): boolean {
+		return this.#send(tableId, { type: 'react', table_id: tableId, reaction }, false);
 	}
 
 	/** Voluntarily reveal hidden cards after the hand ends (P8.1). */
 	showCards(): boolean {
-		const view = this.view;
+		return this.tableId ? this.showCardsAt(this.tableId) : false;
+	}
+
+	showCardsAt(tableId: string): boolean {
+		const view = this.views[tableId];
 		if (!view || !view.you.can_show) return false;
-		return this.#send({ type: 'show_cards', table_id: view.table_id }, false);
+		return this.#send(tableId, { type: 'show_cards', table_id: view.table_id }, false);
 	}
 
 	/** Explicitly muck hidden cards after the hand ends (P8.1). */
 	muckCards(): boolean {
-		const view = this.view;
+		return this.tableId ? this.muckCardsAt(this.tableId) : false;
+	}
+
+	muckCardsAt(tableId: string): boolean {
+		const view = this.views[tableId];
 		if (!view || !view.you.can_muck) return false;
-		return this.#send({ type: 'muck_cards', table_id: view.table_id }, false);
+		return this.#send(tableId, { type: 'muck_cards', table_id: view.table_id }, false);
 	}
 
 	/** Who this player muted or blocked, by public reference. */
@@ -473,10 +706,12 @@ export class NlConnection {
 
 	/** Mute or block the person in a seat at this table. */
 	async relate(seat: number, kind: RelationKind): Promise<void> {
-		const tableId = this.tableId;
-		if (!tableId) return;
+		if (this.tableId) await this.relateAt(this.tableId, seat, kind);
+	}
+
+	async relateAt(tableId: string, seat: number, kind: RelationKind): Promise<void> {
 		this.relations = await this.#withSession(() => setRelation(tableId, seat, kind, this.#fetch));
-		if (this.reactions[seat]) this.#clearReaction(seat);
+		if (this.reactionsByTable[tableId]?.[seat]) this.#clearReaction(tableId, seat);
 	}
 
 	/** Unmute or unblock someone. */
@@ -486,8 +721,10 @@ export class NlConnection {
 
 	/** Report the person in a seat at this table. Resolves to false if it was already reported today. */
 	async report(seat: number, reason: ReportReason): Promise<boolean> {
-		const tableId = this.tableId;
-		if (!tableId) return false;
+		return this.tableId ? this.reportAt(this.tableId, seat, reason) : false;
+	}
+
+	async reportAt(tableId: string, seat: number, reason: ReportReason): Promise<boolean> {
 		return this.#withSession(() => reportSeat(tableId, seat, reason, this.#fetch));
 	}
 
@@ -502,39 +739,125 @@ export class NlConnection {
 		this.status = 'idle';
 	}
 
-	#follow(tableId: string): void {
+	#openMany(tableIds: string[], activeId: string): void {
 		this.#closeSocket();
-		this.tableId = tableId;
-		this.view = null;
-		this.log = [];
-		this.reactions = {};
+		this.openTables = tableIds.slice(0, MAX_OPEN_TABLES);
+		this.tableId = activeId;
+		this.browsingLobby = false;
+		this.views = {};
+		this.logs = {};
+		this.reactionsByTable = {};
+		this.pendingByTable = {};
 		this.closedMessage = null;
-		this.#save(TABLE_KEY, tableId);
+		this.#persistTables();
+		this.#open();
+	}
+
+	#follow(tableId: string): void {
+		// Adding a table alongside already-open tables from the multi-table lobby:
+		if (this.browsingLobby && this.openTables.length > 0) {
+			this.browsingLobby = false;
+			this.closedMessage = null;
+			if (this.openTables.includes(tableId)) {
+				this.tableId = tableId;
+				this.#persistTables();
+				if (!this.#socket) this.#open();
+				return;
+			}
+			if (this.openTables.length >= MAX_OPEN_TABLES) {
+				this.notify(`You can have at most ${MAX_OPEN_TABLES} tables open at once.`);
+				return;
+			}
+			this.openTables = [...this.openTables, tableId];
+			this.tableId = tableId;
+			this.#persistTables();
+			if (this.#socket?.readyState === OPEN) {
+				this.#socket.send(JSON.stringify({ type: 'join_table', table_id: tableId }));
+				if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+					this.#socket.send(
+						JSON.stringify({ type: 'visibility', table_id: tableId, visible: false })
+					);
+				}
+			} else if (!this.#socket) {
+				this.#open();
+			}
+			return;
+		}
+
+		// Single-table follow (or replacing the only open table): close any old socket cleanly.
+		this.#closeSocket();
+		this.openTables = [tableId];
+		this.tableId = tableId;
+		this.browsingLobby = false;
+		this.views = {};
+		this.logs = {};
+		this.reactionsByTable = {};
+		this.pendingByTable = {};
+		this.closedMessage = null;
+		this.#persistTables();
 		this.#open();
 	}
 
 	#stop(): void {
-		this.#autoSit = null;
+		this.#autoSit = {};
+		this.#remembered = {};
 		this.#closeSocket();
-		this.#remove(TABLE_KEY);
+		this.#remove(this.#storage, TABLE_KEY);
+		this.#remove(this.#tabStorage, TAB_TABLES_KEY);
+		this.#remove(this.#tabStorage, TAB_ACTIVE_KEY);
+		this.openTables = [];
 		this.tableId = null;
-		this.view = null;
-		this.log = [];
-		this.reactions = {};
+		this.browsingLobby = false;
+		this.views = {};
+		this.logs = {};
+		this.reactionsByTable = {};
+		this.pendingByTable = {};
 		this.status = 'idle';
 	}
 
-	#send(message: ClientMessage, isAction: boolean): boolean {
+	#dropTableData(tableId: string): void {
+		delete this.#autoSit[tableId];
+		delete this.#remembered[tableId];
+		const nextViews = { ...this.views };
+		delete nextViews[tableId];
+		this.views = nextViews;
+		const nextLogs = { ...this.logs };
+		delete nextLogs[tableId];
+		this.logs = nextLogs;
+		const nextReactions = { ...this.reactionsByTable };
+		delete nextReactions[tableId];
+		this.reactionsByTable = nextReactions;
+		const nextPending = { ...this.pendingByTable };
+		delete nextPending[tableId];
+		this.pendingByTable = nextPending;
+	}
+
+	#persistTables(): void {
+		if (this.openTables.length === 0 || !this.tableId) {
+			this.#remove(this.#storage, TABLE_KEY);
+			this.#remove(this.#tabStorage, TAB_TABLES_KEY);
+			this.#remove(this.#tabStorage, TAB_ACTIVE_KEY);
+			return;
+		}
+		this.#save(this.#tabStorage, TAB_TABLES_KEY, this.openTables);
+		this.#save(this.#tabStorage, TAB_ACTIVE_KEY, this.tableId);
+		this.#save(this.#storage, TABLE_KEY, this.tableId);
+	}
+
+	#send(tableId: string, message: ClientMessage, isAction: boolean): boolean {
 		const socket = this.#socket;
-		if (!socket || socket.readyState !== OPEN || (isAction && this.pending)) return false;
-		if (isAction) this.pending = true;
+		if (!socket || socket.readyState !== OPEN || (isAction && this.pendingByTable[tableId])) {
+			return false;
+		}
+		if (isAction) {
+			this.pendingByTable = { ...this.pendingByTable, [tableId]: true };
+		}
 		socket.send(JSON.stringify(message));
 		return true;
 	}
 
 	#open(): void {
-		const tableId = this.tableId;
-		if (!tableId) return;
+		if (this.openTables.length === 0) return;
 		const socket = this.#connect();
 		this.#socket = socket;
 		this.status = 'connecting';
@@ -542,7 +865,9 @@ export class NlConnection {
 			if (this.#socket !== socket) return;
 			this.connected = true;
 			socket.send(JSON.stringify({ type: 'hello', protocol: 2 }));
-			socket.send(JSON.stringify({ type: 'join_table', table_id: tableId }));
+			for (const tid of this.openTables) {
+				socket.send(JSON.stringify({ type: 'join_table', table_id: tid }));
+			}
 			if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
 				this.#sendVisibility();
 			}
@@ -554,14 +879,14 @@ export class NlConnection {
 			if (this.#socket !== socket) return;
 			this.#socket = null;
 			this.connected = false;
-			this.pending = false;
-			if (!this.tableId) return;
+			this.pendingByTable = {};
+			if (this.openTables.length === 0) return;
 			this.status = 'closed';
 			const delay = backoff(this.retries);
 			this.retries += 1;
 			this.#timer = this.#setTimer(() => {
 				this.#timer = null;
-				if (this.tableId === tableId && !this.#socket) this.#open();
+				if (this.openTables.length > 0 && !this.#socket) this.#open();
 			}, delay);
 		};
 	}
@@ -578,20 +903,23 @@ export class NlConnection {
 				this.player = { player_id: message.player_id, name: message.name };
 				return;
 			case 'table': {
-				if (message.table_id !== this.tableId) return;
+				const tid = message.table_id;
+				if (!this.openTables.includes(tid)) return;
 				this.retries = 0;
 				this.status = 'open';
-				this.pending = false;
-				const before = this.view?.table_id === message.table_id ? this.view : null;
-				this.view = message.view;
+				if (this.pendingByTable[tid]) {
+					this.pendingByTable = { ...this.pendingByTable, [tid]: false };
+				}
+				const before = this.views[tid] ?? null;
+				this.views = { ...this.views, [tid]: message.view };
 				// The deal's commitment, kept so the hand's history can say this browser saw it (P7.9).
 				const hand = message.view.hand;
-				if (hand?.commitment && this.#remembered !== hand.commitment) {
-					this.#remembered = hand.commitment;
-					rememberDeal(message.table_id, hand.hand_no, hand.commitment);
+				if (hand?.commitment && this.#remembered[tid] !== hand.commitment) {
+					this.#remembered[tid] = hand.commitment;
+					rememberDeal(tid, hand.hand_no, hand.commitment);
 				}
 				this.clockOffset = this.#now() - message.view.server_time;
-				this.#sitWhenReady(message.view);
+				this.#sitWhenReady(tid, message.view);
 				if (message.events.length) {
 					const logged: LoggedEvent[] = message.events.map((event) => {
 						const entry: LoggedEvent = {
@@ -611,35 +939,62 @@ export class NlConnection {
 						}
 						return entry;
 					});
-					this.log = [...this.log, ...logged].slice(-LOG_LIMIT);
+					const prevLog = this.logs[tid] ?? [];
+					this.logs = { ...this.logs, [tid]: [...prevLog, ...logged].slice(-LOG_LIMIT) };
 				}
 				return;
 			}
 			case 'reaction': {
-				if (message.table_id !== this.tableId) return;
+				const tid = message.table_id;
+				if (!this.openTables.includes(tid)) return;
 				const id = ++this.#reactionIds;
 				const seat = message.seat;
-				this.reactions = {
-					...this.reactions,
-					[seat]: { id, ref: message.ref, text: message.text }
+				const prev = this.reactionsByTable[tid] ?? {};
+				this.reactionsByTable = {
+					...this.reactionsByTable,
+					[tid]: { ...prev, [seat]: { id, ref: message.ref, text: message.text } }
 				};
 				this.#setTimer(() => {
-					if (this.reactions[seat]?.id === id) this.#clearReaction(seat);
+					if (this.reactionsByTable[tid]?.[seat]?.id === id) this.#clearReaction(tid, seat);
 				}, REACTION_MS);
 				return;
 			}
 			case 'left_table':
 				return;
-			case 'table_closed':
-				if (message.table_id !== this.tableId) return;
-				this.#stop();
-				this.closedMessage = message.message;
-				return;
-			case 'error':
-				this.pending = false;
-				if (message.code === 'unknown_table') {
+			case 'table_closed': {
+				const tid = message.table_id;
+				if (!this.openTables.includes(tid)) return;
+				const remaining = this.openTables.filter((id) => id !== tid);
+				if (remaining.length === 0) {
 					this.#stop();
-					this.closedMessage = CLOSED_TABLE_MESSAGE;
+					this.closedMessage = message.message;
+				} else {
+					this.#dropTableData(tid);
+					this.openTables = remaining;
+					if (this.tableId === tid) this.tableId = remaining[0];
+					this.#persistTables();
+					this.notify(message.message);
+				}
+				return;
+			}
+			case 'error': {
+				this.pendingByTable = {};
+				if (message.code === 'unknown_table') {
+					const target =
+						message.table_id && this.openTables.includes(message.table_id)
+							? message.table_id
+							: this.tableId;
+					const remaining = target ? this.openTables.filter((id) => id !== target) : [];
+					if (remaining.length === 0) {
+						this.#stop();
+						this.closedMessage = CLOSED_TABLE_MESSAGE;
+					} else if (target) {
+						this.#dropTableData(target);
+						this.openTables = remaining;
+						if (this.tableId === target) this.tableId = remaining[0];
+						this.#persistTables();
+						this.notify(CLOSED_TABLE_MESSAGE);
+					}
 					return;
 				}
 				if (message.code === 'unauthorized') {
@@ -651,32 +1006,37 @@ export class NlConnection {
 				this.notice = { id: ++this.#notices, text: message.message };
 				// The view may have moved on while the action was on its way
 				// (but a refused reaction or a flood changed nothing).
-				if (this.tableId && message.code !== 'rate_limited' && message.code !== 'not_seated')
-					this.#send({ type: 'refresh', table_id: this.tableId }, false);
+				const refreshId = message.table_id ?? this.tableId;
+				if (refreshId && message.code !== 'rate_limited' && message.code !== 'not_seated') {
+					this.#send(refreshId, { type: 'refresh', table_id: refreshId }, false);
+				}
 				return;
+			}
 		}
 	}
 
-	#clearReaction(seat: number): void {
-		const rest = { ...this.reactions };
+	#clearReaction(tableId: string, seat: number): void {
+		const prev = this.reactionsByTable[tableId];
+		if (!prev || !(seat in prev)) return;
+		const rest = { ...prev };
 		delete rest[seat];
-		this.reactions = rest;
+		this.reactionsByTable = { ...this.reactionsByTable, [tableId]: rest };
 	}
 
-	#sitWhenReady(view: TableView): void {
-		const auto = this.#autoSit;
+	#sitWhenReady(tableId: string, view: TableView): void {
+		const auto = this.#autoSit[tableId];
 		if (!auto) return;
 		const hold = view.you.hold;
 		if (view.you.seat !== null || !hold) {
 			// Seated, or the hold is gone (it ran out, or was given up).
-			this.#autoSit = null;
+			delete this.#autoSit[tableId];
 			return;
 		}
 		if (!hold.ready) return;
-		this.#autoSit = null;
+		delete this.#autoSit[tableId];
 		const most = view.settings.max_buy_in;
 		const amount = auto.buyIn ?? Math.min(most, this.balance ?? most);
-		this.sit(hold.seat, amount);
+		this.sitAt(tableId, hold.seat, amount);
 	}
 
 	#closeSocket(): void {
@@ -686,32 +1046,152 @@ export class NlConnection {
 		this.#socket = null;
 		if (socket) socket.close();
 		this.connected = false;
-		this.pending = false;
+		this.pendingByTable = {};
 		this.retries = 0;
 	}
 
-	#load<T>(key: string, check: (value: unknown) => value is T): T | null {
+	#load<T>(store: Storage | null, key: string, check: (value: unknown) => value is T): T | null {
 		try {
-			const value: unknown = JSON.parse(this.#storage?.getItem(key) ?? 'null');
+			const value: unknown = JSON.parse(store?.getItem(key) ?? 'null');
 			return check(value) ? value : null;
 		} catch {
 			return null;
 		}
 	}
 
-	#save(key: string, value: unknown): void {
+	#save(store: Storage | null, key: string, value: unknown): void {
 		try {
-			this.#storage?.setItem(key, JSON.stringify(value));
+			store?.setItem(key, JSON.stringify(value));
 		} catch {
 			// Private windows may refuse; it then lasts only this page.
 		}
 	}
 
-	#remove(key: string): void {
+	#remove(store: Storage | null, key: string): void {
 		try {
-			this.#storage?.removeItem(key);
+			store?.removeItem(key);
 		} catch {
 			// ignore
 		}
+	}
+}
+
+/** Scoped handle for one table inside a multi-table `NlConnection` (P13.4). */
+class ScopedTableConnection implements TableConnection {
+	#parent: NlConnection;
+	#tableId: string;
+
+	constructor(parent: NlConnection, tableId: string) {
+		this.#parent = parent;
+		this.#tableId = tableId;
+	}
+
+	get tableId() {
+		return this.#tableId;
+	}
+	get view() {
+		return this.#parent.views[this.#tableId] ?? null;
+	}
+	get log() {
+		return this.#parent.logs[this.#tableId] ?? [];
+	}
+	get reactions() {
+		return this.#parent.reactionsByTable[this.#tableId] ?? {};
+	}
+	get pending() {
+		return Boolean(this.#parent.pendingByTable[this.#tableId]);
+	}
+	get connected() {
+		return this.#parent.connected;
+	}
+	get status() {
+		return this.#parent.status;
+	}
+	get clockOffset() {
+		return this.#parent.clockOffset;
+	}
+	get balance() {
+		return this.#parent.balance;
+	}
+	get relations() {
+		return this.#parent.relations;
+	}
+	get madePrivate() {
+		return this.#parent.madePrivate;
+	}
+	set madePrivate(value: string | null) {
+		this.#parent.madePrivate = value;
+	}
+	act(action: ActionKind, amount?: number) {
+		return this.#parent.actAt(this.#tableId, action, amount);
+	}
+	sitOut() {
+		return this.#parent.sitOutAt(this.#tableId);
+	}
+	sitIn() {
+		return this.#parent.sitInAt(this.#tableId);
+	}
+	rebuy(amount: number) {
+		return this.#parent.rebuyAt(this.#tableId, amount);
+	}
+	react(reaction: Reaction) {
+		return this.#parent.reactAt(this.#tableId, reaction);
+	}
+	showCards() {
+		return this.#parent.showCardsAt(this.#tableId);
+	}
+	muckCards() {
+		return this.#parent.muckCardsAt(this.#tableId);
+	}
+	leave() {
+		this.#parent.leaveTable(this.#tableId);
+	}
+	refill() {
+		return this.#parent.refillAt(this.#tableId);
+	}
+	practice(bot: string | null = null) {
+		return this.#parent.practice(bot);
+	}
+	practiceSetup(request: PracticeSetupRequest) {
+		return this.#parent.practiceSetup(request);
+	}
+	holdSeat(seat: number) {
+		return this.#parent.holdSeatAt(this.#tableId, seat);
+	}
+	sit(seat: number, buyIn: number) {
+		return this.#parent.sitAt(this.#tableId, seat, buyIn);
+	}
+	giveUpHold(tid: string | null = this.#tableId) {
+		return this.#parent.giveUpHold(tid);
+	}
+	takeSeat(tid: string, request?: SeatRequest) {
+		return this.#parent.takeSeat(tid, request);
+	}
+	joinWaitlist(tid: string, invite?: string | null) {
+		return this.#parent.joinWaitlist(tid, invite);
+	}
+	leaveWaitlist(tid: string) {
+		return this.#parent.leaveWaitlist(tid);
+	}
+	watch(nextId: string) {
+		this.#parent.replaceTable(this.#tableId, nextId);
+	}
+	relationOf(ref: string | null) {
+		return this.#parent.relationOf(ref);
+	}
+	relate(seat: number, kind: RelationKind) {
+		return this.#parent.relateAt(this.#tableId, seat, kind);
+	}
+	unrelate(ref: string) {
+		return this.#parent.unrelate(ref);
+	}
+	report(seat: number, reason: ReportReason) {
+		return this.#parent.reportAt(this.#tableId, seat, reason);
+	}
+	notify(text: string) {
+		this.#parent.notify(text);
+	}
+	refreshBalance() {
+		return this.#parent.refreshBalance();
 	}
 }

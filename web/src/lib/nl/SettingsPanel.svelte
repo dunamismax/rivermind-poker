@@ -9,11 +9,16 @@
 		BACK_TEXT,
 		DECK_COLORS,
 		DECK_TEXT,
+		DEFAULT_POSTFLOP_PRESETS,
+		DEFAULT_PREFLOP_PRESETS,
+		DISPLAY_BB_HINT,
 		FELTS,
 		FELT_TEXT,
 		SPEEDS,
 		SPEED_HINT,
-		SPEED_TEXT
+		SPEED_TEXT,
+		normalizePostflopPresets,
+		normalizePreflopPresets
 	} from './preferences.ts';
 	import { preferences } from './preferences.svelte.ts';
 	import { SHORTCUTS } from './shortcuts.ts';
@@ -27,6 +32,27 @@
 	const box = 'size-10 accent-gold';
 	const avatarIndices = Array.from({ length: PERSON_AVATARS }, (_, i) => i);
 	const volumePercent = $derived(Math.round(preferences.soundVolume * 100));
+
+	function updatePreflopPreset(index: number, raw: string) {
+		const value = Number(raw);
+		if (!Number.isFinite(value)) return;
+		const next = [...preferences.preflopPresets];
+		next[index] = value;
+		preferences.set('preflopPresets', normalizePreflopPresets(next));
+	}
+
+	function updatePostflopPreset(index: number, raw: string) {
+		const value = Number(raw);
+		if (!Number.isFinite(value)) return;
+		const next = [...preferences.postflopPresets];
+		next[index] = value;
+		preferences.set('postflopPresets', normalizePostflopPresets(next));
+	}
+
+	function resetBetPresets() {
+		preferences.set('preflopPresets', [...DEFAULT_PREFLOP_PRESETS]);
+		preferences.set('postflopPresets', [...DEFAULT_POSTFLOP_PRESETS]);
+	}
 </script>
 
 <div class="settings-panel grid gap-8 text-s text-mist">
@@ -224,6 +250,63 @@
 			The table's keys work on your turn; voice's while you are in voice. None of them acts while
 			you type in a field.
 		</p>
+	</fieldset>
+
+	<fieldset class="grid gap-3">
+		<legend class="{heading} mb-3">Display &amp; bet sizing</legend>
+		<label class="flex cursor-pointer items-center gap-3">
+			<input
+				type="checkbox"
+				class={box}
+				checked={preferences.displayInBb}
+				onchange={(e) => preferences.set('displayInBb', e.currentTarget.checked)}
+			/>
+			Show amounts in big blinds (BB)
+		</label>
+		<p class="text-paper-shade">{DISPLAY_BB_HINT}</p>
+		<div class="grid gap-2 pt-1">
+			<span class="text-paper">Preflop open presets (BB)</span>
+			<div class="flex flex-wrap items-center gap-2">
+				{#each preferences.preflopPresets as value, i (i)}
+					<label class="flex items-center gap-1">
+						<span class="sr-only">Preflop preset {i + 1} in big blinds</span>
+						<input
+							type="number"
+							class="ui-field w-34 text-right"
+							min="2"
+							max="25"
+							step="0.5"
+							{value}
+							onchange={(e) => updatePreflopPreset(i, e.currentTarget.value)}
+						/>
+						<span class="text-paper-shade">×</span>
+					</label>
+				{/each}
+			</div>
+		</div>
+		<div class="grid gap-2">
+			<span class="text-paper">Postflop presets (% pot)</span>
+			<div class="flex flex-wrap items-center gap-2">
+				{#each preferences.postflopPresets as value, i (i)}
+					<label class="flex items-center gap-1">
+						<span class="sr-only">Postflop preset {i + 1} in percent of pot</span>
+						<input
+							type="number"
+							class="ui-field w-34 text-right"
+							min="10"
+							max="500"
+							step="5"
+							{value}
+							onchange={(e) => updatePostflopPreset(i, e.currentTarget.value)}
+						/>
+						<span class="text-paper-shade">%</span>
+					</label>
+				{/each}
+			</div>
+		</div>
+		<div>
+			<button type="button" class="ui-btn small" onclick={resetBetPresets}>Reset presets</button>
+		</div>
 	</fieldset>
 
 	<fieldset class="grid gap-3">

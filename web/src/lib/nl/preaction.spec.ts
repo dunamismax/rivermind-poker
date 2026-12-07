@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import type { Legal, SeatInfo, TableView } from '../protocol-v2.ts';
-import { offersPreActions, preActionMove } from './preaction.ts';
+import {
+	currentCallCost,
+	offersPreActions,
+	preActionMove,
+	preActionStillValid,
+	resolveSafePreAction,
+	safePreActionOptions
+} from './preaction.ts';
 
 const seat = (n: number, change: Partial<SeatInfo> = {}): SeatInfo => ({
 	seat: n,
@@ -112,5 +119,66 @@ describe('acting ahead of the turn (P6.5)', () => {
 		expect(preActionMove('call-any', legal())).toBe('call');
 		// A call that puts the guest all-in is still a call.
 		expect(preActionMove('call-any', legal({ call: 1000, raise_kind: null }))).toBe('call');
+	});
+});
+
+describe('safer pre-actions (P13.1)', () => {
+	test('offers Check/fold, Check, Call any when facing no bet, and Fold + Call <exact> when facing a bet', () => {
+		const noBet = view({ me: { bet: 100 } });
+		expect(currentCallCost(noBet)).toBe(0);
+		expect(safePreActionOptions(noBet).map((o) => o.label)).toEqual([
+			'Check/fold',
+			'Check',
+			'Call any'
+		]);
+
+		const facingBet = view({ me: { bet: 0, stack: 1000 } });
+		expect(currentCallCost(facingBet)).toBe(100);
+		expect(safePreActionOptions(facingBet, (n) => `${n / 100} BB`).map((o) => o.label)).toEqual([
+			'Check/fold',
+			'Fold',
+			'Call 1 BB',
+			'Call any'
+		]);
+	});
+
+	test('auto-cancels Check if bet into and Call <exact> if raised', () => {
+		const noBet = view({ me: { bet: 100 } });
+		const raised = view({ me: { bet: 100 } });
+		raised.hand!.current_bet = 300;
+
+		expect(preActionStillValid({ kind: 'check' }, noBet)).toBe(true);
+		expect(preActionStillValid({ kind: 'check' }, raised)).toBe(false);
+
+		expect(preActionStillValid({ kind: 'call-exact', amount: 200 }, raised)).toBe(true);
+		const reraised = view({ me: { bet: 100 } });
+		reraised.hand!.current_bet = 600;
+		expect(preActionStillValid({ kind: 'call-exact', amount: 200 }, reraised)).toBe(false);
+
+		// Resolution at turn arrival enforces the exact same safety guards.
+		expect(resolveSafePreAction({ kind: 'check' }, legal({ can_check: true, call: 0 }))).toBe(
+			'check'
+		);
+		expect(resolveSafePreAction({ kind: 'check' }, legal({ can_check: false, call: 100 }))).toBe(
+			null
+		);
+		expect(
+			resolveSafePreAction(
+				{ kind: 'call-exact', amount: 100 },
+				legal({ can_check: false, call: 100 })
+			)
+		).toBe('call');
+		expect(
+			resolveSafePreAction(
+				{ kind: 'call-exact', amount: 100 },
+				legal({ can_check: false, call: 300 })
+			)
+		).toBe(null);
+		expect(
+			resolveSafePreAction({ kind: 'fold' }, legal({ can_check: true, can_fold: false, call: 0 }))
+		).toBe(null);
+		expect(resolveSafePreAction({ kind: 'fold' }, legal({ can_fold: true }))).toBe('fold');
+		expect(resolveSafePreAction({ kind: 'call-any' }, legal({ call: 900 }))).toBe('call');
+		expect(resolveSafePreAction({ kind: 'check-fold' }, legal({ can_check: false }))).toBe('fold');
 	});
 });

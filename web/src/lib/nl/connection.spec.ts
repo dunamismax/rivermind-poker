@@ -4,8 +4,11 @@ import {
 	CLOSED_TABLE_MESSAGE,
 	LEGACY_CLOSED_MESSAGE,
 	LEGACY_SEAT_KEY,
+	MAX_OPEN_TABLES,
 	NlConnection,
 	LEGACY_PLAYER_KEY,
+	TAB_ACTIVE_KEY,
+	TAB_TABLES_KEY,
 	TABLE_KEY,
 	backoff,
 	type SocketLike
@@ -532,5 +535,139 @@ describe('NlConnection', () => {
 		timers.at(-1)?.();
 		await Promise.resolve();
 		expect(requests.filter((r) => r.url === '/api/wallet').length).toBe(walletsBefore + 1);
+	});
+
+	it('isolates per-tab routing via sessionStorage and prioritizes deep-linked ?table= ids (P13.4)', async () => {
+		const sharedLocal = new MemoryStorage();
+		sharedLocal.setItem(TABLE_KEY, JSON.stringify('t_other_tab'));
+		const tab1Session = new MemoryStorage();
+		tab1Session.setItem(TAB_TABLES_KEY, JSON.stringify(['t_tab1']));
+		tab1Session.setItem(TAB_ACTIVE_KEY, JSON.stringify('t_tab1'));
+
+		const sockets1: MockSocket[] = [];
+		const fetcher = (async (url: string) => {
+			if (url === '/api/session') return new Response(JSON.stringify(SESSION), { status: 200 });
+			if (url === '/api/relations')
+				return new Response(JSON.stringify({ players: [] }), { status: 200 });
+			return new Response('{}', { status: 200 });
+		}) as typeof fetch;
+
+		// Tab 1 reloads with its own sessionStorage table, ignoring localStorage written by Tab 2.
+		const tab1 = new NlConnection({
+			connect: () => {
+				const s = new MockSocket();
+				sockets1.push(s);
+				return s;
+			},
+			storage: sharedLocal,
+			sessionStorage: tab1Session,
+			fetcher
+		});
+		expect(await tab1.start()).toBe(true);
+		expect(tab1.tableId).toBe('t_tab1');
+		expect(tab1.openTables).toEqual(['t_tab1']);
+
+		// A deep link `/?table=t_push` takes priority over both localStorage and sessionStorage.
+		const tab2Session = new MemoryStorage();
+		const sockets2: MockSocket[] = [];
+		const tab2 = new NlConnection({
+			connect: () => {
+				const s = new MockSocket();
+				sockets2.push(s);
+				return s;
+			},
+			storage: sharedLocal,
+			sessionStorage: tab2Session,
+			fetcher
+		});
+		expect(await tab2.start('t_push')).toBe(true);
+		expect(tab2.tableId).toBe('t_push');
+		expect(tab2.openTables).toEqual(['t_push']);
+		sockets2[0].open();
+		expect(sockets2[0].sent).toContainEqual({ type: 'join_table', table_id: 't_push' });
+	});
+
+	it('follows up to 4 open tables on one socket with scoped slots and partial leave (P13.4)', async () => {
+		const sockets: MockSocket[] = [];
+		const storage = new MemoryStorage();
+		const tabStorage = new MemoryStorage();
+		let createdCount = 0;
+		const fetcher = (async (url: string) => {
+			if (url === '/api/session') return new Response(JSON.stringify(SESSION), { status: 200 });
+			if (url === '/api/relations')
+				return new Response(JSON.stringify({ players: [] }), { status: 200 });
+			if (url === '/api/wallet') {
+				return new Response(JSON.stringify({ balance: 12000, notice: 'Play money', entries: [] }), {
+					status: 200
+				});
+			}
+			if (url === '/api/tables') {
+				createdCount += 1;
+				return new Response(JSON.stringify({ table_id: `t${createdCount}`, seat: 0 }), {
+					status: 201
+				});
+			}
+			return new Response('{}', { status: 200 });
+		}) as typeof fetch;
+
+		const connection = new NlConnection({
+			connect: () => {
+				const s = new MockSocket();
+				sockets.push(s);
+				return s;
+			},
+			storage,
+			sessionStorage: tabStorage,
+			fetcher
+		});
+
+		await connection.start();
+		await connection.newTable({ seats: 2 });
+		sockets[0].open();
+		expect(connection.openTables).toEqual(['t1']);
+
+		// Add tables 2, 3 and 4 via openLobbyToAdd on the exact same WebSocket.
+		for (let i = 2; i <= MAX_OPEN_TABLES; i++) {
+			connection.openLobbyToAdd();
+			expect(connection.browsingLobby).toBe(true);
+			await connection.newTable({ seats: 2 });
+			expect(connection.browsingLobby).toBe(false);
+		}
+		expect(sockets).toHaveLength(1);
+		expect(connection.openTables).toEqual(['t1', 't2', 't3', 't4']);
+		expect(connection.tableId).toBe('t4');
+
+		// Refuses opening a 5th table cleanly.
+		connection.openLobbyToAdd();
+		expect(connection.browsingLobby).toBe(false);
+		expect(connection.notice?.text).toMatch(/at most 4 tables/i);
+
+		// Receives independent views for t1 and t2 and acts via scoped slot(t1).
+		sockets[0].receive({
+			type: 'table',
+			table_id: 't1',
+			view: { ...view(3), table_id: 't1' },
+			events: []
+		});
+		sockets[0].receive({
+			type: 'table',
+			table_id: 't2',
+			view: { ...view(7), table_id: 't2' },
+			events: []
+		});
+		expect(connection.views['t1']?.seq).toBe(3);
+		expect(connection.views['t2']?.seq).toBe(7);
+
+		const slot1 = connection.slot('t1');
+		expect(slot1.act('call')).toBe(true);
+		expect(sockets[0].sent.at(-1)).toEqual({ type: 'act', table_id: 't1', seq: 3, action: 'call' });
+		expect(slot1.pending).toBe(true);
+		expect(connection.slot('t2').pending).toBe(false);
+
+		// Leaving t4 keeps t1, t2, t3 open on the same socket and focuses t1.
+		connection.leaveTable('t4');
+		expect(sockets[0].closed).toBe(false);
+		expect(connection.openTables).toEqual(['t1', 't2', 't3']);
+		expect(connection.tableId).toBe('t1');
 	});
 });

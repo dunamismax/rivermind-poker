@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { preferences } from './preferences.svelte.ts';
 	import type { SeatInfo, Turn } from '../protocol-v2.ts';
+	import { formatAmount } from './bet.ts';
 	import { botLabel, podName, seatAvatarClass, seatLabel, seatStatus } from './faces.ts';
 	import { cardKey } from './hand-name.ts';
 	import { clockLeft } from './layout.ts';
-	import { chips, type ActionBadge } from './table.ts';
+	import { type ActionBadge } from './table.ts';
 	import TableCard from './TableCard.svelte';
 	import type { SeatVoice } from './voice.svelte.ts';
 	import { SEAT_VOICE_TEXT, seatVoiceText } from './voice-words.ts';
@@ -26,6 +27,8 @@
 		winningCards = null,
 		showdownDim = false,
 		timeBank = null,
+		bigBlind = 0,
+		displayInBb = false,
 		onselect
 	}: {
 		info: SeatInfo;
@@ -54,9 +57,15 @@
 		showdownDim?: boolean;
 		/** Remaining time bank seconds for the viewer's seat (P13.2). */
 		timeBank?: number | null;
+		/** Big blind size for BB display mode (P13.1). */
+		bigBlind?: number;
+		/** Display stack and won amounts in big blinds (P13.1). */
+		displayInBb?: boolean;
 		/** Opens the menu to mute, block or report this player; set only for other people. */
 		onselect?: () => void;
 	} = $props();
+
+	const formatAmt = (n: number) => formatAmount(n, bigBlind, displayInBb);
 
 	const SEGMENTS = 12;
 	const acting = $derived(turn !== null && turn.seat === info.seat);
@@ -230,8 +239,11 @@
 					!me && 'phone:justify-center phone:gap-2'
 				]}
 			>
-				<span class="sprite chip chip-gold size-7 phone:size-[11px]" aria-hidden="true"
-				></span>{chips(info.stack)}
+				<span class="sprite chip chip-gold size-7 phone:size-[11px]" aria-hidden="true"></span><span
+					class="truncate"
+				>
+					{formatAmt(info.stack)}
+				</span>
 				{#if voice && voiceTag}
 					<span
 						class={[
@@ -382,7 +394,7 @@
 			class="won pointer-events-none absolute top-0 left-1/2 z-3 -translate-x-1/2 -translate-y-[60%] animate-rise text-l text-gold [text-shadow:0_1px_2px_var(--color-ink),0_0_6px_rgb(0_0_0/0.6)] phone:text-m"
 			role="status"
 		>
-			+{chips(won)}
+			+{formatAmt(won)}
 		</div>{/if}
 </div>
 

@@ -14,7 +14,7 @@
 	} from '../protocol-v2.ts';
 	import ActionPanel from './ActionPanel.svelte';
 	import { fetchConfig, fetchHand, fetchPracticeCoach, findHand } from './api.ts';
-	import { potLines } from './bet.ts';
+	import { formatAmount, formatBlinds, potLines } from './bet.ts';
 	import CoachCard from './CoachCard.svelte';
 	import {
 		COACH_SETUP_NOTE,
@@ -26,7 +26,7 @@
 		recordCoachRating,
 		type CoachSessionStats
 	} from './coach.ts';
-	import type { NlConnection } from './connection.svelte.ts';
+	import type { TableConnection } from './connection.svelte.ts';
 	import { chipFor } from './faces.ts';
 	import { cardKey, formatMadeHand, showdownHighlight } from './hand-name.ts';
 	import { inviteLink as inviteLinkFor } from './lobby.ts';
@@ -70,17 +70,17 @@
 	import NlSeat from './NlSeat.svelte';
 	import NlVoice from './NlVoice.svelte';
 	import {
-		PRE_ACTIONS,
-		PRE_ACTION_HINT,
-		PRE_ACTION_TEXT,
 		offersPreActions,
-		preActionMove,
-		type PreAction
+		preActionStillValid,
+		resolveSafePreAction,
+		safePreActionOptions,
+		sameSafePreAction,
+		type SafePreAction
 	} from './preaction.ts';
 	import { preferences } from './preferences.svelte.ts';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import TournamentPanel from './TournamentPanel.svelte';
-	import { blindsText, tableToFollow, tournamentTag } from './tournament.ts';
+	import { tableToFollow, tournamentTag } from './tournament.ts';
 	import { cueForEvents, play } from './sounds.ts';
 	import { REACTIONS, REPORT_REASONS, VOICE_REPORT_NOTE, relationText } from './safety.ts';
 	import { TabAlert } from './tab-alert.ts';
@@ -89,7 +89,34 @@
 	import { TableVoice } from './voice.svelte.ts';
 	import './seat-places.css';
 
-	let { view: live, connection }: { view: TableView; connection: NlConnection } = $props();
+	let {
+		view: live,
+		connection,
+		compact = false,
+		focused = true,
+		voiceEnabled = true,
+		manageTabAlert = true,
+		hasSwitcher = false,
+		onfocus,
+		onaddtable
+	}: {
+		view: TableView;
+		connection: TableConnection;
+		/** Compact tile layout for desktop 2-up / 2×2 multi-tabling (P13.4). */
+		compact?: boolean;
+		/** Whether this table receives keyboard shortcuts and focus highlight in tile mode. */
+		focused?: boolean;
+		/** Whether this table may join/run E2E table voice (strictly one table at a time, D-15). */
+		voiceEnabled?: boolean;
+		/** Manage browser tab title alert directly (false when parent aggregates multi-table turns). */
+		manageTabAlert?: boolean;
+		/** True when the multi-table switcher strip sits above this table on phone. */
+		hasSwitcher?: boolean;
+		/** Called when the user interacts with this tile to focus it. */
+		onfocus?: () => void;
+		/** Optional callback to open the lobby and add another table (up to 4). */
+		onaddtable?: () => void;
+	} = $props();
 
 	// An all-in runout a street at a time (P6A.16). The engine deals the rest of the
 	// board in the step that ends the hand, so the view that arrives is already over:
@@ -126,14 +153,20 @@
 	const activeRunout = $derived(runout !== null && live.hand?.hand_no === runout.hand);
 	const view = $derived(activeRunout ? runoutView(live, runout!.board) : live);
 
-	// Table voice (P4C.6): offered to people seated with someone else, never at practice tables.
+	// Table voice (P4C.6, D-15): offered to people seated with someone else, never at
+	// practice tables, and strictly scoped to one active table at a time when multi-tabling.
 	const voice = new TableVoice();
-	$effect(() => voice.update(view, connection.relations));
+	$effect(() => {
+		if (voiceEnabled) voice.update(view, connection.relations);
+		else voice.leave();
+	});
 	onDestroy(() => voice.destroy());
-	if (typeof window !== 'undefined') {
-		(window as unknown as { rivermindVoice?: () => unknown }).rivermindVoice = () =>
-			voice.diagnostics();
-	}
+	$effect(() => {
+		if (voiceEnabled && typeof window !== 'undefined') {
+			(window as unknown as { rivermindVoice?: () => unknown }).rivermindVoice = () =>
+				voice.diagnostics();
+		}
+	});
 
 	// Fetch the faces, active back and felt-matched slot, so no card pops in mid-deal.
 	$effect(() => {
@@ -403,7 +436,7 @@
 			closePlayer();
 			return;
 		}
-		if (preferences.shortcuts) voice.keydown(event);
+		if (preferences.shortcuts && focused && voiceEnabled) voice.keydown(event);
 	}
 
 	// The turn clocks tick on the local clock, shifted to the server's.
@@ -421,12 +454,13 @@
 	const result = $derived(hand?.result ?? null);
 	const inHand = $derived(inHandAt(view));
 	const nameOf = (seat: number) => nameAt(view, seat);
+	const fmt = (n: number) => formatAmount(n, view.settings.big_blind, preferences.displayInBb);
 	const board = $derived(Array.from({ length: 5 }, (_, i) => hand?.board[i]));
 	const lines = $derived(
-		richLogLines(activeRunout ? runoutLog(connection.log) : connection.log, view, chips)
+		richLogLines(activeRunout ? runoutLog(connection.log) : connection.log, view, fmt)
 	);
 	const winners = $derived(
-		result ? potLines(result, nameOf, chips).map((text, i) => ({ key: i, text })) : []
+		result ? potLines(result, nameOf, fmt).map((text, i) => ({ key: i, text })) : []
 	);
 	const myTurn = $derived(myTurnAt(view));
 	const canShow = $derived(canShowCards(view));
@@ -442,18 +476,26 @@
 		view.settings.time_bank_seconds > 0 && view.you.time_bank !== null ? view.you.time_bank : null
 	);
 
-	// Acting ahead of the turn (P6.5): one choice at a time, for this hand only, taken
-	// once when the turn comes. The boxes stand in the dock where the action panel's
-	// sizes rise, never where Fold, Call or Raise land.
-	let preAction = $state<PreAction | null>(null);
+	// Acting ahead of the turn (P6.5, expanded in P13.1): one choice at a time, for this
+	// hand only, taken once when the turn comes. `check` auto-cancels if bet into, and
+	// `call-exact` auto-cancels if a raise increases the price. The boxes stand in the dock
+	// where the action panel's sizes rise, never where Fold, Call or Raise land.
+	let preAction = $state<SafePreAction | null>(null);
 	let preHand = $state<number | null>(null);
 	const offersPre = $derived(offersPreActions(view));
-	function choosePre(choice: PreAction, on: boolean) {
-		preAction = on ? choice : preAction === choice ? null : preAction;
+	const preOptions = $derived(safePreActionOptions(view, fmt));
+	function choosePre(choice: SafePreAction, on: boolean) {
+		preAction = on ? choice : sameSafePreAction(preAction, choice) ? null : preAction;
 		preHand = hand?.hand_no ?? null;
 	}
 	$effect.pre(() => {
-		if (preAction !== null && hand?.hand_no !== preHand) preAction = null;
+		if (preAction !== null && hand?.hand_no !== preHand) {
+			preAction = null;
+			return;
+		}
+		if (preAction !== null && !myTurn && offersPre && !preActionStillValid(preAction, view)) {
+			preAction = null;
+		}
 	});
 
 	// The turn's chime and a won pot's (P6.5), plus expanded soundscape cues & low-clock
@@ -469,14 +511,17 @@
 		if (!myTurn || !legal || !turn || turn.seq === heardTurn) return;
 		heardTurn = turn.seq;
 		const choice = preAction;
-		if (choice === null) {
-			play('turn', preferences.sound, preferences.soundVolume);
-			turnSpoken = { id: turn.seq, text: turnText(view) ?? '' };
-			void tick().then(focusPanel);
-			return;
+		if (choice !== null) {
+			preAction = null;
+			const move = resolveSafePreAction(choice, legal);
+			if (move !== null) {
+				if (connection.connected && !connection.pending) connection.act(move);
+				return;
+			}
 		}
-		preAction = null;
-		if (connection.connected && !connection.pending) connection.act(preActionMove(choice, legal));
+		play('turn', preferences.sound, preferences.soundVolume);
+		turnSpoken = { id: turn.seq, text: turnText(view) ?? '' };
+		void tick().then(focusPanel);
 	});
 	$effect(() => {
 		if (myTurn) return;
@@ -524,9 +569,10 @@
 	// Dynamic browser tab title & favicon alert when tabbed away on the viewer's turn (P13.2).
 	const tabAlert = new TabAlert();
 	$effect(() => {
-		tabAlert.update(myTurn);
+		if (manageTabAlert) tabAlert.update(myTurn);
 	});
 	onMount(() => {
+		if (!manageTabAlert) return;
 		const onVisibility = () => tabAlert.update(myTurn);
 		document.addEventListener('visibilitychange', onVisibility);
 		return () => {
@@ -534,7 +580,9 @@
 			tabAlert.restore();
 		};
 	});
-	onDestroy(() => tabAlert.restore());
+	onDestroy(() => {
+		if (manageTabAlert) tabAlert.restore();
+	});
 
 	// Transient action pills on seat plates (P13.2): brief 2.4s badges cleared on new street/hand.
 	const ACTION_BADGE_MS = 2400;
@@ -896,7 +944,13 @@
 	}
 </script>
 
-<svelte:window onkeydown={keydown} onkeyup={voice.keyup} onfocusin={focusin} />
+<svelte:window
+	onkeydown={keydown}
+	onkeyup={(e) => {
+		if (voiceEnabled) voice.keyup(e);
+	}}
+	onfocusin={focusin}
+/>
 
 <!-- Wide screens: the table on the left; the action dock, the seat tools and the hand log in a
      column on the right, narrower on a laptop (`lap:`). Narrow landscape screens (`tall:`): one
@@ -912,9 +966,24 @@
      play-money note follow below the first screen. A phone alone (`pocket:`) has no site header
      and shortens the bar's labels. -->
 <section
-	class="nl-table grid grid-cols-[minmax(0,1fr)_360px] grid-rows-[auto_auto_auto_1fr_auto] items-start gap-x-8 gap-y-6 lap:grid-cols-[minmax(0,1fr)_300px] tall:grid-cols-1 tall:grid-rows-none phone:gap-4 side:grid-cols-[minmax(0,1fr)_256px] side:grid-rows-[auto_minmax(0,1fr)_auto_auto_auto] side:gap-x-4 side:gap-y-0 phone:[--above:132px] phone:[--zone:calc(176px_+_env(safe-area-inset-bottom))] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_56px)] pocket:[--zone:calc(172px_+_env(safe-area-inset-bottom))]"
+	class={[
+		'nl-table grid items-start',
+		compact
+			? 'compact-tile ui-inset grid-cols-1 gap-3 p-3'
+			: 'grid-cols-[minmax(0,1fr)_360px] grid-rows-[auto_auto_auto_1fr_auto] gap-x-8 gap-y-6 lap:grid-cols-[minmax(0,1fr)_300px] tall:grid-cols-1 tall:grid-rows-none phone:gap-4 side:grid-cols-[minmax(0,1fr)_256px] side:grid-rows-[auto_minmax(0,1fr)_auto_auto_auto] side:gap-x-4 side:gap-y-0 phone:[--zone:calc(176px_+_env(safe-area-inset-bottom))] pocket:[--zone:calc(172px_+_env(safe-area-inset-bottom))]',
+		!compact &&
+			(hasSwitcher
+				? 'phone:[--above:184px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_108px)]'
+				: 'phone:[--above:132px] pocket:[--above:calc(max(4px,env(safe-area-inset-top))_+_56px)]'),
+		compact && focused && 'outline-2 outline-gold',
+		compact && !focused && myTurn && 'animate-nudge outline-2 outline-amber'
+	]}
 	class:my-turn={myTurn}
-	aria-label="Table"
+	data-table-id={view.table_id}
+	data-compact={compact ? 'true' : undefined}
+	data-focused={focused ? 'true' : undefined}
+	aria-label={compact ? `Table ${view.name}` : 'Table'}
+	onpointerdown={() => onfocus?.()}
 >
 	<div class="sr-only" role="log" aria-label="Table events">
 		{#each spoken as line (line.id)}<p>{line.text}</p>{/each}
@@ -979,8 +1048,19 @@
 		>
 			Settings
 		</button>
-		{#if voice.phase !== 'idle'}
+		{#if voiceEnabled && voice.phase !== 'idle'}
 			<NlVoice {voice} />
+		{/if}
+		{#if onaddtable && !compact}
+			<button
+				type="button"
+				class="ui-btn small add-table-btn px-2 pocket:hidden side:hidden"
+				data-add-table
+				title="Open another table (up to 4 at once)"
+				onclick={onaddtable}
+			>
+				+ Table
+			</button>
 		{/if}
 		{#if view.practice}
 			<span
@@ -1010,7 +1090,7 @@
 			</button>
 		{/if}
 		<div
-			class="meta flex-1 text-center text-mist capitalize text-shadow-ink phone:text-s pocket:min-w-0 pocket:truncate side:order-last side:basis-[70%] side:truncate side:text-left"
+			class="meta flex-1 text-center text-mist capitalize text-shadow-ink phone:text-s pocket:min-w-0 pocket:truncate side:order-last side:basis-[48%] side:truncate side:text-left"
 		>
 			{#if hand}<span class="pocket:sr-only">Hand&#32;</span>{/if}{handLine(view)}
 		</div>
@@ -1019,8 +1099,25 @@
 			aria-label={view.settings.ante > 0 ? 'Blinds and ante' : 'Blinds'}
 		>
 			<span class="sprite chip chip-red size-7 pocket:hidden side:hidden" aria-hidden="true"
-			></span>{blindsText(view.settings.small_blind, view.settings.big_blind, view.settings.ante)}
+			></span>{formatBlinds(
+				view.settings.small_blind,
+				view.settings.big_blind,
+				view.settings.ante,
+				preferences.displayInBb
+			)}
 		</div>
+		<button
+			type="button"
+			class="ui-btn small choice bb-toggle px-2 side:order-last"
+			aria-pressed={preferences.displayInBb}
+			aria-label="BB: display amounts in big blinds"
+			title={preferences.displayInBb
+				? 'Showing big blinds (switch to chips)'
+				: 'Showing chips (switch to big blinds)'}
+			onclick={() => preferences.set('displayInBb', !preferences.displayInBb)}
+		>
+			BB
+		</button>
 		<!-- A phone, upright or sideways, has no site header at a table, so its connection lamp is here. -->
 		<span class="lamp hidden pocket:inline-flex side:ml-auto side:inline-flex">
 			<ConnectionStatus status={connection.status} />
@@ -1038,8 +1135,9 @@
 						Leaving a tournament under way forfeits your seat and entry. Sit out instead if you want
 						to step away.
 					{:else}
-						You have {chips(mine !== null ? seatPotContribution(view, mine) : 0)} chips in the pot. Leaving
-						now folds your hand.
+						You have {fmt(
+							mine !== null ? seatPotContribution(view, mine) : 0
+						)}{preferences.displayInBb ? '' : ' chips'} in the pot. Leaving now folds your hand.
 					{/if}
 				</p>
 				<div class="flex flex-wrap items-center gap-3">
@@ -1283,23 +1381,37 @@
 	     tablet it is what the first screen has left, and never shorter than nine pods and the board
 	     need; its foot holds the viewer's seat, which hangs below the felt. -->
 	<div
-		class="arena col-1 row-[2/5] px-37 pt-32 pb-54 seats-{count} lap:px-33 lap:pt-30 lap:pb-48 {review
-			? 'tall:row-4 phone:row-3'
-			: 'tall:row-3 phone:row-2'} phone:h-[calc(100svh_-_var(--above)_-_var(--zone))] phone:max-h-[calc((100vw_-_8px)_*_1.45_+_68px)] phone:min-h-[424px] phone:px-0 phone:pt-0 phone:pb-34 tab:pb-46 side:row-[1/4] side:h-svh side:max-h-none side:min-h-[300px] side:px-24 side:pt-[max(44px,env(safe-area-inset-top))] side:pb-[calc(56px_+_env(safe-area-inset-bottom))]"
+		class={[
+			'arena seats-' + count,
+			compact
+				? 'px-16 pt-14 pb-24'
+				: 'col-1 row-[2/5] px-37 pt-32 pb-54 lap:px-33 lap:pt-30 lap:pb-48 phone:h-[calc(100svh_-_var(--above)_-_var(--zone))] phone:max-h-[calc((100vw_-_8px)_*_1.45_+_68px)] phone:min-h-[424px] phone:px-0 phone:pt-0 phone:pb-34 tab:pb-46 side:row-[1/4] side:h-svh side:max-h-none side:min-h-[300px] side:px-24 side:pt-[max(44px,env(safe-area-inset-top))] side:pb-[calc(56px_+_env(safe-area-inset-bottom))]',
+			!compact && (review ? 'tall:row-4 phone:row-3' : 'tall:row-3 phone:row-2')
+		]}
 	>
 		<div
-			class="stage relative mx-auto aspect-[21/10] w-[min(100%,calc((100dvh-340px)*2.1))] min-h-[min(420px,calc(100dvh-350px))] min-w-[min(100%,560px)] [--seat-clear:calc(var(--seat-w)/2_+_50px)] [--board-above:82px] [--board-below:86px] [--seat-drop:88px] [--tag-level:64px] [--tag-side:92px] [--seat-w:clamp(176px,13.2vw,190px)] lap:aspect-[18/10] lap:[--board-above:63px] lap:[--board-below:67px] lap:[--seat-w:150px] lap:min-h-[min(400px,calc(100dvh-330px))] lap:w-[min(100%,calc((100dvh-330px)*1.8))] lap:min-w-[min(100%,480px)] tall:aspect-[16/10] tall:min-h-0 tall:w-[min(100%,calc((100dvh-520px)*1.6))] tall:min-w-[min(100%,520px)] phone:aspect-auto phone:h-full phone:w-full phone:min-w-0 phone:[--pod-drop:60px] phone:[--pod-lift:-34px] tab:[--pod-drop:78px] tab:[--pod-lift:-44px] side:[--board-above:50px] side:[--board-below:52px] side:[--seat-clear:calc(var(--seat-w)/2_+_34px)] side:[--seat-drop:58px] side:[--seat-w:84px] side:[--tag-level:50px] side:[--tag-side:66px]"
+			class={[
+				'stage relative mx-auto',
+				compact
+					? 'aspect-[18/10] w-full min-h-[220px] min-w-0 [--board-above:44px] [--board-below:46px] [--seat-clear:calc(var(--seat-w)/2_+_28px)] [--seat-drop:54px] [--seat-w:122px] [--tag-level:40px] [--tag-side:58px]'
+					: 'aspect-[21/10] w-[min(100%,calc((100dvh-340px)*2.1))] min-h-[min(420px,calc(100dvh-350px))] min-w-[min(100%,560px)] [--seat-clear:calc(var(--seat-w)/2_+_50px)] [--board-above:82px] [--board-below:86px] [--seat-drop:88px] [--tag-level:64px] [--tag-side:92px] [--seat-w:clamp(176px,13.2vw,190px)] lap:aspect-[18/10] lap:[--board-above:63px] lap:[--board-below:67px] lap:[--seat-w:150px] lap:min-h-[min(400px,calc(100dvh-330px))] lap:w-[min(100%,calc((100dvh-330px)*1.8))] lap:min-w-[min(100%,480px)] tall:aspect-[16/10] tall:min-h-0 tall:w-[min(100%,calc((100dvh-520px)*1.6))] tall:min-w-[min(100%,520px)] phone:aspect-auto phone:h-full phone:w-full phone:min-w-0 phone:[--pod-drop:60px] phone:[--pod-lift:-34px] tab:[--pod-drop:78px] tab:[--pod-lift:-44px] side:[--board-above:50px] side:[--board-below:52px] side:[--seat-clear:calc(var(--seat-w)/2_+_34px)] side:[--seat-drop:58px] side:[--seat-w:84px] side:[--tag-level:50px] side:[--tag-side:66px]'
+			]}
 		>
 			<div class="felt ui-table absolute inset-0 lap:[--table-unit:2px]" aria-hidden="true"></div>
 			<div
-				class="centre absolute top-[48%] left-1/2 z-1 grid -translate-1/2 justify-items-center gap-4 text-center [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.7]"
+				class={[
+					'centre absolute left-1/2 z-1 grid -translate-1/2 justify-items-center text-center',
+					compact
+						? 'top-[48%] gap-2 [--k:0.75]'
+						: 'top-[48%] gap-4 [--k:1.4] lap:[--k:1] phone:top-1/2 phone:gap-3 tab:[--k:1.4] pocket:top-[51.5%] side:top-[48%] side:gap-1 side:[--k:0.7]'
+				]}
 			>
 				<div class="pot-line flex min-h-16 items-center gap-5">
 					{#if hand && !result}
 						<span class="sprite pot-pile" aria-hidden="true"></span>
 						{#key hand.pot}
 							<span class="pot animate-bump text-gold-light text-shadow-ink">
-								Pot {chips(hand.pot)}
+								Pot {fmt(hand.pot)}
 							</span>
 						{/key}
 					{/if}
@@ -1348,6 +1460,8 @@
 						winningCards={hl.seats.get(seat) ?? null}
 						showdownDim={hl.active && Boolean(info.cards)}
 						timeBank={seat === mine ? myTimeBank : null}
+						bigBlind={view.settings.big_blind}
+						displayInBb={preferences.displayInBb}
 						onselect={info.kind === 'human' && seat !== mine ? () => pick(seat) : undefined}
 					/>
 					{#if info.bet > 0 && !result}
@@ -1360,7 +1474,7 @@
 									)}"
 									aria-hidden="true"
 								></span>
-								<span>Bet {chips(info.bet)}</span>
+								<span>Bet {fmt(info.bet)}</span>
 							</div>
 						{/key}
 					{/if}
@@ -1407,11 +1521,14 @@
 	     it, the boxes for acting ahead of the turn (P6.5). -->
 	<div
 		class={[
-			'dock col-2 row-2 grid min-h-112 grid-rows-[auto_1fr] content-start tall:sticky tall:bottom-0 tall:z-5 tall:col-1 tall:min-h-0 tall:pb-[env(safe-area-inset-bottom)] phone:row-6',
-			review ? 'tall:row-5' : 'tall:row-4',
-			'side:static side:col-2 side:row-3 side:grid-rows-none side:min-h-[calc(176px_+_env(safe-area-inset-bottom))] side:content-end',
-			myTurn && 'tall:bg-[linear-gradient(to_bottom,transparent,var(--color-night)_12px)]',
-			'outline-none'
+			'dock grid content-start outline-none',
+			compact
+				? 'col-1 min-h-[168px] grid-rows-[auto_1fr]'
+				: 'col-2 row-2 min-h-132 grid-rows-[auto_1fr] tall:sticky tall:bottom-0 tall:z-5 tall:col-1 tall:min-h-0 tall:pb-[env(safe-area-inset-bottom)] phone:row-6 side:static side:col-2 side:row-3 side:grid-rows-none side:min-h-[calc(176px_+_env(safe-area-inset-bottom))] side:content-end',
+			!compact && (review ? 'tall:row-5' : 'tall:row-4'),
+			!compact &&
+				myTurn &&
+				'tall:bg-[linear-gradient(to_bottom,transparent,var(--color-night)_12px)]'
 		]}
 		tabindex="-1"
 		bind:this={dock}
@@ -1511,7 +1628,11 @@
 				{hand}
 				turnSeq={view.turn.seq}
 				disabled={!connection.connected || connection.pending}
-				keys={preferences.shortcuts}
+				keys={preferences.shortcuts && focused}
+				bigBlind={view.settings.big_blind}
+				displayInBb={preferences.displayInBb}
+				preflopPresets={preferences.preflopPresets}
+				postflopPresets={preferences.postflopPresets}
 				onact={(action, amount) => {
 					if (view.practice && liveCoach && hand) {
 						pendingFeedback = { handNo: hand.hand_no, actionIndex: hand.actions.length };
@@ -1546,27 +1667,27 @@
 				{/if}
 			</div>
 		{:else}
-			{#if offersPre}
+			{#if offersPre && preOptions.length > 0}
 				<!-- Above the waiting line where the dock stands at the screen's foot, and at the
 				     dock's foot on a wide screen: where the panel's sizes and slider rise, never
 				     where Fold, Call or Raise land. -->
 				<div
-					class="pre-actions order-2 flex flex-wrap items-center justify-center gap-4 self-end pt-4 tall:order-first tall:pt-0 tall:pb-8 side:order-first side:pt-0 side:pb-8"
+					class="pre-actions order-2 flex flex-wrap items-center justify-center gap-2 self-end pt-4 tall:order-first tall:pt-0 tall:pb-8 side:order-first side:pt-0 side:pb-6"
 					role="group"
 					aria-label="Before your turn"
 				>
-					{#each PRE_ACTIONS as choice (choice)}
+					{#each preOptions as option (option.id)}
 						<label
-							class="ui-btn small flex cursor-pointer items-center gap-3"
-							title={PRE_ACTION_HINT[choice]}
+							class="ui-btn small flex cursor-pointer items-center gap-2 px-3 text-s phone:px-2 phone:text-xs"
+							title={option.hint}
 						>
 							<input
 								type="checkbox"
-								class="size-10 accent-gold"
-								checked={preAction === choice}
-								onchange={(e) => choosePre(choice, e.currentTarget.checked)}
+								class="size-8 accent-gold"
+								checked={sameSafePreAction(preAction, option.choice)}
+								onchange={(e) => choosePre(option.choice, e.currentTarget.checked)}
 							/>
-							{PRE_ACTION_TEXT[choice]}
+							{option.label}
 						</label>
 					{/each}
 				</div>
@@ -1620,9 +1741,13 @@
 
 	{#if me}
 		<div
-			class="tools col-2 row-3 flex flex-wrap items-center justify-center gap-4 tall:col-1 tall:row-2 tall:justify-start phone:min-h-(--zone) phone:content-start phone:justify-center phone:gap-3 phone:pt-2 {review
-				? 'phone:row-4'
-				: 'phone:row-3'} side:col-2 side:row-2 side:min-h-0 side:overflow-y-auto side:pt-0"
+			class={[
+				'tools flex flex-wrap items-center justify-center gap-4',
+				compact
+					? 'col-1 gap-2'
+					: 'col-2 row-3 tall:col-1 tall:row-2 tall:justify-start phone:min-h-(--zone) phone:content-start phone:justify-center phone:gap-3 phone:pt-2 side:col-2 side:row-2 side:min-h-0 side:overflow-y-auto side:pt-0',
+				!compact && (review ? 'phone:row-4' : 'phone:row-3')
+			]}
 		>
 			{#if view.you.sitting_out || view.you.sitting_out_next}
 				<button type="button" class="ui-btn small green" onclick={() => connection.sitIn()}>
@@ -1772,13 +1897,23 @@
 			</div>
 			<HandReplay detail={review} {lifelikeAvailable} onreplay={replayFromReview} />
 		</section>
-	{:else}
+	{:else if !compact}
 		<section
 			class="log ui-inset col-2 row-4 max-h-[440px] min-h-60 self-stretch overflow-auto p-4 lap:max-h-[360px] tall:col-1 tall:row-5 tall:max-h-[220px] phone:row-4 phone:max-h-none side:col-span-full side:mt-4"
 			aria-label="Hand log"
 		>
 			<div class="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 				<h2 class="text-m text-gold text-shadow-ink">Hand log</h2>
+				{#if onaddtable}
+					<button
+						type="button"
+						class="ui-btn small add-table-btn hidden pocket:inline-flex side:inline-flex"
+						data-add-table
+						onclick={onaddtable}
+					>
+						+ Table
+					</button>
+				{/if}
 				<button
 					type="button"
 					class="ui-btn small settings-open hidden pocket:ml-auto pocket:inline-flex"
@@ -1806,38 +1941,40 @@
 			</ol>
 		</section>
 	{/if}
-	<div
-		class="play-money col-span-full row-5 flex flex-col items-center gap-2 text-center text-s text-haze tall:row-6 phone:row-5 side:mt-4"
-	>
-		<div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
-			<p>Play chips only: they can never be bought, sold or cashed out.</p>
-			{#if hand?.commitment}
-				<button
-					type="button"
-					class="deal-pill inline-flex cursor-pointer items-center gap-2 rounded-full border border-deep-slate bg-ink px-3 py-1 text-xs text-mist hover:border-slate hover:text-paper focus-visible:outline-2 focus-visible:outline-gold"
-					aria-expanded={dealOpen}
-					aria-controls="table-deal"
-					onclick={() => (dealOpen = !dealOpen)}
+	{#if !compact}
+		<div
+			class="play-money col-span-full row-5 flex flex-col items-center gap-2 text-center text-s text-haze tall:row-6 phone:row-5 side:mt-4"
+		>
+			<div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+				<p>Play chips only: they can never be bought, sold or cashed out.</p>
+				{#if hand?.commitment}
+					<button
+						type="button"
+						class="deal-pill inline-flex cursor-pointer items-center gap-2 rounded-full border border-deep-slate bg-ink px-3 py-1 text-xs text-mist hover:border-slate hover:text-paper focus-visible:outline-2 focus-visible:outline-gold"
+						aria-expanded={dealOpen}
+						aria-controls="table-deal"
+						onclick={() => (dealOpen = !dealOpen)}
+					>
+						<span>Deal #{hand.hand_no}</span>
+						<code class="font-mono text-green-light">{hand.commitment.slice(0, 8)}…</code>
+					</button>
+				{/if}
+			</div>
+			{#if hand?.commitment && dealOpen}
+				<div
+					id="table-deal"
+					class="deal-drawer ui-inset flex max-w-[680px] flex-wrap items-center justify-center gap-3 px-4 py-2 text-xs text-mist"
+					role="region"
+					aria-label="Deal commitment"
 				>
-					<span>Deal #{hand.hand_no}</span>
-					<code class="font-mono text-green-light">{hand.commitment.slice(0, 8)}…</code>
-				</button>
+					<span>Sealed deck commitment:</span>
+					<code class="commitment font-mono wrap-anywhere text-green-light">{hand.commitment}</code>
+					<button type="button" class="ui-btn small" onclick={copyCommitment}>
+						{dealCopied ? 'Copied' : 'Copy'}
+					</button>
+					<a class="text-gold-light" href={resolve('/fairness')}>How it works</a>
+				</div>
 			{/if}
 		</div>
-		{#if hand?.commitment && dealOpen}
-			<div
-				id="table-deal"
-				class="deal-drawer ui-inset flex max-w-[680px] flex-wrap items-center justify-center gap-3 px-4 py-2 text-xs text-mist"
-				role="region"
-				aria-label="Deal commitment"
-			>
-				<span>Sealed deck commitment:</span>
-				<code class="commitment font-mono wrap-anywhere text-green-light">{hand.commitment}</code>
-				<button type="button" class="ui-btn small" onclick={copyCommitment}>
-					{dealCopied ? 'Copied' : 'Copy'}
-				</button>
-				<a class="text-gold-light" href={resolve('/fairness')}>How it works</a>
-			</div>
-		{/if}
-	</div>
+	{/if}
 </section>

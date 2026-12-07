@@ -13,7 +13,7 @@
 	import { fetchHandCoach, startPracticeSetup } from './api.ts';
 	import CoachCard from './CoachCard.svelte';
 	import { COACH_REPLAY_BUTTON, COACH_REPLAY_LIFELIKE_BUTTON } from './coach.ts';
-	import { TABLE_KEY } from './connection.svelte.ts';
+	import { TAB_ACTIVE_KEY, TAB_TABLES_KEY, TABLE_KEY } from './connection.svelte.ts';
 	import DealCheck from './DealCheck.svelte';
 	import {
 		activeJumpStage,
@@ -195,6 +195,8 @@
 			});
 			try {
 				localStorage.setItem(TABLE_KEY, JSON.stringify(started.table_id));
+				sessionStorage.setItem(TAB_TABLES_KEY, JSON.stringify([started.table_id]));
+				sessionStorage.setItem(TAB_ACTIVE_KEY, JSON.stringify(started.table_id));
 			} catch {
 				// Ignore storage errors in restricted contexts.
 			}

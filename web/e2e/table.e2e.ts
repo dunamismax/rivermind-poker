@@ -213,10 +213,11 @@ test('bets with the presets and the slider', async ({ page, cspViolations }) => 
 	const panel = page.getByRole('group', { name: 'Your action' });
 	const raise = panel.getByRole('button', { name: /^(Bet|Raise to) [\d,]+/ });
 	await expect(raise).toBeVisible({ timeout: 15_000 });
-	const pot = panel.getByRole('button', { name: /^Pot: [\d,]+$/ });
-	const potText = /([\d,]+)$/.exec((await pot.getAttribute('aria-label')) ?? '')?.[1] ?? '';
-	await pot.click();
-	await expect(raise).toHaveText(new RegExp(`^(Bet|Raise to) ${potText}`));
+	// Preflop offers BB-based presets (2×, 2.5×, 3×, 4× BB, All-in) (P13.1).
+	const threeBb = panel.getByRole('button', { name: /^3× BB: [\d,]+$/ });
+	const threeText = /([\d,]+)$/.exec((await threeBb.getAttribute('aria-label')) ?? '')?.[1] ?? '';
+	await threeBb.click();
+	await expect(raise).toHaveText(new RegExp(`^(Bet|Raise to) ${threeText}`));
 	// A typed amount past the maximum is clamped to the all-in.
 	const allIn = panel.getByRole('button', { name: /^All-in: [\d,]+$/ });
 	const maxText = /([\d,]+)$/.exec((await allIn.getAttribute('aria-label')) ?? '')?.[1] ?? '';
@@ -225,7 +226,7 @@ test('bets with the presets and the slider', async ({ page, cspViolations }) => 
 	await box.fill(String(max + 5000));
 	await box.blur();
 	await expect(raise).toHaveText(new RegExp(`${maxText} \\(all-in\\)$`));
-	await panel.getByRole('button', { name: /^Min: [\d,]+$/ }).click();
+	await panel.getByRole('button', { name: /^2× BB: [\d,]+$/ }).click();
 	const minText = /([\d,]+)$/.exec((await raise.textContent()) ?? '')?.[1] ?? '';
 	await raise.click();
 	await expect(page.getByRole('region', { name: 'Hand log' })).toContainText(
