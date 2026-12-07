@@ -1,0 +1,488 @@
+{
+  "command": "nice -n 19 crates/target/release/icm-eval --hu artifacts/models/hu-m2-s0-3500m/bundle --six artifacts/models/6max-s2-s0-6000m/bundle --nine artifacts/models/9max-s2-s0-12000m/bundle --deals 1000 --tournaments 500 --seed 20261207 --threads 3 --out-json docs/evaluations/p17-2-icm-short-stack.json --out-md docs/evaluations/p17-2-icm-short-stack.md",
+  "deals_per_scenario": 1000,
+  "elapsed_s": 229.88,
+  "format": 1,
+  "full_sng_roi": {
+    "cash_itm_pct": 75.95,
+    "cash_roi_pct": 0.8,
+    "elapsed_s": 107.36,
+    "icm_itm_pct": 83.05,
+    "icm_roi_pct": 36.98,
+    "id": "sng-4p-bubble-to-finish",
+    "paired_tournaments": 500,
+    "payouts": [
+      50.0,
+      30.0,
+      20.0
+    ],
+    "roi_delta_ci95_pct": [
+      32.18,
+      40.18
+    ],
+    "roi_delta_pct": 36.18,
+    "seat_entries": 2000,
+    "seats": 4,
+    "significant_gain": true,
+    "starting_stacks": [
+      3500,
+      2000,
+      1500,
+      1000
+    ],
+    "t_stat": 17.72,
+    "title": "4-Player SNG Bubble-to-Finish Full Tournament ROI (3 paid: 50/30/20)"
+  },
+  "kind": "rivermind-icm-short-stack-eval",
+  "models": {
+    "hu": "artifacts/models/hu-m2-s0-3500m/bundle",
+    "nine": "artifacts/models/9max-s2-s0-12000m/bundle",
+    "six": "artifacts/models/6max-s2-s0-6000m/bundle"
+  },
+  "seed": 20261207,
+  "software": {
+    "commit": "671bdaf30387e90e76dff118c9ffb6d82609c382",
+    "cpu_count": 10,
+    "dirty": false,
+    "machine": "aarch64",
+    "rust": "1.99"
+  },
+  "spot_scenarios": [
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        36.31,
+        71.78
+      ],
+      "chip_ev_bb_per_100": 54.04,
+      "deals": 1000,
+      "elapsed_s": 2.17,
+      "hands": 2000,
+      "hero_decisions": 2166,
+      "icm_applied_decisions": 1933,
+      "icm_applied_share": 0.892,
+      "icm_ci95_per_100": [
+        54.46,
+        107.67
+      ],
+      "icm_ev_by_seat_per_100": [
+        98.61,
+        63.52
+      ],
+      "icm_ev_per_100": 81.065,
+      "icm_significant_gain": true,
+      "icm_t_stat": 5.97,
+      "id": "hu-10bb-ante",
+      "p50_ms": 4.23,
+      "p95_ms": 5.152,
+      "payouts": [
+        65.0,
+        35.0
+      ],
+      "seats": 2,
+      "stacks": [
+        1000,
+        1000
+      ],
+      "tier": "Hard",
+      "title": "HU 10 bb + 12.5% Ante"
+    },
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        37.29,
+        85.11
+      ],
+      "chip_ev_bb_per_100": 61.2,
+      "deals": 1000,
+      "elapsed_s": 3.34,
+      "hands": 2000,
+      "hero_decisions": 2333,
+      "icm_applied_decisions": 1934,
+      "icm_applied_share": 0.829,
+      "icm_ci95_per_100": [
+        37.287,
+        85.113
+      ],
+      "icm_ev_by_seat_per_100": [
+        53.68,
+        68.72
+      ],
+      "icm_ev_per_100": 61.2,
+      "icm_significant_gain": true,
+      "icm_t_stat": 5.02,
+      "id": "hu-15bb-ante",
+      "p50_ms": 4.826,
+      "p95_ms": 9.974,
+      "payouts": [
+        65.0,
+        35.0
+      ],
+      "seats": 2,
+      "stacks": [
+        1500,
+        1500
+      ],
+      "tier": "Hard",
+      "title": "HU 15 bb + 12.5% Ante"
+    },
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        -21.33,
+        39.42
+      ],
+      "chip_ev_bb_per_100": 9.05,
+      "deals": 1000,
+      "elapsed_s": 2.39,
+      "hands": 2000,
+      "hero_decisions": 3547,
+      "icm_applied_decisions": 2043,
+      "icm_applied_share": 0.576,
+      "icm_ci95_per_100": [
+        -12.798,
+        23.652
+      ],
+      "icm_ev_by_seat_per_100": [
+        -6.21,
+        17.06
+      ],
+      "icm_ev_per_100": 5.427,
+      "icm_significant_gain": false,
+      "icm_t_stat": 0.58,
+      "id": "hu-25bb-ante",
+      "p50_ms": 0.021,
+      "p95_ms": 5.433,
+      "payouts": [
+        65.0,
+        35.0
+      ],
+      "seats": 2,
+      "stacks": [
+        2500,
+        2500
+      ],
+      "tier": "Hard",
+      "title": "HU 25 bb + 12.5% Ante"
+    },
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        26.77,
+        52.47
+      ],
+      "chip_ev_bb_per_100": 39.62,
+      "deals": 1000,
+      "elapsed_s": 8.76,
+      "hands": 4000,
+      "hero_decisions": 4538,
+      "icm_applied_decisions": 3876,
+      "icm_applied_share": 0.854,
+      "icm_ci95_per_100": [
+        20.588,
+        42.344
+      ],
+      "icm_ev_by_seat_per_100": [
+        30.12,
+        52.76,
+        24.51,
+        18.47
+      ],
+      "icm_ev_per_100": 31.466,
+      "icm_significant_gain": true,
+      "icm_t_stat": 5.67,
+      "id": "sng-4p-bubble-hard",
+      "p50_ms": 5.081,
+      "p95_ms": 15.042,
+      "payouts": [
+        50.0,
+        30.0,
+        20.0
+      ],
+      "seats": 4,
+      "stacks": [
+        4500,
+        2000,
+        1500,
+        600
+      ],
+      "tier": "Hard",
+      "title": "4-Player SNG Stone Bubble (3 paid, 15 bb avg + ante)"
+    },
+    {
+      "ante": 20,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        59.89,
+        78.11
+      ],
+      "chip_ev_bb_per_100": 69.0,
+      "deals": 1000,
+      "elapsed_s": 20.16,
+      "hands": 6000,
+      "hero_decisions": 6074,
+      "icm_applied_decisions": 5911,
+      "icm_applied_share": 0.973,
+      "icm_ci95_per_100": [
+        86.52,
+        114.333
+      ],
+      "icm_ev_by_seat_per_100": [
+        74.37,
+        96.14,
+        58.33,
+        84.27,
+        133.39,
+        156.06
+      ],
+      "icm_ev_per_100": 100.427,
+      "icm_significant_gain": true,
+      "icm_t_stat": 14.15,
+      "id": "sng-6max-10bb-bubble",
+      "p50_ms": 11.436,
+      "p95_ms": 20.123,
+      "payouts": [
+        65.0,
+        35.0
+      ],
+      "seats": 6,
+      "stacks": [
+        1800,
+        1200,
+        1000,
+        900,
+        700,
+        400
+      ],
+      "tier": "Hard",
+      "title": "6-Max SNG Bubble (2 paid, 10 bb avg + 20% ante)"
+    },
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        29.77,
+        49.84
+      ],
+      "chip_ev_bb_per_100": 39.8,
+      "deals": 1000,
+      "elapsed_s": 17.37,
+      "hands": 6000,
+      "hero_decisions": 6375,
+      "icm_applied_decisions": 5934,
+      "icm_applied_share": 0.931,
+      "icm_ci95_per_100": [
+        21.722,
+        39.975
+      ],
+      "icm_ev_by_seat_per_100": [
+        27.6,
+        0.17,
+        51.78,
+        32.76,
+        24.68,
+        48.1
+      ],
+      "icm_ev_per_100": 30.848,
+      "icm_significant_gain": true,
+      "icm_t_stat": 6.62,
+      "id": "sng-6max-15bb-bubble",
+      "p50_ms": 8.67,
+      "p95_ms": 18.575,
+      "payouts": [
+        50.0,
+        30.0,
+        20.0
+      ],
+      "seats": 6,
+      "stacks": [
+        2800,
+        1800,
+        1500,
+        1300,
+        1000,
+        600
+      ],
+      "tier": "Hard",
+      "title": "6-Max SNG Bubble (3 paid, 15 bb avg + 12.5% ante)"
+    },
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        44.53,
+        61.14
+      ],
+      "chip_ev_bb_per_100": 52.84,
+      "deals": 1000,
+      "elapsed_s": 42.65,
+      "hands": 9000,
+      "hero_decisions": 9725,
+      "icm_applied_decisions": 9016,
+      "icm_applied_share": 0.927,
+      "icm_ci95_per_100": [
+        26.263,
+        37.298
+      ],
+      "icm_ev_by_seat_per_100": [
+        22.15,
+        20.74,
+        13.72,
+        27.81,
+        33.65,
+        29.26,
+        35.82,
+        47.23,
+        55.63
+      ],
+      "icm_ev_per_100": 31.78,
+      "icm_significant_gain": true,
+      "icm_t_stat": 11.29,
+      "id": "mtt-9max-ft-bubble",
+      "p50_ms": 13.853,
+      "p95_ms": 28.607,
+      "payouts": [
+        45.0,
+        27.0,
+        18.0,
+        10.0
+      ],
+      "seats": 9,
+      "stacks": [
+        3000,
+        2200,
+        1800,
+        1500,
+        1300,
+        1100,
+        900,
+        700,
+        500
+      ],
+      "tier": "Hard",
+      "title": "9-Max MTT Final Table Bubble (4 paid, 15 bb avg + ante)"
+    },
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        -19.29,
+        21.3
+      ],
+      "chip_ev_bb_per_100": 1.0,
+      "deals": 1000,
+      "elapsed_s": 7.83,
+      "hands": 4000,
+      "hero_decisions": 4676,
+      "icm_applied_decisions": 3910,
+      "icm_applied_share": 0.836,
+      "icm_ci95_per_100": [
+        -11.445,
+        19.865
+      ],
+      "icm_ev_by_seat_per_100": [
+        -7.03,
+        -21.95,
+        16.21,
+        29.6
+      ],
+      "icm_ev_per_100": 4.21,
+      "icm_significant_gain": false,
+      "icm_t_stat": 0.53,
+      "id": "sng-4p-bubble-medium",
+      "p50_ms": 4.328,
+      "p95_ms": 13.481,
+      "payouts": [
+        50.0,
+        30.0,
+        20.0
+      ],
+      "seats": 4,
+      "stacks": [
+        4500,
+        2000,
+        1500,
+        600
+      ],
+      "tier": "Medium",
+      "title": "4-Player SNG Stone Bubble (Medium Tier)"
+    },
+    {
+      "ante": 12,
+      "blinds": [
+        50,
+        100
+      ],
+      "chip_ci95_bb_per_100": [
+        9.39,
+        33.67
+      ],
+      "chip_ev_bb_per_100": 21.53,
+      "deals": 1000,
+      "elapsed_s": 7.12,
+      "hands": 4000,
+      "hero_decisions": 4566,
+      "icm_applied_decisions": 3907,
+      "icm_applied_share": 0.856,
+      "icm_ci95_per_100": [
+        5.927,
+        26.32
+      ],
+      "icm_ev_by_seat_per_100": [
+        25.67,
+        10.12,
+        1.12,
+        27.59
+      ],
+      "icm_ev_per_100": 16.124,
+      "icm_significant_gain": true,
+      "icm_t_stat": 3.1,
+      "id": "sng-4p-bubble-lifelike",
+      "p50_ms": 0.547,
+      "p95_ms": 13.083,
+      "payouts": [
+        50.0,
+        30.0,
+        20.0
+      ],
+      "seats": 4,
+      "stacks": [
+        4500,
+        2000,
+        1500,
+        600
+      ],
+      "tier": "Lifelike",
+      "title": "4-Player SNG Stone Bubble (Lifelike Tier)"
+    }
+  ],
+  "threads": 3
+}
