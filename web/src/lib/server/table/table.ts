@@ -48,8 +48,9 @@
 import { cardStr } from '../../engine/cards.ts';
 import type { MultiSetupHandSpec } from '../api/drills.ts';
 import { dealCommitment } from './deal.ts';
+import { split } from '../engine/pots.ts';
 import type { Random } from '../engine/random.ts';
-import { initialButton, nextButton } from '../engine/seating.ts';
+import { blindSeats, initialButton, nextButton } from '../engine/seating.ts';
 import {
 	Action,
 	apply,
@@ -193,6 +194,8 @@ export interface Player {
 	leaving: boolean;
 	/** Chips to add when the current hand ends. */
 	pendingRebuy: number;
+	/** Tournament add-on chips to add when the current hand ends (P16.2). */
+	pendingAddon?: number;
 	timeBank: number;
 	connected: boolean;
 	/** Hands in a row the player was dealt into but was away for. */
@@ -310,6 +313,8 @@ export interface Departure {
 	readonly chips: number;
 	readonly left: boolean;
 	readonly bot: boolean;
+	/** In a tournament bust, the player id(s) who won the pot eliminating this seat (P16.2 PKO). */
+	readonly eliminatedBy?: readonly string[];
 }
 
 const wallClock = (): number => Date.now() / 1000;
@@ -339,6 +344,10 @@ export class Table {
 	config: TableConfig;
 	/** A tournament table (P11.6): see the rules at the top of this file. */
 	tournament = false;
+	/** Big-Blind Ante mode (P16.1): the big blind alone posts the single table ante. */
+	bigBlindAnte = false;
+	/** Active hand's Big-Blind Ante dead-money pool, awarded to the main-pot winner(s) at showdown. */
+	bbaHand: { readonly seat: number; readonly amount: number } | null = null;
 	/** At a multi-table tournament's table: players to move to another table when their hand ends. */
 	moving = new Set<string>();
 	/**
@@ -427,7 +436,8 @@ export class Table {
 	 * closes mid-hand owes it back with the stack, since the hand is never finished.
 	 */
 	inPotOf(seat: number): number {
-		return this.inHand(seat) ? (this.hand as HandState).contributions[seat] : 0;
+		const bba = this.bbaHand !== null && this.bbaHand.seat === seat ? this.bbaHand.amount : 0;
+		return (this.inHand(seat) ? (this.hand as HandState).contributions[seat] : 0) + bba;
 	}
 
 	/** Seats that would be dealt into a hand started now (rule 2.1). */
@@ -725,7 +735,28 @@ export class Table {
 		this.emit('rebought', { seat, amount, stack: player.stack });
 	}
 
-	private remove(seat: number): Departure {
+	/**
+	 * Add tournament add-on chips to a seated player (P16.2, D-1 play chips).
+	 * Applied immediately between hands, or at the end of the current hand if mid-hand.
+	 */
+	addTournamentChips(playerId: string, amount: number): void {
+		const [seat, player] = this.seated(playerId);
+		if (!this.tournament) {
+			throw new TableError('bad_request', 'only a tournament table takes add-ons');
+		}
+		if (!Number.isSafeInteger(amount) || amount <= 0) {
+			throw new TableError('bad_buy_in', 'an add-on is a positive whole number of chips');
+		}
+		if (this.inHand(seat)) {
+			player.pendingAddon = (player.pendingAddon ?? 0) + amount;
+			this.emit('addon_pending', { seat, amount });
+			return;
+		}
+		player.stack += amount;
+		this.emit('addon', { seat, amount, stack: player.stack });
+	}
+
+	private remove(seat: number, eliminatedBy?: readonly string[]): Departure {
 		const player = this.seats[seat] as Player;
 		this.seats[seat] = null;
 		// A rebuy that never reached the table goes back too.
@@ -735,7 +766,8 @@ export class Table {
 			seat,
 			chips,
 			left: true,
-			bot: player.bot !== null
+			bot: player.bot !== null,
+			...(eliminatedBy && eliminatedBy.length > 0 ? { eliminatedBy: [...eliminatedBy] } : {})
 		};
 		this.departures.push(departure);
 		this.emit('left', { seat, stack: chips });
@@ -917,7 +949,22 @@ export class Table {
 			this.button === null
 				? initialButton(dealt, rng)
 				: nextButton(this.button, new Set(dealt), this.config.seatCount);
-		const state = startHand(handConfigOf(this.config), stacks, button, { rng });
+		let bbaHand: { readonly seat: number; readonly amount: number } | null = null;
+		let config = handConfigOf(this.config);
+		if (this.bigBlindAnte && this.config.ante > 0) {
+			// TDA Big-Blind Ante ("Big Blind First", P16.1): the big blind posts their blind first,
+			// then pays the single table ante from remaining chips as dead money in the main pot.
+			const [, bigSeat] = blindSeats(button, new Set(dealt), this.config.seatCount);
+			const bbStack = stacks[bigSeat] ?? 0;
+			const bbaPaid = Math.min(this.config.ante, Math.max(0, bbStack - this.config.bigBlind));
+			if (bbaPaid > 0) {
+				stacks[bigSeat] = bbStack - bbaPaid;
+				bbaHand = { seat: bigSeat, amount: bbaPaid };
+			}
+			config = handConfig(this.config.smallBlind, this.config.bigBlind, 0);
+		}
+		const state = startHand(config, stacks, button, { rng });
+		this.bbaHand = bbaHand;
 		for (const seat of dealt) {
 			const player = this.seats[seat] as Player;
 			player.actedThisHand = false;
@@ -947,7 +994,10 @@ export class Table {
 				kind: p.kind,
 				amount: p.amount,
 				all_in: p.allIn
-			}))
+			})),
+			...(this.bbaHand !== null
+				? { big_blind_ante: { seat: this.bbaHand.seat, amount: this.bbaHand.amount } }
+				: {})
 		});
 		this.afterChange(null, state);
 		return state;
@@ -1005,7 +1055,10 @@ export class Table {
 				kind: p.kind,
 				amount: p.amount,
 				all_in: p.allIn
-			}))
+			})),
+			...(this.bbaHand !== null
+				? { big_blind_ante: { seat: this.bbaHand.seat, amount: this.bbaHand.amount } }
+				: {})
 		});
 		for (const act of spec.actions) {
 			const before = state;
@@ -1275,6 +1328,36 @@ export class Table {
 		for (let seat = 0; seat < seatCount; seat++) {
 			if (final.dealtIn[seat]) (this.seats[seat] as Player).stack = final.stacks[seat];
 		}
+		const winnings = [...result.winnings];
+		const stacksOut = finalStacks(final);
+		if (this.bbaHand !== null) {
+			const bba = this.bbaHand;
+			this.bbaHand = null;
+			const mainWinners =
+				result.pots[0]?.winners && result.pots[0].winners.length > 0
+					? [...result.pots[0].winners]
+					: final.dealtIn.flatMap((d, s) => (d && !final.folded[s] ? [s] : []));
+			if (mainWinners.length > 0) {
+				const [ordered, shares] = split(bba.amount, mainWinners, final.button, seatCount);
+				for (let i = 0; i < ordered.length; i++) {
+					const seat = ordered[i];
+					const share = shares[i];
+					const winner = this.seats[seat];
+					if (winner !== null) winner.stack += share;
+					winnings[seat] = (winnings[seat] ?? 0) + share;
+					if (stacksOut[seat] !== null) stacksOut[seat] = (stacksOut[seat] as number) + share;
+				}
+			}
+		}
+		for (const [seat, player] of this.players()) {
+			if (player.pendingAddon && player.pendingAddon > 0) {
+				const amount = player.pendingAddon;
+				player.pendingAddon = 0;
+				player.stack += amount;
+				if (stacksOut[seat] !== null) stacksOut[seat] = (stacksOut[seat] as number) + amount;
+				this.emit('addon', { seat, amount, stack: player.stack });
+			}
+		}
 		this.emit('hand_ended', {
 			hand_no: this.handNo,
 			uncalled:
@@ -1291,8 +1374,8 @@ export class Table {
 				return hole === null ? [] : [{ seat: s, cards: hole.map(cardStr) }];
 			}),
 			mucked: [...result.mucked],
-			winnings: [...result.winnings],
-			stacks: finalStacks(final)
+			winnings,
+			stacks: stacksOut
 		});
 		const seats: (HandSeat | null)[] = [];
 		for (let seat = 0; seat < seatCount; seat++) {
@@ -1383,9 +1466,21 @@ export class Table {
 		const busted = this.players()
 			.filter(([seat, player]) => final.dealtIn[seat] && player.stack === 0)
 			.sort(([a], [b]) => (final.startingStacks[a] ?? 0) - (final.startingStacks[b] ?? 0));
+		const pots = final.result?.pots ?? [];
 		for (const [seat, player] of busted) {
+			// Identify the eliminator(s): winner(s) of the last pot this busted seat was eligible for.
+			let decidingPot = pots.findLast((p) => p.eligible.includes(seat));
+			if (!decidingPot && pots.length > 0) decidingPot = pots[0];
+			const eliminators: string[] = [];
+			if (decidingPot) {
+				for (const wSeat of decidingPot.winners) {
+					if (wSeat === seat) continue;
+					const pid = this.seats[wSeat]?.playerId ?? this.handPlayers[wSeat];
+					if (pid && !eliminators.includes(pid)) eliminators.push(pid);
+				}
+			}
 			this.emit('eliminated', { seat, name: player.name, reason: 'busted' });
-			this.remove(seat);
+			this.remove(seat, eliminators);
 		}
 		for (const [seat, player] of this.players()) {
 			if (this.moving.has(player.playerId)) this.moveOut(seat, player);

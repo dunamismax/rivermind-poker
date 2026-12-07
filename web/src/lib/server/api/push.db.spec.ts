@@ -56,22 +56,28 @@ describe.skipIf(!url)('push subscriptions on PostgreSQL', () => {
 			turn: false,
 			friends: true,
 			invites: false,
-			club: false
+			club: false,
+			tournament: false,
+			waitlist: false
 		});
 		await store.setPreferences('p1', { turn: false, friends: true, invites: false, club: true });
 		expect(await store.preferences('p1')).toEqual({
 			turn: false,
 			friends: true,
 			invites: false,
-			club: true
+			club: true,
+			tournament: false,
+			waitlist: false
 		});
-		// Legacy update omitting `club` preserves the opt-in club flag.
+		// Legacy update omitting `club`, `tournament`, `waitlist` preserves opt-in flags.
 		await store.setPreferences('p1', { turn: true, friends: true, invites: false });
 		expect(await store.preferences('p1')).toEqual({
 			turn: true,
 			friends: true,
 			invites: false,
-			club: true
+			club: true,
+			tournament: false,
+			waitlist: false
 		});
 		await db.execute(sql`DELETE FROM players WHERE id = 'p1'`);
 		expect(await store.subscriptions('p1')).toEqual([]);

@@ -23,21 +23,28 @@ import {
 	type VapidKeys
 } from './push-crypto.ts';
 
-export type PushKind = 'turn' | 'friend' | 'invite' | 'club';
+export type PushKind = 'turn' | 'friend' | 'invite' | 'club' | 'tournament' | 'waitlist';
 
-/** What a player turned on; turn/friends/invites default on, club alerts are opt-in (P11.5, P14.3). */
+/**
+ * What a player turned on; turn/friends/invites default on, while club, tournament
+ * and waitlist alerts are opt-in (P11.5, P14.3, P16.2).
+ */
 export interface PushPreferences {
 	turn: boolean;
 	friends: boolean;
 	invites: boolean;
 	club?: boolean;
+	tournament?: boolean;
+	waitlist?: boolean;
 }
 
 export const DEFAULT_PREFERENCES: PushPreferences = {
 	turn: true,
 	friends: true,
 	invites: true,
-	club: false
+	club: false,
+	tournament: false,
+	waitlist: false
 };
 
 export interface PushSubscriptionRecord {
@@ -89,6 +96,47 @@ export function clubGameNotice(
 	};
 }
 
+/** Build an opt-in scheduled MTT 5-minute start warning push alert (P16.2). */
+export function tournamentStartNotice(
+	tournamentId: string,
+	tournamentName: string,
+	minutes = 5
+): Notice {
+	return {
+		kind: 'tournament',
+		title: `${tournamentName} starts soon`,
+		body: `Starts in about ${minutes} minutes. Take your seat!`,
+		url: `/?tournament=${encodeURIComponent(tournamentId)}`,
+		tag: `mtt-start-${tournamentId}`
+	};
+}
+
+/** Build an opt-in MTT table-move alert when a player is moved to a new table (P16.2). */
+export function mttTableMoveNotice(
+	tournamentId: string,
+	tableId: string,
+	tableName: string
+): Notice {
+	return {
+		kind: 'tournament',
+		title: 'Moved to a new table',
+		body: `You were moved to ${tableName}.`,
+		url: `/?table=${encodeURIComponent(tableId)}&tournament=${encodeURIComponent(tournamentId)}`,
+		tag: `mtt-move-${tournamentId}`
+	};
+}
+
+/** Build an opt-in waitlist alert when a player's waitlisted seat opens (P16.2). */
+export function waitlistSeatReadyNotice(tableId: string, tableName: string): Notice {
+	return {
+		kind: 'waitlist',
+		title: `Seat ready at ${tableName}`,
+		body: 'A seat is held for you now — tap to sit down.',
+		url: `/?table=${encodeURIComponent(tableId)}`,
+		tag: `waitlist-${tableId}`
+	};
+}
+
 /** The most subscriptions one player keeps; the oldest goes when another is added. */
 export const MAX_SUBSCRIPTIONS = 10;
 /** The least time between two notifications of one kind to one player, in seconds. */
@@ -96,7 +144,9 @@ export const KIND_GAP_SECONDS: Readonly<Record<PushKind, number>> = {
 	turn: 20,
 	friend: 30,
 	invite: 30,
-	club: 30
+	club: 30,
+	tournament: 15,
+	waitlist: 30
 };
 /** The most notifications to one player in an hour. */
 export const HOURLY_LIMIT = 30;
@@ -184,7 +234,9 @@ export class MemoryPushStore implements PushStore {
 			turn: preferences.turn,
 			friends: preferences.friends,
 			invites: preferences.invites,
-			club: preferences.club ?? prev.club ?? false
+			club: preferences.club ?? prev.club ?? false,
+			tournament: preferences.tournament ?? prev.tournament ?? false,
+			waitlist: preferences.waitlist ?? prev.waitlist ?? false
 		});
 	}
 
@@ -263,14 +315,32 @@ export class DatabasePushStore implements PushStore {
 			.from(pushSettings)
 			.where(eq(pushSettings.playerId, playerId));
 		return row
-			? { turn: row.turn, friends: row.friends, invites: row.invites, club: row.club }
+			? {
+					turn: row.turn,
+					friends: row.friends,
+					invites: row.invites,
+					club: row.club,
+					tournament: row.tournament,
+					waitlist: row.waitlist
+				}
 			: { ...DEFAULT_PREFERENCES };
 	}
 
 	async setPreferences(playerId: string, p: PushPreferences): Promise<void> {
-		const existing = p.club === undefined ? await this.preferences(playerId) : null;
+		const needsPrev =
+			p.club === undefined || p.tournament === undefined || p.waitlist === undefined;
+		const existing = needsPrev ? await this.preferences(playerId) : null;
 		const club = p.club ?? existing?.club ?? false;
-		const next = { turn: p.turn, friends: p.friends, invites: p.invites, club };
+		const tournament = p.tournament ?? existing?.tournament ?? false;
+		const waitlist = p.waitlist ?? existing?.waitlist ?? false;
+		const next = {
+			turn: p.turn,
+			friends: p.friends,
+			invites: p.invites,
+			club,
+			tournament,
+			waitlist
+		};
 		await this.db
 			.insert(pushSettings)
 			.values({ playerId, ...next })
@@ -548,7 +618,7 @@ export class Notifier {
 	/** Drop rate-limit history for a player (e.g. when erased). */
 	forget(playerId: string): void {
 		this.hour.delete(playerId);
-		for (const kind of ['turn', 'friend', 'invite', 'club'] as const) {
+		for (const kind of ['turn', 'friend', 'invite', 'club', 'tournament', 'waitlist'] as const) {
 			this.last.delete(`${playerId}\n${kind}`);
 		}
 	}
@@ -614,7 +684,11 @@ export class Notifier {
 						? prefs.friends
 						: notice.kind === 'club'
 							? prefs.club === true
-							: prefs.invites;
+							: notice.kind === 'tournament'
+								? prefs.tournament === true
+								: notice.kind === 'waitlist'
+									? prefs.waitlist === true
+									: prefs.invites;
 			if (!on) return 0;
 			const now = this.clock();
 			if (!this.allowed(playerId, notice.kind, now)) return 0;

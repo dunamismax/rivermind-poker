@@ -98,6 +98,11 @@ function player(data: unknown): Player {
 		values[key] = value;
 	}
 	const found = values as unknown as Player;
+	if (Object.hasOwn(data, 'pending_addon')) {
+		const pa = int(data.pending_addon, 'pending_addon');
+		if (pa < 0) throw new Bad('a player cannot hold negative chips');
+		if (pa > 0) found.pendingAddon = pa;
+	}
 	if (found.stack < 0 || found.pendingRebuy < 0) {
 		throw new Bad('a player cannot hold negative chips');
 	}
@@ -140,6 +145,7 @@ export function tableToDict(table: Table): JsonObject {
 			if (seated === null) return null;
 			const out: JsonObject = {};
 			for (const [name, key] of PLAYER_FIELDS) out[name] = seated[key];
+			if (seated.pendingAddon && seated.pendingAddon > 0) out.pending_addon = seated.pendingAddon;
 			return out;
 		}),
 		hand: table.hand === null ? null : stateToDict(table.hand),
@@ -174,6 +180,8 @@ export function tableToDict(table: Table): JsonObject {
 			? { voluntary_mucked: [...table.voluntaryMucked].sort((a, b) => a - b) }
 			: {}),
 		...(table.tournament ? { tournament: true } : {}),
+		...(table.bigBlindAnte ? { big_blind_ante: true } : {}),
+		...(table.bbaHand !== null && table.handInProgress ? { bba_hand: { ...table.bbaHand } } : {}),
 		...(table.movedOut.length ? { moved_out: table.movedOut.map((m) => ({ ...m })) } : {})
 	};
 }
@@ -267,6 +275,14 @@ export function tableFromDict(data: unknown, clock?: () => number): Table {
 			});
 		}
 		table.tournament = data.tournament === true;
+		table.bigBlindAnte = data.big_blind_ante === true;
+		if (isObject(data.bba_hand)) {
+			const seat = int(field(data.bba_hand, 'seat'), 'bba_hand.seat');
+			const amount = int(field(data.bba_hand, 'amount'), 'bba_hand.amount');
+			if (seat >= 0 && seat < config.seatCount && amount > 0) {
+				table.bbaHand = { seat, amount };
+			}
+		}
 		if (Array.isArray(data.moved_out)) {
 			table.movedOut = data.moved_out.map((m) => {
 				if (!isObject(m) || typeof m.playerId !== 'string' || typeof m.name !== 'string') {

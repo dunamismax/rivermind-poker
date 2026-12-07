@@ -71,11 +71,23 @@ import {
 import { Signal } from '../table/clock.ts';
 import { tableFromDict } from '../table/snapshot.ts';
 import {
+	ALLOWED_LEVEL_SECONDS,
+	ANTE_MODES,
 	BUY_INS,
+	isAddonOpen,
+	isLateRegOpen,
+	isReentryOpen,
 	LEVEL_SECONDS,
 	newTournament,
+	payoutsFor,
+	prizeContributionFor,
+	remaining,
 	RESULTS_SECONDS,
-	START_STACK
+	startingBountyFor,
+	STRUCTURE_PRESETS,
+	TOURNAMENT_STRUCTURES,
+	type AnteMode,
+	type TournamentStructure
 } from '../table/tournament.ts';
 import { TableSaver, type FinishedHand, type TableStorage } from '../table/store.ts';
 import { tableConfig, TableError, type TableConfig, type TableEvent } from '../table/table.ts';
@@ -86,10 +98,11 @@ import { PROTOCOL_VERSION } from './protocol.ts';
 import { REACTIONS, type Reaction, type RelationKind } from './safety.ts';
 import { PRACTICE_BLINDS, sizes, STAKES, type Site } from './site.ts';
 import { normalizePublicRef } from './notes.ts';
-import { clubGameNotice, turnNotice } from './push.ts';
+import { clubGameNotice, turnNotice, waitlistSeatReadyNotice } from './push.ts';
+import { ScheduledMttRunner } from './scheduled.ts';
 import { commas } from './time.ts';
-import { tableEvents, tableSummary, tableView, yourHold } from './views.ts';
-import { Mtts } from './mtt.ts';
+import { tableEvents, tableSummary, tableView, tournamentDetail, yourHold } from './views.ts';
+import { Mtts, type TournamentDetailResponse } from './mtt.ts';
 import { creditsFor, InsufficientChips, type Credit } from './wallet.ts';
 import type { LedgerKind } from '../db/schema.ts';
 
@@ -279,6 +292,8 @@ export class Tables {
 	readonly stopSignal = new Signal();
 	/** Multi-table tournaments, coordinated over their tables (P11.6). */
 	readonly mtts: Mtts;
+	/** Lightweight scheduler for recurring daily/weekly play-money MTTs (P16.2). */
+	readonly scheduled: ScheduledMttRunner;
 	/** Guest id -> their practice table's id (P6.0b). */
 	readonly practice = new Map<string, string>();
 	/** Guest id -> the last request to start practice, which the next one waits for. */
@@ -314,6 +329,7 @@ export class Tables {
 		this.onTable = options.onTable ?? null;
 		this.voice = options.voice ?? null;
 		this.mtts = new Mtts(this, this.log);
+		this.scheduled = new ScheduledMttRunner(this, this.site.scheduled, this.log);
 		this.manager = new TableManager(
 			this.bots,
 			this.options,
@@ -331,6 +347,7 @@ export class Tables {
 		for (const playerId of await this.site.players.pendingDeletions()) {
 			await this.deleteGuest(playerId);
 		}
+		await this.scheduled.start({ seedDefaults: this.store !== null, poll: true });
 		void this.sweepUnused();
 	}
 
@@ -601,6 +618,14 @@ export class Tables {
 	/** Stop every table. A change being saved or published finishes first. */
 	async stop(): Promise<void> {
 		this.stopping = true;
+		this.scheduled.stop();
+		// Pause active blind clocks before shutdown so maintenance downtime never advances blinds (P16.1).
+		for (const runner of [...this.manager.tables.values()]) {
+			if (runner.tournament !== null && runner.tournament.mtt === undefined) {
+				await runner.pauseTournamentClock();
+			}
+		}
+		await this.mtts.pauseAllForShutdown();
 		this.wakeStopped();
 		this.stopSignal.set();
 		this.voice?.stop();
@@ -1098,7 +1123,20 @@ export class Tables {
 	 */
 	async createTournament(
 		player: PlayerRecord,
-		request: Required<p.NewTournamentRequest> & { club_id?: string | null }
+		request: Required<p.NewTournamentRequest> & {
+			club_id?: string | null;
+			structure?: TournamentStructure;
+			ante_mode?: AnteMode;
+			break_every_levels?: number;
+			break_seconds?: number;
+			late_reg_levels?: number;
+			reentry_allowed?: boolean;
+			max_reentries?: number;
+			addon_allowed?: boolean;
+			addon_chips?: number;
+			addon_cost?: number;
+			pko?: boolean;
+		}
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		this.checkSeatedLimit(player.playerId);
@@ -1111,45 +1149,79 @@ export class Tables {
 			}
 			clubTag = club.tag;
 		}
-		if (!Number.isInteger(request.seats) || request.seats < 2 || request.seats > 9) {
+		const structure: TournamentStructure = request.structure ?? 'standard';
+		if (!TOURNAMENT_STRUCTURES.includes(structure)) {
+			throw new HttpError(400, `structure must be one of ${TOURNAMENT_STRUCTURES.join(', ')}`);
+		}
+		const preset = STRUCTURE_PRESETS[structure];
+		const seats = structure === 'shootout' ? 2 : request.seats;
+		if (!Number.isInteger(seats) || seats < 2 || seats > 9) {
 			throw new HttpError(400, 'seats must be 2 to 9');
 		}
 		if (!BUY_INS.includes(request.buy_in)) {
 			throw new HttpError(400, `buy_in must be one of ${pythonList([...BUY_INS])}`);
 		}
-		if (!LEVEL_SECONDS.includes(request.level_seconds)) {
-			throw new HttpError(400, `level_seconds must be one of ${pythonList([...LEVEL_SECONDS])}`);
+		const levelSeconds =
+			request.structure === 'hyper' && request.level_seconds === LEVEL_SECONDS[0]
+				? preset.levelSeconds
+				: request.level_seconds;
+		if (!ALLOWED_LEVEL_SECONDS.includes(levelSeconds)) {
+			throw new HttpError(
+				400,
+				`level_seconds must be one of ${pythonList([...ALLOWED_LEVEL_SECONDS])}`
+			);
+		}
+		const anteMode: AnteMode = request.ante_mode ?? 'classic';
+		if (!ANTE_MODES.includes(anteMode)) {
+			throw new HttpError(400, `ante_mode must be one of ${ANTE_MODES.join(', ')}`);
+		}
+		if (request.pko && request.buy_in <= 0) {
+			throw new HttpError(400, 'Progressive Knockout bounties require a play-chip buy-in.');
 		}
 		const bots = request.bots;
 		if (bots !== null && !Object.hasOwn(this.bots, bots)) {
 			const kinds = Object.keys(this.bots).sort();
 			throw new HttpError(400, `bots must be one of ${pythonList(kinds)} or null`);
 		}
-		if (bots !== null && !this.site.botPlays(bots, request.seats)) {
+		if (bots !== null && !this.site.botPlays(bots, seats)) {
 			throw new HttpError(
 				400,
 				`${BOT_LABELS[bots] ?? bots} plays only at tables of ${sizes(this.site.trained[bots]?.seats ?? [])} seats`
 			);
 		}
 		const [small, big] = [10, 20];
+		const startStack = preset.startStack;
 		const config = tableConfig({
-			seatCount: request.seats,
+			seatCount: seats,
 			smallBlind: small,
 			bigBlind: big,
-			minBuyIn: START_STACK,
-			maxBuyIn: START_STACK
+			minBuyIn: startStack,
+			maxBuyIn: startStack
 		});
 		this.makeRoom(false);
 		const free = request.buy_in === 0 ? 'Free' : `${commas(request.buy_in)}-chip`;
-		const baseName = `${free} ${request.seats}-seat Sit & Go`;
+		const modeTag = request.pko ? ' PKO' : structure === 'hyper' ? ' Hyper' : '';
+		const baseName = `${free} ${seats}-seat${modeTag} Sit & Go`;
 		const name = clubTag ? `[${clubTag}] ${baseName}` : baseName;
 		const isPrivate = request.private || clubId !== null;
 		const invite = isPrivate ? this.inviteCodes() : null;
 		const tournament = newTournament({
 			buyIn: request.buy_in,
-			levelSeconds: request.level_seconds,
+			levelSeconds,
 			host: player.playerId,
-			fill: bots
+			fill: bots,
+			...(request.structure !== undefined ? { structure } : {}),
+			...(request.ante_mode !== undefined ? { anteMode } : {}),
+			...(request.break_every_levels ? { breakEveryLevels: request.break_every_levels } : {}),
+			...(request.break_seconds ? { breakSeconds: request.break_seconds } : {}),
+			...(request.late_reg_levels ? { lateRegLevels: request.late_reg_levels } : {}),
+			...(request.reentry_allowed
+				? { reentryAllowed: true, maxReentries: request.max_reentries }
+				: {}),
+			...(request.addon_allowed
+				? { addonAllowed: true, addonChips: request.addon_chips, addonCost: request.addon_cost }
+				: {}),
+			...(request.pko ? { pko: true } : {})
 		});
 		const runner = this.manager.create(config, {
 			name,
@@ -1173,17 +1245,22 @@ export class Tables {
 		}
 	}
 
-	/** Seat a person in a tournament that is registering, taking its buy-in from their wallet. */
+	/** Seat a person in a tournament that is registering (or in late reg), taking its buy-in from their wallet. */
 	async register(player: PlayerRecord, runner: TableRunner): Promise<number> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const state = runner.tournament;
 		if (state === null) throw new HttpError(400, 'That table is not a tournament.');
-		if (state.status !== 'registering') {
+		const now = this.options.clock.now();
+		const lateReg = state.status === 'running' && isLateRegOpen(state, now);
+		if (state.status !== 'registering' && !lateReg) {
 			throw new HttpError(409, 'That tournament has already started.');
 		}
 		const playerId = player.playerId;
 		const mine = runner.table.seatOf(playerId);
 		if (mine !== null) return mine;
+		if (lateReg && state.entrants.some((e) => e.player_id === playerId)) {
+			throw new HttpError(409, 'You are already entered in this tournament.');
+		}
 		this.checkSeatedLimit(playerId, runner.tableId);
 		const free = runner.table.freeSeats();
 		if (!free.length) throw new HttpError(409, 'That tournament is full.');
@@ -1201,8 +1278,28 @@ export class Tables {
 		}
 		const seat = free[randomInt(free.length)];
 		try {
-			await runner.sit(seat, playerId, player.handle, state.start_stack);
+			if (lateReg) {
+				state.entrants.push({ player_id: playerId, name: player.handle, bot: null });
+				state.total_entries = (state.total_entries ?? state.entrants.length - 1) + 1;
+				state.pool += prizeContributionFor(state.buy_in, state.pko === true);
+				state.payouts = payoutsFor(state.entrants.length);
+				if (state.pko) {
+					if (!state.bounties) state.bounties = {};
+					if (!state.bounties_won) state.bounties_won = {};
+					state.bounties[playerId] = startingBountyFor(state.buy_in, true);
+					state.bounties_won[playerId] = 0;
+				}
+				await runner.seatEntrant(seat, playerId, player.handle, state.start_stack, null);
+			} else {
+				await runner.sit(seat, playerId, player.handle, state.start_stack);
+			}
 		} catch (error) {
+			if (lateReg) {
+				state.entrants.pop();
+				state.total_entries = Math.max(1, (state.total_entries ?? 1) - 1);
+				state.pool -= prizeContributionFor(state.buy_in, state.pko === true);
+				state.payouts = payoutsFor(state.entrants.length);
+			}
 			if (state.buy_in > 0) await this.refund(playerId, state.buy_in, runner.tableId);
 			if (error instanceof TableError) {
 				throw new HttpError(409, 'That seat was just taken, or the tournament started; try again.');
@@ -1210,6 +1307,108 @@ export class Tables {
 			throw error;
 		}
 		return seat;
+	}
+
+	/** Re-enter a running Sit & Go after busting (P16.2, D-1 play chips). */
+	async reenterTournament(
+		player: PlayerRecord,
+		runner: TableRunner
+	): Promise<{ tableId: string; seat: number }> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		const state = runner.tournament;
+		if (state === null) throw new HttpError(400, 'That table is not a tournament.');
+		const now = this.options.clock.now();
+		if (!isReentryOpen(state, now)) {
+			throw new HttpError(409, 'Re-entry is not open for this tournament.');
+		}
+		if (remaining(state).some((e) => e.player_id === player.playerId)) {
+			throw new HttpError(409, 'You are still active in this tournament.');
+		}
+		const placeIdx = state.places.findIndex((p) => p.player_id === player.playerId);
+		if (placeIdx < 0) throw new HttpError(409, 'Only eliminated entrants may re-enter.');
+		const used = state.reentries?.[player.playerId] ?? 0;
+		const max = state.max_reentries ?? 1;
+		if (used >= max) {
+			throw new HttpError(409, 'You have used all allowed re-entries for this tournament.');
+		}
+		const free = runner.table.freeSeats();
+		if (!free.length) throw new HttpError(409, 'No open seats are available right now.');
+		if (state.buy_in > 0) {
+			try {
+				await this.payIn(player.playerId, state.buy_in, 'tourney_reentry', runner.tableId);
+			} catch (error) {
+				if (error instanceof RequestError) throw new HttpError(400, error.message);
+				throw error;
+			}
+		}
+		const oldPlace = state.places.splice(placeIdx, 1)[0];
+		if (!state.reentries) state.reentries = {};
+		state.reentries[player.playerId] = used + 1;
+		state.total_entries = (state.total_entries ?? state.entrants.length) + 1;
+		state.pool += prizeContributionFor(state.buy_in, state.pko === true);
+		if (state.pko) {
+			if (!state.bounties) state.bounties = {};
+			state.bounties[player.playerId] = startingBountyFor(state.buy_in, true);
+		}
+		const seat = free[randomInt(free.length)];
+		try {
+			await runner.seatEntrant(seat, player.playerId, player.handle, state.start_stack, null);
+		} catch (error) {
+			state.places.splice(placeIdx, 0, oldPlace);
+			state.reentries[player.playerId] = used;
+			state.total_entries = Math.max(state.entrants.length, (state.total_entries ?? 1) - 1);
+			state.pool -= prizeContributionFor(state.buy_in, state.pko === true);
+			if (state.buy_in > 0) await this.refund(player.playerId, state.buy_in, runner.tableId);
+			if (error instanceof TableError) throw new HttpError(409, error.message);
+			throw error;
+		}
+		return { tableId: runner.tableId, seat };
+	}
+
+	/** Buy one play-chip add-on in a running Sit & Go (P16.2, D-1 play chips). */
+	async addonTournament(
+		player: PlayerRecord,
+		runner: TableRunner
+	): Promise<{ chips: number; cost: number }> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		const state = runner.tournament;
+		if (state === null) throw new HttpError(400, 'That table is not a tournament.');
+		const now = this.options.clock.now();
+		if (!isAddonOpen(state, now)) {
+			throw new HttpError(409, 'Add-ons are not open for this tournament.');
+		}
+		if (state.addons?.includes(player.playerId)) {
+			throw new HttpError(409, 'You have already taken your add-on for this tournament.');
+		}
+		if (runner.table.seatOf(player.playerId) === null) {
+			throw new HttpError(409, 'You must be seated in the tournament to take an add-on.');
+		}
+		const cost = state.addon_cost ?? state.buy_in;
+		const chips = state.addon_chips ?? state.start_stack;
+		if (cost > 0) {
+			try {
+				await this.payIn(player.playerId, cost, 'tourney_addon', runner.tableId);
+			} catch (error) {
+				if (error instanceof RequestError) throw new HttpError(400, error.message);
+				throw error;
+			}
+		}
+		try {
+			await runner.addTournamentChips(player.playerId, chips);
+		} catch (error) {
+			if (cost > 0) await this.refund(player.playerId, cost, runner.tableId);
+			if (error instanceof TableError) throw new HttpError(409, error.message);
+			throw error;
+		}
+		if (!state.addons) state.addons = [];
+		state.addons.push(player.playerId);
+		state.pool += cost;
+		return { chips, cost };
+	}
+
+	/** Live tournament lobby detail for `GET /api/tournaments/:id` on an SNG (P16.1). */
+	sngDetail(runner: TableRunner, playerId: string): TournamentDetailResponse {
+		return tournamentDetail(runner, playerId);
 	}
 
 	/** Give up a seat in a tournament that has not started; the buy-in goes back. */
@@ -2019,6 +2218,20 @@ export class Tables {
 		// deleted guest who has now left their last table can go (P5D.11).
 		if (this.deleting.size && events.some((e) => e.kind === 'left')) this.eraseFreed();
 		for (const event of events) if (event.kind === 'turn') this.watchTurn(runner, event);
+		// Notify a waitlisted player when a free seat is offered to them (P16.2).
+		if (events.some((e) => e.kind === 'waitlist')) {
+			for (const event of events) {
+				if (event.kind !== 'reserved') continue;
+				const seat = typeof event.data.seat === 'number' ? event.data.seat : -1;
+				const hold = runner.table.reservations.get(seat);
+				if (hold && hold.until !== null) {
+					void this.site.push.notify(
+						hold.playerId,
+						waitlistSeatReadyNotice(runner.tableId, runner.name)
+					);
+				}
+			}
+		}
 		if (runner.tournament?.mtt !== undefined) {
 			// Its coordinator places, balances and closes its tables (P11.6).
 			this.mtts.changed(runner);

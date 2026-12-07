@@ -10,7 +10,24 @@ import type * as p from '../../protocol-v2.ts';
 import { formatText, replayRecord } from '../engine/history.ts';
 import { legalActions, potTotal, STREET_LABELS, type HandState } from '../engine/state.ts';
 import type { TableRunner } from '../table/runner.ts';
-import { LEVELS, nextLevelAt, prizeFor, remaining, standings } from '../table/tournament.ts';
+import {
+	blindSchedulePreview,
+	DEFAULT_BREAK_SECONDS,
+	isAddonOpen,
+	isLateRegOpen,
+	isOnBreak,
+	isReentryOpen,
+	LEVELS,
+	levelStakes,
+	nextLevelAt,
+	payoutsFor,
+	prizeContributionFor,
+	prizeFor,
+	remaining,
+	standings,
+	startingBountyFor
+} from '../table/tournament.ts';
+import type { TournamentDetailResponse, TournamentLeaderboardEntry } from './mtt.ts';
 import type { Reservation, Table, TableEvent } from '../table/table.ts';
 import { publicRef } from './auth.ts';
 import { dealProof, recordSalts } from '../table/deal.ts';
@@ -185,11 +202,14 @@ export function tableSummary(
 export function tournamentInfo(runner: TableRunner, playerId: string): p.TournamentInfo {
 	const state = runner.tournament!;
 	const table = runner.table;
+	const now = runner.options.clock.now();
 	const registering = state.status === 'registering';
-	const [small, big, ante] = LEVELS[state.level];
-	const next = state.level + 1 < LEVELS.length ? LEVELS[state.level + 1] : null;
+	const [small, big, ante] = levelStakes(state, state.level);
+	const nextIdx = state.level + 1 < LEVELS.length ? state.level + 1 : null;
+	const next = nextIdx === null ? null : levelStakes(state, nextIdx);
 	const entrants = registering ? table.players().length : state.entrants.length;
 	const payouts = registering ? [] : state.payouts.map((_, i) => prizeFor(state, i + 1));
+	const prizeEach = prizeContributionFor(state.buy_in, state.pko === true);
 	return {
 		status: state.status,
 		buy_in: state.buy_in,
@@ -200,13 +220,13 @@ export function tournamentInfo(runner: TableRunner, playerId: string): p.Tournam
 		big_blind: big,
 		ante,
 		next: next === null ? null : { small_blind: next[0], big_blind: next[1], ante: next[2] },
-		next_level_at: state.status === 'running' ? nextLevelAt(state) : null,
+		next_level_at: state.status === 'running' ? nextLevelAt(state, now) : null,
 		started_at: state.started_at,
 		finished_at: state.finished_at,
 		seats: table.config.seatCount,
 		entrants,
 		left: registering ? entrants : remaining(state).length,
-		pool: registering ? state.buy_in * entrants : state.pool,
+		pool: registering ? prizeEach * entrants : state.pool,
 		payouts,
 		places: standings(state).map((place) => ({
 			place: place.place,
@@ -218,6 +238,156 @@ export function tournamentInfo(runner: TableRunner, playerId: string): p.Tournam
 		host: state.host === playerId,
 		fill: state.fill,
 		...(state.mtt !== undefined ? mttFields(runner, playerId) : {})
+	};
+}
+
+/** Full live tournament lobby detail for a Sit & Go table (`GET /api/tournaments/:id`, P16.1, P16.2). */
+export function tournamentDetail(runner: TableRunner, playerId: string): TournamentDetailResponse {
+	const state = runner.tournament!;
+	const table = runner.table;
+	const now = runner.options.clock.now();
+	const baseInfo = tournamentInfo(runner, playerId);
+	const bigBlind = Math.max(1, baseInfo.big_blind);
+	const liveEntries: Omit<TournamentLeaderboardEntry, 'rank'>[] = [];
+	const stacks: number[] = [];
+	for (const [seat, player] of table.players()) {
+		const chips = table.stackOf(seat) + table.inPotOf(seat);
+		stacks.push(chips);
+		liveEntries.push({
+			name: player.name,
+			ref: publicRef(player.playerId),
+			bot: player.bot !== null,
+			chips,
+			chips_bb: Number((chips / bigBlind).toFixed(1)),
+			table_id: runner.tableId,
+			seat,
+			bounty: state.pko
+				? (state.bounties?.[player.playerId] ?? startingBountyFor(state.buy_in, true))
+				: null,
+			bounties_won: state.bounties_won?.[player.playerId] ?? 0,
+			you: player.playerId === playerId
+		});
+	}
+	liveEntries.sort((a, b) => b.chips - a.chips || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+	const leaderboard: TournamentLeaderboardEntry[] = liveEntries.map((entry, idx) => ({
+		rank: idx + 1,
+		...entry
+	}));
+	const totalChips = stacks.reduce((a, b) => a + b, 0);
+	const averageStack = stacks.length > 0 ? Math.round(totalChips / stacks.length) : 0;
+	const expectedEntrants =
+		state.status === 'registering' ? table.config.seatCount : state.entrants.length;
+	const activePayoutPercents =
+		state.status === 'registering' ? payoutsFor(expectedEntrants) : state.payouts;
+	const paidPlaces = activePayoutPercents.length;
+	const remainingCount = state.status === 'registering' ? stacks.length : remaining(state).length;
+	const onBubble =
+		state.status === 'running' &&
+		paidPlaces > 0 &&
+		!isLateRegOpen(state, now) &&
+		remainingCount === paidPlaces + 1;
+	const isItm =
+		state.status === 'running' &&
+		paidPlaces > 0 &&
+		!isLateRegOpen(state, now) &&
+		remainingCount <= paidPlaces;
+	const viewerRow = leaderboard.find((e) => e.you) ?? null;
+	const viewerPlace = state.places.find((x) => x.player_id === playerId) ?? null;
+	const viewerRegistered =
+		table.seatOf(playerId) !== null || state.entrants.some((e) => e.player_id === playerId);
+	const viewerReentries = state.reentries?.[playerId] ?? 0;
+	const maxReentries = state.max_reentries ?? 1;
+	let viewerStatus: TournamentDetailResponse['viewer']['status'] = 'none';
+	if (viewerPlace !== null) viewerStatus = 'eliminated';
+	else if (viewerRow !== null && state.status === 'running') {
+		viewerStatus = onBubble ? 'bubble' : isItm ? 'itm' : 'playing';
+	} else if (viewerRegistered) {
+		viewerStatus = 'registered';
+	}
+	const onBreak = isOnBreak(state, now);
+	const payoutTiers = activePayoutPercents.map((percent, i) => ({
+		place: i + 1,
+		percent,
+		prize: prizeFor({ payouts: activePayoutPercents, pool: baseInfo.pool }, i + 1)
+	}));
+	return {
+		id: runner.tableId,
+		name: runner.name,
+		kind: 'sng',
+		status: state.status,
+		private: runner.private,
+		club_id: runner.clubId,
+		structure: state.structure ?? 'standard',
+		ante_mode: state.ante_mode ?? 'classic',
+		starting_stack: state.start_stack,
+		buy_in: state.buy_in,
+		level_seconds: state.level_seconds,
+		break_every_levels: state.break_every_levels ?? 0,
+		break_seconds: state.break_seconds ?? DEFAULT_BREAK_SECONDS,
+		on_break: onBreak,
+		break_ends_at: onBreak ? (state.break_until ?? null) : null,
+		late_reg_levels: state.late_reg_levels ?? 0,
+		late_reg_open: isLateRegOpen(state, now),
+		reentry_allowed: state.reentry_allowed === true,
+		max_reentries: maxReentries,
+		addon_allowed: state.addon_allowed === true,
+		addon_chips: state.addon_chips ?? state.start_stack,
+		addon_cost: state.addon_cost ?? state.buy_in,
+		pko: state.pko === true,
+		starting_bounty: startingBountyFor(state.buy_in, state.pko === true),
+		hand_for_hand: false,
+		bubble: onBubble,
+		remaining_count: remainingCount,
+		paid_places: paidPlaces,
+		average_stack: averageStack,
+		average_stack_bb: Number((averageStack / bigBlind).toFixed(1)),
+		blind_schedule: blindSchedulePreview(state),
+		payout_tiers: payoutTiers,
+		leaderboard,
+		table_ids: [runner.tableId],
+		tables: [
+			{
+				table_id: runner.tableId,
+				name: runner.name,
+				players: stacks.length,
+				avg_stack: averageStack,
+				min_stack: stacks.length ? Math.min(...stacks) : 0,
+				max_stack: stacks.length ? Math.max(...stacks) : 0,
+				hand_in_progress: table.handInProgress
+			}
+		],
+		places: standings(state).map((place) => ({
+			place: place.place,
+			name: place.name,
+			bot: place.bot !== null,
+			prize: place.prize,
+			bounties_won: state.bounties_won?.[place.player_id] ?? 0,
+			you: place.player_id === playerId
+		})),
+		viewer: {
+			registered: viewerRegistered,
+			seated: viewerRow !== null && state.status === 'running',
+			eliminated: viewerPlace !== null,
+			rank: viewerRow?.rank ?? null,
+			place: viewerPlace?.place ?? null,
+			chips: viewerRow?.chips ?? null,
+			bounty: state.pko ? (state.bounties?.[playerId] ?? null) : null,
+			bounties_won: state.bounties_won?.[playerId] ?? 0,
+			table_id: viewerRow !== null ? runner.tableId : null,
+			status: viewerStatus,
+			reentries_used: viewerReentries,
+			can_reentry:
+				viewerPlace !== null &&
+				viewerReentries < maxReentries &&
+				isReentryOpen(state, now) &&
+				table.freeSeats().length > 0,
+			can_addon:
+				viewerRow !== null &&
+				state.status === 'running' &&
+				isAddonOpen(state, now) &&
+				!(state.addons?.includes(playerId) ?? false)
+		},
+		tournament: baseInfo
 	};
 }
 

@@ -82,7 +82,6 @@ import {
 	HARD,
 	isNineEarlyBundle,
 	LIFELIKE,
-	LifelikePolicy,
 	loadChampion,
 	loadNineBase,
 	loadNineChampion,
@@ -94,13 +93,14 @@ import {
 	RECOMMENDED_TAU,
 	REGISTRY,
 	SEARCH_TIME_LIMIT_MS,
+	TournamentLifelikePolicy,
 	type Champion,
 	type ChampionEvaluation,
 	type ChampionRegistry,
 	type LoadedChampion,
 	type LoadedNine
 } from '../bots/champions.ts';
-import { nativeLifelike } from '../bots/native.ts';
+import { nativeBot, nativeLifelike } from '../bots/native.ts';
 import { SEATS as NINE_SEATS } from '../bots/nine.ts';
 import type { SearchPolicy } from '../bots/search.ts';
 import { defaultBots } from '../bots/policies.ts';
@@ -659,6 +659,7 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 	}
 	if (failed.length) found.failed = failed;
 	const one = heads.champion;
+	const botAddon = nativeBot(env);
 	// Medium first, so the bots are offered from the easiest up.
 	if (MediumPolicy.recorded(one)) {
 		const mediumMulti = multi !== null && MediumPolicy.recorded(multi.champion) ? multi : null;
@@ -668,7 +669,9 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 			(!isNineEarlyBundle(nine.bundle) || mediumMulti !== null)
 				? nine
 				: null;
-		const policy = new MediumPolicy(one, heads.bundle, mediumMulti, mediumNine);
+		const policy = new MediumPolicy(one, heads.bundle, mediumMulti, mediumNine, {
+			nativeBot: botAddon
+		});
 		found.bots[MEDIUM] = policy;
 		found.trained[MEDIUM] = trainedBot(
 			policy.seats,
@@ -702,7 +705,9 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 		);
 	}
 	const search = loadSearch(env, models, one, log);
-	const hard = new ChampionPolicy(one, heads.bundle, multi, nine, search);
+	const hard = new ChampionPolicy(one, heads.bundle, multi, nine, search, {
+		nativeBot: botAddon
+	});
 	found.bots[HARD] = hard;
 	const describeHard = (champion: Champion, seats?: readonly number[]) =>
 		search !== null && champion === one
@@ -737,7 +742,7 @@ function loadLifelike(
 	nine: LoadedNine | null,
 	log: Log,
 	failed: string[]
-): LifelikePolicy | null {
+): TournamentLifelikePolicy | null {
 	if (env.RIVERMIND_LIFELIKE === 'off') {
 		log.info(`${BOT_LABELS[LIFELIKE]} is not offered: RIVERMIND_LIFELIKE is off`);
 		return null;
@@ -750,7 +755,7 @@ function loadLifelike(
 		const started = performance.now();
 		const addon = nativeLifelike(env);
 		if (addon === null) return null;
-		const policy = new LifelikePolicy(
+		const policy = new TournamentLifelikePolicy(
 			{
 				heads: bundlePath(models, heads.champion),
 				...(multi ? { multi: bundlePath(models, multi.champion) } : {}),
@@ -758,7 +763,7 @@ function loadLifelike(
 				...(nine?.base ? { nineBase: nine.base.path } : {}),
 				tau: RECOMMENDED_TAU
 			},
-			{ addon }
+			{ addon, nativeBot: nativeBot(env) }
 		);
 		const seconds = ((performance.now() - started) / 1000).toFixed(1);
 		log.info(

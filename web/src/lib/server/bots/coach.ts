@@ -366,7 +366,9 @@ function depthNotes(depths: readonly number[], effectiveBb: number, notes: strin
 	const maxDepth = Math.max(...depths);
 	if (effectiveBb < minDepth * 0.5) {
 		notes.push(
-			`Effective stacks (${effectiveBb} bb) are much shallower than this model’s trained depths (${depths.join(', ')} bb), so this mix is approximate.`
+			effectiveBb <= 25
+				? `Effective stacks (${effectiveBb} bb) are shallower than this cash blueprint’s trained depths (${depths.join(', ')} bb), so blueprint grades are approximate; in live Sit & Go and MTT tournaments RiverMind Hard, Medium and Lifelike invoke the dedicated <=25 bb ante-aware Malmuth-Harville ICM solver.`
+				: `Effective stacks (${effectiveBb} bb) are much shallower than this model’s trained depths (${depths.join(', ')} bb), so this mix is approximate.`
 		);
 		return true;
 	}

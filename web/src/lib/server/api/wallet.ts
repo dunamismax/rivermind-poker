@@ -60,9 +60,16 @@ export const CREDIT_KINDS: ReadonlySet<LedgerKind> = new Set([
 	'reload_daily',
 	'reload_bust',
 	'tourney_prize',
-	'tourney_refund'
+	'tourney_refund',
+	'tourney_bounty'
 ]);
-export const DEBIT_KINDS: ReadonlySet<LedgerKind> = new Set(['buy_in', 'rebuy', 'tourney_entry']);
+export const DEBIT_KINDS: ReadonlySet<LedgerKind> = new Set([
+	'buy_in',
+	'rebuy',
+	'tourney_entry',
+	'tourney_reentry',
+	'tourney_addon'
+]);
 export const PLAY_MONEY_NOTICE =
 	'Play money only: chips can never be bought, sold or cashed out, and have no value.';
 
@@ -159,7 +166,7 @@ export interface Entry {
 export interface Credit {
 	playerId: string;
 	amount: number;
-	kind: 'cash_out' | 'refund' | 'tourney_prize' | 'tourney_refund';
+	kind: 'cash_out' | 'refund' | 'tourney_prize' | 'tourney_refund' | 'tourney_bounty';
 	tableId: string;
 }
 

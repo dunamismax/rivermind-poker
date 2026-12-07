@@ -111,9 +111,14 @@ import {
 import { PERIODS, RANKS } from './leaderboard.ts';
 import { MTT_FIELDS, MTT_PREFIX } from './mtt.ts';
 import { endpointAllowed } from './push.ts';
+import { buildScheduledRecord, RECURRENCES } from './scheduled.ts';
 import {
+	ANTE_MODES,
 	BUY_INS as TOURNAMENT_BUY_INS,
-	LEVEL_SECONDS as TOURNAMENT_LEVEL_SECONDS
+	LEVEL_SECONDS as TOURNAMENT_LEVEL_SECONDS,
+	TOURNAMENT_STRUCTURES,
+	type AnteMode,
+	type TournamentStructure
 } from '../table/tournament.ts';
 import { addressTag, clientAddress, REACTIONS, suspendIfDue } from './safety.ts';
 import { networkOf } from '../network.ts';
@@ -179,6 +184,36 @@ const NewTournamentWithClubRequest = object({
 	private: optional(bool(), false),
 	kind: optional(oneOf(['sng', 'mtt'] as const), 'sng' as 'sng' | 'mtt'),
 	field: optional(nullable(int({ ge: 2, le: 100 })), null),
+	club_id: optional(nullable(str({ maxLength: 64 })), null),
+	structure: optional(nullable(oneOf(TOURNAMENT_STRUCTURES)), null),
+	ante_mode: optional(nullable(oneOf(ANTE_MODES)), null),
+	break_every_levels: optional(nullable(int({ ge: 0, le: 20 })), null),
+	break_seconds: optional(nullable(int({ ge: 10, le: 1800 })), null),
+	late_reg_levels: optional(nullable(int({ ge: 0, le: 20 })), null),
+	reentry_allowed: optional(nullable(bool()), null),
+	max_reentries: optional(nullable(int({ ge: 1, le: 5 })), null),
+	addon_allowed: optional(nullable(bool()), null),
+	addon_chips: optional(nullable(int({ ge: 100, le: 100_000 })), null),
+	addon_cost: optional(nullable(int({ ge: 0, le: 100_000 })), null),
+	pko: optional(nullable(bool()), null)
+});
+
+const CreateScheduledTournamentRequest = object({
+	name: str({ maxLength: 64 }),
+	recurrence: oneOf(RECURRENCES),
+	next_start_at: int({ ge: 1 }),
+	seats: optional(int({ ge: 2, le: 9 }), 6),
+	field: optional(int({ ge: 2, le: 100 }), 12),
+	buy_in: optional(int({ ge: 0 }), 0),
+	level_seconds: optional(int({ ge: 30 }), 180),
+	structure: optional(oneOf(TOURNAMENT_STRUCTURES), 'standard' as TournamentStructure),
+	ante_mode: optional(oneOf(ANTE_MODES), 'classic' as AnteMode),
+	bots: optional(nullable(str({ maxLength: 40 })), 'heuristic' as string | null),
+	late_reg_levels: optional(int({ ge: 0, le: 10 }), 0),
+	reentry_allowed: optional(bool(), false),
+	addon_allowed: optional(bool(), false),
+	pko: optional(bool(), false),
+	break_every_levels: optional(int({ ge: 0, le: 10 }), 0),
 	club_id: optional(nullable(str({ maxLength: 64 })), null)
 });
 
@@ -186,7 +221,9 @@ const PushPreferencesWithClubRequest = object({
 	turn: bool(),
 	friends: bool(),
 	invites: bool(),
-	club: optional(nullable(bool()), null)
+	club: optional(nullable(bool()), null),
+	tournament: optional(nullable(bool()), null),
+	waitlist: optional(nullable(bool()), null)
 });
 
 const PracticeExtendedRequest = object({
@@ -1130,7 +1167,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			balance,
 			notice: PLAY_MONEY_NOTICE,
 			entries: entries.map((e) => ({
-				kind: e.kind,
+				kind: e.kind as p.LedgerKind,
 				amount: e.amount,
 				balance_after: e.balanceAfter,
 				table_id: e.tableId,
@@ -1366,7 +1403,9 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			turn: asked.turn,
 			friends: asked.friends,
 			invites: asked.invites,
-			...(asked.club === null ? {} : { club: asked.club })
+			...(asked.club === null ? {} : { club: asked.club }),
+			...(asked.tournament === null ? {} : { tournament: asked.tournament }),
+			...(asked.waitlist === null ? {} : { waitlist: asked.waitlist })
 		});
 		return json(await pushConfig(player.playerId));
 	};
@@ -2067,14 +2106,40 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const newTournament: Route = async (request) => {
 			const asked = await body(request, NewTournamentWithClubRequest);
 			const player = await playerOf(request);
+			const extras = {
+				club_id: asked.club_id,
+				...(asked.structure !== null ? { structure: asked.structure } : {}),
+				...(asked.ante_mode !== null ? { ante_mode: asked.ante_mode } : {}),
+				...(asked.break_every_levels !== null
+					? { break_every_levels: asked.break_every_levels }
+					: {}),
+				...(asked.break_seconds !== null ? { break_seconds: asked.break_seconds } : {}),
+				...(asked.late_reg_levels !== null ? { late_reg_levels: asked.late_reg_levels } : {}),
+				...(asked.reentry_allowed !== null ? { reentry_allowed: asked.reentry_allowed } : {}),
+				...(asked.max_reentries !== null ? { max_reentries: asked.max_reentries } : {}),
+				...(asked.addon_allowed !== null ? { addon_allowed: asked.addon_allowed } : {}),
+				...(asked.addon_chips !== null ? { addon_chips: asked.addon_chips } : {}),
+				...(asked.addon_cost !== null ? { addon_cost: asked.addon_cost } : {}),
+				...(asked.pko !== null ? { pko: asked.pko } : {})
+			};
+			const base = {
+				seats: asked.seats,
+				buy_in: asked.buy_in,
+				level_seconds: asked.level_seconds,
+				bots: asked.bots,
+				private: asked.private,
+				kind: asked.kind,
+				field: asked.field,
+				...extras
+			};
 			if (asked.kind === 'mtt') {
 				// A multi-table tournament has no table till it starts (P11.6).
 				tables.checkSeatedLimit(player.playerId);
-				const mtt = await tables.mtts.create(player, asked);
+				const mtt = await tables.mtts.create(player, base);
 				const response: p.NewTableResponse = { table_id: mtt.id, seat: 0, invite: mtt.invite };
 				return json(response, 201);
 			}
-			const made = await tables.createTournament(player, asked);
+			const made = await tables.createTournament(player, base);
 			const response: p.NewTableResponse = {
 				table_id: made.tableId,
 				seat: made.seat,
@@ -2090,6 +2155,94 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 				tournaments: tables.listTournaments(player.playerId, blocks)
 			};
 			return json(response, 200, { 'cache-control': 'no-store' });
+		};
+
+		/** Live tournament lobby detail: schedule, payouts, chip standings, rank/bubble/ITM, railbird table IDs (P16.1). */
+		const tournamentDetailRoute: Route = async (request, [id]) => {
+			const player = await playerOf(request);
+			const inviteCode = new URL(request.url).searchParams.get('invite');
+			if (id.startsWith(MTT_PREFIX)) {
+				const state = await tables.mtts.get(id, player.playerId, inviteCode);
+				return json(tables.mtts.detail(state, player.playerId), 200, {
+					'cache-control': 'no-store'
+				});
+			}
+			const runner = await tables.tournamentRunner(id, player.playerId, inviteCode);
+			return json(tables.sngDetail(runner, player.playerId), 200, {
+				'cache-control': 'no-store'
+			});
+		};
+
+		/** List scheduled recurring play-money MTTs with live countdowns (P16.2). */
+		const listScheduledTournaments: Route = async (request) => {
+			const player = await playerOf(request);
+			const scheduled = await tables.scheduled.listFor(player.playerId);
+			return json({ scheduled }, 200, { 'cache-control': 'no-store' });
+		};
+
+		/** Create a recurring or one-shot scheduled play-money MTT (P16.2, D-1 play money only). */
+		const createScheduledTournament: Route = async (request) => {
+			const asked = await body(request, CreateScheduledTournamentRequest);
+			const player = await playerOf(request);
+			if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+			if (asked.club_id !== null) {
+				const club = await site.clubs.get(asked.club_id);
+				const member = club?.members.find((m) => m.playerId === player.playerId);
+				if (!member || (member.role !== 'owner' && member.role !== 'admin')) {
+					throw new HttpError(403, 'Only club owners and admins may schedule club tournaments.');
+				}
+			}
+			const record = buildScheduledRecord(
+				asked,
+				player.playerId,
+				tables.options.clock.now(),
+				tables.bots
+			);
+			await site.scheduled.create(record);
+			const all = await tables.scheduled.listFor(player.playerId);
+			const view = all.find((s) => s.id === record.id) ?? null;
+			return json({ scheduled: view }, 201);
+		};
+
+		/** Delete/cancel a scheduled tournament (creator or club owner/admin, P16.2). */
+		const deleteScheduledTournament: Route = async (request, [id]) => {
+			const player = await playerOf(request);
+			const existing = await site.scheduled.get(id);
+			if (!existing) throw new HttpError(404, 'That scheduled tournament was not found.');
+			let allowed = existing.createdBy === player.playerId;
+			if (!allowed && existing.clubId !== null) {
+				const club = await site.clubs.get(existing.clubId);
+				const member = club?.members.find((m) => m.playerId === player.playerId);
+				allowed = member?.role === 'owner' || member?.role === 'admin';
+			}
+			if (!allowed) throw new HttpError(403, 'You cannot remove that scheduled tournament.');
+			await site.scheduled.remove(id);
+			return new Response(null, { status: 204 });
+		};
+
+		/** Re-enter a running tournament after busting (P16.2, D-1 play chips). */
+		const reentryTournament: Route = async (request, [tableId]) => {
+			const player = await playerOf(request);
+			if (tableId.startsWith(MTT_PREFIX)) {
+				tables.checkSeatedLimit(player.playerId, tableId);
+				const made = await tables.mtts.reenter(player, tableId);
+				return json({ table_id: made.tableId, seat: made.seat });
+			}
+			const runner = await tables.tournamentRunner(tableId, player.playerId);
+			const made = await tables.reenterTournament(player, runner);
+			return json({ table_id: made.tableId, seat: made.seat });
+		};
+
+		/** Buy one play-chip add-on in a running tournament (P16.2, D-1 play chips). */
+		const addonTournament: Route = async (request, [tableId]) => {
+			const player = await playerOf(request);
+			if (tableId.startsWith(MTT_PREFIX)) {
+				const res = await tables.mtts.addon(player, tableId);
+				return json(res);
+			}
+			const runner = await tables.tournamentRunner(tableId, player.playerId);
+			const res = await tables.addonTournament(player, runner);
+			return json(res);
 		};
 
 		const register: Route = async (request, [tableId]) => {
@@ -2368,9 +2521,20 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		routes.push(
 			{ pattern: /^\/api\/tables$/, methods: { POST: newTable, GET: listTables } },
 			{ pattern: /^\/api\/tournaments$/, methods: { POST: newTournament, GET: listTournaments } },
+			{
+				pattern: /^\/api\/tournaments\/scheduled$/,
+				methods: { GET: listScheduledTournaments, POST: createScheduledTournament }
+			},
+			{
+				pattern: /^\/api\/tournaments\/scheduled\/([^/]+)$/,
+				methods: { DELETE: deleteScheduledTournament }
+			},
+			{ pattern: /^\/api\/tournaments\/([^/]+)$/, methods: { GET: tournamentDetailRoute } },
 			{ pattern: /^\/api\/tournaments\/([^/]+)\/register$/, methods: { POST: register } },
 			{ pattern: /^\/api\/tournaments\/([^/]+)\/unregister$/, methods: { POST: unregister } },
 			{ pattern: /^\/api\/tournaments\/([^/]+)\/start$/, methods: { POST: startTournament } },
+			{ pattern: /^\/api\/tournaments\/([^/]+)\/reentry$/, methods: { POST: reentryTournament } },
+			{ pattern: /^\/api\/tournaments\/([^/]+)\/addon$/, methods: { POST: addonTournament } },
 			{ pattern: /^\/api\/invites\/([^/]+)$/, methods: { GET: invite } },
 			{ pattern: /^\/api\/friends\/([^/]+)\/invite$/, methods: { POST: inviteFriend } },
 			{

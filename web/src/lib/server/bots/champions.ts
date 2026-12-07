@@ -27,18 +27,35 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Action } from '../engine/state.ts';
+import { Action, type ActionKind } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
+import type { BotThinkContext } from '../table/pace.ts';
 import builtIn from '../../champions.json' with { type: 'json' };
 import { BlueprintPolicy } from './blueprint.ts';
 import { BundleError, loadBundle, type Bundle } from './bundle.ts';
-import { LIFELIKE, LifelikePolicy, RECOMMENDED_TAU, type LifelikeBundles } from './lifelike.ts';
-import { medium, MEDIUM, MEDIUM_SHARE, type CoherentMediumPolicy } from './levels.ts';
+import {
+	LIFELIKE,
+	LifelikePolicy,
+	RECOMMENDED_TAU,
+	serializeSessionSnapshot,
+	TableLifelikePolicy,
+	type LifelikeBundles
+} from './lifelike.ts';
+import { CoherentMediumPolicy, MEDIUM, MEDIUM_SHARE } from './levels.ts';
 import { MultiwayBlueprintPolicy } from './multiway.ts';
 import { loadNineBundle, NineSeatPolicy, SEATS as NINE_SEATS, type NineBundle } from './nine.ts';
 import type { Stats } from './blueprint.ts';
 import { PythonRandom } from './mt.ts';
-import type { NativeSearch } from './native.ts';
+import {
+	nativeBot,
+	type BotHandle,
+	type IcmDecisionMeta,
+	type NativeBot,
+	type NativeLifelike,
+	type NativeSearch,
+	type TournamentContext
+} from './native.ts';
+import type { TablePersonaRoster } from './personas.ts';
 import type { BotRandom, Policy } from './policies.ts';
 import { SearchPolicy, type SearchSettings } from './search.ts';
 import type { ReadonlyTableSession } from './session-tracker.ts';
@@ -371,6 +388,138 @@ export function loadNineBase(models: string, champion: Champion): Bundle {
 /** The fewest players dealt in that a multiway champion plays; two is heads-up. */
 export const MULTIWAY_LEAST = 3;
 
+/** Configuration for lazily opening a Rust `ServedBot` for tournament ICM play (P17.2). */
+export interface NativeTournamentConfig {
+	readonly kind: 'hard' | 'medium' | 'lifelike';
+	readonly heads: string;
+	readonly multi?: string;
+	readonly nine?: string;
+	readonly nineBase?: string;
+	readonly searchSettings?: SearchSettings;
+	readonly tau?: number;
+}
+
+interface NativeBotAnswer {
+	readonly action: { readonly kind: ActionKind; readonly amount: number | null };
+	readonly rng: number[];
+	readonly probabilities?: number[] | null;
+	readonly entropy?: number | null;
+	readonly actionCount?: number | null;
+	readonly stats?: Stats;
+	readonly icm?: IcmDecisionMeta | null;
+}
+
+/**
+ * Lazily-opened Rust `ServedBot` handle for live tournament ICM & `<= 25 bb`
+ * short-stack/ante decisions (P17.2). Cash games never instantiate this handle,
+ * keeping cash play 100% byte-identical.
+ */
+export class NativeTournamentBot {
+	readonly config: NativeTournamentConfig;
+	private readonly explicitAddon: NativeBot | null | undefined;
+	private readonly session: ReadonlyTableSession | null;
+	private readonly personas: TablePersonaRoster | null;
+	private addon: NativeBot | null = null;
+	private handle: BotHandle | null = null;
+	private unavailable = false;
+	stats: Stats = {};
+	lastProbabilities: number[] | null = null;
+	lastEntropy: number | null = null;
+	lastActionCount = 0;
+	lastIcm: IcmDecisionMeta | null = null;
+
+	constructor(
+		config: NativeTournamentConfig,
+		options: {
+			addon?: NativeBot | null;
+			session?: ReadonlyTableSession | null;
+			personas?: TablePersonaRoster | null;
+		} = {}
+	) {
+		this.config = config;
+		this.explicitAddon = options.addon;
+		this.session = options.session ?? null;
+		this.personas = options.personas ?? null;
+	}
+
+	private ensureOpen(): { addon: NativeBot; handle: BotHandle } | null {
+		if (this.unavailable) return null;
+		if (this.addon !== null && this.handle !== null) {
+			return { addon: this.addon, handle: this.handle };
+		}
+		const addon = this.explicitAddon === undefined ? nativeBot() : this.explicitAddon;
+		if (addon === null) {
+			this.unavailable = true;
+			return null;
+		}
+		try {
+			const payload: Record<string, unknown> = {
+				kind: this.config.kind,
+				heads: this.config.heads
+			};
+			if (this.config.multi) payload.multi = this.config.multi;
+			if (this.config.nine) payload.nine = this.config.nine;
+			if (this.config.nineBase) payload.nineBase = this.config.nineBase;
+			if (this.config.searchSettings) payload.searchSettings = this.config.searchSettings;
+			if (this.config.tau !== undefined) payload.tau = this.config.tau;
+			this.handle = addon.botOpen(JSON.stringify(payload));
+			this.addon = addon;
+			return { addon, handle: this.handle };
+		} catch {
+			this.unavailable = true;
+			return null;
+		}
+	}
+
+	newHand(): void {
+		if (this.addon !== null && this.handle !== null) {
+			this.addon.botNewHand(this.handle);
+		}
+	}
+
+	lastDecision(): BotThinkContext | null {
+		if (this.lastProbabilities === null || this.lastEntropy === null) return null;
+		return {
+			entropy: this.lastEntropy,
+			actionCount: Math.max(1, this.lastActionCount),
+			probabilities: this.lastProbabilities
+		};
+	}
+
+	/**
+	 * Decide using Rust `ServedBot` with `TournamentContext`, or return null when the
+	 * native addon is unavailable or `rng` is not a `PythonRandom` (caller falls back).
+	 */
+	async act(view: SeatView, rng: BotRandom, tournament: TournamentContext): Promise<Action | null> {
+		if (!(rng instanceof PythonRandom)) return null;
+		const opened = this.ensureOpen();
+		if (opened === null) return null;
+		const before = rng.getState();
+		const session = this.session ? serializeSessionSnapshot(this.session, view) : undefined;
+		const archetype =
+			this.config.kind === 'lifelike'
+				? (this.personas?.personaForSeat(view.seat)?.archetypeIndex ?? null)
+				: undefined;
+		const request: Record<string, unknown> = {
+			view,
+			rng: before,
+			tournament
+		};
+		if (session !== undefined) request.session = session;
+		if (archetype !== undefined) request.archetype = archetype;
+		const raw = await opened.addon.botAct(opened.handle, JSON.stringify(request));
+		const answer = JSON.parse(raw) as NativeBotAnswer;
+		const after = rng.getState();
+		if (after.every((word, i) => word === before[i])) rng.setState(answer.rng);
+		if (answer.stats) this.stats = answer.stats;
+		this.lastProbabilities = answer.probabilities ?? null;
+		this.lastEntropy = answer.entropy ?? null;
+		this.lastActionCount = answer.actionCount ?? answer.probabilities?.length ?? 0;
+		this.lastIcm = answer.icm ?? null;
+		return Action.of(answer.action.kind, answer.action.amount);
+	}
+}
+
 /**
  * The trained bot at one table: the heads-up champion for a hand of two, the
  * six-seat champion, when there is one, for a hand of three to six, and the
@@ -383,13 +532,15 @@ export class TablePolicy implements Policy {
 	readonly heads: BlueprintPolicy;
 	readonly multi: MultiwayBlueprintPolicy | null;
 	readonly nine: NineSeatPolicy | MultiwayBlueprintPolicy | null;
+	private readonly tournamentBot: NativeTournamentBot | null;
 
 	constructor(
 		name: string,
 		heads: Bundle,
 		multi: Bundle | null = null,
 		nine: NineBundle | Bundle | null = null,
-		nineBase: Bundle | null = null
+		nineBase: Bundle | null = null,
+		tournamentBot: NativeTournamentBot | null = null
 	) {
 		this.name = name;
 		this.heads = new BlueprintPolicy(heads, { name });
@@ -403,6 +554,7 @@ export class TablePolicy implements Policy {
 		} else {
 			this.nine = new MultiwayBlueprintPolicy(nine, { name });
 		}
+		this.tournamentBot = tournamentBot;
 	}
 
 	/** The players dealt in that this bot has a model for. */
@@ -425,16 +577,24 @@ export class TablePolicy implements Policy {
 				out[key] = (out[key] ?? 0) + count;
 			}
 		}
+		if (this.tournamentBot !== null) {
+			for (const [key, count] of Object.entries(this.tournamentBot.stats)) {
+				out[key] = (out[key] ?? 0) + count;
+			}
+		}
 		return out;
 	}
 
 	/** The probabilities of the last decision, from whichever model made it. */
 	lastProbabilities: number[] | null = null;
+	/** Last tournament ICM solver metadata, when invoked via `actTournament` (P17.2). */
+	lastIcm: IcmDecisionMeta | null = null;
 
 	newHand(): void {
 		this.heads.newHand();
 		this.multi?.newHand();
 		this.nine?.newHand();
+		this.tournamentBot?.newHand();
 	}
 
 	act(view: SeatView, rng: BotRandom): Action {
@@ -450,6 +610,23 @@ export class TablePolicy implements Policy {
 		this.lastProbabilities = model.lastProbabilities;
 		return action;
 	}
+
+	/** Tournament decision wired to Rust `ServedBot` ICM / `<= 25 bb` ante solver (P17.2). */
+	async actTournament(
+		view: SeatView,
+		rng: BotRandom,
+		tournament: TournamentContext
+	): Promise<Action> {
+		if (this.tournamentBot !== null) {
+			const native = await this.tournamentBot.act(view, rng, tournament);
+			if (native !== null) {
+				this.lastProbabilities = this.tournamentBot.lastProbabilities;
+				this.lastIcm = this.tournamentBot.lastIcm;
+				return native;
+			}
+		}
+		return this.act(view, rng);
+	}
 }
 
 /**
@@ -463,13 +640,21 @@ export class SearchingTablePolicy {
 	readonly name: string;
 	readonly table: TablePolicy;
 	readonly search: SearchPolicy;
+	private readonly tournamentBot: NativeTournamentBot | null;
 	/** The probabilities of the last decision, from whichever model made it. */
 	lastProbabilities: number[] | null = null;
+	/** Last tournament ICM solver metadata, when invoked via `actTournament` (P17.2). */
+	lastIcm: IcmDecisionMeta | null = null;
 
-	constructor(table: TablePolicy, search: SearchPolicy) {
+	constructor(
+		table: TablePolicy,
+		search: SearchPolicy,
+		tournamentBot: NativeTournamentBot | null = null
+	) {
 		this.name = table.name;
 		this.table = table;
 		this.search = search;
+		this.tournamentBot = tournamentBot;
 	}
 
 	plays(dealt: number): boolean {
@@ -481,12 +666,18 @@ export class SearchingTablePolicy {
 		const out: Stats = { ...this.table.stats };
 		for (const [key, count] of Object.entries(this.search.stats))
 			out[key] = (out[key] ?? 0) + count;
+		if (this.tournamentBot !== null) {
+			for (const [key, count] of Object.entries(this.tournamentBot.stats)) {
+				out[key] = (out[key] ?? 0) + count;
+			}
+		}
 		return out;
 	}
 
 	newHand(): void {
 		this.table.newHand();
 		this.search.newHand();
+		this.tournamentBot?.newHand();
 	}
 
 	act(view: SeatView, rng: BotRandom): Action | Promise<Action> {
@@ -502,6 +693,23 @@ export class SearchingTablePolicy {
 			this.lastProbabilities = this.search.lastProbabilities;
 			return action;
 		});
+	}
+
+	/** Tournament decision wired to Rust `ServedBot` ICM / `<= 25 bb` ante solver + HU search (P17.2). */
+	async actTournament(
+		view: SeatView,
+		rng: BotRandom,
+		tournament: TournamentContext
+	): Promise<Action> {
+		if (this.tournamentBot !== null) {
+			const native = await this.tournamentBot.act(view, rng, tournament);
+			if (native !== null) {
+				this.lastProbabilities = this.tournamentBot.lastProbabilities;
+				this.lastIcm = this.tournamentBot.lastIcm;
+				return native;
+			}
+		}
+		return this.act(view, rng);
 	}
 }
 
@@ -533,6 +741,7 @@ export class ChampionPolicy {
 	readonly multi: LoadedChampion | null;
 	readonly nine: LoadedNine | null;
 	readonly search: SearchPolicy | null;
+	private readonly addon: NativeBot | null | undefined;
 	private readonly shared: TablePolicy | SearchingTablePolicy;
 
 	constructor(
@@ -540,7 +749,8 @@ export class ChampionPolicy {
 		bundle: Bundle,
 		multi: LoadedChampion | null = null,
 		nine: LoadedNine | null = null,
-		search: SearchPolicy | null = null
+		search: SearchPolicy | null = null,
+		options: { nativeBot?: NativeBot | null } = {}
 	) {
 		this.champion = champion;
 		this.bundle = bundle;
@@ -548,6 +758,7 @@ export class ChampionPolicy {
 		this.nine =
 			nine === null ? null : isNineEarlyBundle(nine.bundle) && multi === null ? null : nine;
 		this.search = search;
+		this.addon = options.nativeBot;
 		this.shared = this.forTable();
 	}
 
@@ -560,18 +771,38 @@ export class ChampionPolicy {
 		return this.shared.act(view, rng);
 	}
 
+	actTournament(view: SeatView, rng: BotRandom, tournament: TournamentContext): Promise<Action> {
+		return this.shared.actTournament(view, rng, tournament);
+	}
+
+	private nativeConfig(): NativeTournamentConfig {
+		return {
+			kind: 'hard',
+			heads: this.bundle.path,
+			...(this.multi ? { multi: this.multi.bundle.path } : {}),
+			...(this.nine ? { nine: this.nine.bundle.path } : {}),
+			...(this.nine?.base ? { nineBase: this.nine.base.path } : {}),
+			...(this.search ? { searchSettings: this.search.settings } : {})
+		};
+	}
+
 	/** Policies with their own memory of hands and strictly in-memory table session reads, for one table. */
 	forTable(session?: ReadonlyTableSession): TablePolicy | SearchingTablePolicy {
+		const tournamentBot = new NativeTournamentBot(this.nativeConfig(), {
+			addon: this.addon,
+			session: session ?? null
+		});
 		const table = new TablePolicy(
 			HARD,
 			this.bundle,
 			this.multi?.bundle ?? null,
 			this.nine?.bundle ?? null,
-			this.nine?.base ?? null
+			this.nine?.base ?? null,
+			this.search === null ? tournamentBot : null
 		);
 		return this.search === null
 			? table
-			: new SearchingTablePolicy(table, this.search.forTable(session));
+			: new SearchingTablePolicy(table, this.search.forTable(session), tournamentBot);
 	}
 }
 
@@ -593,25 +824,70 @@ export const COHERENT_MEDIUM_EVALUATED: ReadonlySet<string> = new Set([
  * champion whose Medium has a published evaluation, so its label always links
  * to a measurement of what it plays (D-7).
  */
+/** Per-table Medium policy that keeps cash play byte-identical and adds Rust ICM in tournaments (P17.2). */
+export class MediumTablePolicy extends CoherentMediumPolicy {
+	private readonly tournamentBot: NativeTournamentBot | null;
+	lastIcm: IcmDecisionMeta | null = null;
+
+	constructor(strong: TablePolicy, tournamentBot: NativeTournamentBot | null = null) {
+		super(strong);
+		this.tournamentBot = tournamentBot;
+	}
+
+	override get stats(): Stats {
+		const out: Stats = { ...super.stats };
+		if (this.tournamentBot !== null) {
+			for (const [key, count] of Object.entries(this.tournamentBot.stats)) {
+				out[key] = (out[key] ?? 0) + count;
+			}
+		}
+		return out;
+	}
+
+	override newHand(): void {
+		super.newHand();
+		this.tournamentBot?.newHand();
+	}
+
+	async actTournament(
+		view: SeatView,
+		rng: BotRandom,
+		tournament: TournamentContext
+	): Promise<Action> {
+		if (this.tournamentBot !== null) {
+			const native = await this.tournamentBot.act(view, rng, tournament);
+			if (native !== null) {
+				this.lastProbabilities = this.tournamentBot.lastProbabilities;
+				this.lastIcm = this.tournamentBot.lastIcm;
+				return native;
+			}
+		}
+		return this.act(view, rng);
+	}
+}
+
 export class MediumPolicy implements Policy {
 	readonly name = MEDIUM;
 	readonly champion: Champion;
 	readonly bundle: Bundle;
 	readonly multi: LoadedChampion | null;
 	readonly nine: LoadedNine | null;
-	private readonly shared: CoherentMediumPolicy;
+	private readonly addon: NativeBot | null | undefined;
+	private readonly shared: MediumTablePolicy;
 
 	constructor(
 		champion: Champion,
 		bundle: Bundle,
 		multi: LoadedChampion | null = null,
-		nine: LoadedNine | null = null
+		nine: LoadedNine | null = null,
+		options: { nativeBot?: NativeBot | null } = {}
 	) {
 		this.champion = champion;
 		this.bundle = bundle;
 		this.multi = multi;
 		this.nine =
 			nine === null ? null : isNineEarlyBundle(nine.bundle) && multi === null ? null : nine;
+		this.addon = options.nativeBot;
 		this.shared = this.forTable();
 	}
 
@@ -632,16 +908,149 @@ export class MediumPolicy implements Policy {
 		return this.shared.act(view, rng);
 	}
 
+	actTournament(view: SeatView, rng: BotRandom, tournament: TournamentContext): Promise<Action> {
+		return this.shared.actTournament(view, rng, tournament);
+	}
+
 	/** A Medium with its own memory of hands, the champions' included, for one table. */
-	forTable(): CoherentMediumPolicy {
-		return medium(
+	forTable(): MediumTablePolicy {
+		const tournamentBot = new NativeTournamentBot(
+			{
+				kind: 'medium',
+				heads: this.bundle.path,
+				...(this.multi ? { multi: this.multi.bundle.path } : {}),
+				...(this.nine ? { nine: this.nine.bundle.path } : {}),
+				...(this.nine?.base ? { nineBase: this.nine.base.path } : {})
+			},
+			{ addon: this.addon }
+		);
+		return new MediumTablePolicy(
 			new TablePolicy(
 				HARD,
 				this.bundle,
 				this.multi?.bundle ?? null,
 				this.nine?.bundle ?? null,
 				this.nine?.base ?? null
-			)
+			),
+			tournamentBot
+		);
+	}
+}
+
+/**
+ * Per-table `RiverMind Lifelike` wrapper that leaves cash play byte-identical via
+ * `TableLifelikePolicy` and invokes Rust `ServedBot` (`kind: 'lifelike'`) with
+ * `TournamentContext` inside Sit & Go and MTT tournaments (P17.2).
+ */
+export class TournamentLifelikeTablePolicy extends TableLifelikePolicy {
+	private readonly tournamentBot: NativeTournamentBot;
+	lastIcm: IcmDecisionMeta | null = null;
+	private usedTournamentLast = false;
+
+	constructor(
+		bundles: LifelikeBundles,
+		options: {
+			addon?: NativeLifelike;
+			session?: ReadonlyTableSession | null;
+			personas?: TablePersonaRoster | null;
+		},
+		tournamentBot: NativeTournamentBot
+	) {
+		super(bundles, options);
+		this.tournamentBot = tournamentBot;
+	}
+
+	override newHand(): void {
+		super.newHand();
+		this.tournamentBot.newHand();
+	}
+
+	override lastDecision(): BotThinkContext | null {
+		return this.usedTournamentLast ? this.tournamentBot.lastDecision() : super.lastDecision();
+	}
+
+	override act(view: SeatView, rng: BotRandom): Promise<Action> {
+		this.usedTournamentLast = false;
+		return super.act(view, rng);
+	}
+
+	async actTournament(
+		view: SeatView,
+		rng: BotRandom,
+		tournament: TournamentContext
+	): Promise<Action> {
+		const native = await this.tournamentBot.act(view, rng, tournament);
+		if (native !== null) {
+			this.usedTournamentLast = true;
+			this.lastIcm = this.tournamentBot.lastIcm;
+			for (const [key, count] of Object.entries(this.tournamentBot.stats)) {
+				this.stats[key] = count;
+			}
+			return native;
+		}
+		this.usedTournamentLast = false;
+		return super.act(view, rng);
+	}
+}
+
+/**
+ * Shared server-level `RiverMind Lifelike` policy with live tournament ICM support (P17.2).
+ * Cash tables play through `LifelikePolicy` unchanged; tournament tables pass `TournamentContext`.
+ */
+export class TournamentLifelikePolicy extends LifelikePolicy {
+	private readonly lifelikeAddon: NativeLifelike | undefined;
+	private readonly botAddon: NativeBot | null | undefined;
+	private readonly tournamentShared: TournamentLifelikeTablePolicy;
+
+	constructor(
+		bundles: LifelikeBundles,
+		options: { addon?: NativeLifelike; nativeBot?: NativeBot | null } = {}
+	) {
+		super(bundles, options.addon ? { addon: options.addon } : {});
+		this.lifelikeAddon = options.addon;
+		this.botAddon = options.nativeBot;
+		this.tournamentShared = this.forTable();
+	}
+
+	override act(view: SeatView, rng: BotRandom): Promise<Action> {
+		return this.tournamentShared.act(view, rng);
+	}
+
+	actTournament(view: SeatView, rng: BotRandom, tournament: TournamentContext): Promise<Action> {
+		return this.tournamentShared.actTournament(view, rng, tournament);
+	}
+
+	override lastDecision(): BotThinkContext | null {
+		return this.tournamentShared.lastDecision();
+	}
+
+	override forTable(
+		session?: ReadonlyTableSession,
+		personas?: TablePersonaRoster
+	): TournamentLifelikeTablePolicy {
+		const tournamentBot = new NativeTournamentBot(
+			{
+				kind: 'lifelike',
+				heads: this.bundles.heads,
+				...(this.bundles.multi ? { multi: this.bundles.multi } : {}),
+				...(this.bundles.nine ? { nine: this.bundles.nine } : {}),
+				...(this.bundles.nineBase ? { nineBase: this.bundles.nineBase } : {}),
+				tau: this.bundles.tau ?? RECOMMENDED_TAU
+			},
+			{
+				addon: this.botAddon,
+				session: session ?? null,
+				personas: personas ?? null
+			}
+		);
+		return new TournamentLifelikeTablePolicy(
+			this.bundles,
+			{
+				addon: this.lifelikeAddon,
+				session: session ?? null,
+				personas: personas ?? null
+			},
+			tournamentBot
 		);
 	}
 }

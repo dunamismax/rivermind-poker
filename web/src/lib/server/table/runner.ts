@@ -49,6 +49,7 @@ import {
 } from '../api/drills.ts';
 import { LIFELIKE } from '../bots/lifelike.ts';
 import { PythonRandom } from '../bots/mt.ts';
+import type { TournamentContext } from '../bots/native.ts';
 import { TablePersonaRoster } from '../bots/personas.ts';
 import { defaultBots, type BotRandom } from '../bots/policies.ts';
 import { TableSessionTracker, type ReadonlyTableSession } from '../bots/session-tracker.ts';
@@ -72,17 +73,24 @@ import {
 	decided,
 	eliminate,
 	finishTournament,
+	isOnBreak,
+	pauseBlindClock,
+	prizeFor,
+	resumeBlindClock,
+	settlePkoKnockout,
+	settlePkoWinnerBounty,
 	startTournament,
+	syncBreak,
 	tournamentFromJson,
 	type Placed,
 	type TournamentState
 } from './tournament.ts';
 
-/** Play chips a tournament owes a person (P11.6): a prize, or an entry given back. */
+/** Play chips a tournament owes a person (P11.6, P16.2): a prize, a refund, or a PKO bounty. */
 export interface TournamentCredit {
 	playerId: string;
 	amount: number;
-	kind: 'tourney_prize' | 'tourney_refund';
+	kind: 'tourney_prize' | 'tourney_refund' | 'tourney_bounty';
 	tableId: string;
 }
 
@@ -115,6 +123,16 @@ export const FALLBACK_BOT = 'heuristic';
 export interface BotPolicy {
 	readonly name: string;
 	act(view: SeatView, rng: BotRandom): Action | Promise<Action>;
+	/**
+	 * Optional tournament decision hook carrying live `TournamentContext` for
+	 * ante-aware `<= 25 bb` Malmuth-Harville ICM solving (P17.2). Cash games
+	 * never call this method.
+	 */
+	actTournament?(
+		view: SeatView,
+		rng: BotRandom,
+		tournament: TournamentContext
+	): Action | Promise<Action>;
 	/** A policy for one table, when the bot keeps a memory of its hands, reads session stats, or uses personas. */
 	forTable?(session?: ReadonlyTableSession, personas?: TablePersonaRoster): BotPolicy;
 	/** Optional decision metadata (e.g. action distribution / entropy) for natural pacing (P10.3). */
@@ -330,6 +348,13 @@ export class TableRunner {
 	 * its tables, from its coordinator, for the views. Not saved: the coordinator sets it.
 	 */
 	mttLookup: ((playerId: string) => { yourTable: string | null; tables: string[] }) | null = null;
+	/**
+	 * At a multi-table tournament's table (P17.2): builds live cross-table `TournamentContext`
+	 * (payouts, aligned table stacks + other-table stacks, average stack, active ante) for ICM bots.
+	 */
+	mttContext: ((runner: TableRunner) => TournamentContext | null) | null = null;
+	/** Pauses dealing the next hand (used by MTT hand-for-hand bubble & synchronized breaks, P16.1). */
+	private handHold = false;
 	/** Prizes and refunds not yet taken by a hook, which pays them with the next save. */
 	private tournamentCredits: TournamentCredit[] = [];
 	/** Finishes not yet taken by a hook, which stores them with the next save. */
@@ -365,7 +390,17 @@ export class TableRunner {
 		const rawDrill = settings.setup?.kind === 'drill' ? settings.setup.drill : null;
 		this.drill = isDrillId(rawDrill) ? rawDrill : null;
 		this.tournament = settings.tournament ?? null;
-		if (this.tournament !== null && this.tournament.status === 'running') table.tournament = true;
+		if (this.tournament !== null && this.tournament.status === 'running') {
+			table.tournament = true;
+			table.bigBlindAnte = this.tournament.ante_mode === 'bba';
+			if (
+				this.tournament.mtt === undefined &&
+				this.tournament.clock_resumed_at === null &&
+				!isOnBreak(this.tournament, this.lastActive)
+			) {
+				resumeBlindClock(this.tournament, this.lastActive);
+			}
+		}
 		this.session = TableSessionTracker.forTable(table.config.seatCount);
 		this.session.syncSeats(table.seats);
 		this.personas = TablePersonaRoster.forTable(table.config.seatCount, tableId);
@@ -453,9 +488,36 @@ export class TableRunner {
 			return;
 		}
 		if (state.status !== 'running') return;
+		if (state.pko) {
+			for (const d of table.departures) {
+				if (!d.left || !d.eliminatedBy?.length) continue;
+				const awards = settlePkoKnockout(state, d.playerId, d.eliminatedBy);
+				for (const award of awards) {
+					if (!award.bot && award.amount > 0) {
+						this.tournamentCredits.push({
+							playerId: award.playerId,
+							amount: award.amount,
+							kind: 'tourney_bounty',
+							tableId: this.tableId
+						});
+					}
+				}
+			}
+		}
 		eliminate(state, table.departures);
 		if (decided(state) && !table.handInProgress) {
-			finishTournament(state, table, now);
+			const top = finishTournament(state, table, now);
+			if (state.pko && top.length > 0) {
+				const winnerAward = settlePkoWinnerBounty(state, top[0]);
+				if (winnerAward && !winnerAward.bot && winnerAward.amount > 0) {
+					this.tournamentCredits.push({
+						playerId: winnerAward.playerId,
+						amount: winnerAward.amount,
+						kind: 'tourney_bounty',
+						tableId: this.tableId
+					});
+				}
+			}
 			table.tournament = false;
 			this.settleTournament(state, now);
 		}
@@ -534,8 +596,80 @@ export class TableRunner {
 	): Promise<void> {
 		return this.change(() => {
 			this.refuseIfClosed();
+			if (bot === LIFELIKE) this.personas.syncExistingSeat(seat, name);
 			this.table.seatEntrant(seat, playerId, name, stack, bot, away);
 		});
+	}
+
+	/** Add tournament add-on chips to a seated entrant (P16.2). */
+	addTournamentChips(playerId: string, amount: number): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			this.table.addTournamentChips(playerId, amount);
+		});
+	}
+
+	/** Hold or release dealing the next hand (MTT hand-for-hand bubble & synchronized breaks, P16.1). */
+	setHandHold(hold: boolean): void {
+		if (this.handHold === hold) return;
+		this.handHold = hold;
+		if (!hold) this.wake.set();
+	}
+
+	/** Whether dealing is currently held for hand-for-hand bubble play or a break. */
+	get held(): boolean {
+		return this.handHold;
+	}
+
+	/** Pause an active SNG blind clock on graceful shutdown so downtime does not advance levels (P16.1). */
+	async pauseTournamentClock(): Promise<void> {
+		const state = this.tournament;
+		if (state === null || state.status !== 'running' || state.mtt !== undefined) return;
+		await this.lock.run(async () => {
+			if (this.isClosed || state.status !== 'running') return;
+			pauseBlindClock(state, this.options.clock.now());
+			for (const hook of this.beforePublish) await hook(this, []);
+		});
+	}
+
+	/**
+	 * Build live `TournamentContext` for ICM-aware bots (`Hard`, `Medium`, `Lifelike`, P17.2).
+	 * Returns null on cash and practice tables so cash play stays 100% byte-identical.
+	 */
+	tournamentContext(): TournamentContext | null {
+		const state = this.tournament;
+		if (state === null || state.status !== 'running') return null;
+		if (state.mtt !== undefined && this.mttContext !== null) {
+			return this.mttContext(this);
+		}
+		const table = this.table;
+		const payouts =
+			state.pool > 0
+				? state.payouts.map((_, i) => prizeFor(state, i + 1))
+				: state.payouts.map((p) => p);
+		const tableStacks: number[] = [];
+		let aliveSum = 0;
+		let aliveCount = 0;
+		for (let seat = 0; seat < table.config.seatCount; seat++) {
+			const chips = table.seats[seat] ? table.stackOf(seat) + table.inPotOf(seat) : 0;
+			tableStacks.push(chips);
+			if (chips > 0) {
+				aliveSum += chips;
+				aliveCount += 1;
+			}
+		}
+		const averageStack = aliveCount > 0 ? Math.round(aliveSum / aliveCount) : state.start_stack;
+		const rawAnte = table.config.ante;
+		const effectiveAnte =
+			table.bigBlindAnte && rawAnte > 0
+				? Math.max(1, Math.round(rawAnte / Math.max(2, aliveCount)))
+				: rawAnte;
+		return {
+			payouts,
+			table_stacks: tableStacks,
+			average_stack: averageStack,
+			ante: effectiveAnte
+		};
 	}
 
 	/**
@@ -925,7 +1059,11 @@ export class TableRunner {
 
 	mayDeal(): boolean {
 		const table = this.table;
-		if (this.tournament !== null && this.tournament.status !== 'running') return false;
+		if (this.handHold) return false;
+		if (this.tournament !== null) {
+			if (this.tournament.status !== 'running') return false;
+			if (isOnBreak(this.tournament, this.options.clock.now())) return false;
+		}
 		if (!table.canStart()) return false;
 		// A multi-table tournament's tables deal with bots alone (P11.6): its people may all
 		// be at other tables, and the field must play on.
@@ -961,8 +1099,15 @@ export class TableRunner {
 					table.startSetupHand(spec, salts);
 				} else {
 					if (this.setup !== null) this.setup = null;
-					if (this.tournament !== null)
-						applyLevel(this.tournament, table, this.options.clock.now());
+					if (this.tournament !== null) {
+						const now = this.options.clock.now();
+						if (this.tournament.mtt === undefined && syncBreak(this.tournament, now)) {
+							this.table.note('tournament_moved', { break_until: this.tournament.break_until });
+							await this.changed();
+							return;
+						}
+						applyLevel(this.tournament, table, now);
+					}
 					table.startHand(this.rng, salts);
 				}
 				await this.changed();
@@ -976,11 +1121,18 @@ export class TableRunner {
 		}
 		const turn = seat !== null ? table.turn : null;
 		const hold = table.reservationDeadline();
-		const deadlines = [turn?.final ?? null, hold].filter((t): t is number => t !== null);
+		const breakEnd =
+			this.tournament !== null && typeof this.tournament.break_until === 'number'
+				? this.tournament.break_until
+				: null;
+		const deadlines = [turn?.final ?? null, hold, breakEnd].filter((t): t is number => t !== null);
 		const deadline = deadlines.length ? Math.min(...deadlines) : null;
 		if (await this.options.clock.wait(this.wake, deadline)) return; // something changed; look again
 		await this.lock.run(async () => {
 			if (this.isClosed) return;
+			if (this.tournament !== null && this.tournament.mtt === undefined) {
+				syncBreak(this.tournament, this.options.clock.now());
+			}
 			if (table.turn === turn) table.checkClock();
 			await this.changed(); // also lets a hold that ran out go
 		});
@@ -1006,7 +1158,11 @@ export class TableRunner {
 		if (this.isClosed) return;
 		const decided = new Signal();
 		let action: Action | null = null;
-		void (async () => policy.act(view, this.botRng))()
+		const tournament = this.tournamentContext();
+		void (async () =>
+			tournament !== null && typeof policy.actTournament === 'function'
+				? policy.actTournament(view, this.botRng, tournament)
+				: policy.act(view, this.botRng))()
 			.then(
 				(chosen) => void (action = chosen),
 				(error: unknown) =>

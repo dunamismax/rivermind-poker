@@ -44,6 +44,7 @@ import {
 	type PushStore,
 	type WebPushSender
 } from './push.ts';
+import { DatabaseScheduledStore, MemoryScheduledStore, type ScheduledStore } from './scheduled.ts';
 import {
 	boardOrder,
 	DatabaseTournaments,
@@ -246,6 +247,8 @@ export interface SiteOptions {
 	clubs?: ClubStore;
 	/** People's tournament finishes (P11.6). */
 	tournaments?: TournamentStore;
+	/** Recurring scheduled play-money MTTs (P16.2). */
+	scheduled?: ScheduledStore;
 	/** Push notifications (P11.5): where they are kept and how they are sent; none by default. */
 	push?: { store?: PushStore; web?: WebPushSender | null; apns?: ApnsSender | null };
 	/** The app's rate limits; {@link DEFAULT_LIMITS} unless tests turn them off with `UNLIMITED`. */
@@ -277,6 +280,7 @@ export class Site {
 	readonly clubs: ClubStore;
 	readonly tournaments: TournamentStore;
 	readonly memoryTournaments: MemoryTournaments | null;
+	readonly scheduled: ScheduledStore;
 	private readonly db: Database | null;
 	/** Push notifications (P11.5); sends nothing without a Web Push or APNs sender. */
 	readonly push: Notifier;
@@ -361,6 +365,8 @@ export class Site {
 		this.memoryTournaments = options.tournaments || db ? null : new MemoryTournaments();
 		this.tournaments =
 			options.tournaments ?? (db ? new DatabaseTournaments(db) : this.memoryTournaments!);
+		this.scheduled =
+			options.scheduled ?? (db ? new DatabaseScheduledStore(db) : new MemoryScheduledStore());
 		this.push = new Notifier(
 			options.push?.store ?? (db ? new DatabasePushStore(db) : new MemoryPushStore()),
 			{ web: options.push?.web ?? null, apns: options.push?.apns ?? null },

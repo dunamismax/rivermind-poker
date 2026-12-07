@@ -208,7 +208,9 @@ describe('push over the API', () => {
 			turn: false,
 			friends: true,
 			invites: true,
-			club: false
+			club: false,
+			tournament: false,
+			waitlist: false
 		});
 		const optedClub = await ann.json<p.PushConfigResponse>('PUT', '/api/push/preferences', {
 			turn: false,
@@ -220,7 +222,24 @@ describe('push over the API', () => {
 			turn: false,
 			friends: true,
 			invites: true,
-			club: true
+			club: true,
+			tournament: false,
+			waitlist: false
+		});
+		const optedTourney = await ann.json<p.PushConfigResponse>('PUT', '/api/push/preferences', {
+			turn: false,
+			friends: true,
+			invites: true,
+			tournament: true,
+			waitlist: true
+		});
+		expect(optedTourney.preferences).toEqual({
+			turn: false,
+			friends: true,
+			invites: true,
+			club: true,
+			tournament: true,
+			waitlist: true
 		});
 		const gone = await ann.json<p.PushConfigResponse>('POST', '/api/push/unsubscribe', {
 			endpoint: 'https://push.test/ann'

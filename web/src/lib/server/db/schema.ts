@@ -66,7 +66,10 @@ export const LEDGER_KINDS = [
 	'reload_bust',
 	'tourney_entry',
 	'tourney_prize',
-	'tourney_refund'
+	'tourney_refund',
+	'tourney_reentry',
+	'tourney_addon',
+	'tourney_bounty'
 ] as const;
 export type LedgerKind = (typeof LEDGER_KINDS)[number];
 
@@ -190,13 +193,13 @@ export const ledgerEntries = pgTable(
 		index('ix_ledger_entries_player_id').on(t.playerId),
 		check(
 			'ck_ledger_entries_kind',
-			sql`kind IN ('grant', 'top_up', 'buy_in', 'rebuy', 'cash_out', 'refund', 'reload_daily', 'reload_bust', 'tourney_entry', 'tourney_prize', 'tourney_refund')`
+			sql`kind IN ('grant', 'top_up', 'buy_in', 'rebuy', 'cash_out', 'refund', 'reload_daily', 'reload_bust', 'tourney_entry', 'tourney_prize', 'tourney_refund', 'tourney_reentry', 'tourney_addon', 'tourney_bounty')`
 		),
 		check('ck_ledger_entries_amount', sql`amount <> 0`),
 		check('ck_ledger_entries_balance_after', sql`balance_after >= 0`),
 		check(
 			'ck_ledger_entries_direction',
-			sql`(kind IN ('grant', 'top_up', 'cash_out', 'refund', 'reload_daily', 'reload_bust', 'tourney_prize', 'tourney_refund')) = (amount > 0)`
+			sql`(kind IN ('grant', 'top_up', 'cash_out', 'refund', 'reload_daily', 'reload_bust', 'tourney_prize', 'tourney_refund', 'tourney_bounty')) = (amount > 0)`
 		)
 	]
 );
@@ -719,7 +722,11 @@ export const pushSettings = pgTable(
 		friends: boolean('friends').default(true).notNull(),
 		invites: boolean('invites').default(true).notNull(),
 		/** Opt-in alerts when a Home-Game Club table or tournament opens (P14.3). */
-		club: boolean('club').default(false).notNull()
+		club: boolean('club').default(false).notNull(),
+		/** Opt-in alerts for scheduled MTT 5-minute warning and MTT table moves (P16.2). */
+		tournament: boolean('tournament').default(false).notNull(),
+		/** Opt-in alerts when a waitlisted cash-table seat opens (P16.2). */
+		waitlist: boolean('waitlist').default(false).notNull()
 	},
 	(t) => [
 		primaryKey({ name: 'pk_push_settings', columns: [t.playerId] }),
@@ -887,5 +894,76 @@ export const clubMembers = pgTable(
 		}).onDelete('cascade'),
 		index('ix_club_members_player_id').on(t.playerId),
 		check('ck_club_members_role', sql`role IN ('owner', 'admin', 'member')`)
+	]
+);
+
+/**
+ * Recurring daily/weekly or one-shot scheduled play-money MTTs (P16.2, D-1 play money only).
+ * Persisted across restarts so the lightweight server scheduler opens registration lobbies,
+ * sends opt-in 5-minute alerts, starts events on time, and advances recurring schedules.
+ */
+export const scheduledTournaments = pgTable(
+	'scheduled_tournaments',
+	{
+		id: varchar('id', { length: 64 }).notNull(),
+		name: text('name').notNull(),
+		recurrence: varchar('recurrence', { length: 16 })
+			.$type<'once' | 'daily' | 'weekly'>()
+			.notNull(),
+		nextStartAt: stamp('next_start_at').notNull(),
+		dayOfWeek: smallint('day_of_week'),
+		minuteOfDay: smallint('minute_of_day'),
+		seats: smallint('seats').notNull(),
+		field: smallint('field').notNull(),
+		buyIn: chips('buy_in').notNull(),
+		levelSeconds: integer('level_seconds').notNull(),
+		structure: varchar('structure', { length: 16 })
+			.$type<'standard' | 'turbo' | 'hyper' | 'shootout'>()
+			.default('standard')
+			.notNull(),
+		anteMode: varchar('ante_mode', { length: 16 })
+			.$type<'classic' | 'bba'>()
+			.default('classic')
+			.notNull(),
+		bots: varchar('bots', { length: 40 }),
+		lateRegLevels: smallint('late_reg_levels').default(0).notNull(),
+		reentryAllowed: boolean('reentry_allowed').default(false).notNull(),
+		addonAllowed: boolean('addon_allowed').default(false).notNull(),
+		pko: boolean('pko').default(false).notNull(),
+		breakEveryLevels: smallint('break_every_levels').default(0).notNull(),
+		clubId: varchar('club_id', { length: 64 }),
+		createdBy: varchar('created_by', { length: 64 }),
+		activeTournamentId: varchar('active_tournament_id', { length: 64 }),
+		notifiedStartAt: stamp('notified_start_at'),
+		enabled: boolean('enabled').default(true).notNull(),
+		createdAt: now('created_at'),
+		updatedAt: now('updated_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_scheduled_tournaments', columns: [t.id] }),
+		foreignKey({
+			name: 'fk_scheduled_tournaments_club_id_clubs',
+			columns: [t.clubId],
+			foreignColumns: [clubs.id]
+		}).onDelete('set null'),
+		foreignKey({
+			name: 'fk_scheduled_tournaments_created_by_players',
+			columns: [t.createdBy],
+			foreignColumns: [players.id]
+		}).onDelete('set null'),
+		index('ix_scheduled_tournaments_next_start').on(t.nextStartAt),
+		index('ix_scheduled_tournaments_club_id').on(t.clubId),
+		check('ck_scheduled_tournaments_recurrence', sql`recurrence IN ('once', 'daily', 'weekly')`),
+		check('ck_scheduled_tournaments_seats', sql`seats IN (2, 6, 9)`),
+		check('ck_scheduled_tournaments_field', sql`field BETWEEN 2 AND 100`),
+		check('ck_scheduled_tournaments_buy_in', sql`buy_in >= 0`),
+		check('ck_scheduled_tournaments_level_seconds', sql`level_seconds >= 30`),
+		check(
+			'ck_scheduled_tournaments_structure',
+			sql`structure IN ('standard', 'turbo', 'hyper', 'shootout')`
+		),
+		check('ck_scheduled_tournaments_ante_mode', sql`ante_mode IN ('classic', 'bba')`),
+		check('ck_scheduled_tournaments_late_reg', sql`late_reg_levels >= 0`),
+		check('ck_scheduled_tournaments_break', sql`break_every_levels >= 0`)
 	]
 );

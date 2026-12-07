@@ -87,7 +87,8 @@ export const DRILL_CATALOG: readonly DrillPackInfo[] = [
 	{
 		id: 'short_stack',
 		title: 'Short-stack push/fold',
-		summary: 'Play 15 BB effective stacks where shove-or-fold math dominates.',
+		summary:
+			'Play 15 BB effective stacks where shove-or-fold math dominates (backed by RiverMind’s <=25 BB ante-aware ICM solver in live tournaments).',
 		focus: 'All-in equity, pot odds and folding equity at shallow depth.',
 		default_seats: 2,
 		supported_seats: [2, 6],
@@ -150,7 +151,8 @@ export const DRILL_CATALOG: readonly DrillPackInfo[] = [
 	{
 		id: 'icm_short_stack',
 		title: 'ICM short-stack pressure',
-		summary: '12 BB stacks with antes in a tournament-style bubble pressure spot.',
+		summary:
+			'12 BB stacks with antes in a tournament bubble spot, matching RiverMind’s live Malmuth-Harville ICM & <=25 BB tournament solver.',
 		focus: 'Ante-adjusted push/fold thresholds and tighter calling ranges under ICM.',
 		default_seats: 6,
 		supported_seats: [2, 6, 9],

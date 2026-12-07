@@ -1,54 +1,89 @@
 /**
- * Multi-table tournaments (P11.6, D-1 play money only): a coordinator over several tables
- * in tournament mode. People register (paying a play-chip buy-in, or nothing), and at
- * the start the field is made up to its size with labelled bots and dealt at tables of
- * `seats`. The coordinator then places players as they go out at any table, moves
- * players between hands to keep the tables within one player of each other, breaks the
- * smallest table whenever the rest have room for its players, and plays the last ones
- * at a final table. Once one player has chips, or no person has, it pays the pool.
+ * Multi-table tournaments (P11.6, P16.1, P16.2, P17.2, D-1 play money only): a coordinator
+ * over several tables in tournament mode. People register (paying a play-chip buy-in, or
+ * nothing), and at the start the field is made up to its size with labelled bots (including
+ * `RiverMind Lifelike` cardroom personas) and dealt at tables of `seats`. The coordinator
+ * places players as they go out at any table, balances tables with BB-relative seat matching,
+ * runs hand-for-hand bubble play, optional synchronized 5-minute breaks, Big-Blind Ante (BBA),
+ * restart-paused blind clocks, late registration, re-entries, add-ons, structure presets
+ * (standard, turbo, hyper, heads-up shootout), Progressive Knockout (PKO) play-chip bounties,
+ * and live cross-table `TournamentContext` for ICM bots.
  *
  * Restart-safe: its state is saved (`tournaments`, or in memory without a database),
  * and a player who moves leaves their table into its `movedOut` list, with the chips
  * they carry, in the same save that takes them out; they leave it only once seated at
- * another table, so a restart finishes a move that was cut short. What the tables hold
- * is the truth about who is still in: an entrant at no table and moving from none has
- * gone out, and is placed. Prizes and finishes are paid and stored in
- * the transaction that saves the finished state.
+ * another table, so a restart finishes a move that was cut short.
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type * as p from '../../protocol-v2.ts';
-import { BOT_LABELS, botName, Lock, type Log, type TableRunner } from '../table/runner.ts';
-import { tableConfig } from '../table/table.ts';
+import { LIFELIKE } from '../bots/lifelike.ts';
+import type { TournamentContext } from '../bots/native.ts';
+import { ARCHETYPES } from '../bots/personas.ts';
 import {
+	BOT_LABELS,
+	botName,
+	Lock,
+	type Log,
+	type TableRunner,
+	type TournamentCredit,
+	type TournamentResult
+} from '../table/runner.ts';
+import { blindSeats } from '../engine/seating.ts';
+import { tableConfig, type Departure, type Table } from '../table/table.ts';
+import {
+	ALLOWED_LEVEL_SECONDS,
+	ANTE_MODES,
+	blindSchedulePreview,
 	BUY_INS,
+	DEFAULT_BREAK_SECONDS,
+	isAddonOpen,
+	isLateRegOpen,
+	isOnBreak,
+	isReentryOpen,
 	LEVEL_SECONDS,
-	LEVELS,
 	levelAt,
+	LEVELS,
+	levelStakes,
+	nextLevelAt,
+	pauseBlindClock,
 	payoutsFor,
 	placed,
+	prizeContributionFor,
 	prizeFor,
 	remaining,
 	RESULTS_SECONDS,
-	START_STACK,
+	resumeBlindClock,
+	settlePkoKnockout,
+	settlePkoWinnerBounty,
+	startingBountyFor,
+	STRUCTURE_PRESETS,
+	syncBreak,
+	TOURNAMENT_STRUCTURES,
+	type AnteMode,
+	type BlindScheduleLevel,
 	type Entrant,
 	type Placed,
-	type TournamentState
+	type TournamentState,
+	type TournamentStructure
 } from '../table/tournament.ts';
-import type { TournamentCredit, TournamentResult } from '../table/runner.ts';
-import { sameText } from './auth.ts';
+import { publicRef, sameText } from './auth.ts';
 import { HttpError, RequestError } from './errors.ts';
 import type { PlayerRecord } from './players.ts';
+import { mttTableMoveNotice } from './push.ts';
 import { ACCOUNT_SUSPENDED, type Tables } from './tables.ts';
 
 /** Field sizes a host may choose: two, three or four tables of nine, or more of six. */
 export const MTT_FIELDS: readonly number[] = [12, 18, 27, 36];
-/** Seats at each table. */
+/** Additional field sizes allowed for Heads-Up Shootout MTTs (P16.2). */
+export const SHOOTOUT_FIELDS: readonly number[] = [4, 8, 12, 16, 18, 27, 36];
+/** Seats at each table for regular MTTs (2 is also allowed for `structure: 'shootout'`). */
 export const MTT_SEATS: readonly number[] = [6, 9];
-/** Bots that may fill an MTT's field; Lifelike's personas belong to one table. */
+/** Bots that may fill an MTT's field, including `RiverMind Lifelike` personas (P16.1). */
 export const MTT_BOTS: readonly string[] = [
 	'heuristic',
 	'medium',
 	'hard',
+	'lifelike',
 	'random',
 	'calling_station'
 ];
@@ -83,7 +118,7 @@ export interface MttState {
 	active_at?: number;
 	/** People registered before the start. */
 	registered: Entrant[];
-	/** Everyone dealt in at the start. */
+	/** Everyone dealt in at the start (plus any late registrants). */
 	entrants: Entrant[];
 	places: Placed[];
 	pool: number;
@@ -92,6 +127,156 @@ export interface MttState {
 	tables: string[];
 	/** Optional Home-Game Club owning this private tournament (P14.3). */
 	club_id?: string | null;
+	/** Structure preset (`standard`, `turbo`, `hyper`, `shootout`, P16.2). */
+	structure?: TournamentStructure;
+	/** Ante format: classic per-seat or Big-Blind Ante (`bba`, P16.1). */
+	ante_mode?: AnteMode;
+	/** Accumulated active play seconds excluding breaks and server downtime (P16.1). */
+	elapsed_seconds?: number;
+	/** Epoch seconds when the blind clock was last resumed, or null while paused (P16.1). */
+	clock_resumed_at?: number | null;
+	/** Synchronized break interval in levels (0 = disabled, P16.1). */
+	break_every_levels?: number;
+	/** Synchronized break duration in seconds (default 300, P16.1). */
+	break_seconds?: number;
+	/** Epoch seconds when the current synchronized break ends, or null (P16.1). */
+	break_until?: number | null;
+	/** Last level boundary that triggered a break (P16.1). */
+	last_break_level?: number;
+	/** True while tables are synchronized hand-for-hand on the money bubble (P16.1). */
+	hand_for_hand?: boolean;
+	/** Number of opening levels allowing late registration (0 = disabled, P16.2). */
+	late_reg_levels?: number;
+	/** Whether busted players may re-enter during the re-entry window (P16.2). */
+	reentry_allowed?: boolean;
+	/** Maximum re-entries per player (default 1, P16.2). */
+	max_reentries?: number;
+	/** Re-entries used per player id (P16.2). */
+	reentries?: Record<string, number>;
+	/** Whether alive players may buy a single play-chip add-on (P16.2). */
+	addon_allowed?: boolean;
+	/** Tournament chips granted by an add-on (defaults to `start_stack`). */
+	addon_chips?: number;
+	/** Play-chip wallet cost of an add-on (defaults to `buy_in`). */
+	addon_cost?: number;
+	/** Player ids who already took their add-on. */
+	addons?: string[];
+	/** Progressive Knockout bounty mode (50% prize pool / 50% starting bounty, P16.2). */
+	pko?: boolean;
+	/** Current live play-chip bounty per player id (`pko: true`). */
+	bounties?: Record<string, number>;
+	/** Cumulative direct knockout bounties won per player id (`pko: true`). */
+	bounties_won?: Record<string, number>;
+	/** Total entries including re-entries. */
+	total_entries?: number;
+	/** Optional scheduled tournament id that spawned this MTT (P16.2). */
+	scheduled_id?: string | null;
+}
+
+/** Extended creation options accepted by `Mtts.create` (backwards-compatible with `NewTournamentRequest`). */
+export interface CreateMttRequest extends Required<p.NewTournamentRequest> {
+	club_id?: string | null;
+	structure?: TournamentStructure;
+	ante_mode?: AnteMode;
+	break_every_levels?: number;
+	break_seconds?: number;
+	late_reg_levels?: number;
+	reentry_allowed?: boolean;
+	max_reentries?: number;
+	addon_allowed?: boolean;
+	addon_chips?: number;
+	addon_cost?: number;
+	pko?: boolean;
+	name?: string | null;
+	scheduled_id?: string | null;
+	/** When spawned by the scheduler before any player registers, do not auto-register a host. */
+	system_spawn?: boolean;
+}
+
+/** Live tournament leaderboard row returned by `GET /api/tournaments/:id` (P16.1, P16.2). */
+export interface TournamentLeaderboardEntry {
+	rank: number;
+	name: string;
+	ref: string;
+	bot: boolean;
+	chips: number;
+	chips_bb: number;
+	table_id: string | null;
+	seat: number | null;
+	bounty: number | null;
+	bounties_won: number;
+	you: boolean;
+}
+
+/** Live tournament lobby detail returned by `GET /api/tournaments/:id` (P16.1, P16.2). */
+export interface TournamentDetailResponse {
+	id: string;
+	name: string;
+	kind: 'sng' | 'mtt';
+	status: MttStatus;
+	private: boolean;
+	club_id: string | null;
+	structure: TournamentStructure;
+	ante_mode: AnteMode;
+	starting_stack: number;
+	buy_in: number;
+	level_seconds: number;
+	break_every_levels: number;
+	break_seconds: number;
+	on_break: boolean;
+	break_ends_at: number | null;
+	late_reg_levels: number;
+	late_reg_open: boolean;
+	reentry_allowed: boolean;
+	max_reentries: number;
+	addon_allowed: boolean;
+	addon_chips: number;
+	addon_cost: number;
+	pko: boolean;
+	starting_bounty: number;
+	hand_for_hand: boolean;
+	bubble: boolean;
+	remaining_count: number;
+	paid_places: number;
+	average_stack: number;
+	average_stack_bb: number;
+	blind_schedule: BlindScheduleLevel[];
+	payout_tiers: { place: number; percent: number; prize: number }[];
+	leaderboard: TournamentLeaderboardEntry[];
+	table_ids: string[];
+	tables: {
+		table_id: string;
+		name: string;
+		players: number;
+		avg_stack: number;
+		min_stack: number;
+		max_stack: number;
+		hand_in_progress: boolean;
+	}[];
+	places: {
+		place: number;
+		name: string;
+		bot: boolean;
+		prize: number;
+		bounties_won: number;
+		you: boolean;
+	}[];
+	viewer: {
+		registered: boolean;
+		seated: boolean;
+		eliminated: boolean;
+		rank: number | null;
+		place: number | null;
+		chips: number | null;
+		bounty: number | null;
+		bounties_won: number;
+		table_id: string | null;
+		status: 'none' | 'registered' | 'playing' | 'bubble' | 'itm' | 'eliminated';
+		reentries_used: number;
+		can_reentry: boolean;
+		can_addon: boolean;
+	};
+	tournament: p.TournamentInfo;
 }
 
 /** Store for MTT states; `TableStore` keeps them in PostgreSQL, paying with the save. */
@@ -125,6 +310,17 @@ function mttInviteMatches(state: MttState, invite: string | null): boolean {
 	return state.invite !== null && invite !== null && sameText(state.invite, invite);
 }
 
+/** Pick distinct cardroom display names for Lifelike bots across a multi-table field (P16.1). */
+function lifelikeMttName(index: number): string {
+	// Spread evenly across all 6 archetypes first so every table gets archetype diversity.
+	const archetype = ARCHETYPES[index % ARCHETYPES.length];
+	const tier = Math.floor(index / ARCHETYPES.length);
+	const base = archetype.names[tier % archetype.names.length];
+	return tier < archetype.names.length
+		? base
+		: `${base}${Math.floor(tier / archetype.names.length) + 1}`;
+}
+
 /** Split `count` players over the fewest tables of `seats`, as evenly as can be. */
 export function tableSizes(count: number, seats: number): number[] {
 	const tables = Math.max(1, Math.ceil(count / seats));
@@ -150,6 +346,102 @@ export function balancePlan(
 	const [small, big] = [sorted[0], sorted[sorted.length - 1]];
 	if (big[1] - small[1] >= 2) return { kind: 'move', from: big[0], to: small[0] };
 	return null;
+}
+
+/** Current (or most recent) Big Blind seat at `table` for TDA BB-relative balancing (P16.1). */
+export function currentBigBlindSeat(table: Table): number {
+	if (table.hand !== null) return table.hand.bigBlindSeat;
+	const occupied = table.players().map(([s]) => s);
+	if (occupied.length < 2) return occupied[0] ?? 0;
+	const btn = table.button !== null && occupied.includes(table.button) ? table.button : occupied[0];
+	const [, bb] = blindSeats(btn, new Set(occupied), table.config.seatCount);
+	return bb;
+}
+
+/**
+ * Clockwise occupied-seat distance from `bbSeat` to `seat` (0 = BB, 1 = next BB / UTG,
+ * 2 = UTG+1, ..., k-1 = SB). Used by TDA BB-relative balancing (P16.1).
+ */
+export function bbRelativeDistance(
+	table: Table,
+	seat: number,
+	bbSeat = currentBigBlindSeat(table)
+): number {
+	const n = table.config.seatCount;
+	let dist = 0;
+	for (let step = 1; step <= n; step++) {
+		const s = (bbSeat + step) % n;
+		if (s === seat) return dist + 1;
+		if (table.seats[s] !== null) dist += 1;
+	}
+	return dist;
+}
+
+/** Pick the open seat on `target` closest clockwise after its Big Blind (TDA worst-position rule, P16.1). */
+export function pickBbRelativeFreeSeat(target: Table): number {
+	const free = target.freeSeats();
+	if (free.length === 0) throw new RangeError('no free seats');
+	const bb = currentBigBlindSeat(target);
+	const n = target.config.seatCount;
+	let bestSeat = free[0];
+	let bestSteps = n + 1;
+	for (const seat of free) {
+		const steps = (seat - bb + n) % n || n;
+		if (steps < bestSteps) {
+			bestSteps = steps;
+			bestSeat = seat;
+		}
+	}
+	return bestSeat;
+}
+
+/**
+ * TDA BB-relative table balancing (P16.1): picks the player on `from` whose clockwise
+ * distance from the Big Blind best matches the open destination seat on `to` (instead of
+ * blindly moving seat 0). Returns null if no eligible player can move.
+ */
+export function selectBalancedMove(
+	from: Table,
+	to: Table
+): {
+	playerId: string;
+	fromSeat: number;
+	toSeat: number;
+	bbDistanceFrom: number;
+	bbDistanceTo: number;
+} | null {
+	const free = to.freeSeats();
+	if (free.length === 0) return null;
+	const toSeat = pickBbRelativeFreeSeat(to);
+	const toBb = currentBigBlindSeat(to);
+	const bbDistanceTo = bbRelativeDistance(to, toSeat, toBb);
+
+	const fromBb = currentBigBlindSeat(from);
+	const eligible = from
+		.players()
+		.filter(([, p]) => !from.moving.has(p.playerId))
+		.map(([seat, player]) => ({
+			seat,
+			playerId: player.playerId,
+			dist: bbRelativeDistance(from, seat, fromBb)
+		}));
+	if (eligible.length === 0) return null;
+
+	// Match distance from big blind on the destination table; tie-break toward the next BB.
+	eligible.sort(
+		(a, b) =>
+			Math.abs(a.dist - bbDistanceTo) - Math.abs(b.dist - bbDistanceTo) ||
+			a.dist - b.dist ||
+			a.seat - b.seat
+	);
+	const chosen = eligible[0];
+	return {
+		playerId: chosen.playerId,
+		fromSeat: chosen.seat,
+		toSeat,
+		bbDistanceFrom: chosen.dist,
+		bbDistanceTo
+	};
 }
 
 class Bad extends Error {}
@@ -181,6 +473,10 @@ export class Mtts {
 	private readonly closing = new Set<string>();
 	/** Idle registering MTTs being cancelled, and the work cancelling each (P12.1). */
 	private readonly cancelling = new Map<string, Promise<void>>();
+	/** Hand-for-hand bubble synchronization: mttId -> (tableId -> round start handNo) (P16.1). */
+	private readonly hfhRounds = new Map<string, Map<string, number>>();
+	/** Active break-end timers scheduled per MTT (P16.1). */
+	private readonly breakTimers = new Set<string>();
 	private readonly log: Log;
 	private memoryStore: MttStorage | null;
 	/** An entrant's chips at the start: the tournament's stack; tests set their own. */
@@ -238,6 +534,7 @@ export class Mtts {
 	evict(now: number, idleSeconds: number): void {
 		for (const state of [...this.states.values()]) {
 			if (state.status !== 'registering' || this.cancelling.has(state.id)) continue;
+			if (state.scheduled_id) continue; // scheduled MTTs are managed by the scheduler
 			const activeAt = state.active_at ?? now;
 			if (now - activeAt >= idleSeconds) this.scheduleCancel(state.id);
 		}
@@ -257,6 +554,20 @@ export class Mtts {
 	/** Resolves once every idle MTT cancellation under way has finished (for tests). */
 	async settled(): Promise<void> {
 		while (this.cancelling.size) await Promise.allSettled([...this.cancelling.values()]);
+	}
+
+	/** Pause all running MTT blind clocks on graceful shutdown so downtime does not advance levels (P16.1). */
+	async pauseAllForShutdown(): Promise<void> {
+		const now = this.now();
+		for (const state of this.states.values()) {
+			if (state.status !== 'running') continue;
+			await this.lock(state.id).run(async () => {
+				if (state.status !== 'running') return;
+				pauseBlindClock(state, now);
+				this.link(state);
+				await this.save(state);
+			});
+		}
 	}
 
 	/** Find a private MTT by its invite code in constant time (P12.1). */
@@ -314,66 +625,88 @@ export class Mtts {
 	}
 
 	async create(
-		player: PlayerRecord,
-		request: Required<p.NewTournamentRequest> & { club_id?: string | null }
+		player: PlayerRecord | null,
+		request: CreateMttRequest
 	): Promise<{ id: string; invite: string | null }> {
-		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
-		if (!MTT_SEATS.includes(request.seats)) {
+		if (player?.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		const structure: TournamentStructure = request.structure ?? 'standard';
+		if (!TOURNAMENT_STRUCTURES.includes(structure)) {
+			throw new HttpError(400, `structure must be one of ${TOURNAMENT_STRUCTURES.join(', ')}`);
+		}
+		const preset = STRUCTURE_PRESETS[structure];
+		const seats = structure === 'shootout' ? 2 : request.seats;
+		const allowedSeats = structure === 'shootout' ? [2] : MTT_SEATS;
+		if (!allowedSeats.includes(seats)) {
 			throw new HttpError(
 				400,
-				`A multi-table tournament has ${MTT_SEATS.join(' or ')} seats a table.`
+				`A multi-table tournament has ${allowedSeats.join(' or ')} seats a table.`
 			);
 		}
 		if (!BUY_INS.includes(request.buy_in)) {
 			throw new HttpError(400, `buy_in must be one of [${BUY_INS.join(', ')}]`);
 		}
-		if (!LEVEL_SECONDS.includes(request.level_seconds)) {
-			throw new HttpError(400, `level_seconds must be one of [${LEVEL_SECONDS.join(', ')}]`);
+		const levelSeconds =
+			request.structure === 'hyper' && request.level_seconds === LEVEL_SECONDS[0]
+				? preset.levelSeconds
+				: request.level_seconds;
+		if (!ALLOWED_LEVEL_SECONDS.includes(levelSeconds)) {
+			throw new HttpError(
+				400,
+				`level_seconds must be one of [${ALLOWED_LEVEL_SECONDS.join(', ')}]`
+			);
 		}
-		const field = request.field ?? MTT_FIELDS[0];
-		if (!MTT_FIELDS.includes(field)) {
-			throw new HttpError(400, `field must be one of ${MTT_FIELDS.join(', ')}`);
+		const anteMode: AnteMode = request.ante_mode ?? 'classic';
+		if (!ANTE_MODES.includes(anteMode)) {
+			throw new HttpError(400, `ante_mode must be one of ${ANTE_MODES.join(', ')}`);
+		}
+		const field = request.field ?? (structure === 'shootout' ? 8 : MTT_FIELDS[0]);
+		const allowedFields = structure === 'shootout' ? SHOOTOUT_FIELDS : MTT_FIELDS;
+		if (!allowedFields.includes(field)) {
+			throw new HttpError(400, `field must be one of ${allowedFields.join(', ')}`);
+		}
+		if (request.pko && request.buy_in <= 0) {
+			throw new HttpError(400, 'Progressive Knockout bounties require a play-chip buy-in.');
 		}
 		const bots = request.bots;
 		if (bots !== null && !(MTT_BOTS.includes(bots) && Object.hasOwn(this.tables.bots, bots))) {
 			throw new HttpError(400, 'Those bots play Sit & Go tournaments only.');
 		}
-		if (bots !== null && !this.tables.site.botPlays(bots, request.seats)) {
-			throw new HttpError(
-				400,
-				`${BOT_LABELS[bots] ?? bots} does not play tables of ${request.seats}.`
-			);
+		if (bots !== null && !this.tables.site.botPlays(bots, seats)) {
+			throw new HttpError(400, `${BOT_LABELS[bots] ?? bots} does not play tables of ${seats}.`);
 		}
 		const clubId = request.club_id ?? null;
 		let clubTag: string | null = null;
 		if (clubId !== null) {
 			const club = await this.tables.site.clubs.get(clubId);
-			if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+			if (!club || (player !== null && !club.members.some((m) => m.playerId === player.playerId))) {
 				throw new HttpError(403, 'You must be a member of that club to open a club tournament.');
 			}
 			clubTag = club.tag;
 		}
-		this.tables.makeRoomFor(tableSizes(field, request.seats).length);
+		this.tables.makeRoomFor(tableSizes(field, seats).length);
 		const id = MTT_PREFIX + randomBytes(9).toString('base64url');
 		const free = request.buy_in === 0 ? 'Free' : `${request.buy_in.toLocaleString('en-US')}-chip`;
+		const modeTag = request.pko ? ' PKO' : structure === 'shootout' ? ' Shootout' : '';
+		const defaultName = clubTag
+			? `[${clubTag}] ${free} ${field}-player${modeTag} tournament`
+			: `${free} ${field}-player${modeTag} tournament`;
 		const isPrivate = request.private || clubId !== null;
+		const startStack = preset.startStack;
 		const state: MttState = {
 			format: 1,
 			kind: 'mtt',
 			id,
-			name: clubTag
-				? `[${clubTag}] ${free} ${field}-player tournament`
-				: `${free} ${field}-player tournament`,
+			name: request.name?.trim() || defaultName,
 			status: 'registering',
 			buy_in: request.buy_in,
-			start_stack: START_STACK,
-			level_seconds: request.level_seconds,
+			start_stack: startStack,
+			level_seconds: levelSeconds,
 			level: 0,
-			host: player.playerId,
+			host: player?.playerId ?? 'system',
 			fill: bots,
 			private: isPrivate,
 			invite: isPrivate ? randomBytes(12).toString('base64url') : null,
-			seats: request.seats,
+			seats,
 			field,
 			started_at: null,
 			finished_at: null,
@@ -384,17 +717,49 @@ export class Mtts {
 			pool: 0,
 			payouts: [],
 			tables: [],
-			...(clubId !== null ? { club_id: clubId } : {})
+			...(clubId !== null ? { club_id: clubId } : {}),
+			...(request.structure !== undefined ? { structure } : {}),
+			...(request.ante_mode !== undefined ? { ante_mode: anteMode } : {}),
+			...(request.break_every_levels && request.break_every_levels > 0
+				? {
+						break_every_levels: request.break_every_levels,
+						break_seconds: request.break_seconds ?? DEFAULT_BREAK_SECONDS
+					}
+				: {}),
+			...(request.late_reg_levels && request.late_reg_levels > 0
+				? { late_reg_levels: request.late_reg_levels }
+				: {}),
+			...(request.reentry_allowed
+				? {
+						reentry_allowed: true,
+						max_reentries: request.max_reentries ?? 1,
+						reentries: {}
+					}
+				: {}),
+			...(request.addon_allowed
+				? {
+						addon_allowed: true,
+						addon_chips: request.addon_chips ?? startStack,
+						addon_cost: request.addon_cost ?? request.buy_in,
+						addons: []
+					}
+				: {}),
+			...(request.pko ? { pko: true, bounties: {}, bounties_won: {} } : {}),
+			...(request.scheduled_id ? { scheduled_id: request.scheduled_id } : {})
 		};
 		this.states.set(id, state);
-		try {
-			await this.register(player, id, state.invite);
-		} catch (error) {
-			this.states.delete(id);
-			throw error;
-		}
-		if (clubId !== null) {
-			void this.tables.notifyClubGameOpened(clubId, player.playerId, id, state.name);
+		if (player !== null && !request.system_spawn) {
+			try {
+				await this.register(player, id, state.invite);
+			} catch (error) {
+				this.states.delete(id);
+				throw error;
+			}
+			if (clubId !== null) {
+				void this.tables.notifyClubGameOpened(clubId, player.playerId, id, state.name);
+			}
+		} else {
+			await this.save(state);
 		}
 		return { id, invite: state.invite };
 	}
@@ -403,6 +768,9 @@ export class Mtts {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const state = await this.get(id, player.playerId, invite);
 		return this.lock(id).run(async () => {
+			if (state.status === 'running') {
+				return this.lateRegisterLocked(player, state);
+			}
 			if (state.status !== 'registering') {
 				throw new HttpError(409, 'That tournament has already started.');
 			}
@@ -430,9 +798,201 @@ export class Mtts {
 				if (state.buy_in > 0) await this.tables.refund(player.playerId, state.buy_in, id);
 				throw error;
 			}
-			if (state.registered.length >= state.field) await this.startNow(state);
+			if (state.registered.length >= state.field && !state.scheduled_id) await this.startNow(state);
 			return state;
 		});
+	}
+
+	/** Late-register a new entrant during the opening `late_reg_levels` of a running MTT (P16.2). */
+	private async lateRegisterLocked(player: PlayerRecord, state: MttState): Promise<MttState> {
+		const now = this.now();
+		if (!isLateRegOpen(state, now)) {
+			throw new HttpError(409, 'That tournament has already started.');
+		}
+		if (state.entrants.some((e) => e.player_id === player.playerId)) {
+			throw new HttpError(409, 'You are already entered in this tournament.');
+		}
+		const blocks = await this.tables.site.safety.blocksInvolving(player.playerId);
+		if (remaining(state).some((e) => blocks.has(e.player_id))) {
+			throw new HttpError(409, 'You cannot play in that tournament.');
+		}
+		const target = await this.findOrOpenSeatTable(state);
+		if (target === null) throw new HttpError(409, 'That tournament is full.');
+		if (state.buy_in > 0) {
+			try {
+				await this.tables.payIn(player.playerId, state.buy_in, 'tourney_entry', state.id);
+			} catch (error) {
+				if (error instanceof RequestError) throw new HttpError(400, error.message);
+				throw error;
+			}
+		}
+		const entrant: Entrant = { player_id: player.playerId, name: player.handle, bot: null };
+		state.entrants.push(entrant);
+		state.total_entries = (state.total_entries ?? state.entrants.length - 1) + 1;
+		state.pool += prizeContributionFor(state.buy_in, state.pko === true);
+		state.payouts = payoutsFor(state.entrants.length);
+		if (state.pko) {
+			if (!state.bounties) state.bounties = {};
+			if (!state.bounties_won) state.bounties_won = {};
+			state.bounties[player.playerId] = startingBountyFor(state.buy_in, true);
+			state.bounties_won[player.playerId] = 0;
+		}
+		try {
+			const seat = pickBbRelativeFreeSeat(target.table);
+			await target.seatEntrant(
+				seat,
+				player.playerId,
+				player.handle,
+				this.stackFor(state, entrant),
+				null
+			);
+			await this.save(state);
+			this.link(state);
+		} catch (error) {
+			state.entrants.pop();
+			state.total_entries = Math.max(1, (state.total_entries ?? 1) - 1);
+			state.pool -= prizeContributionFor(state.buy_in, state.pko === true);
+			state.payouts = payoutsFor(state.entrants.length);
+			if (state.buy_in > 0) await this.tables.refund(player.playerId, state.buy_in, state.id);
+			throw error;
+		}
+		return state;
+	}
+
+	/** Re-enter a running MTT after busting, within the re-entry window (P16.2, D-1 play chips). */
+	async reenter(player: PlayerRecord, id: string): Promise<{ tableId: string; seat: number }> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		const state = await this.get(id, player.playerId);
+		return this.lock(id).run(async () => {
+			const now = this.now();
+			if (!isReentryOpen(state, now)) {
+				throw new HttpError(409, 'Re-entry is not open for this tournament.');
+			}
+			const alive = remaining(state).some((e) => e.player_id === player.playerId);
+			if (alive) {
+				throw new HttpError(409, 'You are still active in this tournament.');
+			}
+			const placeIdx = state.places.findIndex((p) => p.player_id === player.playerId);
+			if (placeIdx < 0) {
+				throw new HttpError(409, 'Only eliminated entrants may re-enter.');
+			}
+			const used = state.reentries?.[player.playerId] ?? 0;
+			const max = state.max_reentries ?? 1;
+			if (used >= max) {
+				throw new HttpError(409, 'You have used all allowed re-entries for this tournament.');
+			}
+			const target = await this.findOrOpenSeatTable(state);
+			if (target === null) throw new HttpError(409, 'No open seats are available right now.');
+			if (state.buy_in > 0) {
+				try {
+					await this.tables.payIn(player.playerId, state.buy_in, 'tourney_reentry', state.id);
+				} catch (error) {
+					if (error instanceof RequestError) throw new HttpError(400, error.message);
+					throw error;
+				}
+			}
+			const oldPlace = state.places.splice(placeIdx, 1)[0];
+			if (!state.reentries) state.reentries = {};
+			state.reentries[player.playerId] = used + 1;
+			state.total_entries = (state.total_entries ?? state.entrants.length) + 1;
+			state.pool += prizeContributionFor(state.buy_in, state.pko === true);
+			if (state.pko) {
+				if (!state.bounties) state.bounties = {};
+				state.bounties[player.playerId] = startingBountyFor(state.buy_in, true);
+			}
+			const seat = pickBbRelativeFreeSeat(target.table);
+			try {
+				await target.seatEntrant(seat, player.playerId, player.handle, state.start_stack, null);
+				await this.save(state);
+				this.link(state);
+			} catch (error) {
+				state.places.splice(placeIdx, 0, oldPlace);
+				state.reentries[player.playerId] = used;
+				state.total_entries = Math.max(state.entrants.length, (state.total_entries ?? 1) - 1);
+				state.pool -= prizeContributionFor(state.buy_in, state.pko === true);
+				if (state.buy_in > 0) await this.tables.refund(player.playerId, state.buy_in, state.id);
+				throw error;
+			}
+			return { tableId: target.tableId, seat };
+		});
+	}
+
+	/** Buy one play-chip add-on in a running MTT during the add-on/break window (P16.2, D-1). */
+	async addon(player: PlayerRecord, id: string): Promise<{ chips: number; cost: number }> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		const state = await this.get(id, player.playerId);
+		return this.lock(id).run(async () => {
+			const now = this.now();
+			if (!isAddonOpen(state, now)) {
+				throw new HttpError(409, 'Add-ons are not open for this tournament.');
+			}
+			if (state.addons?.includes(player.playerId)) {
+				throw new HttpError(409, 'You have already taken your add-on for this tournament.');
+			}
+			const runner = this.runnersOf(state).find((r) => r.table.seatOf(player.playerId) !== null);
+			if (!runner) {
+				throw new HttpError(409, 'You must be seated in the tournament to take an add-on.');
+			}
+			const cost = state.addon_cost ?? state.buy_in;
+			const chips = state.addon_chips ?? state.start_stack;
+			if (cost > 0) {
+				try {
+					await this.tables.payIn(player.playerId, cost, 'tourney_addon', state.id);
+				} catch (error) {
+					if (error instanceof RequestError) throw new HttpError(400, error.message);
+					throw error;
+				}
+			}
+			try {
+				await runner.addTournamentChips(player.playerId, chips);
+			} catch (error) {
+				if (cost > 0) await this.tables.refund(player.playerId, cost, state.id);
+				if (error instanceof Error) throw new HttpError(409, error.message);
+				throw error;
+			}
+			if (!state.addons) state.addons = [];
+			state.addons.push(player.playerId);
+			state.pool += cost;
+			await this.save(state);
+			this.link(state);
+			return { chips, cost };
+		});
+	}
+
+	/** Find the smallest open table with a free seat, or open a new MTT table if all are full. */
+	private async findOrOpenSeatTable(state: MttState): Promise<TableRunner | null> {
+		const runners = this.runnersOf(state);
+		const open = runners
+			.filter((r) => r.table.freeSeats().length > 0)
+			.sort((a, b) => a.table.players().length - b.table.players().length);
+		if (open.length > 0) return open[0];
+		if (state.tables.length >= 12) return null;
+		this.tables.makeRoomFor(1);
+		const [small, big, ante] = levelStakes(state, state.level);
+		const runner = this.tables.manager.create(
+			tableConfig({
+				seatCount: state.seats,
+				smallBlind: small,
+				bigBlind: big,
+				ante,
+				minBuyIn: state.start_stack,
+				maxBuyIn: state.start_stack
+			}),
+			{
+				name: `${state.name} · table ${state.tables.length + 1}`,
+				lobby: {
+					fill: null,
+					private: state.private,
+					invite: null,
+					tournament: this.tableCopy(state),
+					...(state.club_id ? { club_id: state.club_id } : {})
+				}
+			}
+		);
+		runner.table.tournament = true;
+		runner.table.bigBlindAnte = state.ante_mode === 'bba';
+		state.tables.push(runner.tableId);
+		return runner;
 	}
 
 	async unregister(playerId: string, id: string): Promise<void> {
@@ -452,7 +1012,7 @@ export class Mtts {
 				state.buy_in > 0
 					? [{ playerId, amount: state.buy_in, kind: 'tourney_refund', tableId: id }]
 					: [];
-			if (!state.registered.length) state.status = 'cancelled';
+			if (!state.registered.length && !state.scheduled_id) state.status = 'cancelled';
 			await this.save(state, credits);
 			if (state.status === 'cancelled') this.states.delete(id);
 		});
@@ -471,14 +1031,28 @@ export class Mtts {
 		});
 	}
 
+	/** Start a scheduled MTT automatically when its countdown hits zero (P16.2). */
+	async startScheduled(id: string): Promise<boolean> {
+		const state = this.states.get(id);
+		if (!state || state.status !== 'registering') return false;
+		return this.lock(id).run(async () => {
+			if (state.status !== 'registering') return false;
+			if (state.registered.length === 0) return false;
+			if (state.fill === null && state.registered.length < 2) return false;
+			await this.startNow(state);
+			return true;
+		});
+	}
+
 	/** Make the field up with bots, seat it at its tables and deal. Call under the lock. */
 	private async startNow(state: MttState): Promise<void> {
 		const entrants: Entrant[] = [...state.registered];
 		if (state.fill !== null) {
 			for (let n = 1; entrants.length < state.field; n++) {
+				const name = state.fill === LIFELIKE ? lifelikeMttName(n - 1) : botName(state.fill, n - 1);
 				entrants.push({
 					player_id: `bot:${state.fill}:${state.id}:${n}`,
-					name: botName(state.fill, n - 1),
+					name,
 					bot: state.fill
 				});
 			}
@@ -489,21 +1063,32 @@ export class Mtts {
 		const now = this.now();
 		state.status = 'running';
 		state.started_at = now;
-		state.level = levelAt(
-			{ started_at: now, level_seconds: state.level_seconds } as TournamentState,
-			now
-		);
+		state.elapsed_seconds = 0;
+		state.clock_resumed_at = now;
+		state.level = levelAt(state, now);
 		state.entrants = entrants;
-		state.pool = state.buy_in * entrants.length;
+		state.total_entries = entrants.length;
+		state.pool = prizeContributionFor(state.buy_in, state.pko === true) * entrants.length;
 		state.payouts = payoutsFor(entrants.length);
+		if (state.pko) {
+			const startBounty = startingBountyFor(state.buy_in, true);
+			state.bounties = {};
+			state.bounties_won = {};
+			for (const e of entrants) {
+				state.bounties[e.player_id] = startBounty;
+				state.bounties_won[e.player_id] = 0;
+			}
+		}
 		const order = shuffle([...entrants]);
+		const [small, big, ante] = levelStakes(state, 0);
 		const runners: TableRunner[] = [];
 		for (let t = 0; t < sizes.length; t++) {
 			const runner = this.tables.manager.create(
 				tableConfig({
 					seatCount: state.seats,
-					smallBlind: LEVELS[0][0],
-					bigBlind: LEVELS[0][1],
+					smallBlind: small,
+					bigBlind: big,
+					ante,
 					minBuyIn: state.start_stack,
 					maxBuyIn: state.start_stack
 				}),
@@ -519,6 +1104,7 @@ export class Mtts {
 				}
 			);
 			runner.table.tournament = true;
+			runner.table.bigBlindAnte = state.ante_mode === 'bba';
 			state.tables.push(runner.tableId);
 			runners.push(runner);
 		}
@@ -554,11 +1140,75 @@ export class Mtts {
 			places: state.places,
 			pool: state.pool,
 			payouts: state.payouts,
-			mtt: state.id
+			mtt: state.id,
+			...(state.structure ? { structure: state.structure } : {}),
+			...(state.ante_mode ? { ante_mode: state.ante_mode } : {}),
+			...(state.elapsed_seconds !== undefined ? { elapsed_seconds: state.elapsed_seconds } : {}),
+			...(state.clock_resumed_at !== undefined ? { clock_resumed_at: state.clock_resumed_at } : {}),
+			...(state.break_every_levels ? { break_every_levels: state.break_every_levels } : {}),
+			...(state.break_seconds ? { break_seconds: state.break_seconds } : {}),
+			...(state.break_until !== undefined ? { break_until: state.break_until } : {}),
+			...(state.last_break_level !== undefined ? { last_break_level: state.last_break_level } : {}),
+			...(state.pko
+				? { pko: true, bounties: state.bounties, bounties_won: state.bounties_won }
+				: {})
 		};
 	}
 
-	/** Point the tables' copies and lookups at the state. */
+	/** Build live cross-table `TournamentContext` for ICM bots at `runner` (P17.2). */
+	private buildTournamentContext(state: MttState, runner: TableRunner): TournamentContext | null {
+		if (state.status !== 'running') return null;
+		const table = runner.table;
+		const payouts =
+			state.pool > 0
+				? state.payouts.map((_, i) => prizeFor(state, i + 1))
+				: state.payouts.map((x) => x);
+		const tableStacks: number[] = [];
+		let totalSum = 0;
+		let totalCount = 0;
+		let atThisTable = 0;
+		for (let seat = 0; seat < table.config.seatCount; seat++) {
+			const chips = table.seats[seat] ? table.stackOf(seat) + table.inPotOf(seat) : 0;
+			tableStacks.push(chips);
+			if (chips > 0) {
+				totalSum += chips;
+				totalCount += 1;
+				atThisTable += 1;
+			}
+		}
+		for (const other of this.runnersOf(state)) {
+			if (other === runner) continue;
+			for (const [seat] of other.table.players()) {
+				const chips = other.table.stackOf(seat) + other.table.inPotOf(seat);
+				if (chips > 0) {
+					tableStacks.push(chips);
+					totalSum += chips;
+					totalCount += 1;
+				}
+			}
+			for (const moved of other.table.movedOut) {
+				if (moved.chips > 0) {
+					tableStacks.push(moved.chips);
+					totalSum += moved.chips;
+					totalCount += 1;
+				}
+			}
+		}
+		const averageStack = totalCount > 0 ? Math.round(totalSum / totalCount) : state.start_stack;
+		const rawAnte = table.config.ante;
+		const effectiveAnte =
+			table.bigBlindAnte && rawAnte > 0
+				? Math.max(1, Math.round(rawAnte / Math.max(2, atThisTable)))
+				: rawAnte;
+		return {
+			payouts,
+			table_stacks: tableStacks,
+			average_stack: averageStack,
+			ante: effectiveAnte
+		};
+	}
+
+	/** Point the tables' copies, lookups and ICM context builders at the state. */
 	private link(state: MttState): void {
 		const seats = new Map<string, string>();
 		for (const tableId of state.tables) {
@@ -572,15 +1222,28 @@ export class Mtts {
 			if (runner === null || runner.tournament === null) continue;
 			const copy = runner.tournament;
 			copy.status = state.status === 'registering' ? 'running' : state.status;
+			copy.level = state.level;
 			copy.entrants = state.entrants;
 			copy.places = state.places;
 			copy.pool = state.pool;
 			copy.payouts = state.payouts;
 			copy.finished_at = state.finished_at;
+			copy.elapsed_seconds = state.elapsed_seconds;
+			copy.clock_resumed_at = state.clock_resumed_at;
+			copy.break_until = state.break_until;
+			copy.last_break_level = state.last_break_level;
+			copy.ante_mode = state.ante_mode;
+			if (state.pko) {
+				copy.pko = true;
+				copy.bounties = state.bounties;
+				copy.bounties_won = state.bounties_won;
+			}
+			runner.table.bigBlindAnte = state.ante_mode === 'bba';
 			runner.mttLookup = (playerId) => ({
 				yourTable: this.seating.get(state.id)?.get(playerId) ?? null,
 				tables: [...state.tables]
 			});
+			runner.mttContext = (r) => this.buildTournamentContext(state, r);
 		}
 	}
 
@@ -597,12 +1260,81 @@ export class Mtts {
 			.catch((error: unknown) => this.log.error(`Tournament ${id} failed a look`, error));
 	}
 
-	/** Places, the finish, then one move or table break. Call under the lock. */
+	/** Whether this MTT is currently in hand-for-hand bubble play across multiple tables (P16.1). */
+	private isHandForHandBubble(state: MttState, runners: TableRunner[], now: number): boolean {
+		if (runners.length <= 1) return false;
+		if (state.payouts.length === 0) return false;
+		if (isLateRegOpen(state, now)) return false;
+		return remaining(state).length === state.payouts.length + 1;
+	}
+
+	/** Synchronize hand-for-hand bubble holds across all open MTT tables (P16.1). */
+	private syncHandForHand(state: MttState, runners: TableRunner[], now: number): void {
+		const onBubble = this.isHandForHandBubble(state, runners, now);
+		if (!onBubble) {
+			if (this.hfhRounds.has(state.id) || state.hand_for_hand) {
+				this.hfhRounds.delete(state.id);
+				state.hand_for_hand = false;
+				if (!isOnBreak(state, now)) {
+					for (const r of runners) r.setHandHold(false);
+				}
+			}
+			return;
+		}
+		state.hand_for_hand = true;
+		let round = this.hfhRounds.get(state.id);
+		if (!round) {
+			round = new Map();
+			for (const r of runners) {
+				// Tables already between hands count as done for round 0; mid-hand tables finish first.
+				round.set(r.tableId, r.table.handInProgress ? r.table.handNo : r.table.handNo - 1);
+			}
+			this.hfhRounds.set(state.id, round);
+		}
+		let allFinished = true;
+		for (const r of runners) {
+			if (!round.has(r.tableId)) {
+				round.set(r.tableId, r.table.handInProgress ? r.table.handNo : r.table.handNo - 1);
+			}
+			const baseHand = round.get(r.tableId)!;
+			const doneThisRound = !r.table.handInProgress && r.table.handNo > baseHand;
+			if (doneThisRound) {
+				r.setHandHold(true);
+			} else {
+				allFinished = false;
+			}
+		}
+		if (allFinished && !isOnBreak(state, now)) {
+			for (const r of runners) {
+				round.set(r.tableId, r.table.handNo);
+				r.setHandHold(false);
+			}
+		}
+	}
+
+	/** Schedule a timer to wake the MTT coordinator when a synchronized break finishes (P16.1). */
+	private scheduleBreakWakeup(state: MttState, until: number): void {
+		if (this.breakTimers.has(state.id)) return;
+		this.breakTimers.add(state.id);
+		const clock = this.tables.options.clock;
+		void clock.wait(this.tables.stopSignal, until).then(() => {
+			this.breakTimers.delete(state.id);
+			if (this.tables.isStopping || state.status !== 'running') return;
+			void this.lock(state.id)
+				.run(() => this.look(state))
+				.catch((error: unknown) =>
+					this.log.error(`Tournament ${state.id} failed break resume`, error)
+				);
+		});
+	}
+
+	/** Places, PKO bounties, breaks, hand-for-hand bubble, finish, then balance. Call under the lock. */
 	private async look(state: MttState): Promise<void> {
 		if (state.status !== 'running') return;
 		// While the server stops, its tables close under the look: nobody would count as
 		// seated and the tournament would end. It goes on after the restart instead.
 		if (this.tables.isStopping) return;
+		const now = this.now();
 		const open = this.runnersOf(state);
 		if (open.length === 1 && open[0].table.moving.size > 0) {
 			await open[0].cancelMoves();
@@ -611,11 +1343,11 @@ export class Mtts {
 		if (this.tables.isStopping) return;
 		const runners = this.runnersOf(state);
 		const seated = new Set<string>();
-		const departedOrder: string[] = [];
+		const departures: Departure[] = [];
 		for (const runner of runners) {
 			for (const [, player] of runner.table.players()) seated.add(player.playerId);
 			for (const m of runner.table.movedOut) seated.add(m.playerId);
-			for (const d of runner.takeMttDepartures()) departedOrder.push(d.playerId);
+			for (const d of runner.takeMttDepartures()) departures.push(d);
 		}
 		const unseated = new Map(
 			remaining(state)
@@ -623,11 +1355,25 @@ export class Mtts {
 				.map((e) => [e.player_id, e])
 		);
 		let changed = false;
+		const bountyCredits: TournamentCredit[] = [];
 		// Place departures in table.departures order first so simultaneous busts break ties by starting stack (P12.1).
-		for (const playerId of departedOrder) {
-			const entrant = unseated.get(playerId);
+		for (const dep of departures) {
+			const entrant = unseated.get(dep.playerId);
 			if (entrant === undefined) continue;
-			unseated.delete(playerId);
+			unseated.delete(dep.playerId);
+			if (state.pko && dep.eliminatedBy?.length) {
+				const awards = settlePkoKnockout(state, dep.playerId, dep.eliminatedBy);
+				for (const award of awards) {
+					if (!award.bot && award.amount > 0) {
+						bountyCredits.push({
+							playerId: award.playerId,
+							amount: award.amount,
+							kind: 'tourney_bounty',
+							tableId: state.id
+						});
+					}
+				}
+			}
 			state.places.push(placed(state, entrant, remaining(state).length));
 			changed = true;
 		}
@@ -637,12 +1383,29 @@ export class Mtts {
 		}
 		const left = remaining(state);
 		if (left.length <= 1 || left.every((e) => e.bot !== null)) {
-			await this.finish(state, runners);
+			await this.finish(state, runners, bountyCredits);
 			return;
 		}
-		if (changed) await this.save(state);
+
+		// Synchronized breaks (P16.1).
+		const wasOnBreak = typeof state.break_until === 'number';
+		const nowOnBreak = syncBreak(state, now);
+		if (nowOnBreak && typeof state.break_until === 'number') {
+			for (const r of runners) r.setHandHold(true);
+			this.scheduleBreakWakeup(state, state.break_until);
+			if (!wasOnBreak) changed = true;
+		} else if (wasOnBreak && !nowOnBreak) {
+			for (const r of runners) r.setHandHold(false);
+			changed = true;
+		}
+		state.level = levelAt(state, now);
+
+		if (changed || bountyCredits.length > 0) await this.save(state, bountyCredits);
 		this.link(state);
 		await this.balance(state, runners);
+		// Sync hand-for-hand bubble play across the remaining open tables.
+		const postBalanceRunners = this.runnersOf(state);
+		this.syncHandForHand(state, postBalanceRunners, now);
 	}
 
 	private runnersOf(state: MttState): TableRunner[] {
@@ -678,6 +1441,7 @@ export class Mtts {
 			await this.seatMoved(state);
 			if (!broken.table.players().length && !broken.table.movedOut.length) {
 				state.tables = state.tables.filter((id) => id !== plan.table);
+				this.hfhRounds.get(state.id)?.delete(plan.table);
 				await this.save(state);
 				this.link(state);
 				this.tables.closeMttTable(
@@ -693,8 +1457,10 @@ export class Mtts {
 		const plan = balancePlan(counts, state.seats);
 		if (plan?.kind === 'move') {
 			const from = this.tables.manager.get(plan.from)!;
-			const player = from.table.players().find(([, x]) => !from.table.moving.has(x.playerId));
-			if (player) await this.move(from, player[1].playerId);
+			const to = this.tables.manager.get(plan.to)!;
+			// TDA BB-relative balancing (P16.1): match distance from the Big Blind instead of seat 0.
+			const selected = selectBalancedMove(from.table, to.table);
+			if (selected) await this.move(from, selected.playerId);
 		}
 	}
 
@@ -706,7 +1472,7 @@ export class Mtts {
 		await from.takeOut(playerId);
 	}
 
-	/** Seat everyone waiting to move at the table with the fewest players and a free seat. */
+	/** Seat everyone waiting to move at the table with the fewest players, in the BB-relative free seat. */
 	private async seatMoved(state: MttState): Promise<void> {
 		for (const from of this.runnersOf(state)) {
 			for (const entry of [...from.table.movedOut]) {
@@ -724,15 +1490,21 @@ export class Mtts {
 						.filter((r) => r.table.freeSeats().length > 0)
 						.sort((a, b) => a.table.players().length - b.table.players().length)[0];
 					if (target === undefined) continue; // no room yet: it waits for the next look
-					const free = target.table.freeSeats();
+					const targetSeat = pickBbRelativeFreeSeat(target.table);
 					await target.seatEntrant(
-						free[randomInt(free.length)],
+						targetSeat,
 						entry.playerId,
 						entry.name,
 						entry.chips,
 						entry.bot,
 						entry.away
 					);
+					if (entry.bot === null && target !== from) {
+						void this.tables.site.push.notify(
+							entry.playerId,
+							mttTableMoveNotice(state.id, target.tableId, target.name)
+						);
+					}
 				}
 				await from.moved(entry.playerId);
 			}
@@ -750,8 +1522,16 @@ export class Mtts {
 		return plan?.kind === 'break' && plan.table === runner.tableId;
 	}
 
-	/** Place the rest by chips, pay the pool and close the tables after the results. */
-	private async finish(state: MttState, runners: TableRunner[]): Promise<void> {
+	/** Place the rest by chips, pay the pool + winner PKO bounty, and close the tables after results. */
+	private async finish(
+		state: MttState,
+		runners: TableRunner[],
+		pendingCredits: TournamentCredit[] = []
+	): Promise<void> {
+		this.hfhRounds.delete(state.id);
+		state.hand_for_hand = false;
+		state.break_until = null;
+		state.clock_resumed_at = null;
 		const chips = (playerId: string): number => {
 			for (const runner of runners) {
 				const seat = runner.table.seatOf(playerId);
@@ -764,9 +1544,19 @@ export class Mtts {
 		const order = [...remaining(state)].sort((a, b) => chips(b.player_id) - chips(a.player_id));
 		const top = order.map((entrant, i) => placed(state, entrant, i + 1));
 		state.places.push(...[...top].reverse());
-		state.status = 'finished';
-		state.finished_at = this.now();
-		const credits: TournamentCredit[] = [];
+		const finishedAt = this.now();
+		const credits: TournamentCredit[] = [...pendingCredits];
+		if (state.pko && top.length > 0) {
+			const winnerAward = settlePkoWinnerBounty(state, top[0]);
+			if (winnerAward && !winnerAward.bot && winnerAward.amount > 0) {
+				credits.push({
+					playerId: winnerAward.playerId,
+					amount: winnerAward.amount,
+					kind: 'tourney_bounty',
+					tableId: state.id
+				});
+			}
+		}
 		const results: TournamentResult[] = [];
 		for (const place of state.places) {
 			if (place.bot !== null) continue;
@@ -785,15 +1575,18 @@ export class Mtts {
 				prize: place.prize,
 				entrants: state.entrants.length,
 				buyIn: state.buy_in,
-				finishedAt: state.finished_at,
+				finishedAt,
 				clubId: state.club_id ?? null
 			});
 		}
-		await this.save(state, credits, results);
+		const savedState: MttState = { ...state, status: 'finished', finished_at: finishedAt };
+		await this.save(savedState, credits, results);
+		state.status = 'finished';
+		state.finished_at = finishedAt;
 		this.link(state);
 		// Anyone still waiting to move was placed by their chips above: they go nowhere now.
-		// (Under load a look can finish the tournament before a free seat is found for them.)
 		for (const runner of runners) {
+			runner.setHandHold(false);
 			for (const entry of [...runner.table.movedOut]) await runner.moved(entry.playerId);
 		}
 		for (const runner of runners) await runner.tournamentOver();
@@ -840,10 +1633,9 @@ export class Mtts {
 				(e) => e.bot === null
 			);
 			const tableIds = [...state.tables];
-			// Mark cancelled and drop from `states` before closing tables so no table close
-			// triggers `look()` to place or eliminate seated entrants.
 			state.status = 'cancelled';
 			state.tables = [];
+			this.hfhRounds.delete(id);
 			const credits: TournamentCredit[] =
 				state.buy_in > 0
 					? people.map((e) => ({
@@ -871,6 +1663,7 @@ export class Mtts {
 	/** Take the saved tournaments back, after the tables are restored. */
 	async restore(): Promise<void> {
 		if (this.memoryStore === null) return;
+		const now = this.now();
 		for (const saved of await this.memoryStore.loadTournaments()) {
 			let state: MttState;
 			try {
@@ -879,9 +1672,13 @@ export class Mtts {
 				this.log.error('A saved tournament could not be read', error);
 				continue;
 			}
-			if (state.active_at === undefined) state.active_at = this.now();
+			if (state.active_at === undefined) state.active_at = now;
 			this.states.set(state.id, state);
 			if (state.status === 'running') {
+				if (state.clock_resumed_at === null && !isOnBreak(state, now)) {
+					resumeBlindClock(state, now);
+					await this.save(state);
+				}
 				this.link(state);
 				await this.lock(state.id).run(() => this.look(state));
 			} else if (state.status === 'finished') {
@@ -891,17 +1688,20 @@ export class Mtts {
 		}
 	}
 
-	// What the lobby and tables show
+	// What the lobby, detail screen and tables show
 
 	info(state: MttState, playerId: string): p.TournamentInfo {
+		const now = this.now();
 		const registering = state.status === 'registering';
 		if (state.status === 'running' && state.started_at !== null) {
-			state.level = levelAt(state as unknown as TournamentState, this.now());
+			state.level = levelAt(state, now);
 		}
-		const [small, big, ante] = LEVELS[state.level];
-		const next = state.level + 1 < LEVELS.length ? LEVELS[state.level + 1] : null;
+		const [small, big, ante] = levelStakes(state, state.level);
+		const nextIdx = state.level + 1 < LEVELS.length ? state.level + 1 : null;
+		const next = nextIdx === null ? null : levelStakes(state, nextIdx);
 		const entrants = registering ? state.registered.length : state.entrants.length;
 		const yourTable = this.seating.get(state.id)?.get(playerId) ?? null;
+		const prizeEach = prizeContributionFor(state.buy_in, state.pko === true);
 		return {
 			status: state.status,
 			buy_in: state.buy_in,
@@ -912,16 +1712,13 @@ export class Mtts {
 			big_blind: big,
 			ante,
 			next: next === null ? null : { small_blind: next[0], big_blind: next[1], ante: next[2] },
-			next_level_at:
-				state.status === 'running' && state.started_at !== null && next !== null
-					? state.started_at + (state.level + 1) * state.level_seconds
-					: null,
+			next_level_at: state.status === 'running' ? nextLevelAt(state, now) : null,
 			started_at: state.started_at,
 			finished_at: state.finished_at,
 			seats: state.seats,
 			entrants,
 			left: registering ? entrants : remaining(state).length,
-			pool: registering ? state.buy_in * state.field : state.pool,
+			pool: registering ? prizeEach * state.field : state.pool,
 			payouts: registering ? [] : state.payouts.map((_, i) => prizeFor(state, i + 1)),
 			places: [...state.places]
 				.sort((a, b) => a.place - b.place)
@@ -939,6 +1736,207 @@ export class Mtts {
 			tables: state.tables.length,
 			your_table: yourTable,
 			table_ids: [...state.tables]
+		};
+	}
+
+	/** Full live tournament lobby detail for `GET /api/tournaments/:id` (P16.1, P16.2). */
+	detail(state: MttState, playerId: string): TournamentDetailResponse {
+		const now = this.now();
+		const baseInfo = this.info(state, playerId);
+		const bigBlind = Math.max(1, baseInfo.big_blind);
+		const runners = this.runnersOf(state);
+		const liveEntries: Omit<TournamentLeaderboardEntry, 'rank'>[] = [];
+		const tableRows: TournamentDetailResponse['tables'] = [];
+		const aliveByPlayer = new Map<
+			string,
+			{ chips: number; tableId: string; seat: number | null }
+		>();
+
+		for (const runner of runners) {
+			const stacks: number[] = [];
+			for (const [seat, player] of runner.table.players()) {
+				const chips = runner.table.stackOf(seat) + runner.table.inPotOf(seat);
+				stacks.push(chips);
+				aliveByPlayer.set(player.playerId, { chips, tableId: runner.tableId, seat });
+				liveEntries.push({
+					name: player.name,
+					ref: publicRef(player.playerId),
+					bot: player.bot !== null,
+					chips,
+					chips_bb: Number((chips / bigBlind).toFixed(1)),
+					table_id: runner.tableId,
+					seat,
+					bounty: state.pko ? (state.bounties?.[player.playerId] ?? 0) : null,
+					bounties_won: state.bounties_won?.[player.playerId] ?? 0,
+					you: player.playerId === playerId
+				});
+			}
+			for (const moved of runner.table.movedOut) {
+				stacks.push(moved.chips);
+				aliveByPlayer.set(moved.playerId, {
+					chips: moved.chips,
+					tableId: runner.tableId,
+					seat: null
+				});
+				liveEntries.push({
+					name: moved.name,
+					ref: publicRef(moved.playerId),
+					bot: moved.bot !== null,
+					chips: moved.chips,
+					chips_bb: Number((moved.chips / bigBlind).toFixed(1)),
+					table_id: runner.tableId,
+					seat: null,
+					bounty: state.pko ? (state.bounties?.[moved.playerId] ?? 0) : null,
+					bounties_won: state.bounties_won?.[moved.playerId] ?? 0,
+					you: moved.playerId === playerId
+				});
+			}
+			const sum = stacks.reduce((a, b) => a + b, 0);
+			tableRows.push({
+				table_id: runner.tableId,
+				name: runner.name,
+				players: stacks.length,
+				avg_stack: stacks.length ? Math.round(sum / stacks.length) : 0,
+				min_stack: stacks.length ? Math.min(...stacks) : 0,
+				max_stack: stacks.length ? Math.max(...stacks) : 0,
+				hand_in_progress: runner.table.handInProgress
+			});
+		}
+
+		if (state.status === 'registering') {
+			for (const reg of state.registered) {
+				liveEntries.push({
+					name: reg.name,
+					ref: publicRef(reg.player_id),
+					bot: reg.bot !== null,
+					chips: state.start_stack,
+					chips_bb: Number((state.start_stack / bigBlind).toFixed(1)),
+					table_id: null,
+					seat: null,
+					bounty: state.pko ? startingBountyFor(state.buy_in, true) : null,
+					bounties_won: 0,
+					you: reg.player_id === playerId
+				});
+			}
+		}
+
+		liveEntries.sort(
+			(a, b) => b.chips - a.chips || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+		);
+		const leaderboard: TournamentLeaderboardEntry[] = liveEntries.map((entry, idx) => ({
+			rank: idx + 1,
+			...entry
+		}));
+
+		const totalChips = leaderboard.reduce((sum, e) => sum + e.chips, 0);
+		const averageStack = leaderboard.length > 0 ? Math.round(totalChips / leaderboard.length) : 0;
+		const paidPlaces =
+			state.status === 'registering' ? payoutsFor(state.field).length : state.payouts.length;
+		const remainingCount =
+			state.status === 'registering' ? state.registered.length : remaining(state).length;
+		const onBubble =
+			state.status === 'running' &&
+			paidPlaces > 0 &&
+			!isLateRegOpen(state, now) &&
+			remainingCount === paidPlaces + 1;
+		const isItm =
+			state.status === 'running' &&
+			paidPlaces > 0 &&
+			!isLateRegOpen(state, now) &&
+			remainingCount <= paidPlaces;
+
+		const viewerRow = leaderboard.find((e) => e.you) ?? null;
+		const viewerPlace = state.places.find((x) => x.player_id === playerId) ?? null;
+		const viewerRegistered =
+			state.registered.some((e) => e.player_id === playerId) ||
+			state.entrants.some((e) => e.player_id === playerId);
+		const viewerReentries = state.reentries?.[playerId] ?? 0;
+		const maxReentries = state.max_reentries ?? 1;
+		let viewerStatus: TournamentDetailResponse['viewer']['status'] = 'none';
+		if (viewerPlace !== null) viewerStatus = 'eliminated';
+		else if (viewerRow !== null && state.status === 'running') {
+			viewerStatus = onBubble ? 'bubble' : isItm ? 'itm' : 'playing';
+		} else if (viewerRegistered) {
+			viewerStatus = 'registered';
+		}
+
+		const activePayoutPercents =
+			state.status === 'registering' ? payoutsFor(state.field) : state.payouts;
+		const displayPool = baseInfo.pool;
+		const payoutTiers = activePayoutPercents.map((percent, i) => ({
+			place: i + 1,
+			percent,
+			prize: prizeFor({ payouts: activePayoutPercents, pool: displayPool }, i + 1)
+		}));
+
+		const onBreak = isOnBreak(state, now);
+		return {
+			id: state.id,
+			name: state.name,
+			kind: 'mtt',
+			status: state.status,
+			private: state.private,
+			club_id: state.club_id ?? null,
+			structure: state.structure ?? 'standard',
+			ante_mode: state.ante_mode ?? 'classic',
+			starting_stack: state.start_stack,
+			buy_in: state.buy_in,
+			level_seconds: state.level_seconds,
+			break_every_levels: state.break_every_levels ?? 0,
+			break_seconds: state.break_seconds ?? DEFAULT_BREAK_SECONDS,
+			on_break: onBreak,
+			break_ends_at: onBreak ? (state.break_until ?? null) : null,
+			late_reg_levels: state.late_reg_levels ?? 0,
+			late_reg_open: isLateRegOpen(state, now),
+			reentry_allowed: state.reentry_allowed === true,
+			max_reentries: maxReentries,
+			addon_allowed: state.addon_allowed === true,
+			addon_chips: state.addon_chips ?? state.start_stack,
+			addon_cost: state.addon_cost ?? state.buy_in,
+			pko: state.pko === true,
+			starting_bounty: startingBountyFor(state.buy_in, state.pko === true),
+			hand_for_hand: state.hand_for_hand === true,
+			bubble: onBubble,
+			remaining_count: remainingCount,
+			paid_places: paidPlaces,
+			average_stack: averageStack,
+			average_stack_bb: Number((averageStack / bigBlind).toFixed(1)),
+			blind_schedule: blindSchedulePreview(state),
+			payout_tiers: payoutTiers,
+			leaderboard,
+			table_ids: [...state.tables],
+			tables: tableRows,
+			places: [...state.places]
+				.sort((a, b) => a.place - b.place)
+				.map((x) => ({
+					place: x.place,
+					name: x.name,
+					bot: x.bot !== null,
+					prize: x.prize,
+					bounties_won: state.bounties_won?.[x.player_id] ?? 0,
+					you: x.player_id === playerId
+				})),
+			viewer: {
+				registered: viewerRegistered,
+				seated: viewerRow !== null && state.status === 'running',
+				eliminated: viewerPlace !== null,
+				rank: viewerRow?.rank ?? null,
+				place: viewerPlace?.place ?? null,
+				chips: viewerRow?.chips ?? null,
+				bounty: state.pko ? (state.bounties?.[playerId] ?? null) : null,
+				bounties_won: state.bounties_won?.[playerId] ?? 0,
+				table_id: aliveByPlayer.get(playerId)?.tableId ?? baseInfo.your_table ?? null,
+				status: viewerStatus,
+				reentries_used: viewerReentries,
+				can_reentry:
+					viewerPlace !== null && viewerReentries < maxReentries && isReentryOpen(state, now),
+				can_addon:
+					viewerRow !== null &&
+					state.status === 'running' &&
+					isAddonOpen(state, now) &&
+					!(state.addons?.includes(playerId) ?? false)
+			},
+			tournament: baseInfo
 		};
 	}
 

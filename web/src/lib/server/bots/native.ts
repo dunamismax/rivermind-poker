@@ -26,6 +26,38 @@ export type LifelikeHandle = object & { readonly __lifelikeHandle: unique symbol
 /** A table's multiway searching bot (3-9 seats), held by the addon (P9.14). */
 export type MultiwaySearchHandle = object & { readonly __multiwaySearchHandle: unique symbol };
 
+/** A table's unified Rust bot (`ServedBot`, P17.1 / P17.2), held by the addon. */
+export type BotHandle = object & { readonly __botHandle: unique symbol };
+
+/**
+ * Live tournament context passed to `ServedBot` / `ServedLifelike` for ante-aware
+ * `<= 25 bb` Malmuth-Harville ICM and bubble play (P17.2, `crates/rivermind-core/src/icm.rs`).
+ */
+export interface TournamentContext {
+	/** Remaining tournament prize ladder (1st, 2nd, 3rd, ...). */
+	payouts: number[];
+	/**
+	 * Alive tournament stacks in chips: seat-aligned with `view.stacks` (`0..seatCount-1`),
+	 * optionally followed by alive stacks at other open tables for MTTs.
+	 */
+	table_stacks: number[];
+	/** Tournament-wide average stack in chips, when known. */
+	average_stack?: number | null;
+	/** Active per-hand ante in chips. */
+	ante: number;
+}
+
+/** Optional diagnostic metadata emitted by `ServedBot`/`ServedLifelike` when ICM applies (P17.2). */
+export interface IcmDecisionMeta {
+	applied: boolean;
+	mode: string;
+	effectiveStackBb: number;
+	bubbleFactor: number | null;
+	requiredEquity: number | null;
+	handEquity: number | null;
+	ante: number;
+}
+
 export interface NativeSearch {
 	searchOpen(bundle: string, settings: string): SearchHandle;
 	searchDescribe(bot: SearchHandle): string;
@@ -45,6 +77,14 @@ export interface NativeMultiwaySearch {
 	multiwaySearchDescribe(bot: MultiwaySearchHandle): string;
 	multiwaySearchNewHand(bot: MultiwaySearchHandle): void;
 	multiwaySearchAct(bot: MultiwaySearchHandle, request: string): Promise<string>;
+}
+
+/** Unified Rust bot serving (`ServedBot`, P17.1 / P17.2), supporting optional `TournamentContext`. */
+export interface NativeBot {
+	botOpen(config: string): BotHandle;
+	botDescribe(bot: BotHandle): string;
+	botNewHand(bot: BotHandle): void;
+	botAct(bot: BotHandle, request: string): Promise<string>;
 }
 
 /** Bounded exact postflop solver and PHH/PokerStars parser via `feltprep-engine` (P15.3). */
@@ -229,7 +269,7 @@ export interface ParsedHandSummary {
 }
 
 export interface NativeAddon
-	extends NativeSearch, NativeLifelike, NativeMultiwaySearch, NativeCoachSolver {
+	extends NativeSearch, NativeLifelike, NativeMultiwaySearch, NativeBot, NativeCoachSolver {
 	map: MapFile;
 }
 
@@ -310,6 +350,25 @@ export function nativeMultiwaySearch(
 		}
 	}
 	return addon as NativeMultiwaySearch;
+}
+
+/**
+ * The addon's unified `ServedBot` (P17.1 / P17.2, supporting `TournamentContext` ICM),
+ * or null when RIVERMIND_NATIVE is unset or an older addon build lacks these exports.
+ */
+export function nativeBot(env: NodeJS.ProcessEnv = process.env): NativeBot | null {
+	const path = env.RIVERMIND_NATIVE;
+	if (!path) return null;
+	let addon: Partial<NativeAddon>;
+	try {
+		addon = load(path);
+	} catch {
+		return null;
+	}
+	for (const name of ['botOpen', 'botDescribe', 'botNewHand', 'botAct'] as const) {
+		if (typeof addon[name] !== 'function') return null;
+	}
+	return addon as NativeBot;
 }
 
 /**

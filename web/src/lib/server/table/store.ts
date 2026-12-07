@@ -53,7 +53,7 @@ import { withDeal } from './deal.ts';
 import type { Log, TableRunner, TournamentCredit, TournamentResult } from './runner.ts';
 import { consoleLog } from './runner.ts';
 import { FORMAT as SNAPSHOT_FORMAT, READABLE, tableToDict } from './snapshot.ts';
-import type { HandReveal, Table } from './table.ts';
+import type { HandReveal, Table, TableEvent } from './table.ts';
 
 export interface FinishedHand {
 	handNo: number;
@@ -433,6 +433,9 @@ export class TableSaver {
 	/** Tournament finishes not yet stored, kept until a save succeeds (P11.6). */
 	results: TournamentResult[] = [];
 	failures = 0;
+	/** Per-action DB snapshot writes skipped on bot-only MTT tables (P16.1). */
+	skippedSaves = 0;
+	private savedOnce = false;
 	private readonly log: Log;
 
 	constructor(store: TableStorage, log: Log = consoleLog) {
@@ -484,7 +487,10 @@ export class TableSaver {
 		};
 	}
 
-	readonly hook = async (runner: TableRunner): Promise<void> => {
+	readonly hook = async (
+		runner: TableRunner,
+		events: readonly TableEvent[] = []
+	): Promise<void> => {
 		const table = runner.table;
 		this.collect(table);
 		const departures = table.drainDepartures();
@@ -493,6 +499,29 @@ export class TableSaver {
 		}
 		this.credits.push(...runner.takeTournamentCredits());
 		this.results.push(...runner.takeTournamentResults());
+		// Optimization (P16.1): skip per-action mid-hand DB snapshot writes on bot-only MTT
+		// tables while no human sits there; still saves on hand start/end, eliminations,
+		// moves, level changes, credits, results, and finish.
+		if (
+			runner.tournament?.mtt !== undefined &&
+			this.savedOnce &&
+			table.people() === 0 &&
+			table.handInProgress &&
+			this.pending.length === 0 &&
+			this.pendingReveals.length === 0 &&
+			this.credits.length === 0 &&
+			this.results.length === 0 &&
+			departures.length === 0 &&
+			table.movedOut.length === 0 &&
+			events.length > 0 &&
+			events.every(
+				(e) =>
+					e.kind === 'action' || e.kind === 'street' || e.kind === 'turn' || e.kind === 'time_bank'
+			)
+		) {
+			this.skippedSaves += 1;
+			return;
+		}
 		const state: Record<string, unknown> = tableToDict(table);
 		state.lobby = runner.lobbyState();
 		const finished = [...this.pending];
@@ -516,6 +545,7 @@ export class TableSaver {
 			this.log.error(`Could not save table ${runner.tableId}; it plays on from memory`, error);
 			return;
 		}
+		this.savedOnce = true;
 		this.pending.splice(0, finished.length);
 		this.pendingReveals.splice(0, reveals.length);
 		this.credits.splice(0, credits.length);
