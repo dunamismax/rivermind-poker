@@ -1468,9 +1468,10 @@
 			</button>
 		{/if}
 		{#if isPrivateHost}
+			<!-- A phone's bar has no room beside voice's buttons: there the hand log's heading has it. -->
 			<button
 				type="button"
-				class={['ui-btn small host-open side:px-2', view.paused && 'amber']}
+				class={['ui-btn small host-open pocket:hidden side:px-2', view.paused && 'amber']}
 				aria-expanded={hostOpen}
 				aria-controls="table-host"
 				onclick={toggleHost}
@@ -2683,7 +2684,7 @@
 	{#if me}
 		<div
 			class={[
-				'tools flex flex-wrap items-center justify-center gap-4',
+				'tools flex max-w-full min-w-0 flex-wrap items-center justify-center gap-4',
 				compact
 					? 'col-1 gap-2'
 					: 'col-2 row-3 tall:col-1 tall:row-2 tall:justify-start phone:min-h-(--zone) phone:content-start phone:justify-center phone:gap-3 phone:pt-2 side:col-2 side:row-2 side:max-h-[76px] side:min-h-0 side:gap-2 side:overflow-y-auto side:pt-0',
@@ -2951,6 +2952,18 @@
 						onclick={onaddtable}
 					>
 						+ Table
+					</button>
+				{/if}
+				{#if isPrivateHost}
+					<button
+						type="button"
+						class={['ui-btn small host-open hidden pocket:inline-flex', view.paused && 'amber']}
+						aria-expanded={hostOpen}
+						aria-controls="table-host"
+						onclick={toggleHost}
+					>
+						Host{#if view.paused}
+							· Paused{/if}
 					</button>
 				{/if}
 				<button

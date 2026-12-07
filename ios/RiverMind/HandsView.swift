@@ -413,65 +413,7 @@ struct HandDetailView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             if let detail = model.open, detail.hand.handID == handID {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(HandWords.meta(detail.hand))
-                        .kitFont(Metrics.textS)
-                        .foregroundStyle(Palette.paperShade.text)
-                        .accessibilityIdentifier("hand.meta")
-
-                    if let copyStatus {
-                        Label(copyStatus, systemImage: "checkmark.circle.fill")
-                            .kitFont(Metrics.textS)
-                            .foregroundStyle(Palette.greenLight.color)
-                            .accessibilityIdentifier("hand.copyStatus")
-                    }
-                    if let exportError {
-                        Label(exportError, systemImage: "exclamationmark.triangle")
-                            .kitFont(Metrics.textS)
-                            .foregroundStyle(Palette.redLight.color)
-                    }
-
-                    bookmarkCard
-
-                    HandReplayView(
-                        detail: detail,
-                        roomy: true,
-                        client: lobby.client,
-                        lifelikeAvailable: lobby.config?.bots.contains(where: {
-                            $0.kind == "lifelike" && $0.plays(seats: detail.seats.count)
-                        }) == true
-                    ) { actionIndex, bot in
-                        await lobby.startPracticeSetupExtended(
-                            PracticeSetupExtendedRequest(
-                                kind: .replay, bot: bot, handID: detail.hand.handID, actionIndex: actionIndex),
-                            on: table)
-                    }
-                        .padding(12)
-                        .kitFrame(.inset)
-
-                    if detail.hand.practice == true {
-                        Button {
-                            Task { await lobby.startPractice(on: table) }
-                        } label: {
-                            Text(lobby.busy == .practice(bot: nil) ? "Dealing…" : "Practice again")
-                        }
-                        .buttonStyle(.kit(.amber, wide: true))
-                        .disabled(lobby.busy != nil)
-                        .accessibilityIdentifier("hand.practiceAgain")
-                    }
-                    Text("Hand history")
-                        .kitFont(Metrics.textM)
-                        .foregroundStyle(Palette.goldLight.color)
-                    Text(detail.text)
-                        .kitFont(Metrics.textS, design: .monospaced)
-                        .foregroundStyle(Palette.paper.color)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .kitFrame(.inset)
-                        .accessibilityIdentifier("hand.history")
-                }
-                .padding()
+                detailContent(detail)
             } else if let error = model.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Palette.redLight.color)
@@ -480,63 +422,9 @@ struct HandDetailView: View {
                 ProgressView().padding(40)
             }
         }
-        .navigationTitle(
-            model.items.first { $0.handID == handID }.map { "Hand #\($0.handNo)" }
-                ?? (model.open?.hand.handID == handID ? model.open.map { "Hand #\($0.hand.handNo)" } : nil)
-                ?? "Hand"
-        )
+        .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    showingBookmarkEditor = true
-                } label: {
-                    Image(systemName: model.openBookmark != nil ? "bookmark.fill" : "bookmark")
-                }
-                .accessibilityLabel(model.openBookmark != nil ? "Edit bookmark" : "Bookmark hand")
-                .accessibilityIdentifier("hand.bookmarkButton")
-
-                Menu {
-                    ForEach(HandExportFormat.allCases, id: \.self) { format in
-                        Button("Copy \(format.label)") {
-                            Task { await copyExport(format: format) }
-                        }
-                        .accessibilityIdentifier("hand.copy.\(format.rawValue)")
-                    }
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .accessibilityLabel("Copy hand export")
-                .accessibilityIdentifier("hand.copyMenu")
-
-                if let exported = defaultExport {
-                    ShareLink(
-                        item: PersonalHandExportItem(filename: exported.filename, content: exported.content),
-                        preview: SharePreview(exported.filename)
-                    ) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .accessibilityLabel("Share personal export")
-                    .accessibilityIdentifier("hand.shareLink")
-                } else {
-                    Button {
-                        showingExportSheet = true
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .accessibilityLabel("Export hand")
-                    .accessibilityIdentifier("hand.exportButton")
-                }
-
-                Button {
-                    showingExportSheet = true
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("Export formats")
-                .accessibilityIdentifier("hand.exportFormats")
-            }
-        }
+        .toolbar { toolbarItems }
         .sheet(isPresented: $showingBookmarkEditor) {
             BookmarkEditorSheet(
                 initial: model.openBookmark,
@@ -557,6 +445,141 @@ struct HandDetailView: View {
         }
         .kitPage()
         .accessibilityIdentifier("hand.detail")
+    }
+
+    private var navigationTitleText: String {
+        if let item = model.items.first(where: { $0.handID == handID }) {
+            return "Hand #\(item.handNo)"
+        }
+        if let open = model.open, open.hand.handID == handID {
+            return "Hand #\(open.hand.handNo)"
+        }
+        return "Hand"
+    }
+
+    @ViewBuilder private func detailContent(_ detail: HandDetail) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(HandWords.meta(detail.hand))
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.paperShade.text)
+                .accessibilityIdentifier("hand.meta")
+
+            if let copyStatus {
+                Label(copyStatus, systemImage: "checkmark.circle.fill")
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.greenLight.color)
+                    .accessibilityIdentifier("hand.copyStatus")
+            }
+            if let exportError {
+                Label(exportError, systemImage: "exclamationmark.triangle")
+                    .kitFont(Metrics.textS)
+                    .foregroundStyle(Palette.redLight.color)
+            }
+
+            bookmarkCard
+            replaySection(detail)
+
+            if detail.hand.practice == true {
+                Button {
+                    Task { await lobby.startPractice(on: table) }
+                } label: {
+                    Text(lobby.busy == .practice(bot: nil) ? "Dealing…" : "Practice again")
+                }
+                .buttonStyle(.kit(.amber, wide: true))
+                .disabled(lobby.busy != nil)
+                .accessibilityIdentifier("hand.practiceAgain")
+            }
+
+            historySection(detail)
+        }
+        .padding()
+    }
+
+    @ViewBuilder private func replaySection(_ detail: HandDetail) -> some View {
+        let seatCount = detail.seats.count
+        let lifelikeAvailable = lobby.config?.bots.contains(where: {
+            $0.kind == "lifelike" && $0.plays(seats: seatCount)
+        }) == true
+        let replayHandID = detail.hand.handID
+        HandReplayView(
+            detail: detail,
+            roomy: true,
+            client: lobby.client,
+            lifelikeAvailable: lifelikeAvailable
+        ) { actionIndex, bot in
+            await lobby.startPracticeSetupExtended(
+                PracticeSetupExtendedRequest(
+                    kind: .replay, bot: bot, handID: replayHandID, actionIndex: actionIndex),
+                on: table)
+        }
+        .padding(12)
+        .kitFrame(.inset)
+    }
+
+    @ViewBuilder private func historySection(_ detail: HandDetail) -> some View {
+        Text("Hand history")
+            .kitFont(Metrics.textM)
+            .foregroundStyle(Palette.goldLight.color)
+        Text(detail.text)
+            .kitFont(Metrics.textS, design: .monospaced)
+            .foregroundStyle(Palette.paper.color)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .kitFrame(.inset)
+            .accessibilityIdentifier("hand.history")
+    }
+
+    @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                showingBookmarkEditor = true
+            } label: {
+                Image(systemName: model.openBookmark != nil ? "bookmark.fill" : "bookmark")
+            }
+            .accessibilityLabel(model.openBookmark != nil ? "Edit bookmark" : "Bookmark hand")
+            .accessibilityIdentifier("hand.bookmarkButton")
+
+            Menu {
+                ForEach(HandExportFormat.allCases, id: \.self) { format in
+                    Button("Copy \(format.label)") {
+                        Task { await copyExport(format: format) }
+                    }
+                    .accessibilityIdentifier("hand.copy.\(format.rawValue)")
+                }
+            } label: {
+                Image(systemName: "doc.on.doc")
+            }
+            .accessibilityLabel("Copy hand export")
+            .accessibilityIdentifier("hand.copyMenu")
+
+            if let exported = defaultExport {
+                ShareLink(
+                    item: PersonalHandExportItem(filename: exported.filename, content: exported.content),
+                    preview: SharePreview(exported.filename)
+                ) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("Share personal export")
+                .accessibilityIdentifier("hand.shareLink")
+            } else {
+                Button {
+                    showingExportSheet = true
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("Export hand")
+                .accessibilityIdentifier("hand.exportButton")
+            }
+
+            Button {
+                showingExportSheet = true
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("Export formats")
+            .accessibilityIdentifier("hand.exportFormats")
+        }
     }
 
     @ViewBuilder private var bookmarkCard: some View {
