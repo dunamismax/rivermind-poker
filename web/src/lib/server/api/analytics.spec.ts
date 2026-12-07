@@ -3,7 +3,13 @@
 // leaderboards' ranking and pages.
 import { describe, expect, it } from 'vitest';
 import { checkDown, deal, play } from '../engine/testing.ts';
-import { analyticsOf, GRAPH_POINTS, graphOf, type AnalyticsHand } from './analytics.ts';
+import {
+	analyticsOf,
+	deepAnalyticsOf,
+	GRAPH_POINTS,
+	graphOf,
+	type AnalyticsHand
+} from './analytics.ts';
 import type { TotalsGroup } from './hands.ts';
 import { boardPage, MIN_HANDS, PAGE_SIZE, ranked, standings, UNLISTED } from './leaderboard.ts';
 import { positionOf, seatStats, statsFromGroups } from './stats.ts';
@@ -75,6 +81,73 @@ describe('seatStats', () => {
 		});
 		// A hand won without a showdown has no showdown for anyone.
 		expect(state.result?.showdown).toBe(false);
+	});
+
+	it('computes P15.2 leak metrics: cbet, fold-to-cbet, fold-to-3bet, 4-bet, steal, fold-to-steal, limp, check-raise, wwsf, and showdown/non-showdown split', () => {
+		// 6-max button = 0: S3=EP, S4=MP, S5=CO, S0=BTN, S1=SB, S2=BB.
+		// Hand 1: folded to CO (S5) who steals (r300), BTN folds, SB (S1) folds to steal, BB (S2) calls.
+		// Flop: BB checks, CO c-bets 400, BB check-raises to 1200, CO folds.
+		const h1 = play(deal(STACKS, 0), 'S3:f S4:f S5:r300 S0:f S1:f S2:c S2:k S5:b400 S2:r1200 S5:f');
+		expect(seatStats(h1, 5)).toMatchObject({
+			position: 'CO',
+			dealtCount: 6,
+			stealChance: true,
+			steal: true,
+			cbetChance: true,
+			cbet: true,
+			wwsfWon: false,
+			foldedStreet: 1,
+			showdownNet: 0
+		});
+		expect(seatStats(h1, 5).nonShowdownNet).toBe(-700);
+		expect(seatStats(h1, 1)).toMatchObject({
+			position: 'SB',
+			foldToStealChance: true,
+			foldToSteal: true,
+			foldedStreet: 0
+		});
+		expect(seatStats(h1, 2)).toMatchObject({
+			position: 'BB',
+			foldToStealChance: true,
+			foldToSteal: false,
+			foldToCbetChance: true,
+			foldToCbet: false,
+			checkRaiseChances: 1,
+			checkRaises: 1,
+			wwsfWon: true,
+			foldedStreet: null
+		});
+
+		// Hand 2: EP (S3) limps, MP (S4) opens, CO (S5) 3-bets, BTN (S0) 4-bets, SB/BB fold, EP folds, MP folds (facing 4-bet, NOT 3-bet), CO folds.
+		const h2 = play(deal(STACKS, 0), 'S3:c S4:r400 S5:r1200 S0:r3000 S1:f S2:f S3:f S4:f S5:f');
+		expect(seatStats(h2, 3)).toMatchObject({ limpChance: true, limp: true });
+		expect(seatStats(h2, 4)).toMatchObject({
+			limpChance: true,
+			limp: false,
+			foldToThreeBetChance: false
+		});
+		expect(seatStats(h2, 0)).toMatchObject({ fourBetChance: true, fourBet: true });
+
+		// Hand 3: CO (S5) opens, BTN (S0) 3-bets, SB/BB fold, CO folds to 3-bet.
+		const h3 = play(deal(STACKS, 0), 'S3:f S4:f S5:r300 S0:r900 S1:f S2:f S5:f');
+		expect(seatStats(h3, 5)).toMatchObject({
+			stealChance: true,
+			steal: true,
+			foldToThreeBetChance: true,
+			foldToThreeBet: true,
+			fourBetChance: true,
+			fourBet: false
+		});
+
+		// Hand 4: CO opens, BB calls; flop BB checks, CO c-bets, BB folds to c-bet.
+		const h4 = play(deal(STACKS, 0), 'S3:f S4:f S5:r300 S0:f S1:f S2:c S2:k S5:b300 S2:f');
+		expect(seatStats(h4, 2)).toMatchObject({
+			foldToCbetChance: true,
+			foldToCbet: true,
+			checkRaiseChances: 1,
+			checkRaises: 0,
+			foldedStreet: 1
+		});
 	});
 });
 
@@ -150,6 +223,82 @@ describe('analyticsOf', () => {
 		expect(points[0]).toEqual({ hand: 0, net: 0, bb: 0 });
 		expect(points.at(-1)?.hand).toBe(2_345);
 		expect(points.at(-1)?.net).toBe(many.reduce((n, h) => n + h.net, 0));
+	});
+
+	it('aggregates deep leak stats, blue/red/EV curves, AFq, and HU vs ring BTN splits', () => {
+		const oldest = [
+			row(1, 500, {
+				position: 'BTN',
+				dealtCount: 2,
+				streetSeen: 3,
+				showdown: true,
+				showdownWon: true,
+				allInEvNet: 320,
+				showdownNet: 500,
+				nonShowdownNet: 0,
+				stealChance: true,
+				steal: true,
+				cbetChance: true,
+				cbet: true,
+				wwsfWon: true,
+				bets: [1, 1, 0],
+				calls: [0, 0, 0],
+				foldedStreet: null
+			}),
+			row(2, -200, {
+				position: 'BTN',
+				dealtCount: 6,
+				streetSeen: 1,
+				showdown: false,
+				allInEvNet: -200,
+				showdownNet: 0,
+				nonShowdownNet: -200,
+				limpChance: true,
+				limp: true,
+				foldToCbetChance: true,
+				foldToCbet: true,
+				checkRaiseChances: 1,
+				checkRaises: 0,
+				bets: [0, 0, 0],
+				calls: [0, 0, 0],
+				foldedStreet: 1
+			})
+		];
+		const deep = deepAnalyticsOf([...oldest].reverse(), stats);
+		expect(deep.all_in_ev_net).toBe(120);
+		expect(deep.all_in_ev_bb).toBe(1.2);
+		expect(deep.showdown_net).toBe(500);
+		expect(deep.non_showdown_net).toBe(-200);
+		expect(deep.showdown_net + deep.non_showdown_net).toBe(300);
+		expect(deep.cbet).toBe(100);
+		expect(deep.fold_to_cbet).toBe(100);
+		expect(deep.steal).toBe(100);
+		expect(deep.limp).toBe(100);
+		expect(deep.wwsf).toBe(50);
+		expect(deep.check_raise).toBe(0);
+		// 2 bets, 0 calls, 1 postflop fold -> AFq = 2/3 = 66.7%
+		expect(deep.afq).toBe(66.7);
+		expect(deep.streets[0]).toMatchObject({ street: 'flop', bets: 1, calls: 0, folds: 1, afq: 50 });
+		// HU BTN vs 6/9-max BTN split cleanly
+		expect(deep.hu_positions.find((p) => p.position === 'BTN')).toMatchObject({
+			hands: 1,
+			net: 500
+		});
+		expect(deep.ring_positions.find((p) => p.position === 'BTN')).toMatchObject({
+			hands: 1,
+			net: -200
+		});
+		expect(deep.positions.find((p) => p.position === 'BTN')).toMatchObject({
+			hands: 2,
+			net: 300
+		});
+		expect(deep.graph.at(-1)).toMatchObject({
+			hand: 2,
+			net: 300,
+			ev_net: 120,
+			showdown_net: 500,
+			non_showdown_net: -200
+		});
 	});
 });
 

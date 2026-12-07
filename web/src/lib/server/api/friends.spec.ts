@@ -3,6 +3,7 @@
 // and mutes (P4.5), invites that open private tables, and the leaderboards' listing.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
+import { publicRef } from './auth.ts';
 import { FRIENDLESS } from './api.ts';
 import { MAX_FRIENDS, MemoryFriends } from './friends.ts';
 import { UNLISTED } from './leaderboard.ts';
@@ -64,13 +65,24 @@ describe('friends', () => {
 		expect((await friends(ann)).friends).toMatchObject([
 			{ name: 'Bo_B', status: 'friends', presence: 'offline', table_name: null }
 		]);
-		// At a public table Bo is playing there.
+		// At a public table Bo is playing there with both table_name and table_id (P14.2).
 		const boTable = await bo.newTable(6, 'calling_station');
 		await server.settle();
 		expect((await friends(ann)).friends[0]).toMatchObject({
 			presence: 'playing',
-			table_name: server.runner(boTable).name
+			table_name: server.runner(boTable).name,
+			table_id: boTable
 		});
+		// At a private table, table_name and table_id stay hidden (null).
+		const boPrivate = await bo.newTable(2, 'calling_station', { private: true });
+		await server.runner(boTable).leave(bo.playerId);
+		await server.settle();
+		expect((await friends(ann)).friends[0]).toMatchObject({
+			presence: 'playing',
+			table_name: null,
+			table_id: null
+		});
+		expect(boPrivate).toBeTruthy();
 		// Ann unfriends; Bo's list empties too.
 		const annRef = (await friends(bo)).friends[0].ref;
 		expect(
@@ -154,6 +166,35 @@ describe('friends', () => {
 		expect((await friends(bo)).friends).toEqual([]);
 		expect((await bo.request('POST', '/api/friends', { username: 'Ann_A' })).status).toBe(404);
 		expect((await bo.request('GET', '/api/players/Ann_A')).status).toBe(404);
+	});
+
+	it('sends friend requests by seat public ref alongside username (P14.2)', async () => {
+		const ann = await account('Ann_A');
+		const bo = await account('Bo_B');
+		const guest = await Player.create(server);
+		const boRef = publicRef(bo.playerId);
+		const annRef = publicRef(ann.playerId);
+		const guestRef = publicRef(guest.playerId);
+
+		// Invalid ref -> 400; self ref -> 400; guest without username -> 400
+		expect((await ann.request('POST', '/api/friends', { ref: 'not-hex' })).status).toBe(400);
+		expect((await ann.request('POST', '/api/friends', { ref: annRef })).status).toBe(400);
+		expect((await ann.request('POST', '/api/friends', { ref: guestRef })).status).toBe(400);
+
+		// Adding a named account by ref works (even when seated at a table or via Site.playerByRef)
+		await bo.newTable(2, 'calling_station');
+		await server.settle();
+		const sent = await ann.request('POST', '/api/friends', { ref: boRef });
+		expect(sent.status).toBe(201);
+		expect(((await sent.json()) as p.FriendsResponse).friends).toMatchObject([
+			{ ref: boRef, name: 'Bo_B', status: 'outgoing' }
+		]);
+		// Bo accepting by sending ann's ref completes the friendship
+		const accepted = await bo.request('POST', '/api/friends', { ref: annRef });
+		expect(accepted.status).toBe(200);
+		expect(((await accepted.json()) as p.FriendsResponse).friends).toMatchObject([
+			{ ref: annRef, name: 'Ann_A', status: 'friends' }
+		]);
 	});
 });
 

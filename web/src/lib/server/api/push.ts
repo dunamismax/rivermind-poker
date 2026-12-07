@@ -56,6 +56,17 @@ export interface Notice {
 	tag: string;
 }
 
+/** Build a turn-clock push notification deep-linked to `/?table=<table_id>` (P13.4). */
+export function turnNotice(tableId: string, tableName: string, seconds: number): Notice {
+	return {
+		kind: 'turn',
+		title: `Your turn at ${tableName}`,
+		body: `About ${seconds} seconds left to act.`,
+		url: `/?table=${encodeURIComponent(tableId)}`,
+		tag: `turn-${tableId}`
+	};
+}
+
 /** The most subscriptions one player keeps; the oldest goes when another is added. */
 export const MAX_SUBSCRIPTIONS = 10;
 /** The least time between two notifications of one kind to one player, in seconds. */

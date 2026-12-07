@@ -235,7 +235,8 @@ describe('push over the API', () => {
 		expect(device.open(service.sent[0].body)).toMatchObject({
 			kind: 'turn',
 			title: expect.stringContaining('Your turn at'),
-			body: 'About 10 seconds left to act.'
+			body: 'About 10 seconds left to act.',
+			url: `/?table=${encodeURIComponent(tableId)}`
 		});
 	});
 });

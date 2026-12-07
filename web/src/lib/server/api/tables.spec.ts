@@ -9,7 +9,7 @@ import { replayRecord } from '../engine/history.ts';
 import { addressTag, DEFAULT_LIMITS, REACTIONS, type Limits } from './safety.ts';
 import { publicRef } from './auth.ts';
 import { seatOf } from './hands.ts';
-import { CLOSE_TRY_AGAIN } from './tables.ts';
+import { CLOSE_TRY_AGAIN, MAX_SEATED_MESSAGE, MAX_SEATED_TABLES } from './tables.ts';
 import {
 	Player,
 	SECRET,
@@ -476,5 +476,89 @@ describe('hand histories from the table', () => {
 		expect(stats.practice_hands).toBe(0);
 		expect(stats.vpip).not.toBeNull();
 		expect((await server.request('GET', '/api/stats')).status).toBe(401);
+		// P15.2 stats/analytics filter validation
+		expect(
+			(await alice.request('GET', '/api/stats?window=24h&size=6max&opponents=bots')).status
+		).toBe(200);
+		expect(
+			(await alice.request('GET', '/api/analytics?window=7d&stakes=50/100&size=hu')).status
+		).toBe(200);
+		expect((await alice.request('GET', '/api/stats?window=99d')).status).toBe(400);
+		expect((await alice.request('GET', '/api/analytics?size=10max')).status).toBe(400);
+		expect((await alice.request('GET', '/api/analytics?opponents=aliens')).status).toBe(400);
+	});
+});
+
+describe('multi-tabling concurrent seated cap (P13.4)', () => {
+	it('enforces a cap of 4 seated wallet/tournament tables across HTTP and sockets without blocking practice or spectating', async () => {
+		const server = await serve({ seed: 134 });
+		const alice = await Player.create(server);
+		const host = await Player.create(server);
+		// Give Alice enough chips for 5 buy-ins
+		await server.site.wallet.credit(alice.playerId, 50_000, 'grant', null);
+
+		const created: string[] = [];
+		for (let i = 0; i < MAX_SEATED_TABLES; i++) {
+			created.push(await newTable(alice, { seats: 2, bots: null, buy_in: 4_000 }));
+		}
+		expect(created).toHaveLength(4);
+
+		// 5th table creation over HTTP is refused cleanly with 409
+		const fifthCreate = await alice.request('POST', '/api/tables', {
+			seats: 2,
+			bots: null,
+			buy_in: 4_000
+		});
+		expect(fifthCreate.status).toBe(409);
+		expect(((await fifthCreate.json()) as p.HttpError).detail).toBe(MAX_SEATED_MESSAGE);
+
+		// 5th table sit via HTTP /seat or /quick-seat is refused cleanly
+		const hostTable = await newTable(host, { seats: 6, bots: null, buy_in: 4_000 });
+		const fifthSeat = await alice.request('POST', `/api/tables/${hostTable}/seat`, {
+			buy_in: 4_000
+		});
+		expect(fifthSeat.status).toBe(409);
+		expect(((await fifthSeat.json()) as p.HttpError).detail).toBe(MAX_SEATED_MESSAGE);
+
+		const fifthQuick = await alice.request('POST', '/api/quick-seat', { seats: 6, buy_in: 4_000 });
+		expect(fifthQuick.status).toBe(409);
+		expect(((await fifthQuick.json()) as p.HttpError).detail).toBe(MAX_SEATED_MESSAGE);
+
+		// 5th tournament registration / creation is refused cleanly
+		const fifthTourney = await alice.request('POST', '/api/tournaments', {
+			seats: 6,
+			buy_in: 0,
+			level_seconds: 180,
+			bots: 'heuristic'
+		});
+		expect(fifthTourney.status).toBe(409);
+		expect(((await fifthTourney.json()) as p.HttpError).detail).toBe(MAX_SEATED_MESSAGE);
+
+		// Across a second WebSocket connection: spectating (join_table) IS allowed, but sitting IS refused!
+		const ws1 = await alice.socket();
+		const ws2 = await alice.socket();
+		await ws1.join(created[0]);
+		await ws2.join(hostTable); // Spectating 5th table succeeds!
+		ws2.send({ type: 'sit', table_id: hostTable, seat: 1, buy_in: 4_000 });
+		const refused = await ws2.error();
+		expect(refused).toMatchObject({
+			code: 'bad_request',
+			table_id: hostTable,
+			message: MAX_SEATED_MESSAGE
+		});
+
+		// Practice table is NEVER blocked by the 4-table cap!
+		const practice = await alice.request('POST', '/api/practice', {});
+		expect(practice.status).toBe(200);
+
+		// Leaving one seated table unlocks sitting at the 5th table
+		await server.runner(created[0]).leave(alice.playerId);
+		await server.settle();
+		const nowAllowed = await alice.request('POST', `/api/tables/${hostTable}/seat`, {
+			buy_in: 4_000
+		});
+		expect(nowAllowed.status).toBe(200);
+		ws1.close();
+		ws2.close();
 	});
 });

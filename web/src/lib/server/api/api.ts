@@ -42,7 +42,28 @@ import {
 	exportSingleHand,
 	type ExportFormat
 } from './hand-export.ts';
-import { POSITIONS, type Position } from './stats.ts';
+import {
+	POSITIONS,
+	STATS_OPPONENTS,
+	STATS_SIZES,
+	STATS_WINDOW_SECONDS,
+	STATS_WINDOWS,
+	type Position,
+	type StatsFilter,
+	type StatsOpponents,
+	type StatsSize,
+	type StatsWindow
+} from './stats.ts';
+import {
+	isPlayerNoteTag,
+	isValidPublicRef,
+	MAX_NOTE_IMPORT,
+	MAX_NOTE_LENGTH,
+	normalizePublicRef,
+	PLAYER_NOTE_TAGS,
+	type NoteImportInput,
+	type PlayerNoteTag
+} from './notes.ts';
 import { analyzeHandRecord } from '../bots/coach.ts';
 import { usernameChangeAt } from './accounts.ts';
 import { SignInFailed } from './google.ts';
@@ -70,7 +91,6 @@ import {
 	QuickSeatRequest,
 	RelationRequest,
 	FriendInviteRequest,
-	FriendRequest,
 	ListedRequest,
 	ReloadRequest,
 	ReportRequest,
@@ -311,6 +331,196 @@ async function parseBookmarkBody(request: Request): Promise<{ tags: string[]; no
 	return { tags, note };
 }
 
+/** Parse and validate `GET /api/stats` and `GET /api/analytics` query filters (P15.2). */
+function parseStatsFilter(params: URLSearchParams, now: number): StatsFilter | undefined {
+	let window: StatsWindow | undefined;
+	let since: number | null | undefined;
+	const rawWindow = params.get('window');
+	if (rawWindow !== null && rawWindow.trim() !== '') {
+		const normalized = rawWindow.trim().toLowerCase();
+		if (!(STATS_WINDOWS as readonly string[]).includes(normalized)) {
+			throw new HttpError(400, `window must be one of ${STATS_WINDOWS.join(', ')}.`);
+		}
+		window = normalized as StatsWindow;
+		const seconds = STATS_WINDOW_SECONDS[window];
+		since = seconds === null ? null : now - seconds;
+	}
+
+	let stakesSmall: number | null | undefined;
+	let stakesBig: number | null | undefined;
+	const rawStakes = params.get('stakes');
+	if (rawStakes !== null && rawStakes.trim() !== '') {
+		const parts = rawStakes.trim().split('/');
+		const parsePositive = (s: string) => {
+			if (!/^[0-9]+$/.test(s)) return null;
+			const n = Number(s);
+			return Number.isSafeInteger(n) && n > 0 ? n : null;
+		};
+		if (parts.length === 1) {
+			const big = parsePositive(parts[0]);
+			if (big === null) {
+				throw new HttpError(400, 'stakes must be a positive big blind or small/big pair.');
+			}
+			stakesBig = big;
+		} else if (parts.length === 2) {
+			const small = parsePositive(parts[0]);
+			const big = parsePositive(parts[1]);
+			if (small === null || big === null) {
+				throw new HttpError(400, 'stakes must be a positive big blind or small/big pair.');
+			}
+			stakesSmall = small;
+			stakesBig = big;
+		} else {
+			throw new HttpError(400, 'stakes must be a positive big blind or small/big pair.');
+		}
+	}
+
+	let size: StatsSize | undefined;
+	const rawSize = params.get('size');
+	if (rawSize !== null && rawSize.trim() !== '') {
+		const normalized = rawSize.trim().toLowerCase().replace('-', '');
+		if (!(STATS_SIZES as readonly string[]).includes(normalized)) {
+			throw new HttpError(400, `size must be one of ${STATS_SIZES.join(', ')}.`);
+		}
+		size = normalized as StatsSize;
+	}
+
+	let opponents: StatsOpponents | undefined;
+	const rawOpponents = params.get('opponents');
+	if (rawOpponents !== null && rawOpponents.trim() !== '') {
+		const normalized = rawOpponents.trim().toLowerCase();
+		if (!(STATS_OPPONENTS as readonly string[]).includes(normalized)) {
+			throw new HttpError(400, `opponents must be one of ${STATS_OPPONENTS.join(', ')}.`);
+		}
+		opponents = normalized as StatsOpponents;
+	}
+
+	if (
+		window === undefined &&
+		stakesSmall === undefined &&
+		stakesBig === undefined &&
+		size === undefined &&
+		opponents === undefined
+	) {
+		return undefined;
+	}
+	return { window, since, stakesSmall, stakesBig, size, opponents };
+}
+
+/** Parse and validate `PUT /api/notes/:ref` body (P14.2). */
+async function parseNoteBody(
+	request: Request
+): Promise<{ tag: PlayerNoteTag | null; note: string }> {
+	const text = await request.text();
+	if (!text.trim()) return { tag: null, note: '' };
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		throw new HttpError(400, 'Invalid JSON body.');
+	}
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		throw new HttpError(400, 'Note body must be a JSON object.');
+	}
+	const obj = parsed as Record<string, unknown>;
+	let tag: PlayerNoteTag | null = null;
+	if (obj.tag !== undefined && obj.tag !== null && obj.tag !== '') {
+		if (!isPlayerNoteTag(obj.tag)) {
+			throw new HttpError(400, `tag must be one of ${PLAYER_NOTE_TAGS.join(', ')} or null.`);
+		}
+		tag = obj.tag;
+	}
+	let note = '';
+	if (obj.note !== undefined && obj.note !== null) {
+		if (typeof obj.note !== 'string') throw new HttpError(400, 'note must be a string.');
+		if ([...obj.note].length > MAX_NOTE_LENGTH) {
+			throw new HttpError(400, `note must be at most ${MAX_NOTE_LENGTH} characters.`);
+		}
+		note = obj.note;
+	}
+	return { tag, note };
+}
+
+/** Parse and validate `POST /api/notes/import` body for guest-to-account bulk claim (P14.2). */
+async function parseNoteImportBody(
+	request: Request
+): Promise<{ notes: NoteImportInput[]; overwrite: boolean }> {
+	const text = await request.text();
+	if (!text.trim()) throw new HttpError(400, 'Invalid request body: body: Field required');
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		throw new HttpError(400, 'Invalid JSON body.');
+	}
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		throw new HttpError(400, 'Import body must be a JSON object.');
+	}
+	const obj = parsed as Record<string, unknown>;
+	if (!Array.isArray(obj.notes)) throw new HttpError(400, 'notes must be an array.');
+	if (obj.notes.length > MAX_NOTE_IMPORT) {
+		throw new HttpError(400, `At most ${MAX_NOTE_IMPORT} notes may be imported at once.`);
+	}
+	const overwrite = obj.overwrite === true;
+	const notes: NoteImportInput[] = [];
+	for (const entry of obj.notes) {
+		if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+			throw new HttpError(400, 'Each note entry must be an object.');
+		}
+		const item = entry as Record<string, unknown>;
+		if (typeof item.ref !== 'string' || !isValidPublicRef(item.ref.trim())) {
+			throw new HttpError(400, 'Each note entry must have a valid 16-character hex ref.');
+		}
+		let tag: PlayerNoteTag | null = null;
+		if (item.tag !== undefined && item.tag !== null && item.tag !== '') {
+			if (!isPlayerNoteTag(item.tag)) {
+				throw new HttpError(400, `tag must be one of ${PLAYER_NOTE_TAGS.join(', ')} or null.`);
+			}
+			tag = item.tag;
+		}
+		let note = '';
+		if (item.note !== undefined && item.note !== null) {
+			if (typeof item.note !== 'string') throw new HttpError(400, 'note must be a string.');
+			if ([...item.note].length > MAX_NOTE_LENGTH) {
+				throw new HttpError(400, `note must be at most ${MAX_NOTE_LENGTH} characters.`);
+			}
+			note = item.note;
+		}
+		notes.push({ ref: normalizePublicRef(item.ref.trim()), tag, note });
+	}
+	return { notes, overwrite };
+}
+
+/** Parse `POST /api/friends` body supporting `{ username }` or `{ ref }` (P11.4, P14.2). */
+async function parseFriendTarget(
+	request: Request
+): Promise<{ username: string | null; ref: string | null }> {
+	const text = await request.text();
+	if (!text.trim()) throw new HttpError(400, 'Invalid request body: body: Field required');
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		throw new HttpError(400, 'Invalid request body: body: Invalid JSON');
+	}
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		throw new HttpError(400, 'Invalid request body: body: Input should be a valid dictionary');
+	}
+	const obj = parsed as Record<string, unknown>;
+	const rawUser = obj.username;
+	const rawRef = obj.ref;
+	if (rawRef !== undefined && rawRef !== null && rawRef !== '') {
+		if (typeof rawRef !== 'string' || !isValidPublicRef(rawRef.trim())) {
+			throw new HttpError(400, 'Invalid request body: ref: expected a 16-character hex reference');
+		}
+		return { username: null, ref: normalizePublicRef(rawRef.trim()) };
+	}
+	if (typeof rawUser !== 'string' || rawUser.length > 64) {
+		throw new HttpError(400, 'Invalid request body: username: Field required');
+	}
+	return { username: rawUser, ref: null };
+}
+
 /** What the server knows about a request besides the request itself. */
 export interface RequestInfo {
 	/** The socket's remote address, before any `X-Forwarded-For`. */
@@ -548,6 +758,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			record = await site.players.create();
 			created = true;
 		}
+		site.remember(record);
 		const headers: Record<string, string> = {};
 		if (!current || now - current.issued > RENEW_AFTER_SECONDS) {
 			const secure = cookieIsSecure(new URL(request.url), request.headers.get('host'));
@@ -854,16 +1065,18 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		});
 	};
 
-	/** The player's competitive stats, from their hands at wallet tables (P6.2). */
+	/** The player's competitive stats, from their hands at wallet tables (P6.2, P15.2). */
 	const stats: Route = async (request) => {
+		const filter = parseStatsFilter(new URL(request.url).searchParams, site.clock());
 		const player = await readerOf(request);
-		return json(await site.hands.stats(player.playerId));
+		return json(await site.hands.stats(player.playerId, undefined, filter));
 	};
 
-	/** The player's deeper figures, from the same hands as their stats (P11.3). */
+	/** The player's deeper figures, from the same hands as their stats (P11.3, P15.2). */
 	const analytics: Route = async (request) => {
+		const filter = parseStatsFilter(new URL(request.url).searchParams, site.clock());
 		const player = await readerOf(request);
-		return json(await site.hands.analytics(player.playerId));
+		return json(await site.hands.analytics(player.playerId, undefined, filter));
 	};
 
 	/** A page of a leaderboard, and where the player stands on it (P11.3). */
@@ -988,14 +1201,18 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 
 	async function friendsResponse(player: PlayerRecord): Promise<p.FriendsResponse> {
 		const blocks = await site.safety.blocksInvolving(player.playerId);
-		const friends: p.Friend[] = [];
+		const friends: (p.Friend & { table_id: string | null })[] = [];
 		for (const link of await site.friends.links(player.playerId)) {
 			if (blocks.has(link.otherId)) continue;
 			const other = await site.player(link.otherId);
 			if (!other) continue;
 			const where =
 				link.status === 'friends'
-					? (tables?.presence(link.otherId) ?? { presence: 'offline' as const, tableName: null })
+					? (tables?.presence(link.otherId) ?? {
+							presence: 'offline' as const,
+							tableName: null,
+							tableId: null
+						})
 					: null;
 			friends.push({
 				ref: publicRef(link.otherId),
@@ -1003,7 +1220,8 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 				status: link.status,
 				since: link.since,
 				presence: where?.presence ?? null,
-				table_name: where?.tableName ?? null
+				table_name: where?.tableName ?? null,
+				table_id: where?.tableId ?? null
 			});
 		}
 		const invites =
@@ -1030,19 +1248,31 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return json(await friendsResponse(player), 200, { 'cache-control': 'no-store' });
 	};
 
-	/** Ask someone to be friends by their username, or accept their request (P11.4). */
+	/** Ask someone to be friends by their username or seat public ref, or accept their request (P11.4, P14.2). */
 	const askFriend: Route = async (request) => {
-		const asked = await body(request, FriendRequest);
+		const asked = await parseFriendTarget(request);
 		const player = await playerOf(request);
 		const unable = await friendlessBecause(player);
 		if (unable) throw new HttpError(403, unable);
-		const other = await site.players.byUsername(asked.username.trim());
+		let other: PlayerRecord | null = null;
+		if (asked.ref !== null) {
+			const seatedId = tables?.playerIdByRef(asked.ref) ?? null;
+			other = seatedId ? await site.player(seatedId) : await site.playerByRef(asked.ref);
+		} else if (asked.username !== null) {
+			other = await site.players.byUsername(asked.username.trim());
+		}
 		const blocks = await site.safety.blocksInvolving(player.playerId);
 		if (!other || blocks.has(other.playerId)) {
-			throw new HttpError(404, 'No player has that username.');
+			throw new HttpError(
+				404,
+				asked.ref !== null ? 'No player has that reference.' : 'No player has that username.'
+			);
 		}
 		if (other.playerId === player.playerId) {
 			throw new HttpError(400, 'You cannot be your own friend.');
+		}
+		if (!other.username) {
+			throw new HttpError(400, 'Only signed-in players with a username can be added as friends.');
 		}
 		const outcome = await site.friends.request(player.playerId, other.playerId, site.clock());
 		if (outcome === 'full') {
@@ -1058,6 +1288,50 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			});
 		}
 		return json(await friendsResponse(player), outcome === 'sent' ? 201 : 200);
+	};
+
+	// Private player notes & color tags (P14.2, Q-4: visible ONLY to their author)
+
+	const listNotes: Route = async (request) => {
+		const player = await playerOf(request);
+		const notes = await site.notes.list(player.playerId);
+		return json({ notes }, 200, { 'cache-control': 'no-store' });
+	};
+
+	const saveNote: Route = async (request, [ref]) => {
+		const player = await playerOf(request);
+		if (!isValidPublicRef(ref)) {
+			throw new HttpError(400, 'Invalid player reference.');
+		}
+		const normalized = normalizePublicRef(ref);
+		if (normalized === publicRef(player.playerId)) {
+			throw new HttpError(400, 'You cannot save a note on yourself.');
+		}
+		const { tag, note } = await parseNoteBody(request);
+		const now = site.clock();
+		const result = await site.notes.set(player.playerId, normalized, tag, note, now);
+		if (!result.ok) {
+			throw new HttpError(409, 'You have reached the maximum number of saved player notes.');
+		}
+		return json(result.record ?? { ref: normalized, tag: null, note: '', updated_at: now }, 200, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	const deleteNote: Route = async (request, [ref]) => {
+		const player = await playerOf(request);
+		if (!isValidPublicRef(ref)) {
+			throw new HttpError(400, 'Invalid player reference.');
+		}
+		await site.notes.remove(player.playerId, normalizePublicRef(ref));
+		return new Response(null, { status: 204 });
+	};
+
+	const importNotes: Route = async (request) => {
+		const player = await playerOf(request);
+		const { notes: items, overwrite } = await parseNoteImportBody(request);
+		const notes = await site.notes.importMany(player.playerId, items, site.clock(), overwrite);
+		return json({ notes }, 200, { 'cache-control': 'no-store' });
 	};
 
 	const acceptFriend: Route = async (request, [ref]) => {
@@ -1308,6 +1582,9 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		},
 		{ pattern: /^\/api\/hands\/([^/]+)$/, methods: { GET: hand } },
 		{ pattern: /^\/api\/relations$/, methods: { GET: relations } },
+		{ pattern: /^\/api\/notes$/, methods: { GET: listNotes } },
+		{ pattern: /^\/api\/notes\/import$/, methods: { POST: importNotes } },
+		{ pattern: /^\/api\/notes\/([^/]+)$/, methods: { PUT: saveNote, DELETE: deleteNote } },
 		{ pattern: /^\/api\/friends$/, methods: { GET: friendList, POST: askFriend } },
 		{ pattern: /^\/api\/friends\/invites\/([^/]+)$/, methods: { DELETE: dismissInvite } },
 		{ pattern: /^\/api\/friends\/([^/]+)\/accept$/, methods: { POST: acceptFriend } },
@@ -1336,6 +1613,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const player = await playerOf(request);
 			if (asked.kind === 'mtt') {
 				// A multi-table tournament has no table till it starts (P11.6).
+				tables.checkSeatedLimit(player.playerId);
 				const mtt = await tables.mtts.create(player, asked);
 				const response: p.NewTableResponse = { table_id: mtt.id, seat: 0, invite: mtt.invite };
 				return json(response, 201);
@@ -1362,6 +1640,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const asked = await body(request, TournamentRegisterRequest);
 			const player = await playerOf(request);
 			if (tableId.startsWith(MTT_PREFIX)) {
+				tables.checkSeatedLimit(player.playerId, tableId);
 				const state = await tables.mtts.register(player, tableId, asked.invite);
 				const response: p.NewTableResponse = { table_id: tableId, seat: 0, invite: state.invite };
 				return json(response);
@@ -1425,6 +1704,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const asked = await body(request, SeatRequest);
 			const player = await playerOf(request);
 			if (tableId.startsWith(MTT_PREFIX) && !asked.hold_only) {
+				tables.checkSeatedLimit(player.playerId, tableId);
 				await tables.mtts.register(player, tableId, asked.invite);
 				const response: p.SeatResponse = { table_id: tableId, seat: 0, seated: true, hold: null };
 				return json(response);

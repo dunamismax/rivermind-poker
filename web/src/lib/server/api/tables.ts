@@ -76,6 +76,8 @@ import type { PlayerRecord } from './players.ts';
 import { PROTOCOL_VERSION } from './protocol.ts';
 import { REACTIONS, type Reaction, type RelationKind } from './safety.ts';
 import { PRACTICE_BLINDS, sizes, STAKES, type Site } from './site.ts';
+import { normalizePublicRef } from './notes.ts';
+import { turnNotice } from './push.ts';
 import { commas } from './time.ts';
 import { tableEvents, tableSummary, tableView, yourHold } from './views.ts';
 import { Mtts } from './mtt.ts';
@@ -83,6 +85,11 @@ import { creditsFor, InsufficientChips, type Credit } from './wallet.ts';
 import type { LedgerKind } from '../db/schema.ts';
 
 export const MAX_SUBSCRIPTIONS = 8;
+/** Maximum concurrent wallet/tournament tables one player may sit at across all sockets (P13.4). */
+export const MAX_SEATED_TABLES = 4;
+/** User-facing refusal when a player attempts to sit at a 5th concurrent wallet/tournament table (P13.4). */
+export const MAX_SEATED_MESSAGE =
+	'You can play at most 4 tables at once. Leave a table before sitting at another.';
 /** A turn's push notification goes this many seconds before it runs out (P11.5). */
 export const TURN_ALERT_SECONDS = 10;
 /** Messages a socket may have waiting to be written before it is dropped as not reading. */
@@ -360,13 +367,10 @@ export class Tables {
 			const turn = runner.table.turn;
 			if (turn === null || turn.seq !== seq || runner.table.seatOf(playerId) !== seat) return;
 			if (!this.away(runner.tableId, playerId)) return;
-			void this.site.push.notify(playerId, {
-				kind: 'turn',
-				title: `Your turn at ${runner.name}`,
-				body: `About ${TURN_ALERT_SECONDS} seconds left to act.`,
-				url: '/',
-				tag: `turn-${runner.tableId}`
-			});
+			void this.site.push.notify(
+				playerId,
+				turnNotice(runner.tableId, runner.name, TURN_ALERT_SECONDS)
+			);
 		});
 	}
 
@@ -627,7 +631,10 @@ export class Tables {
 	/** Without a database: pay departing chips back to the wallets (practice chips stay at the table). */
 	private async cashOut(runner: TableRunner): Promise<void> {
 		const departures = runner.table.drainDepartures();
-		for (const result of runner.takeTournamentResults()) this.site.tournaments.add(result);
+		for (const result of runner.takeTournamentResults()) {
+			this.site.tournaments.add(result);
+			this.site.invalidateTournamentBoard();
+		}
 		const credits =
 			runner.practice !== null || runner.tournament !== null
 				? []
@@ -932,12 +939,54 @@ export class Tables {
 		return requested;
 	}
 
+	/**
+	 * Count concurrent wallet and tournament tables `playerId` is seated at, holding a seat
+	 * at, or registered for across all WebSocket connections (P13.4). Practice tables and
+	 * spectating never count. `excludeId` avoids double-counting the target table itself.
+	 */
+	seatedTableCount(playerId: string, excludeId: string | null = null): number {
+		let count = 0;
+		for (const runner of this.openTables()) {
+			if (runner.practice !== null || runner.tableId === excludeId) continue;
+			if (runner.tournament?.status === 'finished') continue;
+			const seat = runner.table.seatOf(playerId);
+			const seated = seat !== null && !runner.table.seats[seat]?.leaving;
+			if (seated || runner.table.reservationOf(playerId) !== null) count += 1;
+		}
+		for (const state of this.mtts.states.values()) {
+			if (state.status !== 'registering' || state.id === excludeId) continue;
+			if (state.registered.some((e) => e.player_id === playerId)) count += 1;
+		}
+		return count;
+	}
+
+	/** Enforce the server-side concurrent seated table cap (P13.4); throws HTTP 409 when full. */
+	checkSeatedLimit(playerId: string, excludeId: string | null = null): void {
+		if (this.seatedTableCount(playerId, excludeId) >= MAX_SEATED_TABLES) {
+			throw new HttpError(409, MAX_SEATED_MESSAGE);
+		}
+	}
+
+	/** Resolve a currently seated human player's id from their 16-char public ref (P14.2). */
+	playerIdByRef(ref: string): string | null {
+		const target = normalizePublicRef(ref);
+		for (const runner of this.openTables()) {
+			for (const [, player] of runner.table.players()) {
+				if (player.bot === null && publicRef(player.playerId) === target) {
+					return player.playerId;
+				}
+			}
+		}
+		return null;
+	}
+
 	/** Start a table with the player in seat 0. Resolves to its id, the seat and any invite code. */
 	async createTable(
 		player: PlayerRecord,
 		request: Required<p.NewTableRequest>
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		this.checkSeatedLimit(player.playerId);
 		const kinds = Object.keys(this.bots);
 		if (request.bots !== null && !Object.hasOwn(this.bots, request.bots)) {
 			throw new HttpError(400, `bots must be one of ${pythonList([...kinds].sort())} or null`);
@@ -1004,6 +1053,7 @@ export class Tables {
 		request: Required<p.NewTournamentRequest>
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		this.checkSeatedLimit(player.playerId);
 		if (!Number.isInteger(request.seats) || request.seats < 2 || request.seats > 9) {
 			throw new HttpError(400, 'seats must be 2 to 9');
 		}
@@ -1066,6 +1116,7 @@ export class Tables {
 		const playerId = player.playerId;
 		const mine = runner.table.seatOf(playerId);
 		if (mine !== null) return mine;
+		this.checkSeatedLimit(playerId, runner.tableId);
 		const free = runner.table.freeSeats();
 		if (!free.length) throw new HttpError(409, 'That tournament is full.');
 		const blocks = await this.site.safety.blocksInvolving(playerId);
@@ -1502,22 +1553,32 @@ export class Tables {
 	}
 
 	/**
-	 * Where a person is, for their friends (P11.4): at a wallet table, with its name unless
-	 * it is private; on the site, with a socket open; or away.
+	 * Where a person is, for their friends (P11.4, P14.2): at a wallet table, with its name
+	 * and id unless it is private; on the site, with a socket open; or away.
 	 */
-	presence(playerId: string): { presence: p.Presence; tableName: string | null } {
+	presence(playerId: string): {
+		presence: p.Presence;
+		tableName: string | null;
+		tableId: string | null;
+	} {
 		for (const runner of this.openTables()) {
 			if (runner.practice !== null) continue;
 			for (const [, player] of runner.table.players()) {
 				if (player.playerId === playerId) {
-					return { presence: 'playing', tableName: runner.private ? null : runner.name };
+					return {
+						presence: 'playing',
+						tableName: runner.private ? null : runner.name,
+						tableId: runner.private ? null : runner.tableId
+					};
 				}
 			}
 		}
 		for (const connection of this.connections) {
-			if (connection.playerId === playerId) return { presence: 'online', tableName: null };
+			if (connection.playerId === playerId) {
+				return { presence: 'online', tableName: null, tableId: null };
+			}
 		}
-		return { presence: 'offline', tableName: null };
+		return { presence: 'offline', tableName: null, tableId: null };
 	}
 
 	/**
@@ -1628,6 +1689,7 @@ export class Tables {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		const tableId = runner.tableId;
 		const playerId = player.playerId;
+		this.checkSeatedLimit(playerId, tableId);
 		const blocks = await this.site.safety.blocksInvolving(playerId);
 		if (
 			runner.table.players().some(([, other]) => blocks.has(other.playerId)) ||
@@ -1701,7 +1763,13 @@ export class Tables {
 			try {
 				return await this.takeSeat(player, runner, null, request.buy_in, false);
 			} catch (error) {
-				if (!(error instanceof HttpError) || error.status !== 409) throw error;
+				if (
+					!(error instanceof HttpError) ||
+					error.status !== 409 ||
+					error.message === MAX_SEATED_MESSAGE
+				) {
+					throw error;
+				}
 			}
 		}
 		let bigBlind = request.big_blind;
@@ -1761,6 +1829,7 @@ export class Tables {
 			return;
 		}
 		if (runner.tournament?.status === 'finished') {
+			this.site.invalidateTournamentBoard();
 			this.closeFinished(runner);
 			return;
 		}
@@ -1855,7 +1924,10 @@ export class Tables {
 			await this.closeStored(tableId, credits, leftover.finished, leftover.results);
 		} else {
 			if (runner !== null) {
-				for (const result of runner.takeTournamentResults()) this.site.tournaments.add(result);
+				for (const result of runner.takeTournamentResults()) {
+					this.site.tournaments.add(result);
+					this.site.invalidateTournamentBoard();
+				}
 				credits.push(...runner.takeTournamentCredits());
 			}
 			for (const credit of credits) {
@@ -2068,6 +2140,9 @@ export class Tables {
 			case 'sit': {
 				if (runner.practice !== null) throw new RequestError('bad_request', PRACTICE_REFUSED);
 				if (runner.tournament !== null) throw new RequestError('bad_request', TOURNAMENT_SEATING);
+				if (this.seatedTableCount(playerId, tableId) >= MAX_SEATED_TABLES) {
+					throw new RequestError('bad_request', MAX_SEATED_MESSAGE);
+				}
 				const blocks = await this.site.safety.blocksInvolving(playerId);
 				if (runner.table.players().some(([, other]) => blocks.has(other.playerId))) {
 					throw new RequestError('bad_request', 'You cannot sit at that table.');

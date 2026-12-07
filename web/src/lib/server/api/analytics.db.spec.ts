@@ -15,6 +15,9 @@ import { TableStore, type FinishedHand } from '../table/store.ts';
 import { playerAnalytics } from './analytics.ts';
 import { DatabaseHands, fillSeatStats, seatRecords } from './hands.ts';
 import { DatabasePlayers } from './players.ts';
+import { BOARD_SECONDS, Site } from './site.ts';
+import { playerStats, type StatsFilter } from './stats.ts';
+import { MemoryTournaments } from './tournaments.ts';
 
 const url = testDatabaseUrl();
 
@@ -129,8 +132,26 @@ describe.skipIf(!url)('analytics and leaderboards from stored columns', () => {
 		await db.execute(sql`UPDATE hand_players SET position = NULL, three_bet_chance = NULL,
 			three_bet = NULL, street_seen = NULL, showdown = NULL, showdown_won = NULL, pot = NULL,
 			flop_bets = NULL, flop_calls = NULL, turn_bets = NULL, turn_calls = NULL,
-			river_bets = NULL, river_calls = NULL`);
-		expect((await hands.analytics(PEOPLE[0])).graph).toEqual([{ hand: 0, net: 0, bb: 0 }]);
+			river_bets = NULL, river_calls = NULL, all_in_ev_net = NULL, showdown_net = NULL,
+			non_showdown_net = NULL, dealt_count = NULL, cbet_chance = NULL, cbet = NULL,
+			fold_to_cbet_chance = NULL, fold_to_cbet = NULL, fold_to_3bet_chance = NULL,
+			fold_to_3bet = NULL, four_bet_chance = NULL, four_bet = NULL, steal_chance = NULL,
+			steal = NULL, fold_to_steal_chance = NULL, fold_to_steal = NULL, wwsf_won = NULL,
+			limp_chance = NULL, limp = NULL, check_raise_chances = NULL, check_raises = NULL,
+			folded_street = NULL`);
+		expect((await hands.analytics(PEOPLE[0])).graph).toEqual([
+			{
+				hand: 0,
+				net: 0,
+				bb: 0,
+				ev_net: 0,
+				ev_bb: 0,
+				showdown_net: 0,
+				showdown_bb: 0,
+				non_showdown_net: 0,
+				non_showdown_bb: 0
+			}
+		]);
 		const filled = await fillSeatStats(db, { batch: 7 });
 		expect(filled).toBeGreaterThan(80);
 		expect(filled).toBeLessThanOrEqual(110);
@@ -142,6 +163,110 @@ describe.skipIf(!url)('analytics and leaderboards from stored columns', () => {
 			sql`SELECT count(*)::int AS n FROM hand_players WHERE player_id IS NULL AND street_seen IS NOT NULL`
 		);
 		expect(bots.rows[0].n).toBe(0);
+
+		// Partial P15.2 backfill: clearing ONLY all_in_ev_net..folded_street refills them cleanly.
+		await db.execute(sql`UPDATE hand_players SET all_in_ev_net = NULL, showdown_net = NULL,
+			non_showdown_net = NULL, dealt_count = NULL, cbet_chance = NULL, cbet = NULL,
+			fold_to_cbet_chance = NULL, fold_to_cbet = NULL, fold_to_3bet_chance = NULL,
+			fold_to_3bet = NULL, four_bet_chance = NULL, four_bet = NULL, steal_chance = NULL,
+			steal = NULL, fold_to_steal_chance = NULL, fold_to_steal = NULL, wwsf_won = NULL,
+			limp_chance = NULL, limp = NULL, check_raise_chances = NULL, check_raises = NULL,
+			folded_street = NULL WHERE player_id IS NOT NULL`);
+		expect(await fillSeatStats(db, { batch: 11 })).toBeGreaterThan(80);
+		expect(await Promise.all(PEOPLE.map((id) => hands.analytics(id)))).toEqual(before);
+		expect(await fillSeatStats(db)).toBe(0);
+	});
+
+	it('matches replay across P15.2 query filters (window, stakes, size, opponents)', async () => {
+		await storeHands('wallet-1', false, 180);
+		await storeHands('practice-1', true, 20);
+		const now = Math.floor(Date.now() / 1000);
+		const filters: StatsFilter[] = [
+			{ size: 'hu' },
+			{ size: '6max' },
+			{ size: '9max' },
+			{ opponents: 'humans' },
+			{ opponents: 'bots' },
+			{ window: '24h', since: now - 86_400 },
+			{ window: '24h', since: now + 3_600 },
+			{ stakesBig: 2 },
+			{ stakesSmall: 1, stakesBig: 2 },
+			{ stakesBig: 9999 },
+			{ size: '6max', opponents: 'humans' }
+		];
+		for (const id of PEOPLE) {
+			const played = await hands.played(id, 1_000_000);
+			for (const filter of filters) {
+				const dbStats = await hands.stats(id, undefined, filter);
+				const refStats = playerStats(played, id, undefined, filter);
+				expect(dbStats, `${id} stats ${JSON.stringify(filter)}`).toEqual(refStats);
+				const dbAnalytics = await hands.analytics(id, undefined, filter);
+				const refAnalytics = playerAnalytics(played, id, refStats, undefined, filter);
+				expect(dbAnalytics, `${id} analytics ${JSON.stringify(filter)}`).toEqual(refAnalytics);
+			}
+			// Partition invariant: humans + bots === all
+			const all = await hands.stats(id);
+			const humans = await hands.stats(id, undefined, { opponents: 'humans' });
+			const bots = await hands.stats(id, undefined, { opponents: 'bots' });
+			expect(humans.hands + bots.hands, id).toBe(all.hands);
+			expect(humans.net + bots.net, id).toBe(all.net);
+			// Size partition invariant: hu + 6max + 9max === all
+			const hu = await hands.stats(id, undefined, { size: 'hu' });
+			const six = await hands.stats(id, undefined, { size: '6max' });
+			const nine = await hands.stats(id, undefined, { size: '9max' });
+			expect(hu.hands + six.hands + nine.hands, id).toBe(all.hands);
+		}
+	});
+
+	it('caches the tournament leaderboard cleanly and invalidates on updates (P15.2)', async () => {
+		let now = 10_000;
+		let totalCalls = 0;
+		const memTournaments = new MemoryTournaments();
+		const origTotals = memTournaments.totals.bind(memTournaments);
+		memTournaments.totals = async (since, playerId) => {
+			totalCalls += 1;
+			return origTotals(since, playerId);
+		};
+		const site = new Site({
+			secret: new Uint8Array(32).fill(5),
+			tournaments: memTournaments,
+			clock: () => now
+		});
+		const ann = await site.players.create();
+		await site.accounts.link(ann.playerId, 'google', 'sub-ann');
+		const setRes = await site.setUsername(ann, 'AnnTourney');
+		expect(setRes.ok).toBe(true);
+		const annRec = (await site.player(ann.playerId))!;
+		memTournaments.add({
+			tableId: 't1',
+			playerId: ann.playerId,
+			place: 1,
+			prize: 1000,
+			entrants: 6,
+			buyIn: 200,
+			finishedAt: now
+		});
+
+		const first = await site.tournamentBoard(annRec, 'all');
+		expect(first.entries).toHaveLength(1);
+		expect(first.entries[0]).toMatchObject({ name: 'AnnTourney', net: 800, wins: 1 });
+		expect(totalCalls).toBe(1);
+
+		// Within BOARD_SECONDS, served from cache without calling totals again.
+		now += BOARD_SECONDS - 1;
+		const second = await site.tournamentBoard(annRec, 'all');
+		expect(second.entries).toEqual(first.entries);
+		expect(totalCalls).toBe(1);
+
+		// After TTL expires, refreshes cleanly.
+		now += 2;
+		await site.tournamentBoard(annRec, 'all');
+		expect(totalCalls).toBe(2);
+
+		// Explicit invalidation forces immediate refresh.
+		site.invalidateTournamentBoard();
+		await site.tournamentBoard(annRec, 'all');
+		expect(totalCalls).toBe(3);
 	});
 
 	it('sums wallet hands for the leaderboards, of listed accounts alone', async () => {

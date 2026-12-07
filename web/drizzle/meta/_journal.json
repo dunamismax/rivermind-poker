@@ -99,6 +99,13 @@
       "when": 1796589546174,
       "tag": "0013_hand_studio",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796652732869,
+      "tag": "0014_analytics_and_notes",
+      "breakpoints": true
     }
   ]
 }

@@ -23,6 +23,7 @@ import {
 	bigint,
 	boolean,
 	check,
+	doublePrecision,
 	foreignKey,
 	index,
 	integer,
@@ -72,6 +73,10 @@ export type LedgerKind = (typeof LEDGER_KINDS)[number];
 /** Why one player reported another (P4.5); `voice` is something said in table voice (P4C.8). */
 export const REPORT_REASONS = ['handle', 'abuse', 'collusion', 'other', 'voice'] as const;
 export type ReportReason = (typeof REPORT_REASONS)[number];
+
+/** The six private opponent color tags (P14.2, Q-4: visible only to their author). */
+export const PLAYER_NOTE_TAGS = ['tag', 'lag', 'nit', 'station', 'maniac', 'friend'] as const;
+export type PlayerNoteTag = (typeof PLAYER_NOTE_TAGS)[number];
 
 /** An anonymous player, made on their first visit (P4.1). Their session cookie is signed by the server, so no session rows are stored. */
 export const players = pgTable(
@@ -462,7 +467,33 @@ export const handPlayers = pgTable(
 		 * This seat's dealt hole cards as space-separated card codes (e.g. `'As Kd'`, P15.1),
 		 * projected on write so `GET /api/hands` needs no replay. Null until backfilled.
 		 */
-		holeCards: text('hole_cards')
+		holeCards: text('hole_cards'),
+		/**
+		 * Deep leak analytics & All-in EV columns (P15.2), written with each finished hand
+		 * (`seatStats`) and backfilled for people's rows by `fillSeatStats`.
+		 */
+		allInEvNet: doublePrecision('all_in_ev_net'),
+		showdownNet: chips('showdown_net'),
+		nonShowdownNet: chips('non_showdown_net'),
+		dealtCount: smallint('dealt_count'),
+		cbetChance: boolean('cbet_chance'),
+		cbet: boolean('cbet'),
+		foldToCbetChance: boolean('fold_to_cbet_chance'),
+		foldToCbet: boolean('fold_to_cbet'),
+		foldToThreeBetChance: boolean('fold_to_3bet_chance'),
+		foldToThreeBet: boolean('fold_to_3bet'),
+		fourBetChance: boolean('four_bet_chance'),
+		fourBet: boolean('four_bet'),
+		stealChance: boolean('steal_chance'),
+		steal: boolean('steal'),
+		foldToStealChance: boolean('fold_to_steal_chance'),
+		foldToSteal: boolean('fold_to_steal'),
+		wwsfWon: boolean('wwsf_won'),
+		limpChance: boolean('limp_chance'),
+		limp: boolean('limp'),
+		checkRaiseChances: smallint('check_raise_chances'),
+		checkRaises: smallint('check_raises'),
+		foldedStreet: smallint('folded_street')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_hand_players', columns: [t.handId, t.seatNo] }),
@@ -485,11 +516,20 @@ export const handPlayers = pgTable(
 		index('ix_hand_players_hole_unfilled')
 			.on(t.handId)
 			.where(sql`hole_cards IS NULL AND player_id IS NOT NULL`),
+		// A person's rows stored before P15.2, for `fillSeatStats`; empty once backfilled.
+		index('ix_hand_players_leak_unfilled')
+			.on(t.handId)
+			.where(sql`all_in_ev_net IS NULL AND player_id IS NOT NULL`),
 		check('ck_hand_players_seat_no', sql`seat_no BETWEEN 0 AND 8`),
 		check('ck_hand_players_bot_kind', sql`(player_id IS NULL) = (bot_kind IS NOT NULL)`),
 		check(
 			'ck_hand_players_position',
 			sql`position IS NULL OR position IN ('EP', 'MP', 'CO', 'BTN', 'SB', 'BB')`
+		),
+		check('ck_hand_players_dealt_count', sql`dealt_count IS NULL OR dealt_count BETWEEN 2 AND 9`),
+		check(
+			'ck_hand_players_folded_street',
+			sql`folded_street IS NULL OR folded_street BETWEEN 0 AND 3`
 		)
 	]
 );
@@ -690,5 +730,37 @@ export const handBookmarks = pgTable(
 		}).onDelete('cascade'),
 		index('ix_hand_bookmarks_player_id').on(t.playerId),
 		check('ck_hand_bookmarks_note', sql`char_length(note) <= 500`)
+	]
+);
+
+/**
+ * A player's private note and color tag on another player by public reference (P14.2).
+ * Strictly private to `authorId` (Q-4: never visible to the target or anyone else).
+ * Erased cleanly on author or target deletion (`ON DELETE CASCADE` and `Site.erase`).
+ */
+export const playerNotes = pgTable(
+	'player_notes',
+	{
+		authorId: varchar('author_id', { length: 64 }).notNull(),
+		targetRef: varchar('target_ref', { length: 32 }).notNull(),
+		tag: varchar('tag', { length: 16 }).$type<PlayerNoteTag | null>(),
+		note: text('note').default('').notNull(),
+		createdAt: now('created_at'),
+		updatedAt: now('updated_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_player_notes', columns: [t.authorId, t.targetRef] }),
+		foreignKey({
+			name: 'fk_player_notes_author_id_players',
+			columns: [t.authorId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		index('ix_player_notes_author_id').on(t.authorId),
+		index('ix_player_notes_target_ref').on(t.targetRef),
+		check(
+			'ck_player_notes_tag',
+			sql`tag IS NULL OR tag IN ('tag', 'lag', 'nit', 'station', 'maniac', 'friend')`
+		),
+		check('ck_player_notes_note', sql`char_length(note) <= 500`)
 	]
 );

@@ -16,8 +16,10 @@ import {
 	UNLISTED,
 	type Standing
 } from './leaderboard.ts';
+import { and, isNull, sql } from 'drizzle-orm';
 import type { LeaderboardPeriod, LeaderboardRank, LeaderboardResponse } from '../../protocol-v2.ts';
 import type { Database } from '../db/index.ts';
+import { players as playersTable } from '../db/schema.ts';
 import type * as p from '../../protocol-v2.ts';
 import { BOT_LABELS, consoleLog } from '../table/runner.ts';
 import {
@@ -31,6 +33,7 @@ import { publicRef, readSession, type Secret } from './auth.ts';
 import type { GoogleConfig } from './google.ts';
 import { ClientCounts } from './clients.ts';
 import { DatabaseFriends, MemoryFriends, type FriendStore } from './friends.ts';
+import { DatabaseNotes, MemoryNotes, normalizePublicRef, type NoteStore } from './notes.ts';
 import {
 	DatabasePushStore,
 	MemoryPushStore,
@@ -233,6 +236,8 @@ export interface SiteOptions {
 	hands?: HandArchive;
 	/** Friendships between accounts (P11.4). */
 	friends?: FriendStore;
+	/** Private player notes and color tags (P14.2). */
+	notes?: NoteStore;
 	/** People's tournament finishes (P11.6). */
 	tournaments?: TournamentStore;
 	/** Push notifications (P11.5): where they are kept and how they are sent; none by default. */
@@ -261,7 +266,9 @@ export class Site {
 	readonly safety: SafetyStore;
 	readonly hands: HandArchive;
 	readonly friends: FriendStore;
+	readonly notes: NoteStore;
 	readonly tournaments: TournamentStore;
+	private readonly db: Database | null;
 	/** Push notifications (P11.5); sends nothing without a Web Push or APNs sender. */
 	readonly push: Notifier;
 	/** The in-memory archive, when there is no database: tables add their hands to it. */
@@ -282,6 +289,21 @@ export class Site {
 	private readonly known: BoundedMap<string, PlayerRecord>;
 	/** Each leaderboard period's standings, and when they were worked out (P11.3). */
 	private readonly boards = new Map<LeaderboardPeriod, { at: number; found: Standing[] }>();
+	/** Each tournament leaderboard period's standings, cached for {@link BOARD_SECONDS} (P15.2). */
+	private readonly tournamentBoards = new Map<
+		LeaderboardPeriod,
+		{
+			at: number;
+			found: {
+				playerId: string;
+				name: string;
+				played: number;
+				wins: number;
+				cashes: number;
+				net: number;
+			}[];
+		}
+	>();
 
 	constructor(options: SiteOptions) {
 		const practiceStack = options.practiceStack ?? PRACTICE_STACK;
@@ -291,6 +313,7 @@ export class Site {
 			);
 		}
 		const db = options.db ?? null;
+		this.db = db;
 		this.secret = options.secret;
 		const memoryPlayers = db ? null : new MemoryPlayers();
 		this.players = options.players ?? (db ? new DatabasePlayers(db) : memoryPlayers!);
@@ -322,6 +345,7 @@ export class Site {
 		this.memoryHands = options.hands || db ? null : new MemoryHands();
 		this.hands = options.hands ?? (db ? new DatabaseHands(db) : this.memoryHands!);
 		this.friends = options.friends ?? (db ? new DatabaseFriends(db) : new MemoryFriends());
+		this.notes = options.notes ?? (db ? new DatabaseNotes(db) : new MemoryNotes());
 		this.tournaments =
 			options.tournaments ?? (db ? new DatabaseTournaments(db) : new MemoryTournaments());
 		this.push = new Notifier(
@@ -367,6 +391,38 @@ export class Site {
 		return record;
 	}
 
+	/** Cache a newly created or claimed player record in the bounded player cache. */
+	remember(record: PlayerRecord): void {
+		this.known.set(record.playerId, record);
+	}
+
+	/**
+	 * Resolve a player by their 16-char hex public reference (`publicRef(playerId)`),
+	 * checking the in-memory player cache first and PostgreSQL when backed by a database (P14.2).
+	 */
+	async playerByRef(ref: string): Promise<PlayerRecord | null> {
+		const target = normalizePublicRef(ref);
+		for (const record of this.known.values()) {
+			if (publicRef(record.playerId) === target) {
+				return this.player(record.playerId);
+			}
+		}
+		if (this.db !== null) {
+			const rows = await this.db
+				.select({ id: playersTable.id })
+				.from(playersTable)
+				.where(
+					and(
+						isNull(playersTable.deletedAt),
+						sql`left(encode(sha256(convert_to('ref:' || ${playersTable.id}, 'UTF8')), 'hex'), 16) = ${target}`
+					)
+				)
+				.limit(1);
+			if (rows.length) return this.player(rows[0].id);
+		}
+		return null;
+	}
+
 	/**
 	 * Drop a player's cached record and leaderboard snapshots so the next lookup reloads
 	 * their current handle/username from the store (P12.3, called on moderation rename).
@@ -374,6 +430,12 @@ export class Site {
 	forget(playerId: string): void {
 		this.known.delete(playerId);
 		this.boards.clear();
+		this.tournamentBoards.clear();
+	}
+
+	/** Clear cached tournament leaderboard standings (e.g. after a tournament ends, P15.2). */
+	invalidateTournamentBoard(): void {
+		this.tournamentBoards.clear();
 	}
 
 	/** Current entry counts of the bounded in-memory caches, after pruning expired items. */
@@ -437,6 +499,7 @@ export class Site {
 		if (result.ok) {
 			this.known.set(player.playerId, result.record);
 			this.boards.clear();
+			this.tournamentBoards.clear();
 		}
 		return result;
 	}
@@ -446,6 +509,7 @@ export class Site {
 		const record = await this.players.setListed(player.playerId, listed);
 		this.known.set(player.playerId, record);
 		this.boards.clear();
+		this.tournamentBoards.clear();
 		return record;
 	}
 
@@ -511,32 +575,58 @@ export class Site {
 	}
 
 	/**
-	 * The tournament leaderboard (P11.6): accounts with a username that have not hidden
-	 * themselves, by prizes less entries over the period, then wins; the first 50.
+	 * The tournament leaderboard (P11.6, cached for {@link BOARD_SECONDS} in P15.2): accounts
+	 * with a username that have not hidden themselves, by prizes less entries over the period,
+	 * then wins; the first 50.
 	 */
 	async tournamentBoard(
 		viewer: PlayerRecord,
 		period: LeaderboardPeriod
 	): Promise<p.TournamentBoardResponse> {
+		const now = this.clock();
 		const seconds = PERIOD_SECONDS[period];
-		const since = seconds === null ? null : this.clock() - seconds;
-		const all = (await this.tournaments.totals(since)).sort(boardOrder);
-		const entries: p.TournamentBoardEntry[] = [];
-		for (const totals of all as TournamentTotals[]) {
-			if (entries.length >= 50) break;
-			const record = await this.player(totals.playerId);
-			if (!record?.username || record.listed === false) continue;
-			const trophies = trophiesOf(totals);
-			entries.push({
-				rank: entries.length + 1,
-				name: record.username,
-				played: trophies.played,
-				wins: trophies.wins,
-				cashes: trophies.cashes,
-				net: trophies.net,
-				you: totals.playerId === viewer.playerId
-			});
+		const since = seconds === null ? null : now - seconds;
+		let cached = this.tournamentBoards.get(period);
+		if (!cached || now - cached.at >= BOARD_SECONDS) {
+			const all = (await this.tournaments.totals(since)).sort(boardOrder);
+			const found: {
+				playerId: string;
+				name: string;
+				played: number;
+				wins: number;
+				cashes: number;
+				net: number;
+			}[] = [];
+			for (const totals of all as TournamentTotals[]) {
+				if (found.length >= 50) break;
+				let name = totals.name ?? null;
+				if (name === null) {
+					const record = await this.player(totals.playerId);
+					if (!record?.username || record.listed === false) continue;
+					name = record.username;
+				}
+				const trophies = trophiesOf(totals);
+				found.push({
+					playerId: totals.playerId,
+					name,
+					played: trophies.played,
+					wins: trophies.wins,
+					cashes: trophies.cashes,
+					net: trophies.net
+				});
+			}
+			cached = { at: now, found };
+			this.tournamentBoards.set(period, cached);
 		}
+		const entries: p.TournamentBoardEntry[] = cached.found.map((entry, idx) => ({
+			rank: idx + 1,
+			name: entry.name,
+			played: entry.played,
+			wins: entry.wins,
+			cashes: entry.cashes,
+			net: entry.net,
+			you: entry.playerId === viewer.playerId
+		}));
 		return { period, entries, listed: (await this.unlistedBecause(viewer)) === null };
 	}
 
@@ -567,12 +657,14 @@ export class Site {
 		await this.hands.anonymize(playerId);
 		await this.safety.erase(playerId);
 		await this.friends.erase(playerId);
+		await this.notes.erase(playerId);
 		await this.tournaments.erase(playerId);
 		await this.push.store.erase(playerId);
 		await this.wallet.erase(playerId);
 		await this.players.erase(playerId);
 		this.known.delete(playerId);
 		this.boards.clear();
+		this.tournamentBoards.clear();
 		this.addresses.delete(playerId);
 		this.related.delete(playerId);
 		this.push.forget(playerId);

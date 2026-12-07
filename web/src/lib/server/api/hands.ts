@@ -17,9 +17,16 @@ import { handBookmarks, handHistories, handPlayers, hands, pokerTables } from '.
 import { handRecord, replayRecord, type JsonObject } from '../engine/history.ts';
 import { withDeal } from '../table/deal.ts';
 import type { HandState } from '../engine/state.ts';
-import type { AnalyticsResponse, HandSummary, StatsResponse } from '../../protocol-v2.ts';
-import { analyticsOf, playerAnalytics, type AnalyticsHand } from './analytics.ts';
-import type { Position } from './stats.ts';
+import type { HandSummary, StatsResponse } from '../../protocol-v2.ts';
+import { allInEvWinnings } from './allin-ev.ts';
+import {
+	deepAnalyticsOf,
+	playerAnalytics,
+	statsFromAnalyticsHands,
+	type AnalyticsHand,
+	type ExtendedAnalyticsResponse
+} from './analytics.ts';
+import type { Position, StatsFilter } from './stats.ts';
 import { playerStats, seatStats, statsFromGroups, STATS_HANDS, type SeatStats } from './stats.ts';
 import { epochOf, wallClock } from './time.ts';
 import { handSummary, toCards } from './views.ts';
@@ -184,6 +191,8 @@ export interface FinishedHand {
 /** Who played each seat dealt into the hand, and what they won or lost. */
 export function seatRecords(finished: FinishedHand): HandSeatRecord[] {
 	const { state } = finished;
+	const hasHuman = finished.seats.some((who) => who !== null && who.bot === null);
+	const evWinnings = hasHuman ? allInEvWinnings(state) : (state.result?.winnings ?? undefined);
 	const records: HandSeatRecord[] = [];
 	finished.seats.forEach((who, seat) => {
 		if (who === null) return;
@@ -193,7 +202,7 @@ export function seatRecords(finished: FinishedHand): HandSeatRecord[] {
 			name: who.name,
 			bot: who.bot,
 			net: state.stacks[seat] - (state.startingStacks[seat] ?? 0),
-			stats: seatStats(state, seat),
+			stats: seatStats(state, seat, evWinnings),
 			holeCards: encodeCards(state.holeCards[seat])
 		});
 	});
@@ -228,10 +237,14 @@ export interface HandArchive {
 	): Promise<HandBookmark>;
 	/** Delete a private bookmark for `(playerId, handId)`. True if one existed (P15.1). */
 	deleteBookmark(playerId: string, handId: string): Promise<boolean>;
-	/** The player's competitive stats (P6.2), from their newest `limit` wallet hands. */
-	stats(playerId: string, limit?: number): Promise<StatsResponse>;
-	/** The player's deeper figures (P11.3), from the same hands as {@link stats}. */
-	analytics(playerId: string, limit?: number): Promise<AnalyticsResponse>;
+	/** The player's competitive stats (P6.2, P15.2), from their newest `limit` wallet hands. */
+	stats(playerId: string, limit?: number, filter?: StatsFilter): Promise<StatsResponse>;
+	/** The player's deeper figures (P11.3, P15.2), from the same hands as {@link stats}. */
+	analytics(
+		playerId: string,
+		limit?: number,
+		filter?: StatsFilter
+	): Promise<ExtendedAnalyticsResponse>;
 	/**
 	 * What people won at wallet tables in hands that ended at or after `since` (seconds
 	 * since the epoch; null for all time), by player and big blind (P11.3). With
@@ -463,13 +476,28 @@ export class MemoryHands implements HandArchive {
 		return n === null ? null : (this.kept.get(n) ?? null);
 	}
 
-	async stats(playerId: string, limit = STATS_HANDS): Promise<StatsResponse> {
-		return playerStats(await this.played(playerId, Number.MAX_SAFE_INTEGER), playerId, limit);
+	async stats(playerId: string, limit = STATS_HANDS, filter?: StatsFilter): Promise<StatsResponse> {
+		return playerStats(
+			await this.played(playerId, Number.MAX_SAFE_INTEGER),
+			playerId,
+			limit,
+			filter
+		);
 	}
 
-	async analytics(playerId: string, limit = STATS_HANDS): Promise<AnalyticsResponse> {
+	async analytics(
+		playerId: string,
+		limit = STATS_HANDS,
+		filter?: StatsFilter
+	): Promise<ExtendedAnalyticsResponse> {
 		const played = await this.played(playerId, Number.MAX_SAFE_INTEGER);
-		return playerAnalytics(played, playerId, playerStats(played, playerId, limit), limit);
+		return playerAnalytics(
+			played,
+			playerId,
+			playerStats(played, playerId, limit, filter),
+			limit,
+			filter
+		);
 	}
 
 	async mutual(playerId: string, otherId: string): Promise<{ hands: number; tables: number }> {
@@ -875,12 +903,54 @@ export class DatabaseHands implements HandArchive {
 		return found ?? null;
 	}
 
+	private statsFilterSql(filter?: StatsFilter): SQL[] {
+		const conditions: SQL[] = [];
+		if (!filter) return conditions;
+		if (filter.since != null) {
+			conditions.push(sql`h.ended_at >= to_timestamp(${filter.since})`);
+		}
+		if (filter.stakesSmall != null) {
+			conditions.push(sql`coalesce(h.small_blind, t.small_blind) = ${filter.stakesSmall}`);
+		}
+		if (filter.stakesBig != null) {
+			conditions.push(sql`hp.big_blind = ${filter.stakesBig}`);
+		}
+		if (filter.size === 'hu') {
+			conditions.push(sql`coalesce(hp.dealt_count, h.seat_count, t.seat_count) = 2`);
+		} else if (filter.size === '6max') {
+			conditions.push(sql`coalesce(hp.dealt_count, h.seat_count, t.seat_count) BETWEEN 3 AND 6`);
+		} else if (filter.size === '9max') {
+			conditions.push(sql`coalesce(hp.dealt_count, h.seat_count, t.seat_count) >= 7`);
+		}
+		if (filter.opponents === 'humans') {
+			conditions.push(
+				sql`EXISTS (SELECT 1 FROM hand_players opp WHERE opp.hand_id = hp.hand_id AND opp.seat_no <> hp.seat_no AND opp.player_id IS NOT NULL)`
+			);
+		} else if (filter.opponents === 'bots') {
+			conditions.push(
+				sql`NOT EXISTS (SELECT 1 FROM hand_players opp WHERE opp.hand_id = hp.hand_id AND opp.seat_no <> hp.seat_no AND opp.player_id IS NOT NULL)`
+			);
+		}
+		return conditions;
+	}
+
 	/**
-	 * One aggregate over the columns the table store writes with each hand (P6A.4): the
-	 * newest `limit` wallet hands, summed by big blind, and the number of
+	 * One aggregate over the columns the table store writes with each hand (P6A.4, P15.2): the
+	 * newest `limit` wallet hands matching `filter`, summed by big blind, and the number of
 	 * practice hands, up to as many. A row not yet filled by `fillSeatStats` waits out.
 	 */
-	async stats(playerId: string, limit = STATS_HANDS): Promise<StatsResponse> {
+	async stats(playerId: string, limit = STATS_HANDS, filter?: StatsFilter): Promise<StatsResponse> {
+		const extra = this.statsFilterSql(filter);
+		const walletWhere = sql.join(
+			[
+				sql`hp.player_id = ${playerId}`,
+				sql`NOT t.practice`,
+				sql`NOT t.tournament`,
+				sql`hp.big_blind IS NOT NULL`,
+				...extra
+			],
+			sql` AND `
+		);
 		const result = await this.db.execute<{
 			big_blind: number | null;
 			hands: number;
@@ -888,22 +958,27 @@ export class DatabaseHands implements HandArchive {
 			vpip: number;
 			pfr: number;
 		}>(sql`
-			WITH mine AS NOT MATERIALIZED (
-				SELECT hp.hand_id, hp.net, hp.big_blind, hp.vpip, hp.pfr, t.practice, t.tournament
+			WITH wallet AS (
+				SELECT hp.net, hp.big_blind, hp.vpip, hp.pfr
 				FROM hand_players hp
 				JOIN hands h ON h.id = hp.hand_id
 				JOIN poker_tables t ON t.id = h.table_id
-				WHERE hp.player_id = ${playerId}
-			), wallet AS (
-				SELECT net, big_blind, vpip, pfr FROM mine
-				WHERE NOT practice AND NOT tournament AND big_blind IS NOT NULL
-				ORDER BY hand_id DESC LIMIT ${limit}
+				WHERE ${walletWhere}
+				ORDER BY hp.hand_id DESC LIMIT ${limit}
 			)
 			SELECT big_blind::float8 AS big_blind, count(*)::int AS hands, sum(net)::float8 AS net,
 				(count(*) FILTER (WHERE vpip))::int AS vpip, (count(*) FILTER (WHERE pfr))::int AS pfr
 			FROM wallet GROUP BY big_blind
 			UNION ALL
-			SELECT NULL, (SELECT count(*) FROM (SELECT 1 FROM mine WHERE practice LIMIT ${limit}) p)::int, 0, 0, 0
+			SELECT NULL, (
+				SELECT count(*) FROM (
+					SELECT 1 FROM hand_players hp
+					JOIN hands h ON h.id = hp.hand_id
+					JOIN poker_tables t ON t.id = h.table_id
+					WHERE hp.player_id = ${playerId} AND t.practice
+					LIMIT ${limit}
+				) p
+			)::int, 0, 0, 0
 		`);
 		let practice = 0;
 		const groups = [];
@@ -914,41 +989,102 @@ export class DatabaseHands implements HandArchive {
 		return statsFromGroups(groups, practice);
 	}
 
-	/** The analytics (P11.3) from the columns stored with each hand, newest wallet hands first. */
-	async analytics(playerId: string, limit = STATS_HANDS): Promise<AnalyticsResponse> {
-		const result = await this.db.execute<{
-			hand_id: number;
-			at: number | null;
-			net: number;
-			big_blind: number;
-			vpip: boolean;
-			pfr: boolean;
-			position: Position;
-			three_bet_chance: boolean;
-			three_bet: boolean;
-			street_seen: number;
-			showdown: boolean;
-			showdown_won: boolean;
-			pot: number;
-			flop_bets: number;
-			flop_calls: number;
-			turn_bets: number;
-			turn_calls: number;
-			river_bets: number;
-			river_calls: number;
-		}>(sql`
-			SELECT hp.hand_id::float8 AS hand_id, extract(epoch FROM h.ended_at)::float8 AS at,
-				hp.net::float8 AS net, hp.big_blind::float8 AS big_blind, hp.vpip, hp.pfr, hp.position,
-				hp.three_bet_chance, hp.three_bet, hp.street_seen, hp.showdown, hp.showdown_won,
-				hp.pot::float8 AS pot, hp.flop_bets, hp.flop_calls, hp.turn_bets, hp.turn_calls,
-				hp.river_bets, hp.river_calls
-			FROM hand_players hp
-			JOIN hands h ON h.id = hp.hand_id
-			JOIN poker_tables t ON t.id = h.table_id
-			WHERE hp.player_id = ${playerId} AND NOT t.practice AND NOT t.tournament AND hp.street_seen IS NOT NULL
-				AND hp.big_blind IS NOT NULL
-			ORDER BY hp.hand_id DESC LIMIT ${limit}
-		`);
+	/**
+	 * The analytics (P11.3, P15.2) from the columns stored with each hand, newest wallet hands
+	 * first, in a single wallet-hand scan (computing `stats` from the same loaded rows instead
+	 * of scanning 10k rows twice).
+	 */
+	async analytics(
+		playerId: string,
+		limit = STATS_HANDS,
+		filter?: StatsFilter
+	): Promise<ExtendedAnalyticsResponse> {
+		const extra = this.statsFilterSql(filter);
+		const where = sql.join(
+			[
+				sql`hp.player_id = ${playerId}`,
+				sql`NOT t.practice`,
+				sql`NOT t.tournament`,
+				sql`hp.street_seen IS NOT NULL`,
+				sql`hp.big_blind IS NOT NULL`,
+				...extra
+			],
+			sql` AND `
+		);
+		const [result, practiceRes] = await Promise.all([
+			this.db.execute<{
+				hand_id: number;
+				at: number | null;
+				net: number;
+				big_blind: number;
+				vpip: boolean;
+				pfr: boolean;
+				position: Position;
+				three_bet_chance: boolean;
+				three_bet: boolean;
+				street_seen: number;
+				showdown: boolean;
+				showdown_won: boolean;
+				pot: number;
+				flop_bets: number;
+				flop_calls: number;
+				turn_bets: number;
+				turn_calls: number;
+				river_bets: number;
+				river_calls: number;
+				all_in_ev_net: number | null;
+				showdown_net: number | null;
+				non_showdown_net: number | null;
+				dealt_count: number | null;
+				cbet_chance: boolean | null;
+				cbet: boolean | null;
+				fold_to_cbet_chance: boolean | null;
+				fold_to_cbet: boolean | null;
+				fold_to_3bet_chance: boolean | null;
+				fold_to_3bet: boolean | null;
+				four_bet_chance: boolean | null;
+				four_bet: boolean | null;
+				steal_chance: boolean | null;
+				steal: boolean | null;
+				fold_to_steal_chance: boolean | null;
+				fold_to_steal: boolean | null;
+				wwsf_won: boolean | null;
+				limp_chance: boolean | null;
+				limp: boolean | null;
+				check_raise_chances: number | null;
+				check_raises: number | null;
+				folded_street: number | null;
+				seat_count: number | null;
+			}>(sql`
+				SELECT hp.hand_id::float8 AS hand_id, extract(epoch FROM h.ended_at)::float8 AS at,
+					hp.net::float8 AS net, hp.big_blind::float8 AS big_blind, hp.vpip, hp.pfr, hp.position,
+					hp.three_bet_chance, hp.three_bet, hp.street_seen, hp.showdown, hp.showdown_won,
+					hp.pot::float8 AS pot, hp.flop_bets, hp.flop_calls, hp.turn_bets, hp.turn_calls,
+					hp.river_bets, hp.river_calls,
+					hp.all_in_ev_net::float8 AS all_in_ev_net,
+					hp.showdown_net::float8 AS showdown_net,
+					hp.non_showdown_net::float8 AS non_showdown_net,
+					hp.dealt_count, hp.cbet_chance, hp.cbet, hp.fold_to_cbet_chance, hp.fold_to_cbet,
+					hp.fold_to_3bet_chance, hp.fold_to_3bet, hp.four_bet_chance, hp.four_bet,
+					hp.steal_chance, hp.steal, hp.fold_to_steal_chance, hp.fold_to_steal,
+					hp.wwsf_won, hp.limp_chance, hp.limp, hp.check_raise_chances, hp.check_raises,
+					hp.folded_street, coalesce(h.seat_count, t.seat_count) AS seat_count
+				FROM hand_players hp
+				JOIN hands h ON h.id = hp.hand_id
+				JOIN poker_tables t ON t.id = h.table_id
+				WHERE ${where}
+				ORDER BY hp.hand_id DESC LIMIT ${limit}
+			`),
+			this.db.execute<{ n: number }>(sql`
+				SELECT count(*)::int AS n FROM (
+					SELECT 1 FROM hand_players hp
+					JOIN hands h ON h.id = hp.hand_id
+					JOIN poker_tables t ON t.id = h.table_id
+					WHERE hp.player_id = ${playerId} AND t.practice
+					LIMIT ${limit}
+				) p
+			`)
+		]);
 		const rows: AnalyticsHand[] = result.rows.map((r) => ({
 			handId: String(r.hand_id),
 			at: r.at ?? 0,
@@ -965,10 +1101,33 @@ export class DatabaseHands implements HandArchive {
 				showdownWon: r.showdown_won,
 				pot: r.pot,
 				bets: [r.flop_bets, r.turn_bets, r.river_bets],
-				calls: [r.flop_calls, r.turn_calls, r.river_calls]
+				calls: [r.flop_calls, r.turn_calls, r.river_calls],
+				allInEvNet: r.all_in_ev_net ?? r.net,
+				showdownNet: r.showdown_net ?? (r.showdown ? r.net : 0),
+				nonShowdownNet: r.non_showdown_net ?? (r.showdown ? 0 : r.net),
+				dealtCount: r.dealt_count ?? r.seat_count ?? 6,
+				cbetChance: r.cbet_chance ?? false,
+				cbet: r.cbet ?? false,
+				foldToCbetChance: r.fold_to_cbet_chance ?? false,
+				foldToCbet: r.fold_to_cbet ?? false,
+				foldToThreeBetChance: r.fold_to_3bet_chance ?? false,
+				foldToThreeBet: r.fold_to_3bet ?? false,
+				fourBetChance: r.four_bet_chance ?? false,
+				fourBet: r.four_bet ?? false,
+				stealChance: r.steal_chance ?? false,
+				steal: r.steal ?? false,
+				foldToStealChance: r.fold_to_steal_chance ?? false,
+				foldToSteal: r.fold_to_steal ?? false,
+				wwsfWon: r.wwsf_won ?? (r.street_seen >= 1 && r.net > 0),
+				limpChance: r.limp_chance ?? false,
+				limp: r.limp ?? false,
+				checkRaiseChances: r.check_raise_chances ?? 0,
+				checkRaises: r.check_raises ?? 0,
+				foldedStreet: r.folded_street
 			}
 		}));
-		return analyticsOf(rows, await this.stats(playerId, limit));
+		const practice = practiceRes.rows[0]?.n ?? 0;
+		return deepAnalyticsOf(rows, statsFromAnalyticsHands(rows, practice));
 	}
 
 	async mutual(playerId: string, otherId: string): Promise<{ hands: number; tables: number }> {
@@ -1028,7 +1187,7 @@ export class DatabaseHands implements HandArchive {
 	}
 }
 
-/** The analytics columns of a seat's `hand_players` row (P11.3), or nulls without stats. */
+/** The analytics columns of a seat's `hand_players` row (P11.3, P15.2), or nulls without stats. */
 export function detailColumns(stats: SeatStats | undefined) {
 	return {
 		position: stats?.position ?? null,
@@ -1043,18 +1202,40 @@ export function detailColumns(stats: SeatStats | undefined) {
 		turnBets: stats?.bets[1] ?? null,
 		turnCalls: stats?.calls[1] ?? null,
 		riverBets: stats?.bets[2] ?? null,
-		riverCalls: stats?.calls[2] ?? null
+		riverCalls: stats?.calls[2] ?? null,
+		allInEvNet: stats?.allInEvNet ?? null,
+		showdownNet: stats?.showdownNet ?? null,
+		nonShowdownNet: stats?.nonShowdownNet ?? null,
+		dealtCount: stats?.dealtCount ?? null,
+		cbetChance: stats?.cbetChance ?? null,
+		cbet: stats?.cbet ?? null,
+		foldToCbetChance: stats?.foldToCbetChance ?? null,
+		foldToCbet: stats?.foldToCbet ?? null,
+		foldToThreeBetChance: stats?.foldToThreeBetChance ?? null,
+		foldToThreeBet: stats?.foldToThreeBet ?? null,
+		fourBetChance: stats?.fourBetChance ?? null,
+		fourBet: stats?.fourBet ?? null,
+		stealChance: stats?.stealChance ?? null,
+		steal: stats?.steal ?? null,
+		foldToStealChance: stats?.foldToStealChance ?? null,
+		foldToSteal: stats?.foldToSteal ?? null,
+		wwsfWon: stats?.wwsfWon ?? null,
+		limpChance: stats?.limpChance ?? null,
+		limp: stats?.limp ?? null,
+		checkRaiseChances: stats?.checkRaiseChances ?? null,
+		checkRaises: stats?.checkRaises ?? null,
+		foldedStreet: stats?.foldedStreet ?? null
 	};
 }
 
 /**
- * Fill the stats columns (P6A.4) of `hand_players` rows stored before them, and the
- * analytics columns (P11.3) of people's rows stored before those, by replaying each
- * hand once, `batch` hands at a time. `build/migrate.js` runs it after migrating, and
- * the server once more as it starts, for hands the release before stored in between.
- * Safe to run beside a live server: it only fills empty rows. Returns the number of
- * hands filled; a hand whose record does not replay is logged by its id and left for
- * the next run.
+ * Fill the stats columns (P6A.4) of `hand_players` rows stored before them, the analytics
+ * columns (P11.3, P15.2) of people's rows stored before those, and the P15.1 summary
+ * projection columns, by replaying each hand once, `batch` hands at a time.
+ * `build/migrate.js` runs it after migrating, and the server once more as it starts, for
+ * hands the release before stored in between. Safe to run beside a live server: it only
+ * fills empty rows. Returns the number of hands filled; a hand whose record does not
+ * replay is logged by its id and left for the next run.
  */
 export async function fillSeatStats(
 	db: Database,
@@ -1063,6 +1244,7 @@ export async function fillSeatStats(
 	const touched = new Set<number>();
 	await fillPass(db, sql`hp.big_blind IS NULL`, options, touched);
 	await fillPass(db, sql`hp.street_seen IS NULL AND hp.player_id IS NOT NULL`, options, touched);
+	await fillPass(db, sql`hp.all_in_ev_net IS NULL AND hp.player_id IS NOT NULL`, options, touched);
 	await fillHandSummaries(db, options, touched);
 	return touched.size;
 }
@@ -1196,10 +1378,11 @@ async function fillPass(
 				sql`, `
 			)}) AND ${empty}
 		`);
-		const states = new Map<number, HandState>();
+		const states = new Map<number, { state: HandState; ev: number[] }>();
 		for (const { handId, record } of records) {
 			try {
-				states.set(handId, replayRecord(record as JsonObject));
+				const state = replayRecord(record as JsonObject);
+				states.set(handId, { state, ev: allInEvWinnings(state) });
 			} catch (error) {
 				options.log?.(`hand ${handId} did not replay: ${(error as Error).message}`);
 			}
@@ -1207,16 +1390,24 @@ async function fillPass(
 		const values = rows.rows.flatMap((row) => {
 			const handId = Number(row.hand_id);
 			const seat = row.seat_no;
-			const state = states.get(handId);
-			if (!state) return [];
-			const s = seatStats(state, seat);
+			const entry = states.get(handId);
+			if (!entry) return [];
+			const s = seatStats(entry.state, seat, entry.ev);
 			return [
 				sql`(${handId}::bigint, ${seat}::smallint, ${s.bigBlind}::bigint, ${s.vpip}::boolean,
 					${s.pfr}::boolean, ${s.position}::varchar, ${s.threeBetChance}::boolean,
 					${s.threeBet}::boolean, ${s.streetSeen}::smallint, ${s.showdown}::boolean,
 					${s.showdownWon}::boolean, ${s.pot}::bigint, ${s.bets[0]}::smallint,
 					${s.calls[0]}::smallint, ${s.bets[1]}::smallint, ${s.calls[1]}::smallint,
-					${s.bets[2]}::smallint, ${s.calls[2]}::smallint)`
+					${s.bets[2]}::smallint, ${s.calls[2]}::smallint, ${s.allInEvNet}::double precision,
+					${s.showdownNet}::bigint, ${s.nonShowdownNet}::bigint, ${s.dealtCount}::smallint,
+					${s.cbetChance}::boolean, ${s.cbet}::boolean, ${s.foldToCbetChance}::boolean,
+					${s.foldToCbet}::boolean, ${s.foldToThreeBetChance}::boolean,
+					${s.foldToThreeBet}::boolean, ${s.fourBetChance}::boolean, ${s.fourBet}::boolean,
+					${s.stealChance}::boolean, ${s.steal}::boolean, ${s.foldToStealChance}::boolean,
+					${s.foldToSteal}::boolean, ${s.wwsfWon}::boolean, ${s.limpChance}::boolean,
+					${s.limp}::boolean, ${s.checkRaiseChances}::smallint, ${s.checkRaises}::smallint,
+					${s.foldedStreet}::smallint)`
 			];
 		});
 		if (values.length) {
@@ -1229,10 +1420,25 @@ async function fillPass(
 					street_seen = v.street_seen, showdown = v.showdown, showdown_won = v.showdown_won,
 					pot = v.pot, flop_bets = v.flop_bets, flop_calls = v.flop_calls,
 					turn_bets = v.turn_bets, turn_calls = v.turn_calls, river_bets = v.river_bets,
-					river_calls = v.river_calls
+					river_calls = v.river_calls, all_in_ev_net = v.all_in_ev_net,
+					showdown_net = v.showdown_net, non_showdown_net = v.non_showdown_net,
+					dealt_count = v.dealt_count, cbet_chance = v.cbet_chance, cbet = v.cbet,
+					fold_to_cbet_chance = v.fold_to_cbet_chance, fold_to_cbet = v.fold_to_cbet,
+					fold_to_3bet_chance = v.fold_to_3bet_chance, fold_to_3bet = v.fold_to_3bet,
+					four_bet_chance = v.four_bet_chance, four_bet = v.four_bet,
+					steal_chance = v.steal_chance, steal = v.steal,
+					fold_to_steal_chance = v.fold_to_steal_chance, fold_to_steal = v.fold_to_steal,
+					wwsf_won = v.wwsf_won, limp_chance = v.limp_chance, limp = v.limp,
+					check_raise_chances = v.check_raise_chances, check_raises = v.check_raises,
+					folded_street = v.folded_street
 				FROM (VALUES ${sql.join(values, sql`, `)}) AS v(hand_id, seat_no, big_blind, vpip, pfr,
 					position, three_bet_chance, three_bet, street_seen, showdown, showdown_won, pot,
-					flop_bets, flop_calls, turn_bets, turn_calls, river_bets, river_calls)
+					flop_bets, flop_calls, turn_bets, turn_calls, river_bets, river_calls,
+					all_in_ev_net, showdown_net, non_showdown_net, dealt_count, cbet_chance, cbet,
+					fold_to_cbet_chance, fold_to_cbet, fold_to_3bet_chance, fold_to_3bet,
+					four_bet_chance, four_bet, steal_chance, steal, fold_to_steal_chance,
+					fold_to_steal, wwsf_won, limp_chance, limp, check_raise_chances, check_raises,
+					folded_street)
 				WHERE hp.hand_id = v.hand_id AND hp.seat_no = v.seat_no AND ${empty}
 			`);
 		}

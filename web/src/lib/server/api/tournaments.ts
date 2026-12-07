@@ -5,10 +5,10 @@
  * them; without one, `Tables` adds them here. Play money only (D-1): a record is places
  * and play chips, nothing else.
  */
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
 import type * as p from '../../protocol-v2.ts';
 import type { Database } from '../db/index.ts';
-import { tournamentResults } from '../db/schema.ts';
+import { players, tournamentResults } from '../db/schema.ts';
 import type { TournamentResult } from '../table/runner.ts';
 import { epochOf } from './time.ts';
 
@@ -18,6 +18,8 @@ export const HISTORY_LIMIT = 50;
 /** One player's record over a period, for the board. */
 export interface TournamentTotals {
 	playerId: string;
+	/** Listed username when resolved by the store (P15.2); null when caller resolves it. */
+	name?: string | null;
 	played: number;
 	wins: number;
 	cashes: number;
@@ -153,10 +155,41 @@ export class DatabaseTournaments implements TournamentStore {
 		const conditions = [];
 		if (since !== null)
 			conditions.push(gte(tournamentResults.finishedAt, sql`to_timestamp(${since})`));
-		if (playerId !== undefined) conditions.push(eq(tournamentResults.playerId, playerId));
+		if (playerId !== undefined) {
+			conditions.push(eq(tournamentResults.playerId, playerId));
+			const rows = await this.db
+				.select({
+					playerId: tournamentResults.playerId,
+					played: sql<number>`count(*)::int`,
+					wins: sql<number>`count(*) FILTER (WHERE ${tournamentResults.place} = 1)::int`,
+					cashes: sql<number>`count(*) FILTER (WHERE ${tournamentResults.prize} > 0)::int`,
+					prizes: sql<string>`coalesce(sum(${tournamentResults.prize}), 0)::bigint`,
+					entries: sql<string>`coalesce(sum(${tournamentResults.buyIn}), 0)::bigint`
+				})
+				.from(tournamentResults)
+				.where(and(...conditions))
+				.groupBy(tournamentResults.playerId);
+			return rows.map((r) => ({
+				playerId: r.playerId,
+				name: null,
+				played: Number(r.played),
+				wins: Number(r.wins),
+				cashes: Number(r.cashes),
+				prizes: Number(r.prizes),
+				entries: Number(r.entries)
+			}));
+		}
+		// Leaderboard query (P15.2): join `players` in SQL so only listed named accounts are
+		// scanned and returned, avoiding per-row player lookups.
+		conditions.push(
+			isNotNull(players.username),
+			eq(players.listed, true),
+			isNull(players.deletedAt)
+		);
 		const rows = await this.db
 			.select({
 				playerId: tournamentResults.playerId,
+				name: players.username,
 				played: sql<number>`count(*)::int`,
 				wins: sql<number>`count(*) FILTER (WHERE ${tournamentResults.place} = 1)::int`,
 				cashes: sql<number>`count(*) FILTER (WHERE ${tournamentResults.prize} > 0)::int`,
@@ -164,10 +197,12 @@ export class DatabaseTournaments implements TournamentStore {
 				entries: sql<string>`coalesce(sum(${tournamentResults.buyIn}), 0)::bigint`
 			})
 			.from(tournamentResults)
-			.where(conditions.length ? and(...conditions) : undefined)
-			.groupBy(tournamentResults.playerId);
+			.innerJoin(players, eq(players.id, tournamentResults.playerId))
+			.where(and(...conditions))
+			.groupBy(tournamentResults.playerId, players.username);
 		return rows.map((r) => ({
 			playerId: r.playerId,
+			name: r.name,
 			played: Number(r.played),
 			wins: Number(r.wins),
 			cashes: Number(r.cashes),
