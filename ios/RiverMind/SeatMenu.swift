@@ -1,29 +1,79 @@
 import RiverMindKit
 import SwiftUI
 
-/// The menu for another person's seat (P4.5, App Review's guideline 1.2): mute, which hides
-/// their reactions; block, which also keeps quick seat from seating the two together; and
-/// a report, for review.
+/// The menu for another person's seat (P4.5, P14.2, App Review's guideline 1.2): mute, which hides
+/// their reactions; block, which also keeps quick seat from seating the two together; report, for
+/// review; View profile & one-tap Add friend (by seat `ref`) for named accounts; and a strictly
+/// private ≤500-char note & 6 color-tag editor (Q-4).
 struct SeatMenu: View {
+    let lobby: LobbyModel
     let model: TableModel
     let table: TableConnection
     let seat: Int
     @State private var reason = ReportReason.abuse
+    @State private var noteTag: PlayerNoteTag?
+    @State private var noteText = ""
+    @State private var loadedRef: String?
+    @State private var noteStatus: String?
+    @State private var friendStatus: String?
+    @State private var friendError: String?
+    @State private var addingFriend = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(PlayerNotesStore.self) private var notes: PlayerNotesStore?
 
     var body: some View {
         NavigationStack {
             if let info = table.view?.seats[safe: seat] ?? nil, info.kind == .human {
                 let relation = model.relationOf(info.ref)
+                let namedAccount = info.ref != nil && PlayerNotesStore.isAccountUsername(info.name)
                 Form {
                     Section {
                         HStack(spacing: 10) {
-                            ArtView(named: Faces.avatar(info)).frame(width: 32, height: 32)
+                            ArtView(named: Faces.avatar(info))
+                                .frame(width: 32, height: 32)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if let tag = noteTag {
+                                        Circle()
+                                            .fill(tag.color.color)
+                                            .frame(width: 10, height: 10)
+                                            .overlay(Circle().strokeBorder(Palette.ink.color, lineWidth: 1.5))
+                                            .offset(x: 2, y: 2)
+                                    }
+                                }
                             Text(info.name).foregroundStyle(Palette.goldLight.color)
+                            if let tag = noteTag {
+                                Tag(text: tag.label, colour: tag.deepColor, ink: tag.ink)
+                            }
                             if relation != nil {
                                 Text(Safety.relationText(relation))
                                     .foregroundStyle(Palette.greenLight.color)
                                     .accessibilityIdentifier("seatMenu.relation")
+                            }
+                        }
+                        if namedAccount, let ref = info.ref {
+                            NavigationLink {
+                                PlayerProfileView(lobby: lobby, name: info.name)
+                            } label: {
+                                Label("View profile", systemImage: "person.crop.circle")
+                            }
+                            .accessibilityIdentifier("seatMenu.viewProfile")
+
+                            Button {
+                                Task { await addFriend(ref: ref, name: info.name) }
+                            } label: {
+                                Label(
+                                    addingFriend ? "Adding…" : (friendStatus ?? "Add friend"),
+                                    systemImage: friendStatus != nil ? "person.badge.checkmark" : "person.badge.plus"
+                                )
+                            }
+                            .disabled(addingFriend || friendStatus != nil)
+                            .accessibilityIdentifier("seatMenu.addFriend")
+
+                            if let friendError {
+                                Text(friendError)
+                                    .font(.footnote)
+                                    .foregroundStyle(Palette.redLight.color)
+                                    .accessibilityIdentifier("seatMenu.friendError")
                             }
                         }
                         HStack(spacing: 10) {
@@ -61,6 +111,9 @@ struct SeatMenu: View {
                     } footer: {
                         if reason == .voice { Text(Safety.voiceReportNote) }
                     }
+                    if let ref = info.ref, notes != nil {
+                        privateNoteSection(ref: ref, name: info.name)
+                    }
                 }
                 .scrollContentBackground(.hidden)
                 .navigationTitle("Player")
@@ -70,12 +123,159 @@ struct SeatMenu: View {
                         Button("Close") { dismiss() }.accessibilityIdentifier("seatMenu.close")
                     }
                 }
+                .task(id: info.ref) {
+                    loadNote(for: info.ref)
+                }
             } else {
                 ContentUnavailableView("They left the seat", systemImage: "person.slash")
             }
         }
         .kitPage()
         .accessibilityIdentifier("seatMenu")
+    }
+
+    @ViewBuilder
+    private func privateNoteSection(ref: String, name: String) -> some View {
+        let count = PlayerNotesStore.noteLength(noteText)
+        let hasSaved = notes?.note(forRef: ref) != nil
+        Section {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 6)], spacing: 6) {
+                ForEach(PlayerNoteTag.allCases) { tag in
+                    let selected = noteTag == tag
+                    Button {
+                        noteTag = selected ? nil : tag
+                        noteStatus = nil
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(tag.color.color)
+                                .frame(width: 8, height: 8)
+                            Text(tag.label)
+                                .font(.system(size: Metrics.textXS, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 6)
+                        .background(
+                            selected ? tag.deepColor.color : Palette.ink.color.opacity(0.6),
+                            in: .rect(cornerRadius: Metrics.radiusS))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Metrics.radiusS)
+                                .strokeBorder(
+                                    selected ? tag.color.color : Palette.dusk.color.opacity(0.45),
+                                    lineWidth: selected ? 1.5 : 1))
+                        .foregroundStyle(selected ? tag.ink.color : Palette.paper.color)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(tag.label), \(tag.detail)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("seatMenu.tag.\(tag.rawValue)")
+                }
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Private note (optional)", text: $noteText, axis: .vertical)
+                    .lineLimit(3...6)
+                    .onChange(of: noteText) { _, next in
+                        let clamped = PlayerNotesStore.clampNote(next)
+                        if clamped != next { noteText = clamped }
+                        noteStatus = nil
+                    }
+                    .accessibilityIdentifier("seatMenu.note")
+                HStack {
+                    Text("\(count)/\(PlayerNotesStore.maxNoteLength)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(count >= PlayerNotesStore.maxNoteLength ? Palette.amber.color : Palette.haze.text)
+                    Spacer()
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button(notes?.busy == true ? "Saving…" : "Save note") {
+                    Task { await saveNote(ref: ref, name: name) }
+                }
+                .buttonStyle(.kit(.gold, small: true))
+                .disabled(notes?.busy == true)
+                .accessibilityIdentifier("seatMenu.saveNote")
+
+                if hasSaved || noteTag != nil || !noteText.isEmpty {
+                    Button("Clear") {
+                        Task { await clearNote(ref: ref) }
+                    }
+                    .buttonStyle(.kit(.slate, small: true))
+                    .disabled(notes?.busy == true)
+                    .accessibilityIdentifier("seatMenu.clearNote")
+                }
+            }
+
+            if let noteStatus {
+                Text(noteStatus)
+                    .font(.footnote)
+                    .foregroundStyle(Palette.greenLight.color)
+                    .accessibilityIdentifier("seatMenu.noteStatus")
+            }
+            if let error = notes?.error {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(Palette.redLight.color)
+            }
+        } header: {
+            Text("Private note & tag")
+        } footer: {
+            Text("Only visible to you. Syncs to your account when signed in, or stays on this iPhone as a guest.")
+        }
+    }
+
+    private func loadNote(for ref: String?) {
+        guard let ref, loadedRef != ref else { return }
+        loadedRef = ref
+        let existing = notes?.note(forRef: ref)
+        noteTag = existing?.tag
+        noteText = existing?.note ?? ""
+        noteStatus = nil
+        friendStatus = nil
+        friendError = nil
+    }
+
+    private func saveNote(ref: String, name: String) async {
+        guard let notes else { return }
+        if await notes.save(ref: ref, name: name, tag: noteTag, note: noteText) {
+            noteStatus = (noteTag == nil && noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                ? "Note cleared."
+                : "Saved privately."
+        }
+    }
+
+    private func clearNote(ref: String) async {
+        guard let notes else { return }
+        noteTag = nil
+        noteText = ""
+        if await notes.delete(ref: ref) {
+            noteStatus = "Note cleared."
+        }
+    }
+
+    private func addFriend(ref: String, name: String) async {
+        addingFriend = true
+        friendError = nil
+        defer { addingFriend = false }
+        do {
+            let list = try await lobby.client.askFriend(ref: ref)
+            notes?.remember(friends: list.friends)
+            let normalized = PlayerNotesStore.normalizeRef(ref)
+            if let entry = list.friends.first(where: { PlayerNotesStore.normalizeRef($0.ref) == normalized }) {
+                switch entry.status {
+                case .friends: friendStatus = "Friends with \(name)"
+                case .outgoing: friendStatus = "Request sent"
+                default: friendStatus = "Request sent"
+                }
+            } else {
+                friendStatus = "Request sent"
+            }
+        } catch {
+            friendError = error.localizedDescription
+        }
     }
 }
 

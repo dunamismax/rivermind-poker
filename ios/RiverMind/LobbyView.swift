@@ -311,7 +311,7 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.hands")
                 NavigationLink {
-                    AnalyticsView(lobby: model)
+                    AnalyticsView(lobby: model, table: table)
                 } label: {
                     Label("Your stats", systemImage: "chart.xyaxis.line")
                 }

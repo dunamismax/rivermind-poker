@@ -11,12 +11,15 @@ struct HandReplayView: View {
     @Environment(\.cardBack) private var cardBack
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Preferences.self) private var preferences
+    @Environment(PlayerNotesStore.self) private var notes: PlayerNotesStore?
     /// On a screen of its own: larger cards.
     var roomy = false
     /// Optional client for on-demand "What would Hard do?" coaching (P8.6, P10.6, P15.1).
     var client: APIClient?
     /// Whether the server currently serves `RiverMind Lifelike` for heads-up replay setup.
     var lifelikeAvailable = false
+    /// Optional seat-index → public ref mapping from a live table view (P14.2).
+    var seatRefs: [Int: String] = [:]
     /// Optional handler for "Play it again from here" (heads-up decisions), with optional bot kind.
     var onReplay: ((Int, String?) async -> Void)?
 
@@ -390,10 +393,25 @@ struct HandReplayView: View {
     private func seatRow(_ seat: ReplaySeat, acting: Bool, startStack: Int?, liveStack: Int?) -> some View {
         let bb = detail.hand.bigBlind
         let inBB = preferences.displayInBB
+        let seatNote = (seat.kind == .human && !seat.you)
+            ? notes?.note(forRef: seatRefs[seat.seat], name: seat.name)
+            : nil
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     if acting { Text("→").foregroundStyle(Palette.goldLight.color).accessibilityHidden(true) }
+                    if let tag = seatNote?.tag {
+                        Circle()
+                            .fill(tag.color.color)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().strokeBorder(Palette.ink.color, lineWidth: 0.75))
+                            .accessibilityLabel("Tagged \(tag.label)")
+                    } else if seatNote != nil {
+                        Image(systemName: "note.text")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Palette.haze.text)
+                            .accessibilityLabel("Has private note")
+                    }
                     Text(seat.name)
                         .foregroundStyle(seat.you ? Palette.goldLight.color : Palette.paper.color)
                         .lineLimit(1)
@@ -411,6 +429,9 @@ struct HandReplayView: View {
                 HStack(spacing: 4) {
                     if seat.kind == .bot { Tag(text: "Bot", colour: Palette.ink, ink: Palette.violetLight) }
                     if seat.you { Tag(text: "You", colour: Palette.gold, ink: Palette.ink) }
+                    if let tag = seatNote?.tag {
+                        Tag(text: tag.label, colour: tag.deepColor, ink: tag.ink)
+                    }
                     if detail.button == seat.seat { Tag(text: "Button", colour: Palette.ink, ink: Palette.violetLight) }
                     if seat.folded {
                         Tag(text: "Folded", colour: Palette.ink, ink: Palette.paperShade)

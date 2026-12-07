@@ -67,6 +67,7 @@ struct TableContent: View {
     @State private var menuSeat: Int?
     @Environment(Preferences.self) private var preferences
     @Environment(MultiTableSession.self) private var multiTable: MultiTableSession?
+    @Environment(PlayerNotesStore.self) private var notes: PlayerNotesStore?
     /// The newest event VoiceOver has been told of (P5D.13).
     @State private var spokenSeq: Int?
     /// The newest event whose sound/haptic cue has been played (P13.2).
@@ -190,7 +191,7 @@ struct TableContent: View {
                 .presentationDetents([.medium, .large])
         }
         .sheet(item: $menuSeat) { seat in
-            SeatMenu(model: model, table: table, seat: seat)
+            SeatMenu(lobby: lobby, model: model, table: table, seat: seat)
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $rebuying) {
@@ -275,6 +276,7 @@ struct TableContent: View {
             watchNetwork()
         }
         .onChange(of: table.view, initial: true) { _, view in
+            if let view { notes?.remember(seats: view.seats) }
             model.runout.follow(view)
             voice.update(view: view, relations: model.relations)
             model.ahead.follow(view)
@@ -1253,10 +1255,16 @@ struct ReviewPanel: View {
             .lineLimit(1)
             .accessibilityIdentifier("review.line")
             ScrollView(.vertical, showsIndicators: true) {
+                let seatRefs = Dictionary(
+                    uniqueKeysWithValues: (table.view?.seats ?? []).compactMap { seat -> (Int, String)? in
+                        guard let seat, seat.kind == .human, let ref = seat.ref else { return nil }
+                        return (seat.seat, ref)
+                    })
                 HandReplayView(
                     detail: detail,
                     client: lobby.client,
-                    lifelikeAvailable: lobby.config?.bots.contains(where: { $0.kind == "lifelike" && $0.plays(seats: 2) }) == true
+                    lifelikeAvailable: lobby.config?.bots.contains(where: { $0.kind == "lifelike" && $0.plays(seats: 2) }) == true,
+                    seatRefs: seatRefs
                 ) { actionIndex, bot in
                     model.review.close()
                     await model.startSetup(

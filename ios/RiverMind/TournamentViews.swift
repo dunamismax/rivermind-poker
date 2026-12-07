@@ -374,3 +374,28 @@ struct TournamentTrophiesSection: View {
         }
     }
 }
+
+/// Individual finished tournament rows (P15.2), shared by `AnalyticsView` and `ProfileView`.
+struct TournamentHistorySection: View {
+    let results: [TournamentResultItem]
+    let identifierPrefix: String
+    var title: String = "Tournament history"
+
+    var body: some View {
+        Section {
+            ForEach(results, id: \.tableID) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(DeepAnalyticsWords.tournamentFinishTitle(item))
+                        .foregroundStyle(item.place == 1 ? Palette.goldLight.color : Palette.paper.text)
+                    Text(DeepAnalyticsWords.tournamentFinishSubtitle(item))
+                        .font(.footnote)
+                        .foregroundStyle(item.prize > 0 ? Palette.greenLight.color : Palette.haze.text)
+                }
+                .accessibilityIdentifier("\(identifierPrefix).row.\(item.tableID)")
+            }
+        } header: {
+            Text(title)
+        }
+        .accessibilityIdentifier("\(identifierPrefix).history")
+    }
+}

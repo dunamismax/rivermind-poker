@@ -10,6 +10,8 @@ struct RiverMindApp: App {
         client: RiverMindApp.client, memory: DefaultsTableMemory(server: RiverMindApp.server))
     /// What the guest chose in the settings (P5D.13, P13.1, P13.2).
     @State private var preferences = Preferences()
+    /// Private per-opponent player notes & 6 color tags (P14.2, Q-4).
+    @State private var notes = PlayerNotesStore(client: RiverMindApp.client)
     @Environment(\.scenePhase) private var scenePhase
     /// Push notifications (P11.5): opt-in in the settings, once the server offers APNs.
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
@@ -29,6 +31,7 @@ struct RiverMindApp: App {
             root
                 .kitPage()  // the site's night and gold, dark whatever the phone's appearance (Q-12)
                 .environment(preferences)
+                .environment(notes)
                 .environment(push)
                 .environment(multiTable)
                 .environment(\.cardBack, preferences.cardBack)
@@ -41,7 +44,15 @@ struct RiverMindApp: App {
                     multiTable.syncBalance(balance)
                 }
                 .onChange(of: lobby.state) { _, state in
-                    if case .deleted = state { multiTable.forgetAll() }
+                    switch state {
+                    case .deleted:
+                        multiTable.forgetAll()
+                        notes.clearLocal()
+                    case let .ready(_, guest):
+                        Task { await notes.sync(signedIn: guest.signedIn == true) }
+                    default:
+                        break
+                    }
                 }
                 .task {
                     multiTable.watchNetwork()

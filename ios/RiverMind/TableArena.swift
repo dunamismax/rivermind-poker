@@ -16,6 +16,7 @@ struct TableArena: View {
     let onSelect: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Preferences.self) private var preferences
+    @Environment(PlayerNotesStore.self) private var notes: PlayerNotesStore?
 
     /// The settings' speed (P6.5) against reduced motion: nil when the table stands still.
     private var motion: Double? { preferences.motion(reduced: reduceMotion) }
@@ -240,10 +241,12 @@ struct TableArena: View {
             )
             .position(x: point.x, y: stage.height + Self.hang - mine.height / 2)
         } else {
+            let seatNote = info.kind == .human ? notes?.note(forRef: info.ref) : nil
             PodView(
                 info: info, side: side, button: hand?.button == seat, turn: turn, clockOffset: table.clockOffset,
                 won: won, reaction: reaction, actionBadge: actionBadge, relation: relation, winning: winning,
-                bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB
+                bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB,
+                noteTag: seatNote?.tag, hasNote: seatNote != nil
             )
             .seatVoice(seat)
             .scaleEffect(scale)
@@ -495,6 +498,10 @@ struct PodView: View {
     var winning: Set<Card> = []
     var bigBlind: Int = 100
     var displayInBB = false
+    /// Private opponent color tag (P14.2), drawn strictly as overlays so `PodView.size` never shifts.
+    var noteTag: PlayerNoteTag? = nil
+    /// Whether any private note exists for this seat (P14.2).
+    var hasNote = false
 
     /// The pod's outer size; its frame's border takes six points of each side.
     static let size = CGSize(width: 86, height: 64)
@@ -505,7 +512,25 @@ struct PodView: View {
         let dim = info.folded || info.sittingOut
         VStack(spacing: 2) {
             HStack(spacing: 4) {
-                ArtView(named: Faces.avatar(info)).frame(width: 20, height: 20)
+                ArtView(named: Faces.avatar(info))
+                    .frame(width: 20, height: 20)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let noteTag {
+                            Circle()
+                                .fill(noteTag.color.color)
+                                .frame(width: 7, height: 7)
+                                .overlay(Circle().strokeBorder(Palette.ink.color, lineWidth: 1))
+                                .offset(x: 2, y: 2)
+                                .accessibilityHidden(true)
+                        } else if hasNote {
+                            Circle()
+                                .fill(Palette.paper.color)
+                                .frame(width: 6, height: 6)
+                                .overlay(Circle().strokeBorder(Palette.ink.color, lineWidth: 1))
+                                .offset(x: 2, y: 2)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 Text(name)
                     .font(.system(size: Metrics.textXS, weight: .semibold))
                     .foregroundStyle(Palette.paper.color)
@@ -527,6 +552,14 @@ struct PodView: View {
         }
         .frame(width: Self.inner.width, height: Self.inner.height)
         .kitFrame(acting ? .glow : .panel)
+        .overlay {
+            if let noteTag {
+                RoundedRectangle(cornerRadius: Metrics.radiusS + 2, style: .continuous)
+                    .strokeBorder(noteTag.color.color.opacity(acting ? 0.65 : 0.9), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .opacity(dim ? 0.6 : 1)
         .overlay(alignment: .bottom) {
             if let turn, acting {
@@ -571,8 +604,13 @@ struct PodView: View {
             .offset(y: -16)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(seatLabel(info, me: false) + shownWords + (won > 0 ? ", wins \(won)" : ""))
+        .accessibilityLabel(seatLabel(info, me: false) + noteWords + shownWords + (won > 0 ? ", wins \(won)" : ""))
         .accessibilityIdentifier("table.seat.\(info.seat)")
+    }
+
+    private var noteWords: String {
+        if let noteTag { return ", tagged \(noteTag.label)" }
+        return hasNote ? ", has note" : ""
     }
 
     /// The cards they show, in words.

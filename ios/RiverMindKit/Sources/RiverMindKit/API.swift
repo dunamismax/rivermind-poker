@@ -235,9 +235,9 @@ public struct APIClient: Sendable {
         return Self.parseExport(data: data, http: http, format: format, handID: nil)
     }
 
-    /// `GET /api/stats`: the guest's competitive stats, from their hands at wallet tables (P6.2).
-    public func stats() async throws -> StatsResponse {
-        try await send("GET", "/api/stats")
+    /// `GET /api/stats`: the guest's competitive stats, from their hands at wallet tables (P6.2, P15.2).
+    public func stats(filter: StatsFilterQuery = StatsFilterQuery()) async throws -> StatsResponse {
+        try await send("GET", "/api/stats", query: filter.queryItems)
     }
 
     /// `GET /api/relations`: everyone this guest muted or blocked.

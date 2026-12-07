@@ -117,6 +117,8 @@ public final class AccountModel {
     public private(set) var wallet: WalletResponse?
     /// The player's tournament trophies and totals (P11.6), from `/api/tournaments/history`.
     public private(set) var trophies: TournamentTrophies?
+    /// Individual finished tournament rows and trophies (P11.6, P15.2).
+    public private(set) var tournamentHistory: TournamentHistoryResponse?
     public private(set) var busy = false
     public private(set) var error: String?
     /// What a finished action says, shown once.
@@ -145,7 +147,9 @@ public final class AccountModel {
             self.account = account
             chosen = account.username ?? ""
             wallet = try? await client.wallet()
-            trophies = try? await client.tournamentHistory().trophies
+            let history = try? await client.tournamentHistory()
+            tournamentHistory = history
+            trophies = history?.trophies
         } catch is CancellationError {
             return
         } catch {

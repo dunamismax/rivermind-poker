@@ -459,7 +459,11 @@ struct HandDetailView: View {
                 ProgressView().padding(40)
             }
         }
-        .navigationTitle(model.items.first { $0.handID == handID }.map { "Hand #\($0.handNo)" } ?? "Hand")
+        .navigationTitle(
+            model.items.first { $0.handID == handID }.map { "Hand #\($0.handNo)" }
+                ?? (model.open?.hand.handID == handID ? model.open.map { "Hand #\($0.hand.handNo)" } : nil)
+                ?? "Hand"
+        )
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

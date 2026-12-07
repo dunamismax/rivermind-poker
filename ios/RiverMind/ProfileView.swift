@@ -11,6 +11,7 @@ struct ProfileView: View {
     @State private var model: AccountModel
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(AppPush.self) private var push: AppPush?
+    @Environment(PlayerNotesStore.self) private var notes: PlayerNotesStore?
 
     init(lobby: LobbyModel, table: TableConnection) {
         self.lobby = lobby
@@ -64,6 +65,9 @@ struct ProfileView: View {
                 if let trophies = model.trophies, let summary = TournamentWords.trophies(trophies) {
                     TournamentTrophiesSection(trophies: trophies, summary: summary, identifierPrefix: "profile.trophies")
                 }
+                if let results = model.tournamentHistory?.results, !results.isEmpty {
+                    TournamentHistorySection(results: results, identifierPrefix: "profile.tournaments")
+                }
                 if !account.signedIn, model.offered {
                     signInSection
                 }
@@ -114,6 +118,7 @@ struct ProfileView: View {
                             additionalHeaderFields: [:])
                     }
                     if signedIn {
+                        await notes?.sync(signedIn: true)
                         await lobby.accountChanged(leaving: table)
                         await model.load()
                     }
@@ -207,6 +212,7 @@ struct ProfileView: View {
             // while the session is still the account's.
             await push?.leave()
             if await model.signOut(everywhere: everywhere) {
+                notes?.resetForSignOut()
                 await lobby.accountChanged(leaving: table)
             }
         }
