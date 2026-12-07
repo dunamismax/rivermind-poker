@@ -26,14 +26,17 @@ use serde_json::{Value, json};
 use crate::abstraction::abstraction_named;
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
+pub use crate::coach::{CoachAdvice, CoachBotMix, CoachVerdict, HandCoachAnalysis, ServedCoach};
 use crate::flop::flop_sizes_named;
 use crate::human_prior::{Archetype, HumanPriorModel};
-use crate::multiway::{EarlyTable, NINE_BUNDLE_KIND, load_table};
+use crate::levels::{CoherentMedium, MEDIUM_BP_WEIGHT, MEDIUM_SHARE, Mixed};
+use crate::multiway::{EarlyTable, MultiwayPolicy, NINE_BUNDLE_KIND, load_table};
 use crate::multiway_search::{MultiwaySearchPolicy, MultiwaySearchSettings, describe_settings as describe_mw_settings};
 use crate::pikl::{LifelikePolicy, PiklConfig, RECOMMENDED_TAU, TableSessionSnapshot};
+use crate::policy::BlueprintPolicy;
 use crate::pyrandom::PythonRandom;
 use crate::search::{Carry, Safety, SearchPolicy, SearchSettings, describe_settings};
-use crate::simple::Bot;
+use crate::simple::{Bot, CallingStation, Heuristic, HeuristicV1, MinBettor, RandomBot, Shover};
 use crate::state::{ActionKind, ActionRecord, HandConfig, LegalActions, Post, PostKind, Street};
 use crate::turn::turn_sizes_named;
 use crate::view::SeatView;
@@ -85,7 +88,7 @@ struct ActionDocument {
 /// Its other fields (`revealed`) are not read.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ViewDocument {
+pub(crate) struct ViewDocument {
     seat: usize,
     config: ConfigDocument,
     hole_cards: Option<[u8; 2]>,
@@ -129,7 +132,7 @@ fn post_kind(name: &str) -> Result<PostKind, String> {
 /// Read and check a view: every seat number at the table, every card a card
 /// and none twice, the board as long as its street's, and the seat to act the
 /// view's own, with its legal actions.
-fn view_from(document: ViewDocument) -> Result<SeatView, String> {
+pub(crate) fn view_from(document: ViewDocument) -> Result<SeatView, String> {
     let n = document.stacks.len();
     if !(2..=MAX_SEATS).contains(&n) {
         return Err(format!("a table of {n} seats"));
@@ -394,7 +397,7 @@ pub fn shared_human_prior() -> Result<&'static HumanPriorModel, String> {
 /// Early-seat tables (`9max-o1` `early.u8`) opened once per process.
 static EARLY_TABLES: Mutex<Vec<(PathBuf, EarlyTable)>> = Mutex::new(Vec::new());
 
-fn shared_early_table(path: &Path) -> Result<EarlyTable, String> {
+pub(crate) fn shared_early_table(path: &Path) -> Result<EarlyTable, String> {
     let path = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut tables = EARLY_TABLES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, table)) = tables.iter().find(|(p, _)| *p == path) {
@@ -407,7 +410,7 @@ fn shared_early_table(path: &Path) -> Result<EarlyTable, String> {
 
 /// Refuse a legacy nine-seat early table over any six-seat bundle but the one
 /// its manifest names (`builds_on.files`), so it never plays over another graph.
-fn check_builds_on(nine: &Path, six: &ServingBundle) -> Result<(), String> {
+pub(crate) fn check_builds_on(nine: &Path, six: &ServingBundle) -> Result<(), String> {
     let text = std::fs::read_to_string(nine.join("manifest.json")).map_err(|e| format!("{}: {e}", nine.display()))?;
     let doc: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", nine.display()))?;
     let wanted = &doc["builds_on"]["files"];
@@ -423,7 +426,7 @@ fn check_builds_on(nine: &Path, six: &ServingBundle) -> Result<(), String> {
     Ok(())
 }
 
-fn is_early_nine_bundle(path: &Path) -> bool {
+pub(crate) fn is_early_nine_bundle(path: &Path) -> bool {
     let manifest_path = path.join("manifest.json");
     let Ok(text) = std::fs::read_to_string(&manifest_path) else {
         return false;
@@ -863,6 +866,625 @@ impl ServedSearch {
         });
         Ok(answer.to_string())
     }
+}
+
+/// Heads-up engine for unified `ServedBot` Hard: blueprint alone or with real-time search.
+enum HardHeads {
+    Blueprint(BlueprintPolicy<'static>),
+    Search(Box<SearchPolicy<'static>>),
+}
+
+impl HardHeads {
+    fn new_hand(&mut self) {
+        match self {
+            HardHeads::Blueprint(p) => p.new_hand(),
+            HardHeads::Search(p) => p.new_hand(),
+        }
+    }
+
+    fn set_session(&mut self, session: Option<TableSessionSnapshot>) {
+        if let HardHeads::Search(p) = self {
+            p.set_session(session);
+        }
+    }
+
+    fn searches(&self, view: &SeatView) -> bool {
+        match self {
+            HardHeads::Blueprint(_) => false,
+            HardHeads::Search(p) => p.searches(view),
+        }
+    }
+
+    fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<crate::state::Action, String> {
+        match self {
+            HardHeads::Blueprint(p) => p.act(view, rng).map_err(|e| e.to_string()),
+            HardHeads::Search(p) => p.act(view, rng).map_err(|e| e.to_string()),
+        }
+    }
+
+    fn last_probabilities(&self) -> Option<Vec<f64>> {
+        match self {
+            HardHeads::Blueprint(p) => Bot::last_probabilities(p),
+            HardHeads::Search(p) => Bot::last_probabilities(p.as_ref()),
+        }
+    }
+
+    fn stats(&self) -> BTreeMap<String, u64> {
+        match self {
+            HardHeads::Blueprint(p) => Bot::stats(p).unwrap_or_default(),
+            HardHeads::Search(p) => Bot::stats(p.as_ref()).unwrap_or_default(),
+        }
+    }
+}
+
+/// Multiway engine (3–9 seats) for unified `ServedBot` Hard: blueprint alone or with multiway search.
+enum HardMulti {
+    Blueprint(Box<MultiwayPolicy<'static>>),
+    Search(Box<MultiwaySearchPolicy<'static>>),
+}
+
+impl HardMulti {
+    fn new_hand(&mut self) {
+        match self {
+            HardMulti::Blueprint(p) => p.new_hand(),
+            HardMulti::Search(p) => p.new_hand(),
+        }
+    }
+
+    fn set_session(&mut self, session: Option<TableSessionSnapshot>) {
+        if let HardMulti::Search(p) = self {
+            p.set_session(session);
+        }
+    }
+
+    fn searches(&self, view: &SeatView) -> bool {
+        match self {
+            HardMulti::Blueprint(_) => false,
+            HardMulti::Search(p) => p.searches(view),
+        }
+    }
+
+    fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<crate::state::Action, String> {
+        match self {
+            HardMulti::Blueprint(p) => p.act(view, rng).map_err(|e| e.to_string()),
+            HardMulti::Search(p) => p.act(view, rng).map_err(|e| e.to_string()),
+        }
+    }
+
+    fn last_probabilities(&self) -> Option<Vec<f64>> {
+        match self {
+            HardMulti::Blueprint(p) => Bot::last_probabilities(p.as_ref()),
+            HardMulti::Search(p) => Bot::last_probabilities(p.as_ref()),
+        }
+    }
+
+    fn stats(&self) -> BTreeMap<String, u64> {
+        match self {
+            HardMulti::Blueprint(p) => Bot::stats(p.as_ref()).unwrap_or_default(),
+            HardMulti::Search(p) => Bot::stats(p.as_ref()).unwrap_or_default(),
+        }
+    }
+}
+
+/// Internal strategy backend for [`ServedBot`].
+enum BotBackend {
+    Simple {
+        kind: String,
+        bot: Box<dyn Bot>,
+    },
+    Medium {
+        legacy: bool,
+        bp_weight: f64,
+        heads: Option<Box<dyn Bot>>,
+        multi: Option<Box<dyn Bot>>,
+        nine: Option<Box<dyn Bot>>,
+        multi_seats: usize,
+        nine_seats: usize,
+    },
+    Hard {
+        heads: Option<HardHeads>,
+        multi: Option<HardMulti>,
+        nine: Option<HardMulti>,
+        multi_seats: usize,
+        nine_seats: usize,
+    },
+    Lifelike(Box<ServedLifelike>),
+}
+
+fn merge_stats(into: &mut BTreeMap<String, u64>, other: BTreeMap<String, u64>) {
+    for (k, v) in other {
+        *into.entry(k).or_insert(0) += v;
+    }
+}
+
+fn load_nine_bundle(
+    nine_path: &Path,
+    multi_bundle_ref: Option<&Arc<ServingBundle>>,
+    nine_base: Option<&str>,
+) -> Result<(Arc<ServingBundle>, Option<EarlyTable>, usize), String> {
+    if is_early_nine_bundle(nine_path) {
+        let six = match nine_base {
+            Some(base) => shared_any_bundle(Path::new(base))?,
+            None => match multi_bundle_ref {
+                Some(m) => Arc::clone(m),
+                None => {
+                    return Err(format!(
+                        "{} is an early-seat nine-max bundle and needs multi or nineBase",
+                        nine_path.display()
+                    ));
+                }
+            },
+        };
+        check_builds_on(nine_path, &six)?;
+        let early = shared_early_table(nine_path)?;
+        Ok((six, Some(early), MAX_SEATS))
+    } else {
+        let b = shared_any_bundle(nine_path)?;
+        let seats = bundle_seats(&b)?;
+        if seats < 3 {
+            return Err(format!("{} is not a nine-seat multiway bundle", nine_path.display()));
+        }
+        Ok((b, None, seats))
+    }
+}
+
+/// Unified Rust bot server (`P17.1`, D-32(4)) backed by the shared
+/// `Weak/Arc<ServingBundle>` memory-mapped pool: serves every RiverMind bot
+/// (`random`, `calling_station`, `min_bettor`, `shover`, `heuristic`/`easy`,
+/// `heuristic_v1`, `medium`, `medium_v1`, `hard` with optional HU/multiway
+/// search + safe session adaptation, and `lifelike` `piKL`) from one surface.
+pub struct ServedBot {
+    kind: String,
+    backend: BotBackend,
+}
+
+impl ServedBot {
+    /// Open any RiverMind bot from JSON configuration:
+    /// ```json
+    /// {
+    ///   "kind": "random" | "calling_station" | "min_bettor" | "shover"
+    ///         | "heuristic" | "easy" | "heuristic_v1"
+    ///         | "medium" | "medium_v1" | "hard" | "lifelike",
+    ///   "heads": "<optional hu bundle>",
+    ///   "multi": "<optional 6max bundle>",
+    ///   "nine": "<optional 9max-o1 early or native 9max-s2 bundle>",
+    ///   "nineBase": "<optional 6max bundle for legacy 9max-o1>",
+    ///   "searchSettings": { ... },
+    ///   "multiwaySearchSettings": { ... },
+    ///   "bpWeight": 0.44,
+    ///   "tau": 0.5
+    /// }
+    /// ```
+    pub fn open(config_json: &str) -> Result<ServedBot, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Config {
+            kind: String,
+            #[serde(default)]
+            heads: Option<String>,
+            #[serde(default)]
+            multi: Option<String>,
+            #[serde(default)]
+            nine: Option<String>,
+            #[serde(default)]
+            nine_base: Option<String>,
+            #[serde(default)]
+            search_settings: Option<Value>,
+            #[serde(default)]
+            multiway_search_settings: Option<Value>,
+            #[serde(default)]
+            bp_weight: Option<f64>,
+            #[serde(default)]
+            tau: Option<f64>,
+        }
+
+        let cfg: Config = serde_json::from_str(config_json).map_err(|e| format!("bot config: {e}"))?;
+        let canonical_kind = match cfg.kind.as_str() {
+            "easy" => "heuristic",
+            other => other,
+        };
+
+        match canonical_kind {
+            "random" => Ok(ServedBot {
+                kind: "random".into(),
+                backend: BotBackend::Simple { kind: "random".into(), bot: Box::new(RandomBot) },
+            }),
+            "calling_station" => Ok(ServedBot {
+                kind: "calling_station".into(),
+                backend: BotBackend::Simple { kind: "calling_station".into(), bot: Box::new(CallingStation) },
+            }),
+            "min_bettor" => Ok(ServedBot {
+                kind: "min_bettor".into(),
+                backend: BotBackend::Simple { kind: "min_bettor".into(), bot: Box::new(MinBettor) },
+            }),
+            "shover" => Ok(ServedBot {
+                kind: "shover".into(),
+                backend: BotBackend::Simple { kind: "shover".into(), bot: Box::new(Shover) },
+            }),
+            "heuristic" => Ok(ServedBot {
+                kind: "heuristic".into(),
+                backend: BotBackend::Simple { kind: "heuristic".into(), bot: Box::new(Heuristic::new()) },
+            }),
+            "heuristic_v1" => Ok(ServedBot {
+                kind: "heuristic_v1".into(),
+                backend: BotBackend::Simple { kind: "heuristic_v1".into(), bot: Box::new(HeuristicV1::new()) },
+            }),
+            "medium" | "medium_v1" => {
+                let legacy = canonical_kind == "medium_v1";
+                let weight = cfg.bp_weight.unwrap_or(if legacy { MEDIUM_SHARE } else { MEDIUM_BP_WEIGHT });
+                if !weight.is_finite() || !(0.0..=1.0).contains(&weight) {
+                    return Err(format!("bpWeight must be in [0, 1], not {weight}"));
+                }
+                let wrap = |champion: Box<dyn Bot>| -> Result<Box<dyn Bot>, String> {
+                    if legacy {
+                        Ok(Box::new(
+                            Mixed::new(champion, Box::new(Heuristic::new()), weight).map_err(|e| e.to_string())?,
+                        ))
+                    } else {
+                        Ok(Box::new(CoherentMedium::new(champion, weight).map_err(|e| e.to_string())?))
+                    }
+                };
+
+                let heads = match cfg.heads.as_deref() {
+                    None => None,
+                    Some(path) => {
+                        let b = shared_bundle(Path::new(path))?;
+                        let bp = BlueprintPolicy::new(b).map_err(|e| e.to_string())?;
+                        Some(wrap(Box::new(bp))?)
+                    }
+                };
+                let mut multi_bundle_ref: Option<Arc<ServingBundle>> = None;
+                let mut multi_seats = 2usize;
+                let multi = match cfg.multi.as_deref() {
+                    None => None,
+                    Some(path) => {
+                        let b = shared_any_bundle(Path::new(path))?;
+                        let seats = bundle_seats(&b)?;
+                        if seats < 3 {
+                            return Err(format!("{path} is not a multiway bundle"));
+                        }
+                        multi_bundle_ref = Some(Arc::clone(&b));
+                        multi_seats = seats;
+                        let mp = MultiwayPolicy::new(b, None).map_err(|e| e.to_string())?;
+                        Some(wrap(Box::new(mp))?)
+                    }
+                };
+                let mut nine_seats = multi_seats;
+                let nine = match cfg.nine.as_deref() {
+                    None => None,
+                    Some(path) => {
+                        let (b, early, seats) =
+                            load_nine_bundle(Path::new(path), multi_bundle_ref.as_ref(), cfg.nine_base.as_deref())?;
+                        nine_seats = seats;
+                        let np = MultiwayPolicy::new(b, early).map_err(|e| e.to_string())?;
+                        Some(wrap(Box::new(np))?)
+                    }
+                };
+                if heads.is_none() && multi.is_none() && nine.is_none() {
+                    return Err(format!("{canonical_kind} requires at least one bundle (heads, multi, or nine)"));
+                }
+                Ok(ServedBot {
+                    kind: canonical_kind.into(),
+                    backend: BotBackend::Medium {
+                        legacy,
+                        bp_weight: weight,
+                        heads,
+                        multi,
+                        nine,
+                        multi_seats,
+                        nine_seats,
+                    },
+                })
+            }
+            "hard" => {
+                let hu_search = match cfg.search_settings.as_ref() {
+                    Some(v) if !v.is_null() => Some(settings_from(&v.to_string())?),
+                    _ => None,
+                };
+                let mw_search = match cfg.multiway_search_settings.as_ref() {
+                    Some(v) if !v.is_null() => Some(multiway_settings_from(&v.to_string())?),
+                    _ => None,
+                };
+
+                let heads = match cfg.heads.as_deref() {
+                    None => None,
+                    Some(path) => {
+                        let b = shared_bundle(Path::new(path))?;
+                        Some(match hu_search {
+                            Some(settings) => {
+                                HardHeads::Search(Box::new(SearchPolicy::new(b, settings).map_err(|e| e.to_string())?))
+                            }
+                            None => HardHeads::Blueprint(BlueprintPolicy::new(b).map_err(|e| e.to_string())?),
+                        })
+                    }
+                };
+                let mut multi_bundle_ref: Option<Arc<ServingBundle>> = None;
+                let mut multi_seats = 2usize;
+                let multi = match cfg.multi.as_deref() {
+                    None => None,
+                    Some(path) => {
+                        let b = shared_any_bundle(Path::new(path))?;
+                        let seats = bundle_seats(&b)?;
+                        if seats < 3 {
+                            return Err(format!("{path} is not a multiway bundle"));
+                        }
+                        multi_bundle_ref = Some(Arc::clone(&b));
+                        multi_seats = seats;
+                        Some(match mw_search {
+                            Some(settings) => HardMulti::Search(Box::new(
+                                MultiwaySearchPolicy::new(b, None, settings).map_err(|e| e.to_string())?,
+                            )),
+                            None => {
+                                HardMulti::Blueprint(Box::new(MultiwayPolicy::new(b, None).map_err(|e| e.to_string())?))
+                            }
+                        })
+                    }
+                };
+                let mut nine_seats = multi_seats;
+                let nine = match cfg.nine.as_deref() {
+                    None => None,
+                    Some(path) => {
+                        let (b, early, seats) =
+                            load_nine_bundle(Path::new(path), multi_bundle_ref.as_ref(), cfg.nine_base.as_deref())?;
+                        nine_seats = seats;
+                        Some(match mw_search {
+                            Some(settings) => HardMulti::Search(Box::new(
+                                MultiwaySearchPolicy::new(b, early, settings).map_err(|e| e.to_string())?,
+                            )),
+                            None => HardMulti::Blueprint(Box::new(
+                                MultiwayPolicy::new(b, early).map_err(|e| e.to_string())?,
+                            )),
+                        })
+                    }
+                };
+                if heads.is_none() && multi.is_none() && nine.is_none() {
+                    return Err("hard requires at least one bundle (heads, multi, or nine)".into());
+                }
+                Ok(ServedBot {
+                    kind: "hard".into(),
+                    backend: BotBackend::Hard { heads, multi, nine, multi_seats, nine_seats },
+                })
+            }
+            "lifelike" => {
+                let heads = cfg.heads.ok_or("lifelike requires heads bundle")?;
+                let mut lifelike_cfg = json!({ "heads": heads });
+                if let Some(m) = cfg.multi {
+                    lifelike_cfg["multi"] = json!(m);
+                }
+                if let Some(n) = cfg.nine {
+                    lifelike_cfg["nine"] = json!(n);
+                }
+                if let Some(nb) = cfg.nine_base {
+                    lifelike_cfg["nineBase"] = json!(nb);
+                }
+                if let Some(t) = cfg.tau {
+                    lifelike_cfg["tau"] = json!(t);
+                }
+                let inner = ServedLifelike::open(&lifelike_cfg.to_string())?;
+                Ok(ServedBot { kind: "lifelike".into(), backend: BotBackend::Lifelike(Box::new(inner)) })
+            }
+            other => Err(format!("unknown bot kind {other:?}")),
+        }
+    }
+
+    /// Supported seat counts, bot kind, and active settings as JSON.
+    pub fn describe(&self) -> Value {
+        match &self.backend {
+            BotBackend::Simple { kind, .. } => json!({
+                "kind": kind,
+                "seats": [2, 3, 4, 5, 6, 7, 8, 9],
+            }),
+            BotBackend::Medium { legacy, bp_weight, heads, multi, nine, multi_seats, nine_seats } => {
+                let seats = format_seats(heads.is_some(), multi.is_some(), nine.is_some(), *multi_seats, *nine_seats);
+                json!({
+                    "kind": self.kind,
+                    "legacy": legacy,
+                    "bp_weight": bp_weight,
+                    "seats": seats,
+                })
+            }
+            BotBackend::Hard { heads, multi, nine, multi_seats, nine_seats } => {
+                let seats = format_seats(heads.is_some(), multi.is_some(), nine.is_some(), *multi_seats, *nine_seats);
+                let search = match heads {
+                    Some(HardHeads::Search(p)) => {
+                        let mut out = describe_settings(&p.settings);
+                        out["time_limit_ms"] = json!(p.settings.time_limit.map(|t| t.as_millis() as u64));
+                        Some(out)
+                    }
+                    _ => None,
+                };
+                let multiway_search = match multi.as_ref().or(nine.as_ref()) {
+                    Some(HardMulti::Search(p)) => {
+                        let mut out = describe_mw_settings(&p.settings);
+                        out["time_limit_ms"] = json!(p.settings.time_limit.map(|t| t.as_millis() as u64));
+                        Some(out)
+                    }
+                    _ => None,
+                };
+                json!({
+                    "kind": "hard",
+                    "seats": seats,
+                    "search": search,
+                    "multiway_search": multiway_search,
+                })
+            }
+            BotBackend::Lifelike(inner) => {
+                let mut desc = inner.describe();
+                desc["kind"] = json!("lifelike");
+                desc
+            }
+        }
+    }
+
+    /// Reset per-hand memory across all loaded formats.
+    pub fn new_hand(&mut self) {
+        match &mut self.backend {
+            BotBackend::Simple { bot, .. } => bot.new_hand(),
+            BotBackend::Medium { heads, multi, nine, .. } => {
+                if let Some(h) = heads {
+                    h.new_hand();
+                }
+                if let Some(m) = multi {
+                    m.new_hand();
+                }
+                if let Some(n) = nine {
+                    n.new_hand();
+                }
+            }
+            BotBackend::Hard { heads, multi, nine, .. } => {
+                if let Some(h) = heads {
+                    h.new_hand();
+                }
+                if let Some(m) = multi {
+                    m.new_hand();
+                }
+                if let Some(n) = nine {
+                    n.new_hand();
+                }
+            }
+            BotBackend::Lifelike(inner) => inner.new_hand(),
+        }
+    }
+
+    /// Decide `{"view": ..., "rng": [625 words] | "seed": u64, "archetype": ..., "session": ...}`
+    /// and return a unified JSON response matching all RiverMind bot contracts.
+    pub fn act_json(&mut self, request: &str) -> Result<String, String> {
+        if let BotBackend::Lifelike(inner) = &mut self.backend {
+            let raw = inner.act_json(request)?;
+            let mut val: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.entry("strong").or_insert(Value::Null);
+                obj.entry("searched").or_insert(json!(false));
+            }
+            return Ok(val.to_string());
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            view: ViewDocument,
+            rng: Option<Vec<u32>>,
+            seed: Option<u64>,
+            #[serde(default)]
+            session: Option<TableSessionSnapshot>,
+        }
+        let req: Request = serde_json::from_str(request).map_err(|e| format!("a bot decision: {e}"))?;
+        let view = view_from(req.view)?;
+        let mut rng = match (req.rng, req.seed) {
+            (Some(words), _) => PythonRandom::from_state(&words)?,
+            (None, Some(seed)) => PythonRandom::new(seed),
+            (None, None) => return Err("bot decision needs rng or seed".into()),
+        };
+
+        let dealt = view.seat_order.len();
+        let started = Instant::now();
+        let (action, probabilities, strong, searched, stats) = match &mut self.backend {
+            BotBackend::Simple { bot, .. } => {
+                let action = bot.act(&view, &mut rng).map_err(|e| e.to_string())?;
+                (action, bot.last_probabilities(), bot.last_strong(), false, bot.stats().unwrap_or_default())
+            }
+            BotBackend::Medium { heads, multi, nine, multi_seats, nine_seats, .. } => {
+                let chosen: &mut Box<dyn Bot> = if dealt == 2 {
+                    heads.as_mut().ok_or("medium has no heads-up model")?
+                } else if dealt <= *multi_seats
+                    && let Some(m) = multi.as_mut()
+                {
+                    m
+                } else if dealt <= *nine_seats
+                    && let Some(n) = nine.as_mut()
+                {
+                    n
+                } else {
+                    return Err(format!("medium has no model for {dealt} players"));
+                };
+                let action = chosen.act(&view, &mut rng).map_err(|e| e.to_string())?;
+                let probs = chosen.last_probabilities();
+                let strong = chosen.last_strong();
+                let mut total_stats = BTreeMap::new();
+                if let Some(h) = heads.as_ref() {
+                    merge_stats(&mut total_stats, h.stats().unwrap_or_default());
+                }
+                if let Some(m) = multi.as_ref() {
+                    merge_stats(&mut total_stats, m.stats().unwrap_or_default());
+                }
+                if let Some(n) = nine.as_ref() {
+                    merge_stats(&mut total_stats, n.stats().unwrap_or_default());
+                }
+                (action, probs, strong, false, total_stats)
+            }
+            BotBackend::Hard { heads, multi, nine, multi_seats, nine_seats } => {
+                let (action, probs, searched) = if dealt == 2 {
+                    let h = heads.as_mut().ok_or("hard has no heads-up model")?;
+                    h.set_session(req.session);
+                    let s = h.searches(&view);
+                    let a = h.act(&view, &mut rng)?;
+                    (a, h.last_probabilities(), s)
+                } else if dealt <= *multi_seats
+                    && let Some(m) = multi.as_mut()
+                {
+                    m.set_session(req.session);
+                    let s = m.searches(&view);
+                    let a = m.act(&view, &mut rng)?;
+                    (a, m.last_probabilities(), s)
+                } else if dealt <= *nine_seats
+                    && let Some(n) = nine.as_mut()
+                {
+                    n.set_session(req.session);
+                    let s = n.searches(&view);
+                    let a = n.act(&view, &mut rng)?;
+                    (a, n.last_probabilities(), s)
+                } else {
+                    return Err(format!("hard has no model for {dealt} players"));
+                };
+                let mut total_stats = BTreeMap::new();
+                if let Some(h) = heads.as_ref() {
+                    merge_stats(&mut total_stats, h.stats());
+                }
+                if let Some(m) = multi.as_ref() {
+                    merge_stats(&mut total_stats, m.stats());
+                }
+                if let Some(n) = nine.as_ref() {
+                    merge_stats(&mut total_stats, n.stats());
+                }
+                (action, probs, None, searched, total_stats)
+            }
+            BotBackend::Lifelike(_) => unreachable!("handled above"),
+        };
+
+        let seconds = started.elapsed().as_secs_f64();
+        let legal = view.legal.expect("a checked view has legal actions");
+        if !legal.allows(&action) {
+            return Err(format!("{} chose {action:?}, which the seat may not play", self.kind));
+        }
+
+        let answer = json!({
+            "action": {"kind": action.kind.name(), "amount": action.amount},
+            "rng": rng.state(),
+            "probabilities": probabilities,
+            "strong": strong,
+            "searched": searched,
+            "entropy": Value::Null,
+            "actionCount": Value::Null,
+            "klToHuman": Value::Null,
+            "stats": stats,
+            "seconds": seconds,
+        });
+        Ok(answer.to_string())
+    }
+}
+
+fn format_seats(has_heads: bool, has_multi: bool, has_nine: bool, multi_seats: usize, nine_seats: usize) -> Vec<usize> {
+    let mut seats = Vec::new();
+    if has_heads {
+        seats.push(2);
+    }
+    if has_multi || has_nine {
+        let most = if has_nine { nine_seats.max(multi_seats) } else { multi_seats };
+        for n in 3..=most {
+            seats.push(n);
+        }
+    }
+    seats
 }
 
 #[cfg(test)]
@@ -1341,6 +1963,291 @@ mod tests {
         let reopened = shared_bundle(&hu_dir).unwrap();
         assert_eq!(Arc::strong_count(&reopened), 1);
         drop(reopened);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn served_bot_and_coach_are_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<ServedBot>();
+        assert_send::<ServedCoach>();
+    }
+
+    #[test]
+    fn served_bot_matches_direct_reference_bots_seed_for_seed_across_2_6_and_9_seats() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-unified-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let hu_dir = base.join("hu");
+        let six_dir = base.join("six");
+        let nine_v1_dir = base.join("nine-v1");
+        let nine_v2_dir = base.join("nine-v2");
+        synthetic_bundle(&hu_dir, 0, "hu-m1", &[50, 100]).unwrap();
+        synthetic_bundle(&six_dir, 0, "6max-s1", &[50, 100]).unwrap();
+        crate::reference::synthetic_nine(&nine_v1_dir, &six_dir, 0).unwrap();
+        synthetic_bundle(&nine_v2_dir, 0, "9max-s2", &[50]).unwrap();
+
+        let config = HandConfig::new(50, 100, 0).unwrap();
+
+        // 1. All simple bots (`random`, `calling_station`, `min_bettor`, `shover`, `heuristic`, `heuristic_v1`)
+        //    match direct `simple_bot` seed-for-seed across 2, 6, and 9 seats.
+        for &kind in &["random", "calling_station", "min_bettor", "shover", "heuristic", "heuristic_v1"] {
+            let mut served = ServedBot::open(&json!({"kind": kind}).to_string()).unwrap();
+            assert_eq!(served.describe()["kind"], json!(kind));
+            assert_eq!(served.describe()["seats"], json!([2, 3, 4, 5, 6, 7, 8, 9]));
+            let mut direct = crate::simple::simple_bot(kind).unwrap();
+            let mut deals = PythonRandom::new(100);
+            for &seats in &[2usize, 6, 9] {
+                let deck = crate::fuzz::shuffled_deck(&mut deals);
+                let stacks = vec![Some(10_000); seats];
+                let mut state = start_hand(config, &stacks, 0, &deck).unwrap();
+                let mut rng = PythonRandom::new(42 + seats as u64);
+                let mut words = rng.state();
+                served.new_hand();
+                direct.new_hand();
+                let mut steps = 0;
+                while !state.is_over() && steps < 60 {
+                    let seat = state.to_act.unwrap();
+                    let view = seat_view(&state, seat);
+                    let req = json!({"view": view_document(&view), "rng": words}).to_string();
+                    let ans: Value = serde_json::from_str(&served.act_json(&req).unwrap()).unwrap();
+                    let action = direct.act(&view, &mut rng).unwrap();
+                    assert_eq!(ans["action"]["kind"], action.kind.name(), "kind={kind} seats={seats}");
+                    assert_eq!(ans["action"]["amount"], json!(action.amount), "kind={kind} seats={seats}");
+                    words = serde_json::from_value(ans["rng"].clone()).unwrap();
+                    assert_eq!(words, rng.state(), "rng drift kind={kind} seats={seats}");
+                    state = apply(&state, action).unwrap();
+                    steps += 1;
+                }
+                assert!(steps > 0);
+            }
+        }
+        // `"easy"` alias resolves to `"heuristic"`.
+        assert_eq!(ServedBot::open(r#"{"kind":"easy"}"#).unwrap().describe()["kind"], json!("heuristic"));
+
+        // 2. Unified `hard` (blueprint mode) matches direct BlueprintPolicy (2), MultiwayPolicy (6),
+        //    and both legacy 9max-o1 & native 9max-s2 (9) seed-for-seed.
+        let hu_b = shared_bundle(&hu_dir).unwrap();
+        let six_b = shared_any_bundle(&six_dir).unwrap();
+        let nine_early = shared_early_table(&nine_v1_dir).unwrap();
+        let nine_v2_b = shared_any_bundle(&nine_v2_dir).unwrap();
+
+        let hard_cfg_v1 = json!({
+            "kind": "hard",
+            "heads": hu_dir.to_str().unwrap(),
+            "multi": six_dir.to_str().unwrap(),
+            "nine": nine_v1_dir.to_str().unwrap(),
+        })
+        .to_string();
+        let mut served_hard = ServedBot::open(&hard_cfg_v1).unwrap();
+        assert_eq!(served_hard.describe()["seats"], json!([2, 3, 4, 5, 6, 7, 8, 9]));
+        let mut direct_hu = BlueprintPolicy::new(Arc::clone(&hu_b)).unwrap();
+        let mut direct_six = MultiwayPolicy::new(Arc::clone(&six_b), None).unwrap();
+        let mut direct_nine_v1 = MultiwayPolicy::new(Arc::clone(&six_b), Some(nine_early.clone())).unwrap();
+
+        let mut deals = PythonRandom::new(505);
+        for &seats in &[2usize, 6, 9] {
+            for hand in 0..3 {
+                let deck = crate::fuzz::shuffled_deck(&mut deals);
+                let stacks = vec![Some(10_000); seats];
+                let mut state = start_hand(config, &stacks, hand % seats, &deck).unwrap();
+                let mut rng = PythonRandom::new(700 + hand as u64 + seats as u64);
+                let mut words = rng.state();
+                served_hard.new_hand();
+                direct_hu.new_hand();
+                direct_six.new_hand();
+                direct_nine_v1.new_hand();
+                while !state.is_over() {
+                    let seat = state.to_act.unwrap();
+                    let view = seat_view(&state, seat);
+                    let req = json!({"view": view_document(&view), "rng": words}).to_string();
+                    let ans: Value = serde_json::from_str(&served_hard.act_json(&req).unwrap()).unwrap();
+                    let (action, probs) = match seats {
+                        2 => (direct_hu.act(&view, &mut rng).unwrap(), Bot::last_probabilities(&direct_hu)),
+                        6 => (direct_six.act(&view, &mut rng).unwrap(), Bot::last_probabilities(&direct_six)),
+                        _ => (direct_nine_v1.act(&view, &mut rng).unwrap(), Bot::last_probabilities(&direct_nine_v1)),
+                    };
+                    assert_eq!(ans["action"]["kind"], action.kind.name());
+                    assert_eq!(ans["action"]["amount"], json!(action.amount));
+                    assert_eq!(ans["probabilities"], json!(probs));
+                    assert_eq!(ans["searched"], json!(false));
+                    words = serde_json::from_value(ans["rng"].clone()).unwrap();
+                    assert_eq!(words, rng.state());
+                    state = apply(&state, action).unwrap();
+                }
+            }
+        }
+
+        // Native 9max-s2 parity for `hard`.
+        let mut served_hard_v2 =
+            ServedBot::open(&json!({"kind": "hard", "nine": nine_v2_dir.to_str().unwrap()}).to_string()).unwrap();
+        let mut direct_nine_v2 = MultiwayPolicy::new(Arc::clone(&nine_v2_b), None).unwrap();
+        {
+            let deck = crate::fuzz::shuffled_deck(&mut deals);
+            let mut state = start_hand(config, &[Some(10_000); 9], 0, &deck).unwrap();
+            let mut rng = PythonRandom::new(999);
+            let mut words = rng.state();
+            while !state.is_over() {
+                let seat = state.to_act.unwrap();
+                let view = seat_view(&state, seat);
+                let req = json!({"view": view_document(&view), "rng": words}).to_string();
+                let ans: Value = serde_json::from_str(&served_hard_v2.act_json(&req).unwrap()).unwrap();
+                let action = direct_nine_v2.act(&view, &mut rng).unwrap();
+                assert_eq!(ans["action"]["kind"], action.kind.name());
+                assert_eq!(ans["action"]["amount"], json!(action.amount));
+                words = serde_json::from_value(ans["rng"].clone()).unwrap();
+                assert_eq!(words, rng.state());
+                state = apply(&state, action).unwrap();
+            }
+        }
+
+        // 3. Unified `hard` with HU search + multiway search matches direct SearchPolicy & MultiwaySearchPolicy.
+        let hu_search_json = json!({"iterations": 16});
+        let mw_search_json = json!({"huRiverIterations": 16, "multiwayIterations": 40, "preflopShoveIterations": 40});
+        let mut served_hard_search = ServedBot::open(
+            &json!({
+                "kind": "hard",
+                "heads": hu_dir.to_str().unwrap(),
+                "multi": six_dir.to_str().unwrap(),
+                "searchSettings": hu_search_json,
+                "multiwaySearchSettings": mw_search_json,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut direct_hu_s =
+            SearchPolicy::new(Arc::clone(&hu_b), settings_from(&hu_search_json.to_string()).unwrap()).unwrap();
+        let mut direct_six_s = MultiwaySearchPolicy::new(
+            Arc::clone(&six_b),
+            None,
+            multiway_settings_from(&mw_search_json.to_string()).unwrap(),
+        )
+        .unwrap();
+        for &seats in &[2usize, 6] {
+            let deck = crate::fuzz::shuffled_deck(&mut deals);
+            let mut state = start_hand(config, &vec![Some(10_000); seats], 0, &deck).unwrap();
+            let mut rng = PythonRandom::new(1200 + seats as u64);
+            let mut words = rng.state();
+            served_hard_search.new_hand();
+            direct_hu_s.new_hand();
+            direct_six_s.new_hand();
+            while !state.is_over() {
+                let seat = state.to_act.unwrap();
+                let view = seat_view(&state, seat);
+                let req = json!({"view": view_document(&view), "rng": words}).to_string();
+                let ans: Value = serde_json::from_str(&served_hard_search.act_json(&req).unwrap()).unwrap();
+                let action = if seats == 2 {
+                    direct_hu_s.act(&view, &mut rng).unwrap()
+                } else {
+                    direct_six_s.act(&view, &mut rng).unwrap()
+                };
+                assert_eq!(ans["action"]["kind"], action.kind.name());
+                assert_eq!(ans["action"]["amount"], json!(action.amount));
+                words = serde_json::from_value(ans["rng"].clone()).unwrap();
+                assert_eq!(words, rng.state());
+                state = apply(&state, action).unwrap();
+            }
+        }
+
+        // 4. Unified `medium` (`CoherentMedium`) matches direct CoherentMedium across 2, 6, and 9 seats.
+        let mut served_med = ServedBot::open(
+            &json!({
+                "kind": "medium",
+                "heads": hu_dir.to_str().unwrap(),
+                "multi": six_dir.to_str().unwrap(),
+                "nine": nine_v1_dir.to_str().unwrap(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(served_med.describe()["bp_weight"], json!(MEDIUM_BP_WEIGHT));
+        let mut direct_med_hu =
+            CoherentMedium::new(Box::new(BlueprintPolicy::new(Arc::clone(&hu_b)).unwrap()), MEDIUM_BP_WEIGHT).unwrap();
+        let mut direct_med_six =
+            CoherentMedium::new(Box::new(MultiwayPolicy::new(Arc::clone(&six_b), None).unwrap()), MEDIUM_BP_WEIGHT)
+                .unwrap();
+        let mut direct_med_nine = CoherentMedium::new(
+            Box::new(MultiwayPolicy::new(Arc::clone(&six_b), Some(nine_early)).unwrap()),
+            MEDIUM_BP_WEIGHT,
+        )
+        .unwrap();
+        for &seats in &[2usize, 6, 9] {
+            let deck = crate::fuzz::shuffled_deck(&mut deals);
+            let mut state = start_hand(config, &vec![Some(10_000); seats], 0, &deck).unwrap();
+            let mut rng = PythonRandom::new(1500 + seats as u64);
+            let mut words = rng.state();
+            served_med.new_hand();
+            direct_med_hu.new_hand();
+            direct_med_six.new_hand();
+            direct_med_nine.new_hand();
+            while !state.is_over() {
+                let seat = state.to_act.unwrap();
+                let view = seat_view(&state, seat);
+                let req = json!({"view": view_document(&view), "rng": words}).to_string();
+                let ans: Value = serde_json::from_str(&served_med.act_json(&req).unwrap()).unwrap();
+                let (action, strong, probs) = match seats {
+                    2 => (
+                        direct_med_hu.act(&view, &mut rng).unwrap(),
+                        direct_med_hu.last_strong(),
+                        direct_med_hu.last_probabilities(),
+                    ),
+                    6 => (
+                        direct_med_six.act(&view, &mut rng).unwrap(),
+                        direct_med_six.last_strong(),
+                        direct_med_six.last_probabilities(),
+                    ),
+                    _ => (
+                        direct_med_nine.act(&view, &mut rng).unwrap(),
+                        direct_med_nine.last_strong(),
+                        direct_med_nine.last_probabilities(),
+                    ),
+                };
+                assert_eq!(ans["action"]["kind"], action.kind.name());
+                assert_eq!(ans["action"]["amount"], json!(action.amount));
+                assert_eq!(ans["strong"], json!(strong));
+                assert_eq!(ans["probabilities"], json!(probs));
+                words = serde_json::from_value(ans["rng"].clone()).unwrap();
+                assert_eq!(words, rng.state());
+                state = apply(&state, action).unwrap();
+            }
+        }
+
+        // 5. Unified `lifelike` matches direct `ServedLifelike` with personas.
+        let mut served_ll = ServedBot::open(
+            &json!({
+                "kind": "lifelike",
+                "heads": hu_dir.to_str().unwrap(),
+                "multi": six_dir.to_str().unwrap(),
+                "nine": nine_v1_dir.to_str().unwrap(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut direct_ll = ServedLifelike::open(
+            &json!({
+                "heads": hu_dir.to_str().unwrap(),
+                "multi": six_dir.to_str().unwrap(),
+                "nine": nine_v1_dir.to_str().unwrap(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let deck = crate::fuzz::shuffled_deck(&mut deals);
+        let state = start_hand(config, &[Some(10_000); 6], 0, &deck).unwrap();
+        let view = seat_view(&state, state.to_act.unwrap());
+        let req = json!({"view": view_document(&view), "seed": 77, "archetype": 2}).to_string();
+        let a1: Value = serde_json::from_str(&served_ll.act_json(&req).unwrap()).unwrap();
+        let a2: Value = serde_json::from_str(&direct_ll.act_json(&req).unwrap()).unwrap();
+        assert_eq!(a1["action"], a2["action"]);
+        assert_eq!(a1["rng"], a2["rng"]);
+        assert_eq!(a1["probabilities"], a2["probabilities"]);
+        assert_eq!(a1["entropy"], a2["entropy"]);
+
+        // 6. Validation errors.
+        assert!(ServedBot::open(r#"{"kind":"unknown"}"#).is_err());
+        assert!(ServedBot::open(r#"{"kind":"hard"}"#).is_err());
+        assert!(ServedBot::open(r#"{"kind":"medium","bpWeight":2.0}"#).is_err());
+        assert!(ServedBot::open(r#"{"kind":"lifelike"}"#).is_err());
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

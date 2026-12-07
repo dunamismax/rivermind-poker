@@ -31,7 +31,7 @@ use std::thread::JoinHandle;
 
 use memmap2::{MmapMut, MmapOptions};
 use rivermind_core::coach_solver;
-use rivermind_core::serve::{ServedLifelike, ServedMultiwaySearch, ServedSearch};
+use rivermind_core::serve::{ServedBot, ServedCoach, ServedLifelike, ServedMultiwaySearch, ServedSearch};
 
 /// Default upper cap on worker threads in the addon pool, kept well below
 /// systemd's `TasksMax=128` (`deploy/rivermind-poker-web.service`) even with
@@ -248,6 +248,55 @@ pub fn decide_multiway_search(bot: &Mutex<ServedMultiwaySearch>, request: &str) 
     }
 }
 
+/// One decision of a unified `ServedBot` (P17.1: `random`, `calling_station`,
+/// `heuristic`/`easy`, `heuristic_v1`, `medium`, `hard`, `lifelike`), with
+/// panics isolated from Node.
+pub fn decide_bot(bot: &Mutex<ServedBot>, request: &str) -> Result<String, String> {
+    let mut bot = bot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match catch_unwind(AssertUnwindSafe(|| bot.act_json(request))) {
+        Ok(answer) => answer,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".into());
+            Err(format!("bot decision failed: {what}"))
+        }
+    }
+}
+
+/// Blueprint & solver-backed single-decision coaching via `ServedCoach` (P17.1),
+/// with panics isolated from Node.
+pub fn coach_analyze_decision(coach: &ServedCoach, request: &str) -> Result<String, String> {
+    match catch_unwind(AssertUnwindSafe(|| coach.analyze_decision_json(request))) {
+        Ok(answer) => answer,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".into());
+            Err(format!("coach decision failed: {what}"))
+        }
+    }
+}
+
+/// Full hand coaching replay via `ServedCoach` (P17.1), with panics isolated from Node.
+pub fn coach_analyze_hand(coach: &ServedCoach, request: &str) -> Result<String, String> {
+    match catch_unwind(AssertUnwindSafe(|| coach.analyze_hand_json(request))) {
+        Ok(answer) => answer,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".into());
+            Err(format!("coach hand analysis failed: {what}"))
+        }
+    }
+}
+
 /// Bounded exact post-hand postflop coaching solve via `feltprep-engine` (P15.3),
 /// with panics isolated from Node.
 pub fn coach_solve_postflop(request: &str) -> Result<String, String> {
@@ -284,8 +333,9 @@ pub fn parse_hand_history(input: &str) -> Result<String, String> {
 #[cfg(not(test))]
 mod node {
     use super::{
-        ServedLifelike, ServedMultiwaySearch, ServedSearch, coach_solve_postflop, decide, decide_lifelike,
-        decide_multiway_search, map_file, parse_hand_history, shared_worker_pool,
+        ServedBot, ServedCoach, ServedLifelike, ServedMultiwaySearch, ServedSearch, coach_analyze_decision,
+        coach_analyze_hand, coach_solve_postflop, decide, decide_bot, decide_lifelike, decide_multiway_search,
+        map_file, parse_hand_history, shared_worker_pool,
     };
     use memmap2::MmapMut;
     use std::ffi::{CString, c_char, c_void};
@@ -473,13 +523,17 @@ mod node {
     type SearchBot = Arc<Mutex<ServedSearch>>;
     type LifelikeBot = Arc<Mutex<ServedLifelike>>;
     type MultiwaySearchBot = Arc<Mutex<ServedMultiwaySearch>>;
+    type UnifiedBot = Arc<Mutex<ServedBot>>;
+    type CoachHandle = Arc<ServedCoach>;
 
     /// Tagged wrapper for every external handle this addon creates, preventing
-    /// any type confusion between search, multiway-search and lifelike handles.
+    /// any type confusion between bot, search, multiway-search, lifelike and coach handles.
     enum ExternalHandle {
         Search(SearchBot),
         Lifelike(LifelikeBot),
         MultiwaySearch(MultiwaySearchBot),
+        Bot(UnifiedBot),
+        Coach(CoachHandle),
     }
 
     /// Drop JavaScript's share of a handle once it is collected.
@@ -527,6 +581,34 @@ mod node {
         match unsafe { &*data.cast::<ExternalHandle>() } {
             ExternalHandle::MultiwaySearch(bot) => Ok(Arc::clone(bot)),
             _ => Err("not a multiway searching bot"),
+        }
+    }
+
+    /// The unified bot a handle holds (`P17.1`).
+    unsafe fn unified_bot_value(env: Env, value: Value) -> Result<UnifiedBot, &'static str> {
+        let mut data: *mut c_void = ptr::null_mut();
+        // SAFETY: a value that is not an external fails the call.
+        if unsafe { napi_get_value_external(env, value, &mut data) } != OK || data.is_null() {
+            return Err("not a unified bot");
+        }
+        // SAFETY: every external this addon makes holds an `ExternalHandle`.
+        match unsafe { &*data.cast::<ExternalHandle>() } {
+            ExternalHandle::Bot(bot) => Ok(Arc::clone(bot)),
+            _ => Err("not a unified bot"),
+        }
+    }
+
+    /// The coach a handle holds (`P17.1`).
+    unsafe fn coach_value(env: Env, value: Value) -> Result<CoachHandle, &'static str> {
+        let mut data: *mut c_void = ptr::null_mut();
+        // SAFETY: a value that is not an external fails the call.
+        if unsafe { napi_get_value_external(env, value, &mut data) } != OK || data.is_null() {
+            return Err("not a coach");
+        }
+        // SAFETY: every external this addon makes holds an `ExternalHandle`.
+        match unsafe { &*data.cast::<ExternalHandle>() } {
+            ExternalHandle::Coach(coach) => Ok(Arc::clone(coach)),
+            _ => Err("not a coach"),
         }
     }
 
@@ -849,6 +931,127 @@ mod node {
         unsafe { dispatch_async(env, "rivermind-multiway-search", move || decide_multiway_search(&bot, &request)) }
     }
 
+    /// `botOpen(configJson: string): object`, a handle on any unified RiverMind bot (`P17.1`).
+    unsafe extern "C" fn bot_open(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let cfg = match unsafe { arguments::<1>(env, info) }.and_then(|[c]| unsafe { string_value(env, c) }) {
+            Ok(cfg) => cfg,
+            Err(message) => return unsafe { throw(env, &format!("botOpen(config): {message}")) },
+        };
+        let bot = match ServedBot::open(&cfg) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &message) },
+        };
+        let data = Box::into_raw(Box::new(ExternalHandle::Bot(Arc::new(Mutex::new(bot)))));
+        let mut result: Value = ptr::null_mut();
+        // SAFETY: Node holds the Box until it calls `release_handle`.
+        if unsafe { napi_create_external(env, data.cast(), Some(release_handle), ptr::null_mut(), &mut result) } != OK {
+            // SAFETY: Node did not take the Box.
+            drop(unsafe { Box::from_raw(data) });
+            return unsafe { throw(env, "cannot make a handle") };
+        }
+        result
+    }
+
+    /// `botDescribe(bot): string`, the bot's kind, seat sizes and settings as JSON (`P17.1`).
+    unsafe extern "C" fn bot_describe(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let bot = match unsafe { arguments::<1>(env, info) }.and_then(|[b]| unsafe { unified_bot_value(env, b) }) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &format!("botDescribe(bot): {message}")) },
+        };
+        let text = bot.lock().unwrap_or_else(|p| p.into_inner()).describe().to_string();
+        // SAFETY: env is this call's.
+        unsafe { string(env, &text) }.unwrap_or_else(|message| unsafe { throw(env, message) })
+    }
+
+    /// `botNewHand(bot): undefined` (`P17.1`).
+    unsafe extern "C" fn bot_new_hand(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let bot = match unsafe { arguments::<1>(env, info) }.and_then(|[b]| unsafe { unified_bot_value(env, b) }) {
+            Ok(bot) => bot,
+            Err(message) => return unsafe { throw(env, &format!("botNewHand(bot): {message}")) },
+        };
+        bot.lock().unwrap_or_else(|p| p.into_inner()).new_hand();
+        let mut undefined: Value = ptr::null_mut();
+        // SAFETY: env is this call's.
+        unsafe { napi_get_undefined(env, &mut undefined) };
+        undefined
+    }
+
+    /// `botAct(bot, requestJson: string): Promise<string>`, decided on the bounded worker pool (`P17.1`).
+    unsafe extern "C" fn bot_act(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let args = unsafe { arguments::<2>(env, info) }
+            .and_then(|[b, r]| Ok((unsafe { unified_bot_value(env, b) }?, unsafe { string_value(env, r) }?)));
+        let (bot, request) = match args {
+            Ok(args) => args,
+            Err(message) => return unsafe { throw(env, &format!("botAct(bot, request): {message}")) },
+        };
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-bot", move || decide_bot(&bot, &request)) }
+    }
+
+    /// `coachOpen(configJson: string): object`, a handle on the unified strategy coach (`P17.1`).
+    unsafe extern "C" fn coach_open(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let cfg = match unsafe { arguments::<1>(env, info) }.and_then(|[c]| unsafe { string_value(env, c) }) {
+            Ok(cfg) => cfg,
+            Err(message) => return unsafe { throw(env, &format!("coachOpen(config): {message}")) },
+        };
+        let coach = match ServedCoach::open(&cfg) {
+            Ok(coach) => coach,
+            Err(message) => return unsafe { throw(env, &message) },
+        };
+        let data = Box::into_raw(Box::new(ExternalHandle::Coach(Arc::new(coach))));
+        let mut result: Value = ptr::null_mut();
+        // SAFETY: Node holds the Box until it calls `release_handle`.
+        if unsafe { napi_create_external(env, data.cast(), Some(release_handle), ptr::null_mut(), &mut result) } != OK {
+            // SAFETY: Node did not take the Box.
+            drop(unsafe { Box::from_raw(data) });
+            return unsafe { throw(env, "cannot make a handle") };
+        }
+        result
+    }
+
+    /// `coachDescribe(coach): string`, the coach's loaded champions as JSON (`P17.1`).
+    unsafe extern "C" fn coach_describe(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let coach = match unsafe { arguments::<1>(env, info) }.and_then(|[c]| unsafe { coach_value(env, c) }) {
+            Ok(coach) => coach,
+            Err(message) => return unsafe { throw(env, &format!("coachDescribe(coach): {message}")) },
+        };
+        let text = coach.describe().to_string();
+        // SAFETY: env is this call's.
+        unsafe { string(env, &text) }.unwrap_or_else(|message| unsafe { throw(env, message) })
+    }
+
+    /// `coachAnalyzeDecision(coach, requestJson: string): Promise<string>`, on the bounded worker pool (`P17.1`).
+    unsafe extern "C" fn coach_analyze_decision_js(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let args = unsafe { arguments::<2>(env, info) }
+            .and_then(|[c, r]| Ok((unsafe { coach_value(env, c) }?, unsafe { string_value(env, r) }?)));
+        let (coach, request) = match args {
+            Ok(args) => args,
+            Err(message) => return unsafe { throw(env, &format!("coachAnalyzeDecision(coach, request): {message}")) },
+        };
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-coach-decision", move || coach_analyze_decision(&coach, &request)) }
+    }
+
+    /// `coachAnalyzeHand(coach, requestJson: string): Promise<string>`, on the bounded worker pool (`P17.1`).
+    unsafe extern "C" fn coach_analyze_hand_js(env: Env, info: CallbackInfo) -> Value {
+        // SAFETY: env and info are this call's.
+        let args = unsafe { arguments::<2>(env, info) }
+            .and_then(|[c, r]| Ok((unsafe { coach_value(env, c) }?, unsafe { string_value(env, r) }?)));
+        let (coach, request) = match args {
+            Ok(args) => args,
+            Err(message) => return unsafe { throw(env, &format!("coachAnalyzeHand(coach, request): {message}")) },
+        };
+        // SAFETY: env is this call's.
+        unsafe { dispatch_async(env, "rivermind-coach-hand", move || coach_analyze_hand(&coach, &request)) }
+    }
+
     /// `coachSolvePostflop(requestJson: string): Promise<string>`, solved on the bounded worker pool (P15.3).
     unsafe extern "C" fn coach_solve_postflop_js(env: Env, info: CallbackInfo) -> Value {
         // SAFETY: env and info are this call's.
@@ -879,7 +1082,7 @@ mod node {
     /// exports object.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn napi_register_module_v1(env: Env, exports: Value) -> Value {
-        let functions: [(&std::ffi::CStr, Callback); 15] = [
+        let functions: [(&std::ffi::CStr, Callback); 23] = [
             (c"map", map),
             (c"searchOpen", search_open),
             (c"searchDescribe", search_describe),
@@ -895,6 +1098,14 @@ mod node {
             (c"multiwaySearchAct", multiway_search_act),
             (c"coachSolvePostflop", coach_solve_postflop_js),
             (c"parseHandHistory", parse_hand_history_js),
+            (c"botOpen", bot_open),
+            (c"botDescribe", bot_describe),
+            (c"botNewHand", bot_new_hand),
+            (c"botAct", bot_act),
+            (c"coachOpen", coach_open),
+            (c"coachDescribe", coach_describe),
+            (c"coachAnalyzeDecision", coach_analyze_decision_js),
+            (c"coachAnalyzeHand", coach_analyze_hand_js),
         ];
         for (name, callback) in functions {
             let mut function: Value = ptr::null_mut();
@@ -1128,6 +1339,52 @@ mod tests {
         assert!(parsed.contains("\"format\":\"phh\""), "{parsed}");
         assert!(parsed.contains("\"spots\""), "{parsed}");
         assert!(parsed.contains("\"actions\""), "{parsed}");
+    }
+
+    #[test]
+    fn unified_bot_and_coach_wrappers_decide_and_analyze_or_report_errors() {
+        let dir = std::env::temp_dir().join(format!("rivermind-node-unified-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let hu = dir.join("hu");
+        rivermind_core::reference::synthetic_bundle(&hu, 0, "hu-m1", &[50, 100]).unwrap();
+
+        let view = r#"{"seat":1,"config":{"smallBlind":50,"bigBlind":100,"ante":0},"holeCards":[48,49],
+            "board":[],"street":0,"button":1,"smallBlindSeat":1,"bigBlindSeat":0,"seatOrder":[0,1],
+            "stacks":[9900,9950],"streetBets":[100,50],"contributions":[100,50],"folded":[false,false],
+            "pot":150,"currentBet":100,"toAct":1,"legal":{"seat":1,"canFold":true,"canCheck":false,
+            "call":50,"raiseKind":"raise","minTo":200,"maxTo":10000},
+            "posts":[{"seat":1,"kind":"small_blind","amount":50,"allIn":false},
+                     {"seat":0,"kind":"big_blind","amount":100,"allIn":false}],
+            "actions":[],"revealed":[],"isOver":false}"#;
+        let rng = rivermind_core::pyrandom::PythonRandom::new(9).state();
+        let req = format!(r#"{{"view":{view},"rng":{}}}"#, serde_json_words(&rng));
+
+        for cfg in [
+            r#"{"kind":"heuristic"}"#.to_string(),
+            format!(r#"{{"kind":"medium","heads":{}}}"#, serde_json_str(hu.to_str().unwrap())),
+            format!(r#"{{"kind":"hard","heads":{}}}"#, serde_json_str(hu.to_str().unwrap())),
+            format!(r#"{{"kind":"lifelike","heads":{}}}"#, serde_json_str(hu.to_str().unwrap())),
+        ] {
+            let bot = Mutex::new(ServedBot::open(&cfg).unwrap());
+            assert!(decide_bot(&bot, "not json").is_err());
+            let ans = decide_bot(&bot, &req).unwrap();
+            assert!(ans.contains("\"action\""), "{ans}");
+            assert!(ans.contains("\"rng\""), "{ans}");
+        }
+
+        let coach_cfg = format!(
+            r#"{{"heads":{{"bundle":{},"champion":"hu-syn","hasSearch":true}}}}"#,
+            serde_json_str(hu.to_str().unwrap())
+        );
+        let coach = ServedCoach::open(&coach_cfg).unwrap();
+        assert!(coach_analyze_decision(&coach, "not json").is_err());
+        let decision_req = format!(r#"{{"view":{view},"actionIndex":0,"chosen":{{"action":"call","amount":null}}}}"#);
+        let advice = coach_analyze_decision(&coach, &decision_req).unwrap();
+        assert!(advice.contains("\"position\":\"Button (SB)\""), "{advice}");
+        assert!(advice.contains("\"hand_label\":\"AA\""), "{advice}");
+        assert!(advice.contains("\"verdict\""), "{advice}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn serde_json_str(s: &str) -> String {

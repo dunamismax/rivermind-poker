@@ -103,6 +103,7 @@ use rivermind_core::mccfr::Regrets;
 use rivermind_core::nine::{Settings, train_checkpoint};
 use rivermind_core::pyjson::Py;
 use rivermind_core::registry::{self, Candidate, Override, Published};
+use rivermind_core::suite::{self, ALL_CHECKS, SuiteConfig, SuiteProfile};
 use rivermind_core::train::{latest_checkpoint, read_manifest};
 use rivermind_core::tree::{compile_tree, compile_tree_bounded};
 use serde_json::{Value, json};
@@ -941,6 +942,72 @@ fn strategy_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn suite_command(args: &[String]) -> Result<bool, String> {
+    let mut cfg = SuiteConfig {
+        threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+        ..SuiteConfig::default()
+    };
+    let mut out: Option<PathBuf> = None;
+    let mut no_fail = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--hu" => cfg.hu = Some(PathBuf::from(value()?)),
+            "--six" => cfg.six = Some(PathBuf::from(value()?)),
+            "--nine" => cfg.nine = Some(PathBuf::from(value()?)),
+            "--nine-base" => cfg.nine_base = Some(PathBuf::from(value()?)),
+            "--profile" => cfg.profile = SuiteProfile::parse(&value()?)?,
+            "--seed" => cfg.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
+            "--threads" => cfg.threads = value()?.parse().map_err(|e| format!("--threads: {e}"))?,
+            "--deals" => cfg.deals = Some(value()?.parse().map_err(|e| format!("--deals: {e}"))?),
+            "--lbr-deals" => cfg.lbr_deals = Some(value()?.parse().map_err(|e| format!("--lbr-deals: {e}"))?),
+            "--lbr-samples" => cfg.lbr_samples = Some(value()?.parse().map_err(|e| format!("--lbr-samples: {e}"))?),
+            "--name" => cfg.name = value()?,
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--no-fail" => no_fail = true,
+            "--checks" => {
+                let raw = value()?;
+                cfg.checks = raw.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                if cfg.checks.is_empty() {
+                    return Err(format!("--checks needs one or more of: {}", ALL_CHECKS.join(", ")));
+                }
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+
+    let mut argv: Vec<String> = ["crates/target/release/blueprint", "suite"].map(String::from).to_vec();
+    argv.extend(args.iter().cloned());
+    cfg.command = shell_join(&argv);
+
+    let report = suite::run_suite(&cfg)?;
+    let json_text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())? + "\n";
+    let md_text = suite::render_markdown(&report);
+
+    if let Some(out_dir) = out {
+        std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+        let json_path = out_dir.join(format!("{}.json", cfg.name));
+        let md_path = out_dir.join(format!("{}.md", cfg.name));
+        std::fs::write(&json_path, &json_text).map_err(|e| format!("{}: {e}", json_path.display()))?;
+        std::fs::write(&md_path, &md_text).map_err(|e| format!("{}: {e}", md_path.display()))?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "passed": report.passed,
+                "counts": report.counts,
+                "json": json_path.display().to_string(),
+                "markdown": md_path.display().to_string(),
+                "elapsed_ms": report.elapsed_ms,
+            }))
+            .unwrap()
+        );
+    } else {
+        print!("{json_text}");
+    }
+    Ok(report.passed || no_fail)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -959,6 +1026,7 @@ fn main() -> ExitCode {
         Some("record-lbr") => record_lbr_command(&args[1..]),
         Some("override") => override_command(&args[1..]),
         Some("serve") => serve_command(&args[1..]),
+        Some("suite") => passed(suite_command(&args[1..])),
         _ => Err("usage: blueprint tree [--abstraction NAME] [--against BUNDLE] | blueprint game OUT --tables DIR \
                       | blueprint export CHECKPOINT --out DIR [--tables DIR] \
                       | blueprint nine-train OUT --bundle DIR --batches N \
@@ -970,6 +1038,7 @@ fn main() -> ExitCode {
                       | blueprint override NAME --by D-n --note TEXT --checkpoint DIR --bundle DIR \
                       | blueprint info CHECKPOINT [--verify] | blueprint strategy CHECKPOINT HOLE [BOARD] [--history H] \
                       | blueprint serve FORMAT (NAME | --champion) --by D-n --note TEXT \
+                      | blueprint suite [--hu BUNDLE] [--six BUNDLE] [--nine BUNDLE] [--profile quick|full] [--seed N] [--out DIR] \
                       | blueprint champions [--verify DIR]"
             .into()),
     };

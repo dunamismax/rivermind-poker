@@ -17,7 +17,7 @@ use crate::state::{Action, ActionKind, LegalActions, Street};
 use crate::view::SeatView;
 
 /// A bot that chooses a legal action for the seat to act.
-pub trait Bot {
+pub trait Bot: Send {
     fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<Action, PolicyError>;
 
     /// Forget what the bot has worked out about earlier hands, where it keeps any.
