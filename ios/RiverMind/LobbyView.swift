@@ -10,6 +10,7 @@ struct RootView: View {
     @State private var showingClubsInLobby = false
     @State private var showingClubsOverTable = false
     @State private var targetClubID: String?
+    @State private var targetTournamentID: String?
 
     private var activeTable: TableConnection? { multiTable.activeConnection }
 
@@ -52,6 +53,32 @@ struct RootView: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showingClubsOverTable = false }
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { targetTournamentID != nil },
+                set: { if !$0 { targetTournamentID = nil } }
+            )
+        ) {
+            if let tournamentID = targetTournamentID {
+                NavigationStack {
+                    TournamentDetailView(
+                        lobby: model,
+                        table: multiTable.targetConnection,
+                        tournamentID: tournamentID,
+                        isMttTable: false,
+                        onFollowTable: { tableID in
+                            targetTournamentID = nil
+                            multiTable.openOrFocus(tableID)
+                        }
+                    )
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { targetTournamentID = nil }
                         }
                     }
                 }
@@ -128,6 +155,8 @@ struct RootView: View {
             } else {
                 showingClubsInLobby = true
             }
+        case let .tournament(tournamentID):
+            targetTournamentID = tournamentID
         }
     }
 

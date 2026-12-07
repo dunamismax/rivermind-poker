@@ -252,6 +252,20 @@ struct SettingsView: View {
                         set: { on in Task { await push.setClub(on) } })
                 )
                 .accessibilityIdentifier("settings.push.club")
+                Toggle(
+                    "Tournaments (5-min start & table moves)",
+                    isOn: Binding(
+                        get: { push.tournamentAlerts },
+                        set: { on in Task { await push.setTournament(on) } })
+                )
+                .accessibilityIdentifier("settings.push.tournament")
+                Toggle(
+                    "Waitlist seat ready",
+                    isOn: Binding(
+                        get: { push.waitlistAlerts },
+                        set: { on in Task { await push.setWaitlist(on) } })
+                )
+                .accessibilityIdentifier("settings.push.waitlist")
             }
             if let error = push.error {
                 Text(error).foregroundStyle(Palette.haze.text)

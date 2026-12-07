@@ -120,4 +120,51 @@ struct AppPushTests {
         #expect(push.preferences?.friends == false)
         #expect(await server.preferences.friends == false)
     }
+
+    @Test func tournamentAndWaitlistPushTogglesRoundTrip() async throws {
+        let initialJSON = #"""
+            {"web_key":null,"apns":true,
+             "preferences":{"turn":true,"friends":true,"invites":true,"club":false,"tournament":false,"waitlist":false},
+             "subscriptions":1}
+            """#
+        let afterTournamentJSON = #"""
+            {"web_key":null,"apns":true,
+             "preferences":{"turn":true,"friends":true,"invites":true,"club":false,"tournament":true,"waitlist":false},
+             "subscriptions":1}
+            """#
+        let afterWaitlistJSON = #"""
+            {"web_key":null,"apns":true,
+             "preferences":{"turn":true,"friends":true,"invites":true,"club":false,"tournament":true,"waitlist":true},
+             "subscriptions":1}
+            """#
+        let fake = FakeServer([
+            "GET /api/push": [.init(body: Data(initialJSON.utf8))],
+            "PUT /api/push/preferences": [
+                .init(body: Data(afterTournamentJSON.utf8)),
+                .init(body: Data(afterWaitlistJSON.utf8)),
+            ],
+        ])
+        let push = AppPush(
+            service: APIClient(server: local, transport: fake.transport),
+            permission: Phone(),
+            sandbox: false,
+            defaults: defaults())
+        await push.start()
+        #expect(push.offered)
+        #expect(!push.tournamentAlerts && !push.waitlistAlerts)
+
+        await push.setTournament(true)
+        #expect(push.tournamentAlerts && !push.waitlistAlerts)
+
+        await push.setWaitlist(true)
+        #expect(push.tournamentAlerts && push.waitlistAlerts)
+
+        let puts = fake.requests.filter { $0.httpMethod == "PUT" && $0.url?.path() == "/api/push/preferences" }
+        #expect(puts.count == 2)
+        let lastBody = try #require(puts.last?.httpBody)
+        let sent = try JSONDecoder().decode(ExtendedPushPreferences.self, from: lastBody)
+        #expect(sent.tournament == true)
+        #expect(sent.waitlist == true)
+        #expect(AppRoute.parse("/?tournament=mtt_abc") == .tournament("mtt_abc"))
+    }
 }

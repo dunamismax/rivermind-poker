@@ -8,26 +8,39 @@ import Observation
 // build's, sent through Apple's sandbox) or a production one (TestFlight and the App
 // Store), and is taken back when they turn them off, sign out or delete the guest.
 
-/// Extended push preferences adding opt-in `club` game alerts (`push_settings.club`, P14.3)
-/// without modifying generated `ProtocolV2.PushPreferences`.
+/// Extended push preferences adding opt-in `club` (P14.3), `tournament` and `waitlist` alerts
+/// (`push_settings.{club,tournament,waitlist}`, P16.2) without modifying generated `ProtocolV2.PushPreferences`.
 public struct ExtendedPushPreferences: Codable, Sendable, Hashable {
     public var turn: Bool
     public var friends: Bool
     public var invites: Bool
     public var club: Bool
+    public var tournament: Bool
+    public var waitlist: Bool
 
-    public init(turn: Bool, friends: Bool, invites: Bool, club: Bool = false) {
+    public init(
+        turn: Bool,
+        friends: Bool,
+        invites: Bool,
+        club: Bool = false,
+        tournament: Bool = false,
+        waitlist: Bool = false
+    ) {
         self.turn = turn
         self.friends = friends
         self.invites = invites
         self.club = club
+        self.tournament = tournament
+        self.waitlist = waitlist
     }
 
-    public init(base: PushPreferences, club: Bool = false) {
+    public init(base: PushPreferences, club: Bool = false, tournament: Bool = false, waitlist: Bool = false) {
         self.turn = base.turn
         self.friends = base.friends
         self.invites = base.invites
         self.club = club
+        self.tournament = tournament
+        self.waitlist = waitlist
     }
 
     public var base: PushPreferences {
@@ -35,7 +48,7 @@ public struct ExtendedPushPreferences: Codable, Sendable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case turn, friends, invites, club
+        case turn, friends, invites, club, tournament, waitlist
     }
 
     public init(from decoder: any Decoder) throws {
@@ -44,10 +57,12 @@ public struct ExtendedPushPreferences: Codable, Sendable, Hashable {
         friends = try c.decode(Bool.self, forKey: .friends)
         invites = try c.decode(Bool.self, forKey: .invites)
         club = try c.decodeIfPresent(Bool.self, forKey: .club) ?? false
+        tournament = try c.decodeIfPresent(Bool.self, forKey: .tournament) ?? false
+        waitlist = try c.decodeIfPresent(Bool.self, forKey: .waitlist) ?? false
     }
 }
 
-/// Extended `GET /api/push` response decoding `preferences.club` (P14.3).
+/// Extended `GET /api/push` response decoding `preferences.{club,tournament,waitlist}` (P14.3, P16.2).
 public struct ExtendedPushConfigResponse: Codable, Sendable, Hashable {
     public var webKey: String?
     public var apns: Bool
@@ -61,10 +76,16 @@ public struct ExtendedPushConfigResponse: Codable, Sendable, Hashable {
         self.subscriptions = subscriptions
     }
 
-    public init(base: PushConfigResponse, club: Bool = false) {
+    public init(
+        base: PushConfigResponse,
+        club: Bool = false,
+        tournament: Bool = false,
+        waitlist: Bool = false
+    ) {
         self.webKey = base.webKey
         self.apns = base.apns
-        self.preferences = ExtendedPushPreferences(base: base.preferences, club: club)
+        self.preferences = ExtendedPushPreferences(
+            base: base.preferences, club: club, tournament: tournament, waitlist: waitlist)
         self.subscriptions = base.subscriptions
     }
 
@@ -102,7 +123,11 @@ public extension PushService {
     }
 
     func setExtendedPushPreferences(_ preferences: ExtendedPushPreferences) async throws -> ExtendedPushConfigResponse {
-        ExtendedPushConfigResponse(base: try await setPushPreferences(preferences.base), club: preferences.club)
+        ExtendedPushConfigResponse(
+            base: try await setPushPreferences(preferences.base),
+            club: preferences.club,
+            tournament: preferences.tournament,
+            waitlist: preferences.waitlist)
     }
 }
 
@@ -170,7 +195,7 @@ public protocol PushPermission {
 public final class AppPush {
     /// The app's own words for its settings.
     public static let note =
-        "Notifications come only to the phones you turn them on in: when about 10 seconds of your turn are left while you are away from the table, when someone asks to be your friend, when a friend invites you to a table, and (if turned on) when a home-game club opens a game. Nothing else, and nothing is ever sold or shown to anyone else."
+        "Notifications come only to the phones you turn them on in: when about 10 seconds of your turn are left while you are away from the table, when someone asks to be your friend, when a friend invites you to a table, and (if turned on) for club games, tournament starts & table moves, and waitlist seats. Nothing else, and nothing is ever sold or shown to anyone else."
     public static let denied = "Notifications are off for RiverMind in the phone’s Settings; allow them there first."
 
     /// Whether the server offers the app's notifications.
@@ -181,6 +206,10 @@ public final class AppPush {
     public private(set) var preferences: PushPreferences?
     /// Opt-in Home-Game Club game alerts (`push_settings.club`, P14.3).
     public private(set) var clubAlerts: Bool = false
+    /// Opt-in tournament alerts: 5 min before scheduled start & MTT table moves (`push_settings.tournament`, P16.2).
+    public private(set) var tournamentAlerts: Bool = false
+    /// Opt-in cash-table waitlist seat-ready alerts (`push_settings.waitlist`, P16.2).
+    public private(set) var waitlistAlerts: Bool = false
     public private(set) var token: String?
     public private(set) var error: String?
     private let service: any PushService
@@ -229,26 +258,52 @@ public final class AppPush {
 
     /// Change which kinds come, for every device of the player's.
     public func set(_ preferences: PushPreferences) async {
-        await setExtended(ExtendedPushPreferences(base: preferences, club: clubAlerts))
+        await setExtended(
+            ExtendedPushPreferences(
+                base: preferences, club: clubAlerts, tournament: tournamentAlerts, waitlist: waitlistAlerts))
     }
 
     /// Change the opt-in Club games notification toggle (`push_settings.club`, P14.3).
     public func setClub(_ on: Bool) async {
         let base = preferences ?? PushPreferences(turn: true, friends: true, invites: true)
-        await setExtended(ExtendedPushPreferences(base: base, club: on))
+        await setExtended(
+            ExtendedPushPreferences(
+                base: base, club: on, tournament: tournamentAlerts, waitlist: waitlistAlerts))
     }
 
-    /// Change all notification preferences including `club` (P14.3).
+    /// Change the opt-in Tournament start & MTT move notification toggle (`push_settings.tournament`, P16.2).
+    public func setTournament(_ on: Bool) async {
+        let base = preferences ?? PushPreferences(turn: true, friends: true, invites: true)
+        await setExtended(
+            ExtendedPushPreferences(
+                base: base, club: clubAlerts, tournament: on, waitlist: waitlistAlerts))
+    }
+
+    /// Change the opt-in Waitlist seat-ready notification toggle (`push_settings.waitlist`, P16.2).
+    public func setWaitlist(_ on: Bool) async {
+        let base = preferences ?? PushPreferences(turn: true, friends: true, invites: true)
+        await setExtended(
+            ExtendedPushPreferences(
+                base: base, club: clubAlerts, tournament: tournamentAlerts, waitlist: on))
+    }
+
+    /// Change all notification preferences including `club`, `tournament`, and `waitlist` (P14.3, P16.2).
     public func setExtended(_ extended: ExtendedPushPreferences) async {
         let before = self.preferences
         let beforeClub = self.clubAlerts
+        let beforeTournament = self.tournamentAlerts
+        let beforeWaitlist = self.waitlistAlerts
         self.preferences = extended.base
         self.clubAlerts = extended.club
+        self.tournamentAlerts = extended.tournament
+        self.waitlistAlerts = extended.waitlist
         do {
             apply(try await service.setExtendedPushPreferences(extended))
         } catch {
             self.preferences = before
             self.clubAlerts = beforeClub
+            self.tournamentAlerts = beforeTournament
+            self.waitlistAlerts = beforeWaitlist
             self.error = error.localizedDescription
         }
     }
@@ -284,6 +339,8 @@ public final class AppPush {
         offered = config.apns
         preferences = config.preferences.base
         clubAlerts = config.preferences.club
+        tournamentAlerts = config.preferences.tournament
+        waitlistAlerts = config.preferences.waitlist
     }
 
     private func setEnabled(_ on: Bool) {
@@ -302,6 +359,8 @@ public enum AppRoute: Sendable, Hashable {
     case friends
     /// Open Home-Game Clubs (`/clubs` or `/clubs?club=<id>`).
     case clubs(String?)
+    /// Open a tournament lobby (`/?tournament=<id>`, P16.2).
+    case tournament(String)
 
     public static func parse(_ url: URL) -> AppRoute? {
         parse(url.absoluteString)
@@ -320,6 +379,12 @@ public enum AppRoute: Sendable, Hashable {
            !table.isEmpty
         {
             return .table(table)
+        }
+        if let tournament = components.queryItems?.first(where: { $0.name == "tournament" })?.value?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !tournament.isEmpty
+        {
+            return .tournament(tournament)
         }
         let path = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         if path == "friends" {

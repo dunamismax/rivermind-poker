@@ -62,6 +62,12 @@ struct TableContent: View {
     @State private var showingLog = false
     @State private var showingSettings = false
     @State private var showingCoach = false
+    /// The tournament lobby, clock, standings & railbird sheet (P11.6, P16.1, P16.2).
+    @State private var showingTournament = false
+    /// Live `GET /api/tournaments/:id` state backing the HUD strip and PKO seat badges.
+    @State private var tournamentDetail: TournamentDetailModel?
+    /// Finish event key already auto-opened so dismissing the finish sheet never re-opens it.
+    @State private var shownFinishKey: String?
     /// The hand log's settings button closes the log, then opens the settings.
     @State private var settingsAfterLog = false
     @State private var menuSeat: Int?
@@ -100,6 +106,7 @@ struct TableContent: View {
                     TableSwitcherBar(multiTable: multiTable)
                 }
                 bar
+                tournamentHud
             }
             felt
                 // An invite opened at the table (P6A.3) lies over the felt as the review does,
@@ -123,6 +130,7 @@ struct TableContent: View {
                         TableSwitcherBar(multiTable: multiTable)
                     }
                     bar
+                    tournamentHud
                     Spacer(minLength: 0)
                     zone
                 }
@@ -211,6 +219,7 @@ struct TableContent: View {
             showingLog = false
             showingSettings = false
             showingCoach = false
+            showingTournament = false
             settingsAfterLog = false
             menuSeat = nil
             rebuying = false
@@ -226,6 +235,47 @@ struct TableContent: View {
             if let view = table.view {
                 VoiceSheet(voice: voice, view: view)
                     .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(isPresented: $showingTournament) {
+            if let view = table.view, let info = view.tournament {
+                TournamentSheet(
+                    lobby: lobby,
+                    table: table,
+                    tableID: view.tableID,
+                    tournamentID: tournamentDetail?.resolvedTournamentID ?? view.tableID,
+                    isMttTable: info.kind == .mtt && !(tournamentDetail?.resolvedTournamentID.hasPrefix("mtt_") ?? false),
+                    info: info,
+                    offset: view.serverTime - Date().timeIntervalSince1970,
+                    seated: TableWords.me(view) != nil
+                )
+                .presentationDetents([.medium, .large])
+            }
+        }
+        // Keep `GET /api/tournaments/:id` fresh while at a tournament table for live rank,
+        // average stack, BBA/break/bubble badges, and PKO seat bounties (P16.1, P16.2).
+        .task(id: tournamentRefreshKey) {
+            guard let view = table.view, let info = view.tournament else {
+                tournamentDetail = nil
+                return
+            }
+            let current: TournamentDetailModel
+            if let existing = tournamentDetail {
+                current = existing
+            } else {
+                let made = TournamentDetailModel(
+                    client: lobby.client,
+                    tournamentOrTableID: view.tableID,
+                    isMttTable: info.kind == .mtt)
+                tournamentDetail = made
+                current = made
+            }
+            await current.load()
+            guard info.status == .running else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled else { return }
+                await current.load()
             }
         }
         .environment(\.seatVoices, Dictionary(voice.state?.seats.map { ($0.seat, $0) } ?? [], uniquingKeysWith: { $1 }))
@@ -275,13 +325,29 @@ struct TableContent: View {
             voice.update(view: view, relations: model.relations)
             watchNetwork()
         }
-        .onChange(of: table.view, initial: true) { _, view in
+        .onChange(of: table.view, initial: true) { old, view in
             if let view { notes?.remember(seats: view.seats) }
             model.runout.follow(view)
             voice.update(view: view, relations: model.relations)
             model.ahead.follow(view)
             model.smartAhead.follow(view)
             model.followCoach(view)
+            if let view, let info = view.tournament, lobby.invite == nil {
+                let tid = tournamentDetail?.resolvedTournamentID ?? view.tableID
+                if let finishKey = TournamentProWords.shouldAutoOpenFinish(
+                    tournamentID: tid, info: info, lastShownKey: shownFinishKey)
+                {
+                    shownFinishKey = finishKey
+                    // Auto-open on live elimination or tournament finish; arriving at an already-finished
+                    // table (for example, railbirding after busting) records the key without popping a sheet.
+                    if old?.tournament != nil {
+                        showingTournament = true
+                        if let detailModel = tournamentDetail {
+                            Task { await detailModel.load() }
+                        }
+                    }
+                }
+            }
         }
         .onChange(of: model.relations) { _, relations in voice.update(view: table.view, relations: relations) }
         .onChange(of: voice.state?.inVoice) { _, inVoice in if inVoice == false && voice.state?.phase == "out" { showingVoice = false } }
@@ -315,7 +381,14 @@ struct TableContent: View {
     /// The felt: the table, or a wait while it is joined.
     @ViewBuilder private var felt: some View {
         if let view = table.view {
-            TableArena(view: model.runout.shown(view), model: model, table: table, sideways: wide && screenWidth < 1000) { seat in
+            let bounties = tournamentDetail?.seatBounties(forTable: view.tableID) ?? [:]
+            TableArena(
+                view: model.runout.shown(view),
+                model: model,
+                table: table,
+                sideways: wide && screenWidth < 1000,
+                seatBounties: bounties
+            ) { seat in
                 model.forgetReport()
                 menuSeat = seat
             }
@@ -344,11 +417,32 @@ struct TableContent: View {
             .frame(height: TableMetrics.bar)
     }
 
+    @ViewBuilder private var tournamentHud: some View {
+        if let view = table.view, let info = view.tournament {
+            TournamentHudStrip(
+                info: info,
+                detail: tournamentDetail?.detail,
+                clockOffset: table.clockOffset,
+                displayInBB: preferences.displayInBB
+            ) {
+                showingTournament = true
+            }
+        }
+    }
+
+    private var tournamentRefreshKey: String {
+        guard let view = table.view, let info = view.tournament else { return "" }
+        return "\(view.tableID):\(info.status.rawValue):\(info.level):\(info.left):\(view.hand?.handNo ?? 0)"
+    }
+
     @ViewBuilder private var zone: some View {
         if let view = table.view {
             TableZone(
                 lobby: lobby, model: model, table: table, view: model.runout.shown(view), rebuying: $rebuying, voice: voice,
-                showingVoice: $showingVoice
+                showingVoice: $showingVoice,
+                showingTournament: $showingTournament,
+                tournamentDetail: tournamentDetail?.detail,
+                resolvedTournamentID: tournamentDetail?.resolvedTournamentID
             )
             .frame(height: TableMetrics.zone)
         }
@@ -866,16 +960,26 @@ struct TableZone: View {
     @Binding var rebuying: Bool
     let voice: AppVoice
     @Binding var showingVoice: Bool
+    /// The sheet with a tournament's lobby, clock, standings & railbird switcher (P11.6, P16.1, P16.2).
+    @Binding var showingTournament: Bool
+    var tournamentDetail: TournamentDetailResponse? = nil
+    var resolvedTournamentID: String? = nil
     @Environment(Preferences.self) private var preferences
     /// The sheet of friends to invite to this table (P11.4).
     @State private var invitingFriends = false
-    /// The sheet with a tournament's level, clock, prizes and places (P11.6).
-    @State private var showingTournament = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
             if TableWords.me(view) == nil, let info = view.tournament {
-                TournamentJoinPanel(lobby: lobby, table: table, view: view, info: info, showing: $showingTournament)
+                TournamentJoinPanel(
+                    lobby: lobby,
+                    table: table,
+                    view: view,
+                    info: info,
+                    detail: tournamentDetail,
+                    resolvedTournamentID: resolvedTournamentID,
+                    showing: $showingTournament
+                )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else if TableWords.me(view) == nil {
                 JoinPanel(lobby: lobby, model: model, table: table, view: view)
@@ -913,15 +1017,6 @@ struct TableZone: View {
         // A multi-table tournament moved the guest to another of its tables: follow them there.
         .onChange(of: TournamentWords.tableToFollow(view.tournament, shown: view.tableID)) { _, next in
             if let next { table.follow(next) }
-        }
-        .sheet(isPresented: $showingTournament) {
-            if let info = view.tournament {
-                TournamentSheet(
-                    lobby: lobby, tableID: view.tableID, info: info,
-                    offset: view.serverTime - Date().timeIntervalSince1970, seated: TableWords.me(view) != nil
-                )
-                .presentationDetents([.medium, .large])
-            }
         }
     }
 }

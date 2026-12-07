@@ -166,7 +166,7 @@ import Testing
                 == "Tournaments: 5 played, 2 wins, 3 in the money, prizes less entries +4,200")
     }
 
-    @Test func tournamentFormChecksAffordabilityAndResetsLifelikeOnMTT() {
+    @Test func tournamentFormChecksAffordabilityAndAllowsLifelikeOnMTT() {
         #expect(TournamentsModel.canAfford(buyIn: 0, balance: 0))
         #expect(TournamentsModel.canAfford(buyIn: 1000, balance: nil))
         #expect(TournamentsModel.canAfford(buyIn: 1000, balance: 1000))
@@ -191,10 +191,11 @@ import Testing
         model.syncSelections(from: config)
         #expect(model.bots == "lifelike")
 
+        // Wave 6 (P16.1) enabled RiverMind Lifelike personas across MTT tables too.
         model.kind = .mtt
         model.syncSelections(from: config)
         #expect(model.seats == 9)
-        #expect(model.bots == "heuristic")
+        #expect(model.bots == "lifelike")
 
         // Nil ("Wait for people") stays nil across switches.
         model.bots = nil

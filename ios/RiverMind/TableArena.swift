@@ -13,6 +13,8 @@ struct TableArena: View {
     /// A phone held sideways (P5D.12): its felt is barely wider than tall, but only the wide
     /// map fits nine seats in so little height.
     var sideways = false
+    /// Live PKO play-chip bounty per seat index (P16.2), rendered strictly as an overlay.
+    var seatBounties: [Int: Int] = [:]
     let onSelect: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Preferences.self) private var preferences
@@ -237,7 +239,8 @@ struct TableArena: View {
                 info: info, avatar: preferences.avatarName(for: info), cards: info.cards,
                 madeHand: madeHand, timeBank: timeBank, winning: winning, button: hand?.button == seat, turn: turn,
                 clockOffset: table.clockOffset, won: won, reaction: reaction, actionBadge: actionBadge, width: mine.width,
-                bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB
+                bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB,
+                bounty: seatBounties[seat]
             )
             .position(x: point.x, y: stage.height + Self.hang - mine.height / 2)
         } else {
@@ -246,7 +249,8 @@ struct TableArena: View {
                 info: info, side: side, button: hand?.button == seat, turn: turn, clockOffset: table.clockOffset,
                 won: won, reaction: reaction, actionBadge: actionBadge, relation: relation, winning: winning,
                 bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB,
-                noteTag: seatNote?.tag, hasNote: seatNote != nil
+                noteTag: seatNote?.tag, hasNote: seatNote != nil,
+                bounty: seatBounties[seat]
             )
             .seatVoice(seat)
             .scaleEffect(scale)
@@ -502,6 +506,8 @@ struct PodView: View {
     var noteTag: PlayerNoteTag? = nil
     /// Whether any private note exists for this seat (P14.2).
     var hasNote = false
+    /// Live PKO play-chip bounty (P16.2), drawn strictly as an overlay so `PodView.size` never shifts.
+    var bounty: Int? = nil
 
     /// The pod's outer size; its frame's border takes six points of each side.
     static let size = CGSize(width: 86, height: 64)
@@ -574,6 +580,14 @@ struct PodView: View {
         .overlay(alignment: buttonCorner) {
             if button { ArtView(named: "dealer").frame(width: 16, height: 16).offset(x: buttonX, y: buttonY) }
         }
+        .overlay(alignment: bountyCorner) {
+            if let bounty, bounty > 0 {
+                BountyBadgePill(chips: bounty)
+                    .offset(x: bountyCorner == .bottomLeading ? -4 : 4, y: 7)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("table.bounty.\(info.seat)")
+            }
+        }
         .overlay(alignment: shownAlignment) {
             if let cards = info.cards, !cards.isEmpty {
                 HStack(spacing: -8) {
@@ -604,8 +618,17 @@ struct PodView: View {
             .offset(y: -16)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(seatLabel(info, me: false) + noteWords + shownWords + (won > 0 ? ", wins \(won)" : ""))
+        .accessibilityLabel(seatLabel(info, me: false) + noteWords + bountyWords + shownWords + (won > 0 ? ", wins \(won)" : ""))
         .accessibilityIdentifier("table.seat.\(info.seat)")
+    }
+
+    private var bountyCorner: Alignment {
+        side == .lowRight ? .bottomLeading : .bottomTrailing
+    }
+
+    private var bountyWords: String {
+        guard let bounty, bounty > 0 else { return "" }
+        return ", bounty \(ConfigResponse.chips(bounty)) play chips"
     }
 
     private var noteWords: String {
@@ -680,6 +703,29 @@ struct SmallTag: View {
     }
 }
 
+/// Compact play-chip PKO bounty badge overlaid on a seat pod or player plate (P16.2, D-1).
+/// Always drawn inside an `.overlay` so `PodView.size` and `MySeatView.size` never change.
+struct BountyBadgePill: View {
+    let chips: Int
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "scope")
+                .font(.system(size: 8, weight: .bold))
+            Text(TournamentProWords.bountyBadge(chips))
+                .font(.system(size: 9, weight: .bold).monospacedDigit())
+                .lineLimit(1)
+        }
+        .foregroundStyle(Palette.goldLight.color)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 1.5)
+        .background(Palette.amberDeep.color.opacity(0.95), in: .capsule)
+        .overlay(Capsule().strokeBorder(Palette.gold.color.opacity(0.8), lineWidth: 0.75))
+        .fixedSize()
+        .accessibilityLabel("Bounty \(ConfigResponse.chips(chips)) play chips")
+    }
+}
+
 /// The guest's own seat at the bottom centre: their cards, larger than a pod, over a plate
 /// with their name and stack, and the turn's clock hanging under it.
 struct MySeatView: View {
@@ -698,6 +744,8 @@ struct MySeatView: View {
     let width: Double
     var bigBlind: Int = 100
     var displayInBB = false
+    /// Live PKO play-chip bounty (P16.2), drawn strictly as an overlay so `MySeatView.size` never shifts.
+    var bounty: Int? = nil
 
     static let cardK = 0.8
     /// The plate's outer height; its frame's border takes six points of each side.
@@ -787,6 +835,14 @@ struct MySeatView: View {
             .overlay(alignment: .topTrailing) {
                 if button { ArtView(named: "dealer").frame(width: 16, height: 16).offset(x: 6, y: -6) }
             }
+            .overlay(alignment: .topLeading) {
+                if let bounty, bounty > 0 {
+                    BountyBadgePill(chips: bounty)
+                        .offset(x: -4, y: -10)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("table.bounty.\(info.seat)")
+                }
+            }
             .overlay(alignment: .bottom) {
                 if let turn, acting {
                     TurnClock(turn: turn, clockOffset: clockOffset, width: width - 60, showsSeconds: true)
@@ -794,7 +850,10 @@ struct MySeatView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(seatLabel(info, me: true) + (won > 0 ? ", wins \(won)" : ""))
+            .accessibilityLabel(
+                seatLabel(info, me: true)
+                    + (bounty.map { $0 > 0 ? ", bounty \(ConfigResponse.chips($0)) play chips" : "" } ?? "")
+                    + (won > 0 ? ", wins \(won)" : ""))
             .accessibilityIdentifier("table.seat.\(info.seat)")
         }
         .overlay(alignment: .topTrailing) {
