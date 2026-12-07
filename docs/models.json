@@ -3826,6 +3826,84 @@
         "incumbent_report": "evaluations/6max-s2-s0-6000m-lbr.json"
       },
       "outcome": "inconclusive"
+    },
+    {
+      "date": "2026-12-07",
+      "format": "9-max",
+      "level": "multiway-search",
+      "champion": "9max-s2-s0-12000m",
+      "settings": {
+        "bias_scale": 5.0,
+        "continuation_biases": 4,
+        "floor": 0.002,
+        "flop": false,
+        "hu_river_iterations": 150,
+        "hu_turn_iterations": 36,
+        "hu_turn_rivers": 2,
+        "multiway_iterations": 1600,
+        "preflop_shove_iterations": 2000,
+        "preflop_unequal": true,
+        "turn": false,
+        "unequal_stack_threshold": 0.25
+      },
+      "report": "evaluations/9max-s2-s0-12000m-mw-search-10k.json",
+      "sha256": "60bccc0df0193612544b79b7d63810d80c24806215983b75db28bfff16448779",
+      "deals": 10000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": 81.45,
+          "ci95_bb_per_100": [
+            66.08,
+            96.82
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 1283.62,
+          "ci95_bb_per_100": [
+            1198.85,
+            1368.38
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": 12.76,
+          "ci95_bb_per_100": [
+            5.78,
+            19.74
+          ],
+          "passed": true,
+          "outcome": "passed"
+        }
+      ],
+      "lbr": {
+        "report": "evaluations/9max-s2-s0-12000m-mw-search-lbr.json",
+        "sha256": "69dec5a3d9e9b2ce78efba6b88e2f27251f79058e7a4fd7ca9cdd09b9772017b",
+        "lbr_bb_per_100": 40.79,
+        "ci95_bb_per_100": [
+          31.39,
+          50.19
+        ],
+        "incumbent_lbr_bb_per_100": 47.37,
+        "incumbent_ci95_bb_per_100": [
+          45.26,
+          49.47
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "9max-s2-s0-12000m",
+        "incumbent_report": "evaluations/9max-s2-s0-12000m-lbr.json"
+      },
+      "outcome": "passed"
     }
   ],
   "lbr": [

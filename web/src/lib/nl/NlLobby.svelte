@@ -84,6 +84,7 @@
 	let practiceError = $state('');
 	let practiceSeats = $state<PracticeSeatCount>(2);
 	let practiceStackBb = $state<PracticeStackBb>(100);
+	let practiceStackChosen = $state(false);
 	let drillsOpen = $state(false);
 	let drillProgress = $state<DrillProgressResponse | null>(null);
 	let drillProgressLoading = $state(false);
@@ -119,8 +120,8 @@
 		practiceError = '';
 		try {
 			await connection.practice(bot, {
-				seats: practiceSeats,
-				stack_bb: practiceStackBb
+				...(practiceSeats !== 2 ? { seats: practiceSeats } : {}),
+				...(practiceStackChosen || practiceStackBb !== 100 ? { stack_bb: practiceStackBb } : {})
 			});
 		} catch (e) {
 			practiceError = `Could not start practice: ${e instanceof Error ? e.message : String(e)}`;
@@ -477,6 +478,7 @@
 						name="practice_stack_bb"
 						aria-label="Practice stack depth"
 						bind:value={practiceStackBb}
+						onchange={() => (practiceStackChosen = true)}
 					>
 						{#each PRACTICE_STACK_BBS as depth (depth)}
 							<option value={depth}>{depth} BB</option>

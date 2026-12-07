@@ -294,7 +294,14 @@
 	font-size: var(--text-s);
 }
 
-/* A choice that turns gold when it is the one chosen. */
+/* A choice that turns gold when it is the one chosen. Background and foreground
+   flip polarity together without a 120 ms background fade that would briefly
+   leave white text over gold. */
+.ui-btn.choice {
+	transition:
+		box-shadow 0.12s var(--ease-out),
+		filter 0.12s var(--ease-out);
+}
 .ui-btn.choice[aria-pressed='true'],
 input:checked + .ui-btn.choice {
 	--btn-bg: var(--color-gold);

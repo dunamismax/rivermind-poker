@@ -78,7 +78,7 @@
 
 <SiteHeader>
 	<a class="ui-btn small" href={resolve('/clubs')}>Clubs</a>
-	<a class="ui-btn small" href={resolve('/profile')}>Your profile</a>
+	<a class="ui-btn small lt-460:hidden" href={resolve('/profile')}>Your profile</a>
 	<a class="ui-btn small" href={resolve('/')}>Play</a>
 </SiteHeader>
 

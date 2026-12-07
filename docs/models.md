@@ -62,6 +62,7 @@ Promoted on 2026-12-06, replacing `9max-o1-e50-s0`, by the owner's decision (D-4
 - **Serving bundle:** `strategy.u8` `0c6fedb5c1b7f2856ea87df5b10e64bde2436197dd591f91ef42e62d00696495`, probabilities in multiples of 1/255. `models.json` has all 12 files.
 - **Kept in:** `artifacts/models/9max-s2-s0-12000m/` (`checkpoint/` and `bundle/`).
 - **Exploitability (LBR from heads-up at 9 seats, served bundle):** at least +47.37 (+45.26 to +49.47) big blinds per 100 hands, over 100,000 deals, seed 0 ([report](evaluations/9max-s2-s0-12000m-lbr.md); recorded 2026-12-06).
+- **RiverMind Hard with real-time search (multiway river and unequal-stack preflop subgames):** +81.45 (+66.08 to +96.82) against RiverMind Easy; +1283.62 (+1198.85 to +1368.38) against the calling station; +12.76 (+5.78 to +19.74) against the blueprint alone at 100 big blinds, over 10,000 duplicate deals each, seed 0; LBR +40.79 (+31.39 to +50.19) against `9max-s2-s0-12000m`'s +47.37 (+45.26 to +49.47): passed ([report](evaluations/9max-s2-s0-12000m-mw-search-lbr.md)); passed the gate; the site plays it as RiverMind Hard ([evaluation](evaluations/9max-s2-s0-12000m-mw-search-10k.md); recorded 2026-12-07).
 
 ## Decisions
 

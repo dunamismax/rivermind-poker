@@ -1072,6 +1072,88 @@
         "by": "D-40",
         "note": "Owner's override (D-40): head to head inconclusive against 9max-o1-e50-s0 (-2.92, -9.99 to +4.16 served); LBR +47.37 against +56.53; open defects: the big blind under-calls early shoves (static KK vs a 100 bb UTG shove 41%) and the 96s/32o junk-call check fails.",
         "lbr_waived": false
+      },
+      "levels": {
+        "search": {
+          "level": "multiway-search",
+          "settings": {
+            "bias_scale": 5.0,
+            "continuation_biases": 4,
+            "floor": 0.002,
+            "flop": false,
+            "hu_river_iterations": 150,
+            "hu_turn_iterations": 36,
+            "hu_turn_rivers": 2,
+            "multiway_iterations": 1600,
+            "preflop_shove_iterations": 2000,
+            "preflop_unequal": true,
+            "turn": false,
+            "unequal_stack_threshold": 0.25
+          },
+          "recorded": "2026-12-07",
+          "evaluation": {
+            "candidate": "multiway-search",
+            "report": "evaluations/9max-s2-s0-12000m-mw-search-10k",
+            "deals": 10000,
+            "seed": 0,
+            "blinds": [
+              50,
+              100
+            ],
+            "evaluated_at": "f9b07ee3d61c8122779dcd14e6aa0bda3dc0bb74",
+            "results": [
+              {
+                "opponent": "blueprint",
+                "name": "9max-s2-s0-12000m",
+                "stack_bb": 100,
+                "hands": 90000,
+                "bb_per_100": 12.76,
+                "ci95": [
+                  5.78,
+                  19.74
+                ],
+                "gate": true
+              },
+              {
+                "opponent": "heuristic",
+                "name": null,
+                "stack_bb": 100,
+                "hands": 90000,
+                "bb_per_100": 81.45,
+                "ci95": [
+                  66.08,
+                  96.82
+                ],
+                "gate": true
+              },
+              {
+                "opponent": "calling_station",
+                "name": null,
+                "stack_bb": 100,
+                "hands": 90000,
+                "bb_per_100": 1283.62,
+                "ci95": [
+                  1198.85,
+                  1368.38
+                ],
+                "gate": true
+              }
+            ]
+          },
+          "lbr": {
+            "report": "evaluations/9max-s2-s0-12000m-mw-search-lbr",
+            "lbr_bb_per_100": 40.79,
+            "ci95": [
+              31.39,
+              50.19
+            ],
+            "blueprint_lbr_bb_per_100": 47.37,
+            "blueprint_ci95": [
+              45.26,
+              49.47
+            ]
+          }
+        }
       }
     }
   ]
