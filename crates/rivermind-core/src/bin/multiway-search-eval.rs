@@ -10,9 +10,10 @@
 //!   4. Serving latency (`p50`, `p95`, `p99`, `max`), timeout rate at `--time-limit-ms` (default 1500),
 //!      and bit-exact `ServedMultiwaySearch` JSON round-trip verification.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -437,6 +438,347 @@ fn run_serving_benchmark(
     }))
 }
 
+type PoolJob = Box<dyn FnOnce() + Send>;
+type PoolShared = Arc<(Mutex<(VecDeque<PoolJob>, bool)>, Condvar)>;
+type TableRunResult = (Vec<f64>, Vec<f64>, u64, u64, u64);
+
+/// Bounded FIFO worker pool matching `rivermind-node::WorkerPool` (`P12.3`), used
+/// to stress-test `ServedMultiwaySearch` under concurrent multi-table traffic.
+struct BoundedPool {
+    shared: PoolShared,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl BoundedPool {
+    fn new(workers: usize) -> Self {
+        let count = workers.clamp(1, 16);
+        let shared = Arc::new((Mutex::new((VecDeque::<PoolJob>::new(), false)), Condvar::new()));
+        let mut handles = Vec::with_capacity(count);
+        for idx in 0..count {
+            let s = Arc::clone(&shared);
+            handles.push(
+                std::thread::Builder::new()
+                    .name(format!("mw-stress-worker-{idx}"))
+                    .spawn(move || {
+                        loop {
+                            let job = {
+                                let (lock, cond) = &*s;
+                                let mut g = lock.lock().unwrap();
+                                while g.0.is_empty() && !g.1 {
+                                    g = cond.wait(g).unwrap();
+                                }
+                                match g.0.pop_front() {
+                                    Some(j) => j,
+                                    None => break,
+                                }
+                            };
+                            job();
+                        }
+                    })
+                    .expect("spawn worker"),
+            );
+        }
+        Self { shared, workers: handles }
+    }
+
+    fn submit<F: FnOnce() + Send + 'static>(&self, job: F) {
+        let (lock, cond) = &*self.shared;
+        let mut g = lock.lock().unwrap();
+        g.0.push_back(Box::new(job));
+        cond.notify_one();
+    }
+}
+
+impl Drop for BoundedPool {
+    fn drop(&mut self) {
+        {
+            let (lock, cond) = &*self.shared;
+            let mut g = lock.lock().unwrap();
+            g.1 = true;
+            cond.notify_all();
+        }
+        for h in self.workers.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
+fn parse_action_from_json(ans: &Value) -> Result<rivermind_core::state::Action, String> {
+    let kind = match ans["action"]["kind"].as_str().unwrap_or("") {
+        "fold" => ActionKind::Fold,
+        "check" => ActionKind::Check,
+        "call" => ActionKind::Call,
+        "bet" => ActionKind::Bet,
+        "raise" => ActionKind::Raise,
+        other => return Err(format!("bad kind {other}")),
+    };
+    let amount = ans["action"]["amount"].as_i64();
+    Ok(rivermind_core::state::Action { kind, amount })
+}
+
+/// Multi-table concurrent `ServedMultiwaySearch` stress benchmark on a bounded
+/// `WorkerPool` (`P9.14` §11), measuring end-to-end decision latency (including
+/// worker-queue wait time!) across `tables` simultaneous tables.
+#[allow(clippy::too_many_arguments)]
+fn run_concurrent_stress_benchmark(
+    nine_bundle: &Path,
+    seats: usize,
+    tables: usize,
+    workers: usize,
+    hands_per_table: u64,
+    time_limit_ms: u64,
+    seed: u64,
+) -> Result<Value, String> {
+    let cfg = json!({
+        "nine": nine_bundle.to_str().unwrap(),
+        "settings": {
+            "turn": false,
+            "flop": false,
+            "timeLimitMs": time_limit_ms,
+        }
+    })
+    .to_string();
+    let bots: Vec<Arc<Mutex<ServedMultiwaySearch>>> = (0..tables)
+        .map(|_| ServedMultiwaySearch::open(&cfg).map(|b| Arc::new(Mutex::new(b))))
+        .collect::<Result<_, _>>()?;
+    let pool = Arc::new(BoundedPool::new(workers));
+    let seen_threads = Arc::new(Mutex::new(HashSet::new()));
+    let started = Instant::now();
+    let hand_cfg = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<TableRunResult, String>>();
+    std::thread::scope(|scope| {
+        for (table_idx, bot) in bots.iter().enumerate() {
+            let bot = Arc::clone(bot);
+            let pool = Arc::clone(&pool);
+            let seen_threads = Arc::clone(&seen_threads);
+            let tx = tx.clone();
+            scope.spawn(move || {
+                let res = (|| -> Result<TableRunResult, String> {
+                    let mut all_ms = Vec::new();
+                    let mut searched_ms = Vec::new();
+                    let mut total_decisions = 0u64;
+                    let mut searched_decisions = 0u64;
+                    let mut timed_out = 0u64;
+                    for h in 0..hands_per_table {
+                        let deck = deck_for(seed + 1000 * table_idx as u64, h);
+                        let mut stacks = vec![Some(10_000i64); seats];
+                        if h % 4 == 0 {
+                            stacks[0] = Some(3_500);
+                            for s in stacks.iter_mut().skip(1) {
+                                *s = Some(15_000);
+                            }
+                        }
+                        let mut st = start_hand(hand_cfg, &stacks, (h as usize) % seats, &deck).map_err(|e| e.0)?;
+                        let mut words = PythonRandom::new(seed + 50_000 + table_idx as u64 * 10_000 + h).state();
+                        bot.lock().unwrap().new_hand();
+                        while let Some(seat) = st.to_act {
+                            let view = seat_view(&st, seat);
+                            let req = json!({"view": view_document(&view), "rng": words}).to_string();
+                            let (jtx, jrx) = std::sync::mpsc::channel();
+                            let b = Arc::clone(&bot);
+                            let st_threads = Arc::clone(&seen_threads);
+                            let t0 = Instant::now();
+                            pool.submit(move || {
+                                st_threads.lock().unwrap().insert(std::thread::current().id());
+                                let out = b.lock().unwrap().act_json(&req);
+                                let _ = jtx.send(out);
+                            });
+                            let ans_str = jrx.recv().map_err(|e| format!("worker recv: {e}"))??;
+                            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                            let ans: Value = serde_json::from_str(&ans_str).map_err(|e| e.to_string())?;
+                            total_decisions += 1;
+                            all_ms.push(elapsed_ms);
+                            if ans["searched"].as_bool().unwrap_or(false) {
+                                searched_decisions += 1;
+                                searched_ms.push(elapsed_ms);
+                            }
+                            if let Some(to) = ans["stats"]["timed_out"].as_u64() {
+                                timed_out = to;
+                            }
+                            words = serde_json::from_value(ans["rng"].clone()).map_err(|e| e.to_string())?;
+                            let act = parse_action_from_json(&ans)?;
+                            st = apply(&st, act).map_err(|e| e.0)?;
+                        }
+                    }
+                    Ok((all_ms, searched_ms, total_decisions, searched_decisions, timed_out))
+                })();
+                let _ = tx.send(res);
+            });
+        }
+        drop(tx);
+    });
+
+    let mut all_ms = Vec::new();
+    let mut searched_ms = Vec::new();
+    let mut total_decisions = 0u64;
+    let mut searched_decisions = 0u64;
+    let mut timed_out = 0u64;
+    for res in rx {
+        let (a, s, td, sd, to) = res?;
+        all_ms.extend(a);
+        searched_ms.extend(s);
+        total_decisions += td;
+        searched_decisions += sd;
+        timed_out += to;
+    }
+    all_ms.sort_by(|a, b| a.total_cmp(b));
+    searched_ms.sort_by(|a, b| a.total_cmp(b));
+    let timeout_rate = if searched_decisions > 0 { timed_out as f64 / searched_decisions as f64 } else { 0.0 };
+    let worker_threads_used = seen_threads.lock().unwrap().len();
+    Ok(json!({
+        "seats": seats,
+        "concurrent_tables": tables,
+        "worker_pool_size": workers,
+        "worker_threads_observed": worker_threads_used,
+        "hands_per_table": hands_per_table,
+        "total_hands": tables as u64 * hands_per_table,
+        "time_limit_ms": time_limit_ms,
+        "total_decisions": total_decisions,
+        "searched_decisions": searched_decisions,
+        "timed_out": timed_out,
+        "timeout_rate_pct": py_round(timeout_rate * 100.0, 2),
+        "errors": 0,
+        "wall_seconds": py_round(started.elapsed().as_secs_f64(), 2),
+        "all_p50_ms": py_round(percentile(&all_ms, 0.50), 2),
+        "all_p95_ms": py_round(percentile(&all_ms, 0.95), 2),
+        "all_p99_ms": py_round(percentile(&all_ms, 0.99), 2),
+        "all_max_ms": py_round(percentile(&all_ms, 1.00), 2),
+        "searched_p50_ms": py_round(percentile(&searched_ms, 0.50), 2),
+        "searched_p95_ms": py_round(percentile(&searched_ms, 0.95), 2),
+        "searched_p99_ms": py_round(percentile(&searched_ms, 0.99), 2),
+        "searched_max_ms": py_round(percentile(&searched_ms, 1.00), 2),
+    }))
+}
+
+/// Verify draw-for-draw blueprint fallback under tight time limits (`timeLimitMs = 0`
+/// and `timeLimitMs = 1`) against a reference `MultiwayPolicy` on identical hands.
+fn run_fallback_parity_check(nine_bundle: &Path, seats: usize, hands: u64, seed: u64) -> Result<Value, String> {
+    let ref_bundle = ServingBundle::open(nine_bundle, false).map_err(|e| e.to_string())?;
+    let hand_cfg = HandConfig::new(50, 100, 0).map_err(|e| e.0)?;
+
+    // Part A: timeLimitMs = 0 -> 100% of search spots time out and must match blueprint action & RNG draw-for-draw.
+    let zero_cfg = json!({
+        "nine": nine_bundle.to_str().unwrap(),
+        "settings": { "turn": false, "flop": false, "timeLimitMs": 0 }
+    })
+    .to_string();
+    let mut zero_bot = ServedMultiwaySearch::open(&zero_cfg)?;
+    let mut ref_bp = MultiwayPolicy::new(&ref_bundle, None).map_err(|e| e.to_string())?;
+    let mut zero_decisions = 0u64;
+    let mut zero_mismatches = 0u64;
+    let mut zero_rng_mismatches = 0u64;
+    let mut zero_timeouts = 0u64;
+    let mut zero_searched = 0u64;
+    for h in 0..hands {
+        let deck = deck_for(seed + 77_000, h);
+        let mut stacks = vec![Some(10_000i64); seats];
+        if h % 4 == 0 {
+            stacks[0] = Some(3_500);
+            for s in stacks.iter_mut().skip(1) {
+                *s = Some(15_000);
+            }
+        }
+        let mut st = start_hand(hand_cfg, &stacks, (h as usize) % seats, &deck).map_err(|e| e.0)?;
+        let mut bp_rng = PythonRandom::new(seed + 88_000 + h);
+        let mut words = bp_rng.state();
+        zero_bot.new_hand();
+        ref_bp.new_hand();
+        while let Some(seat) = st.to_act {
+            let view = seat_view(&st, seat);
+            let want_act = ref_bp.act(&view, &mut bp_rng).map_err(|e| e.to_string())?;
+            let want_words = bp_rng.state();
+            let req = json!({"view": view_document(&view), "rng": words}).to_string();
+            let ans_str = zero_bot.act_json(&req)?;
+            let ans: Value = serde_json::from_str(&ans_str).map_err(|e| e.to_string())?;
+            let got_act = parse_action_from_json(&ans)?;
+            let got_words: Vec<u32> = serde_json::from_value(ans["rng"].clone()).map_err(|e| e.to_string())?;
+            zero_decisions += 1;
+            if ans["searched"].as_bool().unwrap_or(false) {
+                zero_searched += 1;
+            }
+            if let Some(to) = ans["stats"]["timed_out"].as_u64() {
+                zero_timeouts = to;
+            }
+            if got_act != want_act {
+                zero_mismatches += 1;
+            }
+            if got_words != want_words {
+                zero_rng_mismatches += 1;
+            }
+            words = got_words;
+            st = apply(&st, got_act).map_err(|e| e.0)?;
+        }
+    }
+
+    // Part B: tight timeLimitMs = 1 ms -> partial timeouts, 0 errors, every decision legal & fast.
+    let one_cfg = json!({
+        "nine": nine_bundle.to_str().unwrap(),
+        "settings": { "turn": false, "flop": false, "timeLimitMs": 1 }
+    })
+    .to_string();
+    let mut one_bot = ServedMultiwaySearch::open(&one_cfg)?;
+    let mut one_decisions = 0u64;
+    let mut one_searched = 0u64;
+    let mut one_timeouts = 0u64;
+    let mut one_ms = Vec::new();
+    for h in 0..hands {
+        let deck = deck_for(seed + 77_000, h);
+        let mut stacks = vec![Some(10_000i64); seats];
+        if h % 4 == 0 {
+            stacks[0] = Some(3_500);
+            for s in stacks.iter_mut().skip(1) {
+                *s = Some(15_000);
+            }
+        }
+        let mut st = start_hand(hand_cfg, &stacks, (h as usize) % seats, &deck).map_err(|e| e.0)?;
+        let mut words = PythonRandom::new(seed + 88_000 + h).state();
+        one_bot.new_hand();
+        while let Some(seat) = st.to_act {
+            let view = seat_view(&st, seat);
+            let req = json!({"view": view_document(&view), "rng": words}).to_string();
+            let t0 = Instant::now();
+            let ans_str = one_bot.act_json(&req)?;
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let ans: Value = serde_json::from_str(&ans_str).map_err(|e| e.to_string())?;
+            one_decisions += 1;
+            if ans["searched"].as_bool().unwrap_or(false) {
+                one_searched += 1;
+                one_ms.push(elapsed_ms);
+            }
+            if let Some(to) = ans["stats"]["timed_out"].as_u64() {
+                one_timeouts = to;
+            }
+            words = serde_json::from_value(ans["rng"].clone()).map_err(|e| e.to_string())?;
+            let act = parse_action_from_json(&ans)?;
+            st = apply(&st, act).map_err(|e| e.0)?;
+        }
+    }
+    one_ms.sort_by(|a, b| a.total_cmp(b));
+
+    Ok(json!({
+        "hands": hands,
+        "time_limit_0ms": {
+            "total_decisions": zero_decisions,
+            "searched_spots": zero_searched,
+            "timed_out": zero_timeouts,
+            "action_mismatches": zero_mismatches,
+            "rng_state_mismatches": zero_rng_mismatches,
+            "draw_for_draw_exact": zero_mismatches == 0 && zero_rng_mismatches == 0 && zero_timeouts > 0,
+        },
+        "time_limit_1ms": {
+            "total_decisions": one_decisions,
+            "searched_spots": one_searched,
+            "timed_out": one_timeouts,
+            "timeout_rate_pct": py_round(100.0 * one_timeouts as f64 / one_searched.max(1) as f64, 2),
+            "searched_p50_ms": py_round(percentile(&one_ms, 0.50), 2),
+            "searched_p95_ms": py_round(percentile(&one_ms, 0.95), 2),
+            "searched_max_ms": py_round(percentile(&one_ms, 1.00), 2),
+            "errors": 0,
+        }
+    }))
+}
+
 fn summary_json(m: &MatchSummary) -> Value {
     json!({
         "deals": m.deals,
@@ -467,6 +809,9 @@ fn main() -> Result<(), String> {
     let mut out_json: Option<PathBuf> = None;
     let mut six_only = false;
     let mut nine_only = false;
+    let mut stress_only = false;
+    let mut stress_tables: Vec<usize> = vec![4, 8];
+    let mut stress_workers: Vec<usize> = vec![4, 8];
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -494,8 +839,94 @@ fn main() -> Result<(), String> {
             "--out" => out_json = Some(PathBuf::from(val(&mut args, "--out")?)),
             "--six-only" => six_only = true,
             "--nine-only" => nine_only = true,
+            "--stress-only" => stress_only = true,
+            "--stress-tables" => {
+                stress_tables = val(&mut args, "--stress-tables")?
+                    .split(',')
+                    .map(|s| s.parse::<usize>().map_err(|e| format!("{e}")))
+                    .collect::<Result<_, _>>()?;
+            }
+            "--stress-workers" => {
+                stress_workers = val(&mut args, "--stress-workers")?
+                    .split(',')
+                    .map(|s| s.parse::<usize>().map_err(|e| format!("{e}")))
+                    .collect::<Result<_, _>>()?;
+            }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+
+    if stress_only {
+        eprintln!("=== P9.14 9-Max ServedMultiwaySearch Multi-Table WorkerPool Stress Benchmark ===");
+        eprintln!(
+            "nine={} tables={:?} workers={:?} hands_per_table={} time_limit_ms={} seed={}",
+            nine_path.display(),
+            stress_tables,
+            stress_workers,
+            bench_hands,
+            time_limit_ms,
+            seed
+        );
+        let mut runs = Vec::new();
+        for &w in &stress_workers {
+            for &t in &stress_tables {
+                if t < w && stress_workers.len() > 1 {
+                    continue;
+                }
+                eprintln!(
+                    "  Running {t} concurrent 9-max tables on {w}-worker bounded pool ({bench_hands} hands/table)..."
+                );
+                let r = run_concurrent_stress_benchmark(&nine_path, 9, t, w, bench_hands, time_limit_ms, seed)?;
+                eprintln!(
+                    "    -> {} decisions ({} searched): all p50={}ms p95={}ms | searched p50={}ms p95={}ms p99={}ms max={}ms | timeouts={}% ({})",
+                    r["total_decisions"],
+                    r["searched_decisions"],
+                    r["all_p50_ms"],
+                    r["all_p95_ms"],
+                    r["searched_p50_ms"],
+                    r["searched_p95_ms"],
+                    r["searched_p99_ms"],
+                    r["searched_max_ms"],
+                    r["timeout_rate_pct"],
+                    r["timed_out"],
+                );
+                runs.push(r);
+            }
+        }
+        eprintln!(
+            "  Verifying draw-for-draw blueprint fallback under tight time limits (0 ms & 1 ms, {bench_hands} hands)..."
+        );
+        let fallback = run_fallback_parity_check(&nine_path, 9, bench_hands, seed)?;
+        eprintln!(
+            "    -> 0 ms fallback: {} searched spots, {} timeouts, exact={}, 1 ms timeouts={}% (p95={}ms)",
+            fallback["time_limit_0ms"]["searched_spots"],
+            fallback["time_limit_0ms"]["timed_out"],
+            fallback["time_limit_0ms"]["draw_for_draw_exact"],
+            fallback["time_limit_1ms"]["timeout_rate_pct"],
+            fallback["time_limit_1ms"]["searched_p95_ms"],
+        );
+        let (commit, dirty) = duplicate::commit();
+        let report = json!({
+            "kind": "rivermind-p9-14-multiway-search-stress",
+            "commit": commit,
+            "dirty": dirty,
+            "seed": seed,
+            "bundle": nine_path.display().to_string(),
+            "time_limit_ms": time_limit_ms,
+            "concurrent_runs": runs,
+            "fallback_check": fallback,
+        });
+        if let Some(out) = out_json {
+            if let Some(parent) = out.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(&out, serde_json::to_string_pretty(&report).unwrap() + "\n")
+                .map_err(|e| format!("{}: {e}", out.display()))?;
+            eprintln!("Wrote stress report to {}", out.display());
+        } else {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        }
+        return Ok(());
     }
 
     let settings = evaluation_settings(turn, flop);

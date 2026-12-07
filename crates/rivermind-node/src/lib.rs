@@ -1409,6 +1409,316 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn multiway_search_worker_pool_concurrent_tables_and_blueprint_fallback() {
+        use rivermind_core::bundle::ServingBundle;
+        use rivermind_core::duplicate::deck_for;
+        use rivermind_core::multiway::MultiwayPolicy;
+        use rivermind_core::pyrandom::PythonRandom;
+        use rivermind_core::serve::view_document;
+        use rivermind_core::state::{Action, ActionKind, HandConfig, apply, start_hand};
+        use rivermind_core::view::seat_view;
+        use std::collections::HashSet;
+        use std::sync::mpsc;
+
+        let dir = std::env::temp_dir().join(format!("rivermind-node-mw-pool-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let bundle_path = dir.join("6max");
+        rivermind_core::reference::synthetic_bundle(&bundle_path, 0, "6max-s1", &[50, 100]).unwrap();
+
+        // 1. Concurrent 4-table burst on a bounded 4-worker pool: 0 errors, bounded thread count.
+        let pool = WorkerPool::new(4, DEFAULT_MAX_PENDING).unwrap();
+        assert_eq!(pool.worker_count(), 4);
+        let cfg = format!(
+            r#"{{"bundle":{},"settings":{{"timeLimitMs":1500}}}}"#,
+            serde_json_str(bundle_path.to_str().unwrap())
+        );
+        let bots: Vec<Arc<Mutex<ServedMultiwaySearch>>> =
+            (0..4).map(|_| Arc::new(Mutex::new(ServedMultiwaySearch::open(&cfg).unwrap()))).collect();
+
+        let worker_threads = Arc::new(Mutex::new(HashSet::new()));
+        let hand_cfg = HandConfig::new(50, 100, 0).unwrap();
+        let (done_tx, done_rx) = mpsc::channel::<Result<(usize, usize), String>>();
+        std::thread::scope(|scope| {
+            for (table_idx, bot) in bots.iter().enumerate() {
+                let pool = &pool;
+                let worker_threads = Arc::clone(&worker_threads);
+                let done_tx = done_tx.clone();
+                let bot = Arc::clone(bot);
+                scope.spawn(move || {
+                    let mut total_decisions = 0usize;
+                    let mut searched = 0usize;
+                    for h in 0..8u64 {
+                        let deck = deck_for(91_400 + table_idx as u64, h);
+                        let mut stacks = vec![Some(10_000i64); 6];
+                        if h % 2 == 0 {
+                            stacks[0] = Some(3_500);
+                            for s in stacks.iter_mut().skip(1) {
+                                *s = Some(15_000);
+                            }
+                        }
+                        let mut st = start_hand(hand_cfg, &stacks, (h as usize) % 6, &deck).unwrap();
+                        let mut words = PythonRandom::new(7_000 + table_idx as u64 * 100 + h).state();
+                        bot.lock().unwrap().new_hand();
+                        while let Some(seat) = st.to_act {
+                            let view = seat_view(&st, seat);
+                            let req =
+                                format!(r#"{{"view":{},"rng":{}}}"#, view_document(&view), serde_json_words(&words));
+                            let (tx, rx) = mpsc::channel();
+                            let bot_clone = Arc::clone(&bot);
+                            let wt = Arc::clone(&worker_threads);
+                            if let Err(e) = pool.try_submit(move || {
+                                wt.lock().unwrap().insert(std::thread::current().id());
+                                let _ = tx.send(decide_multiway_search(&bot_clone, &req));
+                            }) {
+                                let _ = done_tx.send(Err(format!("submit failed: {e:?}")));
+                                return;
+                            }
+                            let ans_str = match rx.recv().unwrap() {
+                                Ok(s) => s,
+                                Err(e) => {
+                                    let _ = done_tx.send(Err(e));
+                                    return;
+                                }
+                            };
+                            total_decisions += 1;
+                            if ans_str.contains("\"searched\":true") {
+                                searched += 1;
+                            }
+                            let (action, next_words) = parse_action_and_rng(&ans_str);
+                            words = next_words;
+                            st = apply(&st, action).unwrap();
+                        }
+                    }
+                    let _ = done_tx.send(Ok((total_decisions, searched)));
+                });
+            }
+            drop(done_tx);
+        });
+        let mut sum_decisions = 0usize;
+        for res in done_rx {
+            let (d, _) = res.expect("concurrent worker-pool table must not fail");
+            sum_decisions += d;
+        }
+        assert!(sum_decisions > 80, "expected full multi-table decisions, got {sum_decisions}");
+        assert!(worker_threads.lock().unwrap().len() <= 4, "bounded worker pool must stay <= 4 threads");
+
+        // 2. Tight time limit (`timeLimitMs: 0`): draw-for-draw exact parity with blueprint.
+        let tight_cfg =
+            format!(r#"{{"bundle":{},"settings":{{"timeLimitMs":0}}}}"#, serde_json_str(bundle_path.to_str().unwrap()));
+        let tight_bot = Arc::new(Mutex::new(ServedMultiwaySearch::open(&tight_cfg).unwrap()));
+        let ref_bundle = ServingBundle::open(&bundle_path, false).unwrap();
+        let mut ref_bp = MultiwayPolicy::new(&ref_bundle, None).unwrap();
+        let mut timed_out_seen = false;
+        for h in 0..20u64 {
+            let deck = deck_for(91_500, h);
+            let mut stacks = vec![Some(10_000i64); 6];
+            if h % 2 == 0 {
+                stacks[0] = Some(3_500);
+                for s in stacks.iter_mut().skip(1) {
+                    *s = Some(15_000);
+                }
+            }
+            let mut st = start_hand(hand_cfg, &stacks, (h as usize) % 6, &deck).unwrap();
+            let mut bp_rng = PythonRandom::new(9_000 + h);
+            let mut words = bp_rng.state();
+            tight_bot.lock().unwrap().new_hand();
+            ref_bp.new_hand();
+            while let Some(seat) = st.to_act {
+                let view = seat_view(&st, seat);
+                let expected_action = ref_bp.act(&view, &mut bp_rng).unwrap();
+                let expected_words = bp_rng.state();
+
+                let req = format!(r#"{{"view":{},"rng":{}}}"#, view_document(&view), serde_json_words(&words));
+                let (tx, rx) = mpsc::channel();
+                let tb = Arc::clone(&tight_bot);
+                pool.try_submit(move || {
+                    let _ = tx.send(decide_multiway_search(&tb, &req));
+                })
+                .unwrap();
+                let ans_str = rx.recv().unwrap().unwrap();
+                if ans_str.contains("\"timed_out\":") && !ans_str.contains("\"timed_out\":0") {
+                    timed_out_seen = true;
+                }
+                let (got_action, got_words) = parse_action_and_rng(&ans_str);
+                assert_eq!(
+                    got_action, expected_action,
+                    "hand {h} seat {seat}: tight timeout must match blueprint action"
+                );
+                assert_eq!(
+                    got_words, expected_words,
+                    "hand {h} seat {seat}: tight timeout must match blueprint RNG draws"
+                );
+                words = got_words;
+                st = apply(&st, got_action).unwrap();
+            }
+        }
+        assert!(timed_out_seen, "expected tight timeLimitMs=0 to trigger timed_out blueprint fallbacks");
+        drop(pool);
+        let _ = fs::remove_dir_all(&dir);
+
+        fn parse_action_and_rng(json_str: &str) -> (Action, Vec<u32>) {
+            let kind_pos = json_str.find("\"kind\":\"").expect("kind") + 8;
+            let kind_end = json_str[kind_pos..].find('"').unwrap() + kind_pos;
+            let kind = match &json_str[kind_pos..kind_end] {
+                "fold" => ActionKind::Fold,
+                "check" => ActionKind::Check,
+                "call" => ActionKind::Call,
+                "bet" => ActionKind::Bet,
+                "raise" => ActionKind::Raise,
+                other => panic!("unexpected action kind {other}"),
+            };
+            let amt_pos = json_str.find("\"amount\":").expect("amount") + 9;
+            let amt_end = json_str[amt_pos..].find([',', '}']).unwrap() + amt_pos;
+            let amt_raw = json_str[amt_pos..amt_end].trim();
+            let amount = if amt_raw == "null" { None } else { Some(amt_raw.parse::<i64>().unwrap()) };
+            let rng_pos = json_str.find("\"rng\":[").expect("rng") + 7;
+            let rng_end = json_str[rng_pos..].find(']').unwrap() + rng_pos;
+            let words: Vec<u32> = json_str[rng_pos..rng_end].split(',').map(|w| w.trim().parse().unwrap()).collect();
+            (Action { kind, amount }, words)
+        }
+    }
+
+    #[test]
+    fn nine_max_real_bundle_worker_pool_stress_when_configured() {
+        use rivermind_core::bundle::ServingBundle;
+        use rivermind_core::duplicate::deck_for;
+        use rivermind_core::multiway::MultiwayPolicy;
+        use rivermind_core::pyrandom::PythonRandom;
+        use rivermind_core::serve::view_document;
+        use rivermind_core::state::{Action, ActionKind, HandConfig, apply, start_hand};
+        use rivermind_core::view::seat_view;
+        use std::sync::mpsc;
+        use std::time::Instant;
+
+        let Ok(nine_path) = std::env::var("RIVERMIND_TEST_NINE_BUNDLE") else {
+            return;
+        };
+        let pool = WorkerPool::new(4, DEFAULT_MAX_PENDING).unwrap();
+        let cfg = format!(r#"{{"nine":{},"settings":{{"timeLimitMs":1500}}}}"#, serde_json_str(&nine_path));
+        let bots: Vec<Arc<Mutex<ServedMultiwaySearch>>> =
+            (0..8).map(|_| Arc::new(Mutex::new(ServedMultiwaySearch::open(&cfg).unwrap()))).collect();
+        let hand_cfg = HandConfig::new(50, 100, 0).unwrap();
+        let (done_tx, done_rx) = mpsc::channel::<Result<Vec<f64>, String>>();
+        std::thread::scope(|scope| {
+            for (table_idx, bot) in bots.iter().enumerate() {
+                let pool = &pool;
+                let done_tx = done_tx.clone();
+                let bot = Arc::clone(bot);
+                scope.spawn(move || {
+                    let mut searched_ms = Vec::new();
+                    for h in 0..20u64 {
+                        let deck = deck_for(914_900 + table_idx as u64, h);
+                        let mut stacks = vec![Some(10_000i64); 9];
+                        if h % 4 == 0 {
+                            stacks[0] = Some(3_500);
+                            for s in stacks.iter_mut().skip(1) {
+                                *s = Some(15_000);
+                            }
+                        }
+                        let mut st = start_hand(hand_cfg, &stacks, (h as usize) % 9, &deck).unwrap();
+                        let mut words = PythonRandom::new(50_000 + table_idx as u64 * 100 + h).state();
+                        bot.lock().unwrap().new_hand();
+                        while let Some(seat) = st.to_act {
+                            let view = seat_view(&st, seat);
+                            let req =
+                                format!(r#"{{"view":{},"rng":{}}}"#, view_document(&view), serde_json_words(&words));
+                            let (tx, rx) = mpsc::channel();
+                            let b = Arc::clone(&bot);
+                            let t0 = Instant::now();
+                            pool.try_submit(move || {
+                                let _ = tx.send(decide_multiway_search(&b, &req));
+                            })
+                            .unwrap();
+                            let ans_str = match rx.recv().unwrap() {
+                                Ok(s) => s,
+                                Err(e) => {
+                                    let _ = done_tx.send(Err(e));
+                                    return;
+                                }
+                            };
+                            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                            if ans_str.contains("\"searched\":true") {
+                                searched_ms.push(ms);
+                            }
+                            let kind_pos = ans_str.find("\"kind\":\"").unwrap() + 8;
+                            let kind_end = ans_str[kind_pos..].find('"').unwrap() + kind_pos;
+                            let kind = match &ans_str[kind_pos..kind_end] {
+                                "fold" => ActionKind::Fold,
+                                "check" => ActionKind::Check,
+                                "call" => ActionKind::Call,
+                                "bet" => ActionKind::Bet,
+                                "raise" => ActionKind::Raise,
+                                other => panic!("bad kind {other}"),
+                            };
+                            let amt_pos = ans_str.find("\"amount\":").unwrap() + 9;
+                            let amt_end = ans_str[amt_pos..].find([',', '}']).unwrap() + amt_pos;
+                            let amt_raw = ans_str[amt_pos..amt_end].trim();
+                            let amount = if amt_raw == "null" { None } else { Some(amt_raw.parse::<i64>().unwrap()) };
+                            let rng_pos = ans_str.find("\"rng\":[").unwrap() + 7;
+                            let rng_end = ans_str[rng_pos..].find(']').unwrap() + rng_pos;
+                            words = ans_str[rng_pos..rng_end].split(',').map(|w| w.trim().parse().unwrap()).collect();
+                            st = apply(&st, Action { kind, amount }).unwrap();
+                        }
+                    }
+                    let _ = done_tx.send(Ok(searched_ms));
+                });
+            }
+            drop(done_tx);
+        });
+        let mut all_searched = Vec::new();
+        for res in done_rx {
+            all_searched.extend(res.unwrap());
+        }
+        all_searched.sort_by(|a, b| a.total_cmp(b));
+        assert!(!all_searched.is_empty());
+        let p95 = all_searched[((all_searched.len() - 1) as f64 * 0.95).round() as usize];
+        assert!(p95 <= 2000.0, "8-table 9-max WorkerPool p95 {p95:.2} ms exceeded 2000 ms");
+
+        // Verify draw-for-draw blueprint fallback under timeLimitMs = 0 on the real 9-max bundle.
+        let tight_cfg = format!(r#"{{"nine":{},"settings":{{"timeLimitMs":0}}}}"#, serde_json_str(&nine_path));
+        let tight_bot = Mutex::new(ServedMultiwaySearch::open(&tight_cfg).unwrap());
+        let ref_bundle = ServingBundle::open(Path::new(&nine_path), false).unwrap();
+        let mut ref_bp = MultiwayPolicy::new(&ref_bundle, None).unwrap();
+        for h in 0..10u64 {
+            let deck = deck_for(914_999, h);
+            let stacks = vec![Some(10_000i64); 9];
+            let mut st = start_hand(hand_cfg, &stacks, (h as usize) % 9, &deck).unwrap();
+            let mut bp_rng = PythonRandom::new(60_000 + h);
+            let mut words = bp_rng.state();
+            tight_bot.lock().unwrap().new_hand();
+            ref_bp.new_hand();
+            while let Some(seat) = st.to_act {
+                let view = seat_view(&st, seat);
+                let want_a = ref_bp.act(&view, &mut bp_rng).unwrap();
+                let want_w = bp_rng.state();
+                let req = format!(r#"{{"view":{},"rng":{}}}"#, view_document(&view), serde_json_words(&words));
+                let ans = decide_multiway_search(&tight_bot, &req).unwrap();
+                let kind_pos = ans.find("\"kind\":\"").unwrap() + 8;
+                let kind_end = ans[kind_pos..].find('"').unwrap() + kind_pos;
+                let kind = match &ans[kind_pos..kind_end] {
+                    "fold" => ActionKind::Fold,
+                    "check" => ActionKind::Check,
+                    "call" => ActionKind::Call,
+                    "bet" => ActionKind::Bet,
+                    "raise" => ActionKind::Raise,
+                    other => panic!("bad kind {other}"),
+                };
+                let amt_pos = ans.find("\"amount\":").unwrap() + 9;
+                let amt_end = ans[amt_pos..].find([',', '}']).unwrap() + amt_pos;
+                let amt_raw = ans[amt_pos..amt_end].trim();
+                let amount = if amt_raw == "null" { None } else { Some(amt_raw.parse::<i64>().unwrap()) };
+                let rng_pos = ans.find("\"rng\":[").unwrap() + 7;
+                let rng_end = ans[rng_pos..].find(']').unwrap() + rng_pos;
+                let got_w: Vec<u32> = ans[rng_pos..rng_end].split(',').map(|w| w.trim().parse().unwrap()).collect();
+                assert_eq!(Action { kind, amount }, want_a);
+                assert_eq!(got_w, want_w);
+                words = got_w;
+                st = apply(&st, want_a).unwrap();
+            }
+        }
+    }
+
     fn serde_json_str(s: &str) -> String {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     }

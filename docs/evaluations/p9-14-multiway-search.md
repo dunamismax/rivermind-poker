@@ -217,3 +217,38 @@ nice -n 19 crates/target/release/blueprint evaluate artifacts/models/9max-s2-s0-
   --against nine:artifacts/models/9max-o1-e50-s0/bundle@100 --against bundle:artifacts/models/9max-s2-s0-12000m/bundle@100 \
   --against heuristic@100 --against calling_station@100
 ```
+
+---
+
+## 11. 9-Max `ServedMultiwaySearch` Multi-Table `WorkerPool` Latency & Fallback Stress Check (2026-12-07, Wave 7)
+
+Following the zero-waiver 10,000-deal gate pass (`+12.76 bb/100`, `+5.78 to +19.74` vs blueprint; 5,000-deal LBR `+40.79` vs `+47.37`, [`9max-s2-s0-12000m-mw-search-10k.md`](9max-s2-s0-12000m-mw-search-10k.md) & [`9max-s2-s0-12000m-mw-search-lbr.md`](9max-s2-s0-12000m-mw-search-lbr.md)), we stress-tested `ServedMultiwaySearch` on `artifacts/models/9max-s2-s0-12000m/bundle` under 4 to 8 simultaneous 9-seat tables routed through a bounded FIFO `WorkerPool` (matching `rivermind-node`'s `P12.3` worker pool and `TasksMax=128` cap), with `timeLimitMs = 1500` and mixed equal-stack (`100 bb`) / unequal-stack (`150 bb vs 35 bb`) hands (`60` hands per table, seed `20261207`).
+
+**Bug caught and fixed by the fallback stress test (`multiway.rs`):** `MultiwayPolicy::probe` previously invoked `self.hand_index(view)` (`remember(&mut self.hands, ...)`) *before* snapshotting `tokens` and `seen`. When `compute_multiway_beliefs` replayed earlier actions of an active hand (`step_view.actions.len() < seen.len()`), `remember()` treated the shorter prefix as a fresh hand and reset `self.hands[i]`, causing a timed-out multiway search to diverge from the blueprint's draw on subsequent fallback. Fixed `MultiwayPolicy::probe` to save and restore `self.hands` alongside `self.stats`, verified by both `rivermind-node::tests::multiway_search_worker_pool_concurrent_tables_and_blueprint_fallback` and the real-bundle check below.
+
+### Concurrent multi-table latency (`ServedMultiwaySearch::act_json`, end-to-end incl. queue wait, `timeLimitMs = 1500`)
+
+| Concurrent Tables | Bounded Workers (Observed) | Hands / Decisions (`Searched`) | All `p50` / `p95` | Searched `p50` | **Searched `p95`** | Searched `p99` | Searched `max` | Timeouts / Crashes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **4 tables** | `4` (`4`) | `240` / `3,107` (`333`) | `0.05` / `46.00 ms` | `37.73 ms` | **`161.43 ms`** | `266.85 ms` | `434.74 ms` | **`0.0%` (`0`) / `0`** |
+| **8 tables** (2× oversubscribed) | `4` (`4`) | `480` / `6,336` (`662`) | `0.12` / `58.13 ms` | `39.89 ms` | **`123.72 ms`** | `163.60 ms` | `379.17 ms` | **`0.0%` (`0`) / `0`** |
+| **8 tables** (`DEFAULT_MAX_WORKERS`) | `8` (`8`) | `480` / `6,336` (`662`) | `0.05` / `48.99 ms` | `45.91 ms` | **`164.78 ms`** | `316.42 ms` | `502.15 ms` | **`0.0%` (`0`) / `0`** |
+
+- **Serving budget margin:** across 4 and 8 concurrent 9-max tables (even at 2× worker oversubscription), searched `p95` stays at **`123.7–164.8 ms`** (**>12× inside** the `2,000 ms` serving budget) with `max <= 502.2 ms`, **`0.0%` timeouts**, and **`0` crashes/errors**, while all 8 table handles share one memory-mapped `ServingBundle` via `shared_any_bundle`.
+- **Tight time-limit draw-for-draw blueprint fallback (`60` hands, `808` decisions, `69` searched spots):**
+  - `timeLimitMs = 0`: **`69 / 69`** searched spots timed out cleanly with **`0` action mismatches** and **`0` RNG-word mismatches** (`draw_for_draw_exact: true`) against a standalone `MultiwayPolicy` reference on the exact same decks and seeds.
+  - `timeLimitMs = 1`: **`68 / 69` (`98.55%`)** timed out cleanly with **`0` errors** and searched `p50 = 1.15 ms` / `p95 = 43.27 ms` / `max = 196.47 ms`.
+- **Direct `rivermind-node::WorkerPool` verification:** `RIVERMIND_TEST_NINE_BUNDLE=…/9max-s2-s0-12000m/bundle cargo test --release -p rivermind-node --lib nine_max_real_bundle_worker_pool_stress_when_configured` passed in `5.96 s` (8 concurrent 9-max tables on a 4-worker `WorkerPool`, `p95 <= 2.0 s` asserted, plus 10-hand exact draw-for-draw `timeLimitMs = 0` parity).
+- **Raw JSON:** [`docs/evaluations/p9-14-multiway-search-9max-stress.json`](p9-14-multiway-search-9max-stress.json).
+
+Reproduce:
+
+```sh
+crates/target/release/multiway-search-eval --stress-only \
+  --nine artifacts/models/9max-s2-s0-12000m/bundle \
+  --stress-tables 4,8 --stress-workers 4,8 \
+  --bench-hands 60 --time-limit-ms 1500 --seed 20261207 \
+  --out docs/evaluations/p9-14-multiway-search-9max-stress.json
+cd crates && RIVERMIND_TEST_NINE_BUNDLE="$PWD/../artifacts/models/9max-s2-s0-12000m/bundle" \
+  cargo test --release -p rivermind-node --lib nine_max_real_bundle_worker_pool_stress_when_configured -- --nocapture
+```

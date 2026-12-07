@@ -604,14 +604,14 @@ impl<'a> MultiwayPolicy<'a> {
     /// tokens it remembers for the hand and its statistics as they were
     /// (`lbr.PolicyModel.node`), as `BlueprintPolicy::probe`.
     pub fn probe(&mut self, view: &SeatView, rng: &mut PythonRandom) -> (usize, Option<usize>) {
+        let saved_hands = self.hands.clone();
+        let saved_stats = self.stats.clone();
         let i = self.hand_index(view);
-        let (tokens, seen, stats) = (self.hands[i].1.tokens.clone(), self.hands[i].1.seen.clone(), self.stats.clone());
+        let d = self.hands[i].1.d;
         let node = self.position(view, i, rng);
-        let hand = &mut self.hands[i].1;
-        hand.tokens = tokens;
-        hand.seen = seen;
-        self.stats = stats;
-        (hand.d, node)
+        self.hands = saved_hands;
+        self.stats = saved_stats;
+        (d, node)
     }
 
     /// The real action for `token` at node `node` of depth class `d`, counted in the statistics as `act` counts it.
