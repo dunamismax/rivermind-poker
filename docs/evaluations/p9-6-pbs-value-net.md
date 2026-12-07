@@ -223,3 +223,91 @@ $T/pbs-value eval artifacts/pbs/hu-m2-flop-net-128x2-wd.json artifacts/pbs/hu-m2
 nice -n 19 $T/search-match $B --deals 400 --seed 0 --threads 4 --turn --control turn --control-carry both --value-net artifacts/pbs/hu-m2-net-r500-256x3-share-h05.json
 nice -n 19 $T/blueprint evaluate $B --name hu-m2-flop-net-vs-bp-40 --out artifacts/pbs --deals 40 --seed 0 --threads 4 --against bundle:$B@100 --against flop-search:$B@100 --level flop-search --value-net artifacts/pbs/hu-m2-flop-net-128x2-wd.json
 ```
+
+---
+
+## 10. Draw/potential-aware Flop PBS v2 & scaled 15,354-sample 500-iteration river PBS net on `hu-m2-s0-3500m` (2026-12-07, Wave 7)
+
+Addresses both bottlenecks surfaced in §9 while keeping river PBS v1 (`rivermind-pbs-river-value-1`, 32 bins, 68 inputs, 64 outputs) and legacy flop PBS v1 (`rivermind-pbs-flop-value-1`) 100% backwards-compatible:
+
+1. **Draw- and potential-aware Flop PBS v2 (`rivermind-pbs-flop-value-2`, `pbs.rs` / `flop.rs` / `pbs-value.rs`):**
+   - Replaces the 32 static 1D equity bins with `FLOP_STRATA = 4` discrete draw/made-hand strata (`0`: made pair+ with no draw; `1`: unpaired high card/overcards with no draw; `2`: straight draw without flush draw; `3`: flush draw / made flush) × `FLOP_STRATUM_BINS = 16` **within-stratum** expected showdown-strength bins (`FLOP_BINS = 64` per role, `FLOP_OUTPUTS = 128`). Empty strata (e.g. flush draws on rainbow flops) are cleanly masked out of the loss.
+   - Expands flop scalar inputs from `4` (which could not distinguish two-tone from rainbow flops or board connectedness) to `FLOP_SCALARS = 18`: `ln(1 + spr)`, `1 / (1 + spr)`, 8 order-invariant board-texture features (`monotone`, `two_tone`, `paired`, `trips`, `connectedness`, `high_rank`, `mid_rank`, `low_rank`), and 4 range draw/potential summaries per role (range-weighted mean flush draw, straight draw, overcards, and next-street top-15% nut potential), for `FLOP_INPUTS = 146`.
+   - `FlopHandProfile::compute` computes all per-hand features in a single pass of the 196 stratified `(turn, river)` runouts and is cached once per subgame in `FlopSolve::FlopNetLeaves` (`3.31 ms` including profile computation; sub-ms per repeated leaf query).
+   - Upgrades `pbs-value generate --street flop` to **suit-stratified, rank-balanced** turn-card sampling with exact unbiased stratum importance weights (`pool_s.len() / take_s`), eliminating unstratified flush-card count spikes in flop targets.
+2. **Scaled 500-iteration river PBS targets (`15,354` pure 500-iter samples):** generated `13,046` additional 500-iteration river samples (`seed 11`, `22,000` deals) and combined them with §9's `2,308` samples (`seed 10`) to train upgraded `256×3` and `256×4` river PBS nets.
+
+### Data (`hu-m2-s0-3500m`, 50/100/200 bb, `--perturb 1`, 8 threads, `nice -n 19`)
+
+| Set | Street | Seed | Deals | Solve settings | Samples | Wall time | SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `hu-m2-r500-train-s11.pbs` (train) | River | 11 | 22,000 | 500 CFR+ iters | 13,046 | 1,227.0 s | `491dc622…8a57250` |
+| `hu-m2-flop-valid-s32-strat.pbs` (held out) | Flop | 32 | 150 | 8 suit-stratified turns × 60 iters (`net4s`) | 134 | 133.5 s | `b074ed49…c5cebd2` |
+| `hu-m2-flop-train-s33-strat.pbs` (train) | Flop | 33 | 1,200 | 4 suit-stratified turns × 60 iters (`net4s`) | 998 | 518.4 s | `205c63a8…da9155f` |
+
+### Held-out value accuracy (`pbs-value eval`)
+
+**Flop PBSs — v1 vs draw/potential-aware v2 (all nets trained 120 epochs, `--weighting share --huber 0.05`):**
+
+| Network | Format | Training data | `s31` (Wave 6 4-turn): per-hand / sample mean / game / floor | `s32` (8-turn stratified): per-hand / sample mean / game / floor |
+| --- | --- | --- | --- | --- |
+| Check-down baseline | — | — | `0.2462` / `0.2469` / `0.0999` / — | `0.2091` / `0.2155` / `0.0920` / — |
+| §9 v1 `128×2` (`38332419…`, 33.6k params) | `flop-value-1` | 390 (`s30`) | `0.2169` / `0.2079` / `0.0690` / `0.1304` | `0.1980` / `0.1872` / `0.0684` / `0.1127` |
+| v1 `128×2` (`0106df91…`, 33.6k params) | `flop-value-1` | 1,388 (`s30+s33`) | `0.1829` / `0.1827` / `0.0654` / `0.1304` | `0.1734` / `0.1581` / `0.0645` / `0.1127` |
+| **v2 `128×2`, wd `5e-4` (`a050f2f4…`, 51.8k params)** | **`flop-value-2`** | **1,388 (`s30+s33`)** | **`0.1816` / `0.1770` / `0.0642` / `0.0987`** | **`0.1621` / `0.1502` / `0.0620` / `0.0791`** |
+| v2 `192×2`, wd `1e-3` (`d1423a5a…`, 90.0k params) | `flop-value-2` | 1,388 (`s30+s33`) | `0.1906` / `0.1765` / `0.0657` / `0.0987` | `0.1694` / **`0.1497`** / **`0.0610`** / `0.0791` |
+| v2 `128×3`, wd `1e-3` (`5c1f99f8…`, 68.4k params) | `flop-value-2` | 1,388 (`s30+s33`) | `0.1858` / `0.1771` / **`0.0629`** / `0.0987` | `0.1641` / `0.1555` / `0.0641` / `0.0791` |
+
+Flop PBS v2 breaks the §9 `0.1304` static-bin floor cleanly: **`0.1304` → `0.0987` (−24.3%)** on the exact same `hu-m2-flop-valid-s31.pbs` file, and **`0.1127` → `0.0791` (−29.8% vs v1, −39.4% vs §9's `0.1304`)** on the cleaner 8-turn suit-stratified `hu-m2-flop-valid-s32-strat.pbs` file. On identical 1,388-sample training data, v2 `128×2` beats v1 `128×2` on every metric on both held-out sets (`s32` per-hand `0.1734 → 0.1621`, sample mean `0.1581 → 0.1502`, game value `0.0645 → 0.0620`; `0.1980 → 0.1621` vs Wave 6, `−18.1%`).
+
+**River PBSs — 15,354 pure 500-iteration samples (`s10 + s11`), measured on 500-iter ground truth (`hu-m2-valid-s1-it500.pbs`, 646 samples) and turn-carried beliefs (`hu-m2-turn-valid-s21.pbs`, 1,801 samples):**
+
+| Network | Training data | Train / valid loss | `it500` per-hand / sample mean / game (pots) | `turn21` per-hand / game (pots) | Query (ms) |
+| --- | --- | --- | --- | --- | --- |
+| Check-down baseline | — | — | `0.1525` / `0.1458` / `0.0650` | `0.1563` / `0.0554` | — |
+| §8 `256×4`, share, h05 (`f038791a…`) | 75,902 (200-iter `s0`) | `0.00068` / `0.00082` | `0.0411` / `0.0388` / `0.0102` | `0.0345` / `0.0147` | `0.90` |
+| §9 `256×3`, share, h05 (`299df384…`) | 2,308 (500-iter `s10`) | `0.00079` / `0.00267` | `0.0634` / `0.0693` / `0.0255` | `0.0506` / `0.0255` | `0.35` |
+| `256×3`, share, h05 (`8839f2ac…`, 165.7k) | 15,354 (500-iter `s10+s11`) | `0.00078` / `0.00124` | `0.0360` / `0.0416` / `0.0136` | `0.0382` / `0.0172` | `0.27` |
+| `256×3`, share, h05, wd `1e-4` (`5ef6679b…`, 165.7k) | 15,354 (500-iter `s10+s11`) | `0.00078` / `0.00120` | `0.0364` / `0.0406` / `0.0127` | `0.0380` / `0.0171` | `0.27` |
+| **`256×4`, share, h05, wd `1e-4` (`8ba38775…`, 231.5k)** | **15,354 (500-iter `s10+s11`)** | `0.00065` / **`0.00117`** | **`0.0340` / `0.0397` / `0.0131`** | **`0.0376` / `0.0170`** | **`0.29`** |
+| Target-bin floor (500-iter) | — | — | `0.0109` | `0.0125` | — |
+
+**Key milestone:** **`256×4-wd` trained on 15,354 pure 500-iteration samples breaks the §6 `< 0.04` pots barrier on converged river starts (`0.0340` per-hand MAE, `0.0397` sample mean)** — beating §8's 75,902-sample 200-iteration net (`0.0411`) by **−17.3%** using **5× fewer samples** and cutting §9's 2,308-sample 500-iter error (`0.0634`) nearly in half (−46.4%) at `0.29 ms` per query.
+
+### In search: paired `turn-search --value-net` duplicate match, `blueprint lbr --level turn-search --value-net` & flop-search v2 (`hu-m2-s0-3500m`, 100 bb, seed 0, 8 threads)
+
+| Evaluation | Deals | Result (bb/100) | 95% interval | Latency / notes |
+| --- | --- | --- | --- | --- |
+| `search-match --turn --control turn --control-carry both --value-net hu-m2-net-r500-15k-256x4-wd.json` | 1,000 | Paired **`+11.68`** (vs BP **`+30.39`**) | `−23.09 to +46.44` (vs BP `−12.71 to +73.49`) | 948 turn searches: p50 `882.9 ms`, **p95 `1,052.5 ms`**, max `1,348.4 ms`; 680 river: p50 `472.7 ms`, p95 `654.8 ms`; 0 fallbacks / 0 timeouts; `326.8 s` |
+| `blueprint lbr --level turn-search --value-net hu-m2-net-r500-15k-256x4-wd.json` | 1,000 | **LBR `+28.27`** (BTN `−63.14`, BB `+119.67`) | `−49.96 to +106.49` | Lowest LBR point estimate yet (vs blueprint `+107.11` & river-search `+69.01`), 100.0% trained; `270.1 s` |
+| `blueprint evaluate --level flop-search --value-net hu-m2-flop-v2-128x2-s30s33.json` vs blueprint | 100 | `−20.12` (BTN `+222.92`, BB `−263.17`) | `−171.40 to +131.15` | 100-deal high-variance pilot; flop net still data-bound at 1,388 samples |
+| `blueprint evaluate --level flop-search --value-net hu-m2-flop-v2-128x2-s30s33.json` vs `flop-search` (continuations) | 100 | `−47.84` (BTN `+291.83`, BB `−387.51`) | `−259.40 to +163.72` | 100-deal high-variance pilot (`672.3 s` combined) |
+
+**Honest reading (D-7):** The 15,354-sample 500-iteration river net (`0.0340` per-hand MAE) clears §6's `< 0.04` accuracy target, runs turn search cleanly within budget (`p95 = 1,052.5 ms`, 0 fallbacks/timeouts), posts positive paired (`+11.68`) and vs-blueprint (`+30.39`) point estimates over 1,000 deals, and achieves a striking `+28.27 bb/100` 1,000-deal LBR point estimate (vs `+69.01` river search and `+107.11` blueprint). However, 1,000 deals is still short of promotion-gate power (`95% CI > 0` on 10k deals + 10k–20k LBR + Slumbot/GTOW + `ubuntu-vm` p95), and flop PBS v2, while sharply breaking the static-bin floor (`0.1304 → 0.0987` on `s31`, `0.1127 → 0.0791` on `s32`), still needs ~15k+ stratified flop samples before a multi-street gate. All raw manifests, evals, and match/LBR reports are archived in [`p9-6-pbs-value-net.json`](p9-6-pbs-value-net.json) under `wave7_section10`.
+
+### Reproduce §10
+
+```sh
+B=artifacts/models/hu-m2-s0-3500m/bundle
+T=crates/target/release
+RNET=artifacts/pbs/hu-m2-net-r500-15k-256x4-wd.json
+FNET=artifacts/pbs/hu-m2-flop-v2-128x2-s30s33.json
+
+# Scaled 500-iter river dataset & upgraded net
+nice -n 19 $T/pbs-value generate $B --out artifacts/pbs/hu-m2-r500-train-s11.pbs --deals 22000 --seed 11 --threads 8 --iterations 500 --perturb 1
+nice -n 19 $T/pbs-value train artifacts/pbs/hu-m2-r500-train-s10.pbs artifacts/pbs/hu-m2-r500-train-s11.pbs --valid artifacts/pbs/hu-m2-valid-s1-it500.pbs --out $RNET --hidden 256,256,256,256 --epochs 120 --weighting share --huber 0.05 --weight-decay 0.0001
+$T/pbs-value eval $RNET artifacts/pbs/hu-m2-valid-s1-it500.pbs
+$T/pbs-value eval $RNET artifacts/pbs/hu-m2-turn-valid-s21.pbs
+
+# Suit-stratified flop datasets & Flop PBS v2 net
+nice -n 19 $T/pbs-value generate $B --street flop --out artifacts/pbs/hu-m2-flop-valid-s32-strat.pbs --deals 150 --seed 32 --threads 8 --turn-cards 8 --turn-iterations 60 --turn-net artifacts/pbs/hu-m2-net-256x4-share-h05.json --perturb 1
+nice -n 19 $T/pbs-value generate $B --street flop --out artifacts/pbs/hu-m2-flop-train-s33-strat.pbs --deals 1200 --seed 33 --threads 8 --turn-cards 4 --turn-iterations 60 --turn-net artifacts/pbs/hu-m2-net-256x4-share-h05.json --perturb 1
+$T/pbs-value train artifacts/pbs/hu-m2-flop-train-s30.pbs artifacts/pbs/hu-m2-flop-train-s33-strat.pbs --valid artifacts/pbs/hu-m2-flop-valid-s32-strat.pbs --out $FNET --hidden 128,128 --epochs 120 --weighting share --huber 0.05 --weight-decay 0.0005
+$T/pbs-value eval $FNET artifacts/pbs/hu-m2-flop-valid-s31.pbs
+$T/pbs-value eval $FNET artifacts/pbs/hu-m2-flop-valid-s32-strat.pbs
+
+# In-search evaluations
+nice -n 19 $T/search-match $B --deals 1000 --seed 0 --threads 8 --turn --control turn --control-carry both --value-net $RNET
+nice -n 19 $T/blueprint lbr $B --level turn-search --value-net $RNET --name hu-m2-turn-search-r500-15k-lbr-1000 --out artifacts/pbs --deals 1000 --seed 0 --threads 8
+nice -n 19 $T/blueprint evaluate $B --level flop-search --value-net $FNET --name hu-m2-flop-v2-vs-bp-100 --out artifacts/pbs --deals 100 --seed 0 --threads 8 --against bundle:$B@100 --against flop-search:$B@100
+```

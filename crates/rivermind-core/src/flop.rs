@@ -33,7 +33,7 @@ use std::time::Instant;
 use crate::abstraction::{Abstraction, abstract_actions, street_level};
 use crate::bundle::ServingBundle;
 use crate::cards::{Card, DECK_SIZE};
-use crate::pbs::{ValueNet, flop_strength_percentiles};
+use crate::pbs::{FlopHandProfile, ValueNet};
 use crate::policy::{PolicyError, street_entry};
 use crate::pyrandom::PythonRandom;
 use crate::search::{Board, F, Gadget, Lanes, Safety, SearchModel, W, normalize, role_of};
@@ -441,11 +441,11 @@ fn build_runout_schedule(flop: &[Card]) -> Vec<(Card, Card)> {
 }
 
 /// Learned flop-leaf PBS value network state (`P9.6`), precomputing the
-/// 3-card flop strength percentiles once per subgame.
+/// 3-card flop draw/potential profile once per subgame.
 struct FlopNetLeaves {
     net: Arc<ValueNet>,
     board: [Card; 3],
-    pct: Vec<F>,
+    profile: FlopHandProfile,
 }
 
 /// A flop subgame and its depth-limited solve.
@@ -645,8 +645,8 @@ impl FlopSolve {
 
         let net_leaves = net.map(|net| {
             let board_arr = [start.board[0], start.board[1], start.board[2]];
-            let pct = flop_strength_percentiles(&board_arr, &hands);
-            FlopNetLeaves { net, board: board_arr, pct }
+            let profile = FlopHandProfile::compute(&board_arr, &hands);
+            FlopNetLeaves { net, board: board_arr, profile }
         });
 
         let mut solve = FlopSolve {
@@ -784,7 +784,7 @@ impl FlopSolve {
         let net = self.net.as_ref().expect("a flop value network");
         let ranges = if p == 0 { [own, other] } else { [other, own] };
         let (pot, behind) = self.leaf_spots[leaf];
-        let (ev, weight) = net.net.flop_values(&self.hands, &net.pct, ranges, pot, behind, &net.board);
+        let (ev, weight) = net.net.flop_values_from_profile(&self.hands, &net.profile, ranges, pot, behind, &net.board);
         ev[p].iter().zip(&weight[p]).map(|(e, w)| e * w).collect()
     }
 

@@ -41,11 +41,12 @@ use std::time::Instant;
 
 use rivermind_core::abstraction::abstraction_named;
 use rivermind_core::bundle::ServingBundle;
+use rivermind_core::cards::suit;
 use rivermind_core::duplicate::{deck_for, seed_int};
 use rivermind_core::pbs::{
-    BINS, Example, FLOP_NET_FORMAT, FlopSample, Sample, SplitMix, TrainSettings, ValueNet, Weighting,
+    BINS, Example, FLOP_BINS, FlopHandProfile, FlopSample, Sample, SplitMix, TrainSettings, ValueNet, Weighting,
     check_down_values, flop_strength_percentiles, is_flop_sample_file, read_flop_samples, read_samples, soft_bin,
-    strength_percentiles, write_flop_samples, write_samples,
+    soft_bin_stratum, strength_percentiles, write_flop_samples, write_samples,
 };
 use rivermind_core::policy::BlueprintPolicy;
 use rivermind_core::pyrandom::PythonRandom;
@@ -308,15 +309,59 @@ fn flop_deal_samples(g: &Generate, bundle: &ServingBundle, deal: u64) -> Result<
             }
         }
         let mut rng_cards = SplitMix::new(seed_int("pbs-flop-turns", &[g.seed, deal, copy]));
-        let mut pool = unseen.clone();
-        let k_turns = g.turn_cards.clamp(1, pool.len());
+        let k_turns = g.turn_cards.clamp(1, unseen.len());
+        // Suit-stratified, rank-balanced turn-card selection with exact unbiased
+        // stratum importance weights (`pool_s.len() / take_s`) so flush-completing
+        // and overcard turn cards occur at exact expectation with minimal variance.
+        let mut by_suit: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::new());
+        for &c in &unseen {
+            by_suit[suit(c) as usize].push(c);
+        }
+        for s_cards in &mut by_suit {
+            s_cards.sort_unstable();
+        }
+        let mut suit_order = [0usize, 1, 2, 3];
+        for i in (1..4).rev() {
+            let j = rng_cards.below(i + 1);
+            suit_order.swap(i, j);
+        }
+        let mut take = [0usize; 4];
+        let mut rem = k_turns;
+        while rem > 0 {
+            let mut progressed = false;
+            for &s in &suit_order {
+                if rem == 0 {
+                    break;
+                }
+                if take[s] < by_suit[s].len() {
+                    take[s] += 1;
+                    rem -= 1;
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+        let mut selected: Vec<(u8, f64)> = Vec::with_capacity(k_turns);
+        for s in 0..4usize {
+            let t_s = take[s];
+            if t_s == 0 {
+                continue;
+            }
+            let m = by_suit[s].len();
+            let w_s = m as f64 / t_s as f64;
+            for b in 0..t_s {
+                let lo = b * m / t_s;
+                let hi = ((b + 1) * m / t_s).max(lo + 1).min(m);
+                let idx = lo + rng_cards.below(hi - lo);
+                selected.push((by_suit[s][idx], w_s));
+            }
+        }
         let mut sum_val = [vec![0.0f64; flop_hands.len()], vec![0.0f64; flop_hands.len()]];
-        let mut cnt_val = vec![0u32; flop_hands.len()];
+        let mut wt_val = vec![0.0f64; flop_hands.len()];
 
-        for k in 0..k_turns {
-            let pick = k + rng_cards.below(pool.len() - k);
-            pool.swap(k, pick);
-            let card = pool[k];
+        for (card, card_w) in selected {
             let mut tstate = state.clone();
             tstate.board[3] = card;
             if let Some(at) = tstate.deck.iter().position(|&c| c == card) {
@@ -349,14 +394,14 @@ fn flop_deal_samples(g: &Generate, bundle: &ServingBundle, deal: u64) -> Result<
             tsolve.run(g.turn_iterations, None);
             let hv = [tsolve.hand_values(0), tsolve.hand_values(1)];
             for (li, &fi) in local_idx.iter().enumerate() {
-                sum_val[0][fi] += hv[0][li] as f64;
-                sum_val[1][fi] += hv[1][li] as f64;
-                cnt_val[fi] += 1;
+                sum_val[0][fi] += card_w * hv[0][li] as f64;
+                sum_val[1][fi] += card_w * hv[1][li] as f64;
+                wt_val[fi] += card_w;
             }
         }
         let values: [Vec<F>; 2] = [0, 1].map(|role| {
             (0..flop_hands.len())
-                .map(|i| if cnt_val[i] > 0 { (sum_val[role][i] / cnt_val[i] as f64) as F } else { 0.0 })
+                .map(|i| if wt_val[i] > 0.0 { (sum_val[role][i] / wt_val[i]) as F } else { 0.0 })
                 .collect()
         });
         out.push(FlopSample {
@@ -522,6 +567,7 @@ fn generate(args: &[String]) -> Result<(), String> {
         "sigma": g.sigma,
         "floor": g.floor,
         "turn_cards": (g.street == "flop").then_some(g.turn_cards),
+        "turn_sampling": (g.street == "flop").then_some("suit-stratified"),
         "turn_net": turn_net_path.as_ref().map(|p| p.to_string_lossy().to_string()),
         "turn_net_sha256": turn_net_sha,
         "turn_leaves": (g.street == "river" && g.turn_net.is_some()).then_some(g.turn_leaves),
@@ -559,12 +605,17 @@ fn examples(samples: &[Sample], weighting: Weighting, reach_cap: f64) -> Vec<Exa
     out.into_iter().map(|(e, _)| e).collect()
 }
 
-fn flop_examples(samples: &[FlopSample], weighting: Weighting, reach_cap: f64) -> Vec<Example> {
+fn flop_examples(samples: &[FlopSample], weighting: Weighting, reach_cap: f64, flop_v1: bool) -> Vec<Example> {
     let mut out: Vec<(Example, f64)> = samples
         .iter()
         .map(|s| {
             let hands = hands_off(&s.board);
-            s.weighted_example(&flop_strength_percentiles(&s.board, &hands), &hands, weighting)
+            if flop_v1 {
+                s.weighted_example(&flop_strength_percentiles(&s.board, &hands), &hands, weighting)
+            } else {
+                let profile = FlopHandProfile::compute(&s.board, &hands);
+                s.weighted_example_v2(&profile, &hands, weighting)
+            }
         })
         .collect();
     if weighting == Weighting::Reach && !out.is_empty() {
@@ -585,6 +636,7 @@ fn train(args: &[String]) -> Result<(), String> {
     let mut settings = TrainSettings::default();
     let mut weighting = Weighting::Uniform;
     let mut reach_cap = 20.0f64;
+    let mut flop_v1 = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
@@ -607,6 +659,7 @@ fn train(args: &[String]) -> Result<(), String> {
             "--weight-decay" => settings.weight_decay = num(value()?)?,
             "--weighting" => weighting = Weighting::parse(&value()?)?,
             "--reach-cap" => reach_cap = num(value()?)?,
+            "--flop-v1" => flop_v1 = true,
             _ if !arg.starts_with('-') => data.push(PathBuf::from(arg)),
             _ => return Err(format!("unknown argument {arg}")),
         }
@@ -623,13 +676,14 @@ fn train(args: &[String]) -> Result<(), String> {
             samples.extend(read_flop_samples(path).map_err(|e| format!("{}: {e}", path.display()))?);
             sources.push(json!({"file": path.to_string_lossy(), "sha256": sha256(path)?}));
         }
-        let ts = flop_examples(&samples, weighting, reach_cap);
+        let ts = flop_examples(&samples, weighting, reach_cap, flop_v1);
         drop(samples);
         let vs = match &valid {
             Some(path) => flop_examples(
                 &read_flop_samples(path).map_err(|e| format!("{}: {e}", path.display()))?,
                 weighting,
                 reach_cap,
+                flop_v1,
             ),
             None => Vec::new(),
         };
@@ -650,8 +704,11 @@ fn train(args: &[String]) -> Result<(), String> {
         };
         (ts, vs)
     };
-    let mut net =
-        if is_flop { ValueNet::new_flop(&hidden, settings.seed) } else { ValueNet::new(&hidden, settings.seed) };
+    let mut net = if is_flop {
+        if flop_v1 { ValueNet::new_flop_v1(&hidden, settings.seed) } else { ValueNet::new_flop(&hidden, settings.seed) }
+    } else {
+        ValueNet::new(&hidden, settings.seed)
+    };
     eprintln!("{} training examples, {} parameters", train_set.len(), net.parameters());
     let started = Instant::now();
     let mut curve = Vec::new();
@@ -787,12 +844,14 @@ fn measure(net: &ValueNet, s: &Sample) -> Errors {
 
 fn measure_flop(net: &ValueNet, s: &FlopSample) -> Errors {
     let hands = hands_off(&s.board);
-    let pct = flop_strength_percentiles(&s.board, &hands);
+    let profile = FlopHandProfile::compute(&s.board, &hands);
     let ranges = [&s.ranges[0][..], &s.ranges[1][..]];
-    let (ev, weight) = net.flop_values(&hands, &pct, ranges, s.pot, s.behind, &s.board);
-    let target = s.example(&pct);
-    let down =
-        [check_down_values(&hands, &pct, &s.ranges[1], s.pot), check_down_values(&hands, &pct, &s.ranges[0], s.pot)];
+    let (ev, weight) = net.flop_values_from_profile(&hands, &profile, ranges, s.pot, s.behind, &s.board);
+    let target = if net.is_flop_v2() { s.example_v2(&profile) } else { s.example(&profile.eq_pct) };
+    let down = [
+        check_down_values(&hands, &profile.eq_pct, &s.ranges[1], s.pot),
+        check_down_values(&hands, &profile.eq_pct, &s.ranges[0], s.pot),
+    ];
     let pot = s.pot as f64;
     let mut e = Errors { samples: 1, ..Errors::default() };
     let pairs: f64 = (0..hands.len()).map(|h| s.ranges[0][h] as f64 * weight[0][h] as f64).sum();
@@ -804,9 +863,14 @@ fn measure_flop(net: &ValueNet, s: &FlopSample) -> Errors {
                 continue;
             }
             let truth = s.values[role][h] as f64 / pot;
-            let (lo, hi, t) = soft_bin(pct[h]);
-            let binned =
-                target.y[role * BINS + lo] as f64 * (1.0 - t as f64) + target.y[role * BINS + hi] as f64 * t as f64;
+            let binned = if net.is_flop_v2() {
+                let (lo, hi, t) = soft_bin_stratum(profile.stratum[h], profile.stratum_pct[h]);
+                target.y[role * FLOP_BINS + lo] as f64 * (1.0 - t as f64)
+                    + target.y[role * FLOP_BINS + hi] as f64 * t as f64
+            } else {
+                let (lo, hi, t) = soft_bin(profile.eq_pct[h]);
+                target.y[role * BINS + lo] as f64 * (1.0 - t as f64) + target.y[role * BINS + hi] as f64 * t as f64
+            };
             e.weight += w;
             e.net += w * (ev[role][h] as f64 / pot - truth).abs();
             e.check_down += w * (down[role][h] as f64 / pot - truth).abs();
@@ -859,8 +923,9 @@ fn eval(args: &[String]) -> Result<(), String> {
         let timed = Instant::now();
         for s in &samples {
             let hands = hands_off(&s.board);
-            let pct = flop_strength_percentiles(&s.board, &hands);
-            let _ = net.flop_values(&hands, &pct, [&s.ranges[0], &s.ranges[1]], s.pot, s.behind, &s.board);
+            let profile = FlopHandProfile::compute(&s.board, &hands);
+            let _ =
+                net.flop_values_from_profile(&hands, &profile, [&s.ranges[0], &s.ranges[1]], s.pot, s.behind, &s.board);
         }
         timed.elapsed().as_secs_f64() / samples.len().max(1) as f64
     } else {
@@ -881,10 +946,10 @@ fn eval(args: &[String]) -> Result<(), String> {
         }
         timed.elapsed().as_secs_f64() / samples.len().max(1) as f64
     };
-    let _ = FLOP_NET_FORMAT;
     let mut report = json!({
         "net": net_path.to_string_lossy(),
         "net_format": net.format,
+        "net_bins": net.bins,
         "net_sha256": sha256(net_path)?,
         "samples_file": data_path.to_string_lossy(),
         "samples_sha256": sha256(data_path)?,

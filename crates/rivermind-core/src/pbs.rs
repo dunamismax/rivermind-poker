@@ -51,24 +51,40 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::cards::{Card, DECK_SIZE, rank, suit};
-use crate::evaluator::{Ranker, evaluate};
+use crate::evaluator::{MAX_PAIR, Ranker, evaluate};
 use crate::search::F;
 
 /// The river network file's format name.
 pub const NET_FORMAT: &str = "rivermind-pbs-river-value-1";
-/// The flop-leaf network file's format name (`P9.6`).
+/// The legacy 1D flop-leaf network file's format name (`P9.6`).
 pub const FLOP_NET_FORMAT: &str = "rivermind-pbs-flop-value-1";
+/// The draw- and potential-aware flop-leaf network file's format name (`P9.6` v2).
+pub const FLOP_NET_FORMAT_V2: &str = "rivermind-pbs-flop-value-2";
 /// The river sample file's first eight bytes.
 pub const DATA_MAGIC: &[u8; 8] = b"RMPBS001";
 /// The flop-leaf sample file's first eight bytes (`P9.6`).
 pub const FLOP_DATA_MAGIC: &[u8; 8] = b"RMPBSF01";
-/// Strength bins per role.
+/// Strength bins per role (river & legacy flop v1).
 pub const BINS: usize = 32;
-/// Inputs besides the bins.
+/// Inputs besides the bins (river & legacy flop v1).
 pub const SCALARS: usize = 4;
-/// The network's inputs and outputs.
+/// The river network's inputs and outputs.
 pub const INPUTS: usize = 2 * BINS + SCALARS;
 pub const OUTPUTS: usize = 2 * BINS;
+/// Draw/made-hand strata per role in flop PBS v2:
+/// `0` = made pair+ (no FD/SD), `1` = unpaired high card (no FD/SD),
+/// `2` = straight draw (no FD), `3` = flush draw / made flush.
+pub const FLOP_STRATA: usize = 4;
+/// Within-stratum expected-strength bins per stratum in flop PBS v2.
+pub const FLOP_STRATUM_BINS: usize = 16;
+/// Total bins per role in flop PBS v2 (`4 * 16 = 64`).
+pub const FLOP_BINS: usize = FLOP_STRATA * FLOP_STRATUM_BINS;
+/// Non-bin scalar inputs in flop PBS v2:
+/// 2 SPR scalars + 8 board-texture scalars + 4 range draw/potential summaries per role.
+pub const FLOP_SCALARS: usize = 2 + 8 + 2 * 4;
+/// Flop PBS v2 inputs and outputs.
+pub const FLOP_INPUTS: usize = 2 * FLOP_BINS + FLOP_SCALARS;
+pub const FLOP_OUTPUTS: usize = 2 * FLOP_BINS;
 /// How much of a target bin's weight is spread evenly over its hands, so a
 /// bin the range barely holds still has the value of holding it.
 const TARGET_FLOOR: f64 = 0.02;
@@ -157,18 +173,334 @@ pub fn flop_strength_percentiles(board: &[Card], hands: &[[Card; 2]]) -> Vec<F> 
     }
 
     let means: Vec<f64> = (0..n).map(|i| if seen[i] > 0 { sum_pct[i] / seen[i] as f64 } else { 0.5 }).collect();
+    rank_f64_percentiles(&means)
+}
+
+fn rank_f64_percentiles(vals: &[f64]) -> Vec<F> {
+    let n = vals.len();
+    if n == 0 {
+        return Vec::new();
+    }
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| means[a].total_cmp(&means[b]).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| vals[a].total_cmp(&vals[b]).then(a.cmp(&b)));
     let mut out = vec![0.0 as F; n];
     let mut first = 0usize;
     for i in 1..=n {
-        if i == n || (means[order[i]] - means[order[first]]).abs() > 1e-12 {
+        if i == n || (vals[order[i]] - vals[order[first]]).abs() > 1e-12 {
             let p = (first + i) as f64 / 2.0 / n as f64;
             for &k in &order[first..i] {
                 out[k] = p as F;
             }
             first = i;
         }
+    }
+    out
+}
+
+/// Precomputed draw-, made-strength-, and next-street-potential-aware flop
+/// profile for all `hands_off(board)` (`P9.6` flop PBS v2). Deterministic and
+/// strictly invariant to flop card order.
+#[derive(Clone, Debug)]
+pub struct FlopHandProfile {
+    /// Global expected showdown-strength percentile in `[0, 1]` (identical to
+    /// [`flop_strength_percentiles`], kept for v1 compatibility and check-down).
+    pub eq_pct: Vec<F>,
+    /// Within-stratum expected showdown-strength percentile in `[0, 1]`.
+    pub stratum_pct: Vec<F>,
+    /// Draw/made-hand stratum per hand (`0..FLOP_STRATA`):
+    /// `0` = made pair+ (no FD/SD), `1` = unpaired high card (no FD/SD),
+    /// `2` = straight draw (no FD), `3` = flush draw / made flush.
+    pub stratum: Vec<u8>,
+    /// Per-hand flush-draw indicator (`1.0` 4-to-flush, `0.8` 5-card flush, `0.25` backdoor FD, `0.0` none).
+    pub flush_draw: Vec<F>,
+    /// Per-hand straight-draw indicator (`1.0` OESD/double-gutter 2+ completing ranks, `0.5` gutshot, `0.0` none).
+    pub straight_draw: Vec<F>,
+    /// Per-hand overcard count to the highest flop card, normalized to `[0, 1]` (`0.0`, `0.5`, `1.0`).
+    pub overcards: Vec<F>,
+    /// Per-hand next-street nut potential: share of stratified `(turn, river)` runouts finishing in top 15%.
+    pub nut_potential: Vec<F>,
+    /// Flop board-texture features:
+    /// `[monotone, two_tone, paired, trips, connectedness, high_rank, mid_rank, low_rank]`.
+    pub board_texture: [F; 8],
+}
+
+/// Flop board-texture scalars for a 3-card flop, invariant to card order:
+/// `[monotone, two_tone, paired, trips, connectedness, high_rank, mid_rank, low_rank]`.
+pub fn flop_board_texture(board: &[Card]) -> [F; 8] {
+    assert_eq!(board.len(), 3, "a flop board has three cards");
+    let mut suits = [0u8; 4];
+    let mut ranks = [0u8; 13];
+    let mut br = [rank(board[0]), rank(board[1]), rank(board[2])];
+    br.sort_unstable();
+    for &c in board {
+        suits[suit(c) as usize] += 1;
+        ranks[rank(c) as usize] += 1;
+    }
+    let max_suit = suits.into_iter().max().unwrap_or(0);
+    let max_rank = ranks.into_iter().max().unwrap_or(0);
+    let mut rmask = 0u16;
+    for &r in &br {
+        rmask |= 1u16 << (r + 1);
+        if r == 12 {
+            rmask |= 1u16; // wheel ace
+        }
+    }
+    let mut connected_windows = 0u32;
+    for lo in 0..=9u32 {
+        if ((rmask >> lo) & 0x1f).count_ones() >= 2 {
+            connected_windows += 1;
+        }
+    }
+    [
+        F::from(max_suit == 3),
+        F::from(max_suit == 2),
+        F::from(max_rank >= 2),
+        F::from(max_rank == 3),
+        connected_windows as F / 10.0,
+        br[2] as F / 12.0,
+        br[1] as F / 12.0,
+        br[0] as F / 12.0,
+    ]
+}
+
+impl FlopHandProfile {
+    /// Compute the full draw- and potential-aware flop profile for `board` over
+    /// `hands` in a single pass of the 196 stratified `(turn, river)` runouts.
+    pub fn compute(board: &[Card], hands: &[[Card; 2]]) -> FlopHandProfile {
+        assert_eq!(board.len(), 3, "a flop board has three cards");
+        let n = hands.len();
+        let board_texture = flop_board_texture(board);
+        if n == 0 {
+            return FlopHandProfile {
+                eq_pct: Vec::new(),
+                stratum_pct: Vec::new(),
+                stratum: Vec::new(),
+                flush_draw: Vec::new(),
+                straight_draw: Vec::new(),
+                overcards: Vec::new(),
+                nut_potential: Vec::new(),
+                board_texture,
+            };
+        }
+        let mut sorted = [board[0], board[1], board[2]];
+        sorted.sort_unstable();
+        let seed =
+            0xF10B_0000_0000_0001u64 ^ ((sorted[0] as u64) << 16) ^ ((sorted[1] as u64) << 8) ^ (sorted[2] as u64);
+        let mut rng = SplitMix::new(seed);
+        let unseen: Vec<Card> = (0..DECK_SIZE as Card).filter(|c| !sorted.contains(c)).collect();
+        let ranker = Ranker::get();
+
+        let mut sum_pct = vec![0.0f64; n];
+        let mut nut_cnt = vec![0u32; n];
+        let mut seen = vec![0u32; n];
+        let mut active: Vec<(usize, u16)> = Vec::with_capacity(n);
+
+        for &t in &unseen {
+            let mut pool: Vec<Card> = unseen.iter().copied().filter(|&c| c != t).collect();
+            for k in 0..4usize {
+                let pick = k + rng.below(pool.len() - k);
+                pool.swap(k, pick);
+                let r = pool[k];
+                active.clear();
+                for (idx, h) in hands.iter().enumerate() {
+                    if h[0] == t || h[1] == t || h[0] == r || h[1] == r {
+                        continue;
+                    }
+                    let rk = ranker.rank7(&[h[0], h[1], sorted[0], sorted[1], sorted[2], t, r]);
+                    active.push((idx, rk));
+                }
+                let m = active.len();
+                if m == 0 {
+                    continue;
+                }
+                active.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                let mut first = 0usize;
+                for i in 1..=m {
+                    if i == m || active[i].1 != active[first].1 {
+                        let p = (first + i) as f64 / 2.0 / m as f64;
+                        for &(idx, _) in &active[first..i] {
+                            sum_pct[idx] += p;
+                            if p >= 0.85 {
+                                nut_cnt[idx] += 1;
+                            }
+                            seen[idx] += 1;
+                        }
+                        first = i;
+                    }
+                }
+            }
+        }
+
+        let means: Vec<f64> = (0..n).map(|i| if seen[i] > 0 { sum_pct[i] / seen[i] as f64 } else { 0.5 }).collect();
+        let eq_pct = rank_f64_percentiles(&means);
+        let nut_potential: Vec<F> =
+            (0..n).map(|i| if seen[i] > 0 { (nut_cnt[i] as f64 / seen[i] as f64) as F } else { 0.0 }).collect();
+
+        let mut bsuits = [0u8; 4];
+        let mut max_br = 0u8;
+        for &c in &sorted {
+            bsuits[suit(c) as usize] += 1;
+            max_br = max_br.max(rank(c));
+        }
+
+        let mut stratum = vec![0u8; n];
+        let mut flush_draw = vec![0.0 as F; n];
+        let mut straight_draw = vec![0.0 as F; n];
+        let mut overcards = vec![0.0 as F; n];
+        let mut by_stratum: [Vec<usize>; FLOP_STRATA] = std::array::from_fn(|_| Vec::new());
+
+        for (i, h) in hands.iter().enumerate() {
+            let mut sc = bsuits;
+            sc[suit(h[0]) as usize] += 1;
+            sc[suit(h[1]) as usize] += 1;
+            let s0 = suit(h[0]) as usize;
+            let s1 = suit(h[1]) as usize;
+            let has4 = (0..4).any(|s| sc[s] == 4 && (s0 == s || s1 == s));
+            let has5 = (0..4).any(|s| sc[s] >= 5 && (s0 == s || s1 == s));
+            let bdfd = s0 == s1 && bsuits[s0] == 1;
+            let fd = if has4 {
+                1.0
+            } else if has5 {
+                0.8
+            } else if bdfd {
+                0.25
+            } else {
+                0.0
+            };
+            flush_draw[i] = fd;
+
+            let mut mask = 0u16;
+            for &c in &[h[0], h[1], sorted[0], sorted[1], sorted[2]] {
+                let r = rank(c);
+                mask |= 1u16 << (r + 1);
+                if r == 12 {
+                    mask |= 1u16;
+                }
+            }
+            let already_straight = (0..=9).any(|lo| ((mask >> lo) & 0x1f) == 0x1f);
+            let sd = if already_straight {
+                0.0
+            } else {
+                let mut outs = 0u32;
+                for add in 0..13u8 {
+                    let mut m2 = mask | (1u16 << (add + 1));
+                    if add == 12 {
+                        m2 |= 1u16;
+                    }
+                    if (0..=9).any(|lo| ((m2 >> lo) & 0x1f) == 0x1f) {
+                        outs += 1;
+                    }
+                }
+                if outs >= 2 {
+                    1.0
+                } else if outs == 1 {
+                    0.5
+                } else {
+                    0.0
+                }
+            };
+            straight_draw[i] = sd;
+
+            let oc = usize::from(rank(h[0]) > max_br) + usize::from(rank(h[1]) > max_br);
+            overcards[i] = oc as F * 0.5;
+
+            let st = if fd >= 0.75 {
+                3u8
+            } else if sd >= 0.5 {
+                2u8
+            } else {
+                let rk5 = evaluate(&[h[0], h[1], sorted[0], sorted[1], sorted[2]]);
+                if rk5 <= MAX_PAIR { 0u8 } else { 1u8 }
+            };
+            stratum[i] = st;
+            by_stratum[st as usize].push(i);
+        }
+
+        // Rank expected future equity within each draw/made stratum so every
+        // stratum uses all `FLOP_STRATUM_BINS` bins evenly.
+        let mut stratum_pct = vec![0.0 as F; n];
+        for idxs in &by_stratum {
+            if idxs.is_empty() {
+                continue;
+            }
+            let sub_means: Vec<f64> = idxs.iter().map(|&i| means[i]).collect();
+            let sub_pct = rank_f64_percentiles(&sub_means);
+            for (&i, p) in idxs.iter().zip(sub_pct) {
+                stratum_pct[i] = p;
+            }
+        }
+
+        FlopHandProfile {
+            eq_pct,
+            stratum_pct,
+            stratum,
+            flush_draw,
+            straight_draw,
+            overcards,
+            nut_potential,
+            board_texture,
+        }
+    }
+}
+
+/// The two flop PBS v2 bins a `(stratum, stratum_pct)` splits between, and the
+/// upper bin's interpolation weight.
+#[inline]
+pub fn soft_bin_stratum(stratum: u8, p: F) -> (usize, usize, F) {
+    let base = (stratum as usize).min(FLOP_STRATA - 1) * FLOP_STRATUM_BINS;
+    let x = (p * FLOP_STRATUM_BINS as F - 0.5).clamp(0.0, (FLOP_STRATUM_BINS - 1) as F);
+    let lo = (x.floor() as usize).min(FLOP_STRATUM_BINS - 1);
+    let hi = (lo + 1).min(FLOP_STRATUM_BINS - 1);
+    (base + lo, base + hi, x - lo as F)
+}
+
+/// Flop PBS v2 inputs (`FLOP_INPUTS = 146`): both roles' draw/potential-aware
+/// 64-bin histograms (normalized to mean 1.0), 2 SPR scalars, 8 board-texture
+/// scalars, and 4 range draw/potential composition summaries per role.
+pub fn flop_features_v2(profile: &FlopHandProfile, ranges: [&[F]; 2], pot: F, behind: F) -> Vec<F> {
+    let mut out = vec![0.0 as F; FLOP_INPUTS];
+    let mut range_draws = [[0.0 as F; 4]; 2];
+    for (role, range) in ranges.iter().enumerate() {
+        let mass = &mut out[role * FLOP_BINS..(role + 1) * FLOP_BINS];
+        let mut r_total = 0.0f64;
+        let mut s_fd = 0.0f64;
+        let mut s_sd = 0.0f64;
+        let mut s_oc = 0.0f64;
+        let mut s_nut = 0.0f64;
+        for (h, &r) in range.iter().enumerate() {
+            if r <= 0.0 {
+                continue;
+            }
+            let (lo, hi, t) = soft_bin_stratum(profile.stratum[h], profile.stratum_pct[h]);
+            mass[lo] += r * (1.0 - t);
+            mass[hi] += r * t;
+            let rf = r as f64;
+            r_total += rf;
+            s_fd += rf * profile.flush_draw[h] as f64;
+            s_sd += rf * profile.straight_draw[h] as f64;
+            s_oc += rf * profile.overcards[h] as f64;
+            s_nut += rf * profile.nut_potential[h] as f64;
+        }
+        let total: F = mass.iter().sum();
+        if total > 0.0 {
+            let scale = FLOP_BINS as F / total;
+            mass.iter_mut().for_each(|m| *m *= scale);
+        }
+        if r_total > 0.0 {
+            range_draws[role] =
+                [(s_fd / r_total) as F, (s_sd / r_total) as F, (s_oc / r_total) as F, (s_nut / r_total) as F];
+        }
+    }
+    let spr = (behind / pot.max(1.0)).max(0.0);
+    let mut at = 2 * FLOP_BINS;
+    out[at] = (1.0 + spr).ln();
+    out[at + 1] = 1.0 / (1.0 + spr);
+    at += 2;
+    out[at..at + 8].copy_from_slice(&profile.board_texture);
+    at += 8;
+    for draws in &range_draws {
+        out[at..at + 4].copy_from_slice(draws);
+        at += 4;
     }
     out
 }
@@ -306,6 +638,74 @@ impl Sample {
                     if *m > 0.0 {
                         let share = if total > 0.0 { b / total } else { 0.0 };
                         *m = ((1.0 - SHARE_FLOOR) * share * BINS as f64 + SHARE_FLOOR) as F;
+                    }
+                }
+            }
+        }
+        (e, pairs)
+    }
+
+    /// Flop PBS v2 training example (`FLOP_INPUTS = 146`, `FLOP_OUTPUTS = 128`)
+    /// using draw/made strata and within-stratum expected-strength percentiles.
+    pub fn example_v2(&self, profile: &FlopHandProfile) -> Example {
+        let x = flop_features_v2(profile, [&self.ranges[0], &self.ranges[1]], self.pot, self.behind);
+        let mut y = vec![0.0; FLOP_OUTPUTS];
+        let mut m = vec![0.0; FLOP_OUTPUTS];
+        let n = profile.stratum.len() as f64;
+        for role in 0..2 {
+            let total: f64 = self.ranges[role].iter().map(|&r| r as f64).sum();
+            let mut num = [0.0f64; FLOP_BINS];
+            let mut den = [0.0f64; FLOP_BINS];
+            for h in 0..profile.stratum.len() {
+                let share = if total > 0.0 { self.ranges[role][h] as f64 / total } else { 0.0 };
+                let w = (1.0 - TARGET_FLOOR) * share + TARGET_FLOOR / n;
+                let v = self.values[role][h] as f64 / self.pot.max(1.0) as f64;
+                let (lo, hi, t) = soft_bin_stratum(profile.stratum[h], profile.stratum_pct[h]);
+                let t = t as f64;
+                num[lo] += w * (1.0 - t) * v;
+                den[lo] += w * (1.0 - t);
+                num[hi] += w * t * v;
+                den[hi] += w * t;
+            }
+            for b in 0..FLOP_BINS {
+                if den[b] > 0.0 {
+                    y[role * FLOP_BINS + b] = (num[b] / den[b]) as F;
+                    m[role * FLOP_BINS + b] = 1.0;
+                }
+            }
+        }
+        Example { x, y, m }
+    }
+
+    /// Weighted flop PBS v2 training example and total unblocked pair mass.
+    pub fn weighted_example_v2(
+        &self,
+        profile: &FlopHandProfile,
+        hands: &[[Card; 2]],
+        weighting: Weighting,
+    ) -> (Example, f64) {
+        let mut e = self.example_v2(profile);
+        let weight = [unblocked(hands, &self.ranges[1]), unblocked(hands, &self.ranges[0])];
+        let pairs: f64 = (0..hands.len()).map(|h| self.ranges[0][h] as f64 * weight[0][h] as f64).sum();
+        if weighting != Weighting::Uniform {
+            for (role, (range, unblocked)) in self.ranges.iter().zip(&weight).enumerate() {
+                let mut mass = [0.0f64; FLOP_BINS];
+                for h in 0..hands.len() {
+                    let w = range[h] as f64 * unblocked[h] as f64;
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let (lo, hi, t) = soft_bin_stratum(profile.stratum[h], profile.stratum_pct[h]);
+                    mass[lo] += w * (1.0 - t as f64);
+                    mass[hi] += w * t as f64;
+                }
+                let total: f64 = mass.iter().sum();
+                let active_bins = e.m[role * FLOP_BINS..(role + 1) * FLOP_BINS].iter().filter(|&&v| v > 0.0).count();
+                let scale_bins = active_bins.max(1) as f64;
+                for (m, &b) in e.m[role * FLOP_BINS..(role + 1) * FLOP_BINS].iter_mut().zip(&mass) {
+                    if *m > 0.0 {
+                        let share = if total > 0.0 { b / total } else { 0.0 };
+                        *m = ((1.0 - SHARE_FLOOR) * share * scale_bins + SHARE_FLOOR) as F;
                     }
                 }
             }
@@ -503,6 +903,74 @@ impl FlopSample {
         }
         (e, pairs)
     }
+
+    /// Flop PBS v2 training example (`FLOP_INPUTS = 146`, `FLOP_OUTPUTS = 128`)
+    /// using draw/made strata and within-stratum expected-strength percentiles.
+    pub fn example_v2(&self, profile: &FlopHandProfile) -> Example {
+        let x = flop_features_v2(profile, [&self.ranges[0], &self.ranges[1]], self.pot, self.behind);
+        let mut y = vec![0.0; FLOP_OUTPUTS];
+        let mut m = vec![0.0; FLOP_OUTPUTS];
+        let n = profile.stratum.len() as f64;
+        for role in 0..2 {
+            let total: f64 = self.ranges[role].iter().map(|&r| r as f64).sum();
+            let mut num = [0.0f64; FLOP_BINS];
+            let mut den = [0.0f64; FLOP_BINS];
+            for h in 0..profile.stratum.len() {
+                let share = if total > 0.0 { self.ranges[role][h] as f64 / total } else { 0.0 };
+                let w = (1.0 - TARGET_FLOOR) * share + TARGET_FLOOR / n;
+                let v = self.values[role][h] as f64 / self.pot.max(1.0) as f64;
+                let (lo, hi, t) = soft_bin_stratum(profile.stratum[h], profile.stratum_pct[h]);
+                let t = t as f64;
+                num[lo] += w * (1.0 - t) * v;
+                den[lo] += w * (1.0 - t);
+                num[hi] += w * t * v;
+                den[hi] += w * t;
+            }
+            for b in 0..FLOP_BINS {
+                if den[b] > 0.0 {
+                    y[role * FLOP_BINS + b] = (num[b] / den[b]) as F;
+                    m[role * FLOP_BINS + b] = 1.0;
+                }
+            }
+        }
+        Example { x, y, m }
+    }
+
+    /// Weighted flop PBS v2 training example and total unblocked pair mass.
+    pub fn weighted_example_v2(
+        &self,
+        profile: &FlopHandProfile,
+        hands: &[[Card; 2]],
+        weighting: Weighting,
+    ) -> (Example, f64) {
+        let mut e = self.example_v2(profile);
+        let weight = [unblocked(hands, &self.ranges[1]), unblocked(hands, &self.ranges[0])];
+        let pairs: f64 = (0..hands.len()).map(|h| self.ranges[0][h] as f64 * weight[0][h] as f64).sum();
+        if weighting != Weighting::Uniform {
+            for (role, (range, unblocked)) in self.ranges.iter().zip(&weight).enumerate() {
+                let mut mass = [0.0f64; FLOP_BINS];
+                for h in 0..hands.len() {
+                    let w = range[h] as f64 * unblocked[h] as f64;
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let (lo, hi, t) = soft_bin_stratum(profile.stratum[h], profile.stratum_pct[h]);
+                    mass[lo] += w * (1.0 - t as f64);
+                    mass[hi] += w * t as f64;
+                }
+                let total: f64 = mass.iter().sum();
+                let active_bins = e.m[role * FLOP_BINS..(role + 1) * FLOP_BINS].iter().filter(|&&v| v > 0.0).count();
+                let scale_bins = active_bins.max(1) as f64;
+                for (m, &b) in e.m[role * FLOP_BINS..(role + 1) * FLOP_BINS].iter_mut().zip(&mass) {
+                    if *m > 0.0 {
+                        let share = if total > 0.0 { b / total } else { 0.0 };
+                        *m = ((1.0 - SHARE_FLOOR) * share * scale_bins + SHARE_FLOOR) as F;
+                    }
+                }
+            }
+        }
+        (e, pairs)
+    }
 }
 
 /// Write or append flop-leaf PBS samples (`FLOP_DATA_MAGIC`).
@@ -651,12 +1119,11 @@ impl Default for TrainSettings {
 }
 
 impl ValueNet {
-    /// A fresh network with these hidden widths, He-initialized from `seed`.
-    pub fn new(hidden: &[usize], seed: u64) -> ValueNet {
+    fn new_shaped(format: &str, bins: usize, inputs: usize, outputs: usize, hidden: &[usize], seed: u64) -> ValueNet {
         let mut rng = SplitMix::new(seed);
-        let mut sizes = vec![INPUTS];
+        let mut sizes = vec![inputs];
         sizes.extend_from_slice(hidden);
-        sizes.push(OUTPUTS);
+        sizes.push(outputs);
         let layers = sizes
             .windows(2)
             .map(|w| {
@@ -669,19 +1136,34 @@ impl ValueNet {
                 }
             })
             .collect();
-        ValueNet { format: NET_FORMAT.into(), bins: BINS, layers, trained: serde_json::Value::Null }
+        ValueNet { format: format.into(), bins, layers, trained: serde_json::Value::Null }
     }
 
-    /// A fresh flop-leaf PBS value network (`FLOP_NET_FORMAT`), He-initialized from `seed`.
+    /// A fresh river PBS network with these hidden widths, He-initialized from `seed`.
+    pub fn new(hidden: &[usize], seed: u64) -> ValueNet {
+        Self::new_shaped(NET_FORMAT, BINS, INPUTS, OUTPUTS, hidden, seed)
+    }
+
+    /// A fresh draw- and potential-aware flop-leaf PBS value network
+    /// (`FLOP_NET_FORMAT_V2`), He-initialized from `seed`.
     pub fn new_flop(hidden: &[usize], seed: u64) -> ValueNet {
-        let mut net = Self::new(hidden, seed);
-        net.format = FLOP_NET_FORMAT.into();
-        net
+        Self::new_shaped(FLOP_NET_FORMAT_V2, FLOP_BINS, FLOP_INPUTS, FLOP_OUTPUTS, hidden, seed)
     }
 
-    /// True if this network is a flop-leaf PBS value network (`FLOP_NET_FORMAT`).
+    /// A fresh legacy 1D flop-leaf PBS value network (`FLOP_NET_FORMAT`),
+    /// kept for backwards-compatible baselines and ablation tests.
+    pub fn new_flop_v1(hidden: &[usize], seed: u64) -> ValueNet {
+        Self::new_shaped(FLOP_NET_FORMAT, BINS, INPUTS, OUTPUTS, hidden, seed)
+    }
+
+    /// True if this network is a flop-leaf PBS value network (v1 or v2).
     pub fn is_flop(&self) -> bool {
-        self.format == FLOP_NET_FORMAT
+        self.format == FLOP_NET_FORMAT || self.format == FLOP_NET_FORMAT_V2
+    }
+
+    /// True if this network uses the draw- and potential-aware flop PBS v2 representation.
+    pub fn is_flop_v2(&self) -> bool {
+        self.format == FLOP_NET_FORMAT_V2
     }
 
     pub fn parameters(&self) -> usize {
@@ -689,18 +1171,23 @@ impl ValueNet {
     }
 
     fn validate_shapes(path: &Path, net: &ValueNet) -> Result<(), String> {
-        if net.bins != BINS {
-            return Err(format!("{} does not have {BINS} bins", path.display()));
+        let (want_bins, want_inputs, want_outputs) = if net.format == FLOP_NET_FORMAT_V2 {
+            (FLOP_BINS, FLOP_INPUTS, FLOP_OUTPUTS)
+        } else {
+            (BINS, INPUTS, OUTPUTS)
+        };
+        if net.bins != want_bins {
+            return Err(format!("{} does not have {want_bins} bins", path.display()));
         }
-        let mut width = INPUTS;
+        let mut width = want_inputs;
         for l in &net.layers {
             if l.inputs != width || l.weights.len() != l.inputs * l.outputs || l.biases.len() != l.outputs {
                 return Err(format!("{}: a layer's shape is wrong", path.display()));
             }
             width = l.outputs;
         }
-        if width != OUTPUTS || net.layers.is_empty() {
-            return Err(format!("{}: the network does not end in {OUTPUTS} outputs", path.display()));
+        if width != want_outputs || net.layers.is_empty() {
+            return Err(format!("{}: the network does not end in {want_outputs} outputs", path.display()));
         }
         Ok(())
     }
@@ -716,24 +1203,24 @@ impl ValueNet {
         Ok(net)
     }
 
-    /// Read a flop-leaf PBS value network file (`FLOP_NET_FORMAT`), checking its format and shapes.
+    /// Read a flop-leaf PBS value network file (v1 or v2), checking its format and shapes.
     pub fn load_flop(path: &Path) -> Result<ValueNet, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let net: ValueNet = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if net.format != FLOP_NET_FORMAT {
-            return Err(format!("{} is not a {FLOP_NET_FORMAT} network with {BINS} bins", path.display()));
+        if !net.is_flop() {
+            return Err(format!("{} is not a {FLOP_NET_FORMAT_V2} or {FLOP_NET_FORMAT} network", path.display()));
         }
         Self::validate_shapes(path, &net)?;
         Ok(net)
     }
 
-    /// Read either a river or flop-leaf PBS value network file, checking its format and shapes.
+    /// Read either a river or flop-leaf (v1 or v2) PBS value network file, checking its format and shapes.
     pub fn load_any(path: &Path) -> Result<ValueNet, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let net: ValueNet = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if net.format != NET_FORMAT && net.format != FLOP_NET_FORMAT {
+        if net.format != NET_FORMAT && !net.is_flop() {
             return Err(format!(
-                "{} is not a {NET_FORMAT} or {FLOP_NET_FORMAT} network with {BINS} bins",
+                "{} is not a {NET_FORMAT}, {FLOP_NET_FORMAT}, or {FLOP_NET_FORMAT_V2} network",
                 path.display()
             ));
         }
@@ -941,11 +1428,56 @@ impl ValueNet {
         (ev, weight)
     }
 
-    /// Each role's expected value in chips for every hand of `hands` (with
-    /// flop expected-strength percentiles `pct`) at a flop-leaf PBS (`board.len() == 3`),
+    /// Each role's expected value in chips for every hand of `hands` at a
+    /// flop-leaf PBS (`board.len() == 3`), supporting both legacy 1D v1 and
+    /// draw/potential-aware v2 flop networks via a precomputed [`FlopHandProfile`],
     /// shifted by DeepStack's zero-sum correction so the two roles' weighted
-    /// counterfactual values cancel identically, paired with each hand's unblocked
-    /// counterfactual weight.
+    /// counterfactual values cancel identically.
+    pub fn flop_values_from_profile(
+        &self,
+        hands: &[[Card; 2]],
+        profile: &FlopHandProfile,
+        ranges: [&[F]; 2],
+        pot: F,
+        behind: F,
+        board: &[Card],
+    ) -> ([Vec<F>; 2], [Vec<F>; 2]) {
+        if !self.is_flop_v2() {
+            return self.river_values(hands, &profile.eq_pct, ranges, pot, behind, board);
+        }
+        let bins = self.forward(&flop_features_v2(profile, ranges, pot, behind));
+        let read = |role: usize| -> Vec<F> {
+            (0..hands.len())
+                .map(|h| {
+                    let (lo, hi, t) = soft_bin_stratum(profile.stratum[h], profile.stratum_pct[h]);
+                    bins[role * FLOP_BINS + lo] * (1.0 - t) + bins[role * FLOP_BINS + hi] * t
+                })
+                .collect()
+        };
+        let mut ev = [read(0), read(1)];
+        let weight = [unblocked(hands, ranges[1]), unblocked(hands, ranges[0])];
+        let mut total = 0.0f64;
+        let mut pairs = 0.0f64;
+        for role in 0..2 {
+            for h in 0..hands.len() {
+                let w = ranges[role][h] as f64 * weight[role][h] as f64;
+                total += w * ev[role][h] as f64;
+                if role == 0 {
+                    pairs += w;
+                }
+            }
+        }
+        let shift = if pairs > 0.0 { (total / (2.0 * pairs)) as F } else { 0.0 };
+        for e in ev.iter_mut() {
+            e.iter_mut().for_each(|v| *v = (*v - shift) * pot);
+        }
+        (ev, weight)
+    }
+
+    /// Each role's expected value in chips for every hand of `hands` at a
+    /// flop-leaf PBS (`board.len() == 3`), dispatching automatically for both v1
+    /// and v2 flop networks. Prefer [`ValueNet::flop_values_from_profile`] when
+    /// querying the same board repeatedly (such as inside `FlopSolve`).
     pub fn flop_values(
         &self,
         hands: &[[Card; 2]],
@@ -955,7 +1487,12 @@ impl ValueNet {
         behind: F,
         board: &[Card],
     ) -> ([Vec<F>; 2], [Vec<F>; 2]) {
-        self.river_values(hands, pct, ranges, pot, behind, board)
+        if self.is_flop_v2() {
+            let profile = FlopHandProfile::compute(board, hands);
+            self.flop_values_from_profile(hands, &profile, ranges, pot, behind, board)
+        } else {
+            self.river_values(hands, pct, ranges, pot, behind, board)
+        }
     }
 }
 
@@ -1280,6 +1817,138 @@ mod tests {
             assert!((v0 - v1).abs() < 1e-5);
             assert!(v0.abs() < 1e-4);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flop_v2_profile_separates_draws_and_made_hands_and_preserves_v1_compat() {
+        // Two-tone connected flop: 6s 7c 9s.
+        let flop = cards("6s7c9s").unwrap();
+        let flop_perm = cards("9s6s7c").unwrap();
+        let hands = hands_off(&flop);
+        let prof = FlopHandProfile::compute(&flop, &hands);
+        let prof_perm = FlopHandProfile::compute(&flop_perm, &hands);
+
+        // Strictly order-invariant across board permutations, and eq_pct matches legacy flop_strength_percentiles.
+        assert_eq!(prof.eq_pct, prof_perm.eq_pct);
+        assert_eq!(prof.stratum, prof_perm.stratum);
+        assert_eq!(prof.stratum_pct, prof_perm.stratum_pct);
+        assert_eq!(prof.board_texture, prof_perm.board_texture);
+        assert_eq!(prof.eq_pct, flop_strength_percentiles(&flop, &hands));
+
+        // Board texture recognizes two-tone, non-monotone, non-paired, connected board.
+        assert_eq!(prof.board_texture[0], 0.0); // monotone
+        assert_eq!(prof.board_texture[1], 1.0); // two_tone
+        assert_eq!(prof.board_texture[2], 0.0); // paired
+        assert_eq!(prof.board_texture[3], 0.0); // trips
+        assert!(prof.board_texture[4] > 0.3, "6-7-9 should be connected: {}", prof.board_texture[4]);
+
+        let find = |t: &str| {
+            let c = cards(t).unwrap();
+            hands.iter().position(|h| (h[0] == c[0] && h[1] == c[1]) || (h[0] == c[1] && h[1] == c[0])).unwrap()
+        };
+        // Stratum separation: overpair -> 0 (made), AKo -> 1 (high card), Q8o -> 2 (straight draw), As5s -> 3 (flush draw).
+        assert_eq!(prof.stratum[find("QcQd")], 0);
+        assert_eq!(prof.stratum[find("AhKd")], 1);
+        assert_eq!(prof.stratum[find("Qd8c")], 2);
+        assert_eq!(prof.stratum[find("As5s")], 3);
+        assert_eq!(prof.stratum[find("As7s")], 3);
+        assert_eq!(prof.flush_draw[find("As5s")], 1.0);
+        assert_eq!(prof.straight_draw[find("Qd8c")], 1.0);
+        assert_eq!(prof.overcards[find("AhKd")], 1.0);
+        assert!(prof.nut_potential[find("As5s")] > prof.nut_potential[find("QcQd")]);
+
+        // Flop v2 separates hands with similar global eq_pct (As5s FD vs QcQd overpair) into distinct bins!
+        let (lo_fd, hi_fd, _) = soft_bin_stratum(prof.stratum[find("As5s")], prof.stratum_pct[find("As5s")]);
+        let (lo_qq, hi_qq, _) = soft_bin_stratum(prof.stratum[find("QcQd")], prof.stratum_pct[find("QcQd")]);
+        assert!(hi_qq < lo_fd || hi_fd < lo_qq, "FD and overpair must occupy disjoint flop v2 bins");
+
+        // Rainbow flop has empty flush-draw stratum and masks it cleanly in example_v2.
+        let rainbow = cards("Ah7d2c").unwrap();
+        let rhands = hands_off(&rainbow);
+        let rprof = FlopHandProfile::compute(&rainbow, &rhands);
+        assert_eq!(rprof.board_texture[0], 0.0);
+        assert_eq!(rprof.board_texture[1], 0.0);
+        assert!(rprof.stratum.iter().all(|&s| s != 3), "rainbow flop has no 4-to-flush draws");
+        let rsample = FlopSample {
+            board: [rainbow[0], rainbow[1], rainbow[2]],
+            pot: 200.0,
+            behind: 1000.0,
+            ranges: [vec![1.0; rhands.len()], vec![1.0; rhands.len()]],
+            values: [vec![0.0; rhands.len()], vec![0.0; rhands.len()]],
+        };
+        let rex = rsample.example_v2(&rprof);
+        assert_eq!(rex.x.len(), FLOP_INPUTS);
+        assert_eq!(rex.y.len(), FLOP_OUTPUTS);
+        assert!(
+            rex.m[3 * FLOP_STRATUM_BINS..FLOP_BINS].iter().all(|&v| v == 0.0),
+            "empty flush-draw stratum must be masked out"
+        );
+
+        // Both v2 and legacy v1 flop nets round-trip through load_flop/load_any, while river load rejects both.
+        let dir = std::env::temp_dir().join(format!("pbs-flop-v2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let net_v2 = ValueNet::new_flop(&[16], 17);
+        let net_v1 = ValueNet::new_flop_v1(&[16], 19);
+        assert!(net_v2.is_flop() && net_v2.is_flop_v2());
+        assert!(net_v1.is_flop() && !net_v1.is_flop_v2());
+        let p2 = dir.join("flop-v2.json");
+        let p1 = dir.join("flop-v1.json");
+        net_v2.save(&p2).unwrap();
+        net_v1.save(&p1).unwrap();
+        assert_eq!(ValueNet::load_flop(&p2).unwrap(), net_v2);
+        assert_eq!(ValueNet::load_flop(&p1).unwrap(), net_v1);
+        assert_eq!(ValueNet::load_any(&p2).unwrap(), net_v2);
+        assert_eq!(ValueNet::load_any(&p1).unwrap(), net_v1);
+        assert!(ValueNet::load(&p2).is_err());
+        assert!(ValueNet::load(&p1).is_err());
+
+        // Flop v2 zero-sum conservation and deterministic training drop.
+        let r0: Vec<F> = prof.eq_pct.iter().map(|&p| 0.2 + p).collect();
+        let r1: Vec<F> = prof.eq_pct.iter().map(|&p| 1.2 - p).collect();
+        let (ev, w) = net_v2.flop_values_from_profile(&hands, &prof, [&r0, &r1], 400.0, 1200.0, &flop);
+        let weighted: f64 = (0..2)
+            .map(|role| {
+                let r = if role == 0 { &r0 } else { &r1 };
+                (0..hands.len()).map(|h| r[h] as f64 * w[role][h] as f64 * ev[role][h] as f64).sum::<f64>()
+            })
+            .sum();
+        let pairs: f64 = (0..hands.len()).map(|h| r0[h] as f64 * w[0][h] as f64).sum();
+        assert!(weighted.abs() / (pairs * 400.0) < 1e-4, "v2 zero-sum residual {weighted}");
+
+        // Synthetic draw-vs-made target: flush draws worth +0.5 pots, overpairs -0.5 pots at same eq.
+        // Flop v2 target-bin floor must be sharply lower than legacy v1 1D floor.
+        let synthetic_vals: Vec<F> = (0..hands.len())
+            .map(|h| match prof.stratum[h] {
+                3 => 200.0,
+                2 => 80.0,
+                0 => -120.0,
+                _ => -40.0,
+            })
+            .collect();
+        let neg_vals: Vec<F> = synthetic_vals.iter().map(|&v| -v).collect();
+        let synth = FlopSample {
+            board: [flop[0], flop[1], flop[2]],
+            pot: 400.0,
+            behind: 1200.0,
+            ranges: [vec![1.0; hands.len()], vec![1.0; hands.len()]],
+            values: [synthetic_vals, neg_vals],
+        };
+        let ex_v1 = synth.example(&prof.eq_pct);
+        let ex_v2 = synth.example_v2(&prof);
+        let mut err_v1 = 0.0f64;
+        let mut err_v2 = 0.0f64;
+        for h in 0..hands.len() {
+            let truth = synth.values[0][h] as f64 / 400.0;
+            let (lo1, hi1, t1) = soft_bin(prof.eq_pct[h]);
+            let p1 = ex_v1.y[lo1] as f64 * (1.0 - t1 as f64) + ex_v1.y[hi1] as f64 * t1 as f64;
+            let (lo2, hi2, t2) = soft_bin_stratum(prof.stratum[h], prof.stratum_pct[h]);
+            let p2 = ex_v2.y[lo2] as f64 * (1.0 - t2 as f64) + ex_v2.y[hi2] as f64 * t2 as f64;
+            err_v1 += (p1 - truth).abs();
+            err_v2 += (p2 - truth).abs();
+        }
+        assert!(err_v2 < err_v1 / 10.0, "v2 floor ({err_v2}) must crush v1 floor ({err_v1}) on draw-vs-made targets");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

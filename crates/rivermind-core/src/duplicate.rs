@@ -1740,7 +1740,7 @@ mod tests {
 
         let flop_desc = describe(&flop_spec).unwrap();
         assert_eq!(flop_desc["spec"], "flop-search");
-        assert_eq!(flop_desc["value_net"]["format"], crate::pbs::FLOP_NET_FORMAT);
+        assert_eq!(flop_desc["value_net"]["format"], crate::pbs::FLOP_NET_FORMAT_V2);
 
         // Omitting value_net preserves exact legacy describe shape (no value_net key).
         let plain_spec = candidate_for(&bundle, Some("turn-search")).unwrap();
