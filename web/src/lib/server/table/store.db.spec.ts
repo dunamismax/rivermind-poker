@@ -353,7 +353,8 @@ describe.skipIf(!url)('durable tables on PostgreSQL', () => {
 			fill: null,
 			private: true,
 			invite: code,
-			human_at: expect.any(Number)
+			human_at: expect.any(Number),
+			host_id: alice.playerId
 		});
 		expect(before.get(bots)!.lobby).toEqual({
 			fill: 'random',

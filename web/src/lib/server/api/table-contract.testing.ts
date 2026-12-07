@@ -100,12 +100,19 @@ export async function contractServer(options: ContractOptions = {}): Promise<Tes
 	const server = new TestServer({
 		seed: contract.seed / 1000,
 		now: () => contract.now,
-		// The session was recorded before deals were committed to (P7.9) and voluntary mucking (P8.1).
-		runner: { clock: new ManualClock(contract.now), dealSalts: null, voluntaryMucking: false },
+		// The session was recorded before deals were committed to (P7.9), voluntary mucking (P8.1) and private hosts (P14.1).
+		runner: {
+			clock: new ManualClock(contract.now),
+			dealSalts: null,
+			voluntaryMucking: false,
+			privateHostControls: false
+		},
 		site: { secret: Buffer.from(contract.secret), ...options.site },
 		tables: {
 			tableIds: numbered('t'),
 			inviteCodes: numbered('invite'),
+			// The session was recorded before P13.3's rat-holing guard.
+			ratHoleSeconds: 0,
 			// The session was recorded before P10.2 rebuilt RiverMind Easy.
 			bots: { ...defaultBots(), heuristic: new HeuristicV1Policy() }
 		},

@@ -11,6 +11,7 @@
 import type * as p from '../../protocol-v2.ts';
 import { REACTIONS, RELATION_KINDS, REPORT_REASONS } from './safety.ts';
 import {
+	array,
 	bool,
 	int,
 	literal,
@@ -27,6 +28,7 @@ export const PROTOCOL_VERSION = 2;
 
 const REACTION_KINDS = Object.keys(REACTIONS) as (keyof typeof REACTIONS)[];
 const ACTIONS = ['fold', 'check', 'call', 'bet', 'raise'] as const;
+const AUTO_REBUY_MODES = ['off', 'below_threshold', 'full_stack'] as const;
 const SETUP_KINDS = ['replay', 'drill'] as const;
 const DRILL_KINDS = ['preflop_open', 'facing_3bet', 'short_stack', 'river_bluff_catch'] as const;
 
@@ -60,7 +62,16 @@ export const NewTableRequest = object({
 	bots: optional(nullable(str()), 'heuristic' as string | null),
 	big_blind: optional(int(), 100),
 	buy_in: optional(nullable(int()), null),
-	private: optional(bool(), false)
+	private: optional(bool(), false),
+	name: optional(nullable(str({ maxLength: 64 })), null),
+	small_blind: optional(nullable(int({ ge: 1 })), null),
+	ante: optional(nullable(int({ ge: 0 })), null),
+	max_buy_in_bb: optional(nullable(int({ ge: 40, le: 200 })), null),
+	action_seconds: optional(nullable(int({ ge: 1 })), null),
+	time_bank_seconds: optional(nullable(int({ ge: 0 })), null),
+	seat_bots: optional(nullable(array(nullable(str({ maxLength: 40 })), { maxLength: 9 })), null),
+	allow_run_it_twice: optional(nullable(bool()), null),
+	allow_rabbit_hunt: optional(nullable(bool()), null)
 });
 
 /** `POST /api/tournaments` (P11.6); buy-in and level length are checked against the lists. */
@@ -133,8 +144,16 @@ export const ClientMessage = tagged({
 	leave_table: object({ type: literal('leave_table'), table_id: str() }),
 	sit: object({ type: literal('sit'), table_id: str(), seat: int(), buy_in: int() }),
 	sit_out: object({ type: literal('sit_out'), table_id: str() }),
+	sit_out_next_bb: object({ type: literal('sit_out_next_bb'), table_id: str(), enabled: bool() }),
 	sit_in: object({ type: literal('sit_in'), table_id: str() }),
 	rebuy: object({ type: literal('rebuy'), table_id: str(), amount: int() }),
+	set_auto_rebuy: object({
+		type: literal('set_auto_rebuy'),
+		table_id: str(),
+		mode: oneOf(AUTO_REBUY_MODES),
+		target: optional(nullable(int({ ge: 1 })), null),
+		threshold: optional(nullable(int({ ge: 1 })), null)
+	}),
 	act: object({
 		type: literal('act'),
 		table_id: str(),
@@ -146,7 +165,25 @@ export const ClientMessage = tagged({
 	react: object({ type: literal('react'), table_id: str(), reaction: oneOf(REACTION_KINDS) }),
 	show_cards: object({ type: literal('show_cards'), table_id: str() }),
 	muck_cards: object({ type: literal('muck_cards'), table_id: str() }),
-	visibility: object({ type: literal('visibility'), table_id: str(), visible: bool() })
+	visibility: object({ type: literal('visibility'), table_id: str(), visible: bool() }),
+	host_pause: object({ type: literal('host_pause'), table_id: str(), paused: bool() }),
+	host_bot: object({
+		type: literal('host_bot'),
+		table_id: str(),
+		seat: int({ ge: 0, le: 8 }),
+		bot: nullable(str({ maxLength: 40 }))
+	}),
+	host_kick: object({
+		type: literal('host_kick'),
+		table_id: str(),
+		seat: int({ ge: 0, le: 8 })
+	}),
+	run_it_twice_vote: object({
+		type: literal('run_it_twice_vote'),
+		table_id: str(),
+		accept: bool()
+	}),
+	rabbit_hunt: object({ type: literal('rabbit_hunt'), table_id: str() })
 });
 
 export const PushSubscribeRequest = object({

@@ -53,7 +53,7 @@ import { withDeal } from './deal.ts';
 import type { Log, TableRunner, TournamentCredit, TournamentResult } from './runner.ts';
 import { consoleLog } from './runner.ts';
 import { FORMAT as SNAPSHOT_FORMAT, READABLE, tableToDict } from './snapshot.ts';
-import type { HandReveal, Table, TableEvent } from './table.ts';
+import type { HandRabbitHunt, HandReveal, Table, TableEvent } from './table.ts';
 
 export interface FinishedHand {
 	handNo: number;
@@ -102,6 +102,8 @@ export interface Save {
 	finished?: readonly FinishedHand[];
 	/** Voluntary post-hand reveals since the last save (P8.1). */
 	reveals?: readonly HandReveal[];
+	/** Post-hand rabbit-hunt reveals since the last save (P14.1, D-8 deal proof). */
+	rabbitHunts?: readonly HandRabbitHunt[];
 	/** Chips people took away since the last save, and tournaments' prizes and refunds. */
 	credits?: readonly Credit[];
 	/** People's tournament finishes since the last save (P11.6). */
@@ -203,6 +205,14 @@ export class TableStore implements TableStorage {
 					SET record = jsonb_set(hh.record, '{voluntary_shown}', ${JSON.stringify(reveal.shown)}::jsonb, true)
 					FROM hands AS h
 					WHERE hh.hand_id = h.id AND h.table_id = ${tableId} AND h.hand_no = ${reveal.handNo}
+				`);
+			}
+			for (const hunt of save.rabbitHunts ?? []) {
+				await tx.execute(sql`
+					UPDATE hand_histories AS hh
+					SET record = jsonb_set(hh.record, '{rabbit_hunt_cards}', ${JSON.stringify(hunt.cards)}::jsonb, true)
+					FROM hands AS h
+					WHERE hh.hand_id = h.id AND h.table_id = ${tableId} AND h.hand_no = ${hunt.handNo}
 				`);
 			}
 			if (save.current !== null) {
@@ -428,6 +438,8 @@ export class TableSaver {
 	pending: FinishedHand[] = [];
 	/** Post-hand voluntary reveals not yet stored, kept until a save succeeds (P8.1). */
 	pendingReveals: HandReveal[] = [];
+	/** Post-hand rabbit-hunt reveals not yet stored, kept until a save succeeds (P14.1). */
+	pendingRabbitHunts: HandRabbitHunt[] = [];
 	/** Chips owed to wallets, kept until a save succeeds. */
 	credits: Credit[] = [];
 	/** Tournament finishes not yet stored, kept until a save succeeds (P11.6). */
@@ -445,11 +457,14 @@ export class TableSaver {
 
 	/** Move the table's newly finished hands and post-hand reveals into pending queues. */
 	private collect(table: Table): void {
+		const houseRules = table.allowRunItTwice || table.allowRabbitHunt;
 		for (const finished of table.drainFinished()) {
+			const record = withDeal(handRecord(finished.state), finished.salts);
+			if (houseRules) record.house_rules = true;
 			this.pending.push({
 				handNo: finished.handNo,
 				button: finished.state.button,
-				record: withDeal(handRecord(finished.state), finished.salts),
+				record,
 				seats: seatRecords(finished),
 				projection: handProjection(finished.state)
 			});
@@ -462,6 +477,16 @@ export class TableSaver {
 				const existing = this.pendingReveals.findIndex((r) => r.handNo === reveal.handNo);
 				if (existing >= 0) this.pendingReveals[existing] = reveal;
 				else this.pendingReveals.push(reveal);
+			}
+		}
+		for (const hunt of table.drainRabbitHunts()) {
+			const unsaved = this.pending.find((h) => h.handNo === hunt.handNo);
+			if (unsaved) {
+				unsaved.record.rabbit_hunt_cards = [...hunt.cards];
+			} else {
+				const existing = this.pendingRabbitHunts.findIndex((r) => r.handNo === hunt.handNo);
+				if (existing >= 0) this.pendingRabbitHunts[existing] = hunt;
+				else this.pendingRabbitHunts.push(hunt);
 			}
 		}
 	}
@@ -526,6 +551,7 @@ export class TableSaver {
 		state.lobby = runner.lobbyState();
 		const finished = [...this.pending];
 		const reveals = [...this.pendingReveals];
+		const rabbitHunts = [...this.pendingRabbitHunts];
 		const credits = [...this.credits];
 		const results = [...this.results];
 		try {
@@ -537,6 +563,7 @@ export class TableSaver {
 				current: table.hand === null ? null : { handNo: table.handNo, button: table.hand.button },
 				finished,
 				reveals,
+				rabbitHunts,
 				credits,
 				results
 			});
@@ -548,6 +575,7 @@ export class TableSaver {
 		this.savedOnce = true;
 		this.pending.splice(0, finished.length);
 		this.pendingReveals.splice(0, reveals.length);
+		this.pendingRabbitHunts.splice(0, rabbitHunts.length);
 		this.credits.splice(0, credits.length);
 		this.results.splice(0, results.length);
 	};

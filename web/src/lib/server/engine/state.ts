@@ -40,9 +40,16 @@ export interface HandConfig {
 	readonly smallBlind: number;
 	readonly bigBlind: number;
 	readonly ante: number;
+	/** Opt-in private Run It Twice (rule 14, D-41); omitted/false on all standard hands. */
+	readonly runItTwice?: boolean;
 }
 
-export function handConfig(smallBlind: number, bigBlind: number, ante = 0): HandConfig {
+export function handConfig(
+	smallBlind: number,
+	bigBlind: number,
+	ante = 0,
+	runItTwice = false
+): HandConfig {
 	for (const [name, value] of [
 		['small_blind', smallBlind],
 		['big_blind', bigBlind],
@@ -54,7 +61,10 @@ export function handConfig(smallBlind: number, bigBlind: number, ante = 0): Hand
 		throw new RangeError('blinds must satisfy 0 < small blind <= big blind');
 	}
 	if (ante < 0) throw new RangeError('ante must not be negative');
-	return Object.freeze({ smallBlind, bigBlind, ante });
+	if (typeof runItTwice !== 'boolean') throw new TypeError('run_it_twice must be a boolean');
+	return Object.freeze(
+		runItTwice ? { smallBlind, bigBlind, ante, runItTwice: true } : { smallBlind, bigBlind, ante }
+	);
 }
 
 /** A decision. For a bet or raise, `amount` is the new street total (Conventions). */
@@ -136,6 +146,14 @@ export function options(legal: LegalActions): Action[] {
 	return found;
 }
 
+/** Outcome of one board in an opt-in private Run It Twice hand (rule 14, P14.1). */
+export interface RunOutcome {
+	readonly board: readonly number[];
+	readonly handRanks: readonly (number | null)[];
+	readonly pots: readonly Pot[];
+	readonly winnings: readonly number[];
+}
+
 /** How a finished hand was settled (rules 9, 11 and 12). */
 export interface HandResult {
 	/** Seat and amount of an uncalled bet returned before the pots were formed. */
@@ -153,6 +171,8 @@ export interface HandResult {
 	readonly handRanks: readonly (number | null)[];
 	/** Chips won from the pots per seat, not counting a returned uncalled bet. */
 	readonly winnings: readonly number[];
+	/** Per-board breakdown for Run It Twice (two entries); omitted for single-board hands. */
+	readonly runs?: readonly RunOutcome[];
 }
 
 export type HoleCards = readonly [number, number];
@@ -176,6 +196,8 @@ export interface HandState {
 	readonly actedAt: readonly (number | null)[];
 	readonly street: Street;
 	readonly board: readonly number[];
+	/** Independent second 5-card board when Run It Twice ran (rule 14.2); omitted otherwise. */
+	readonly secondBoard?: readonly number[];
 	readonly currentBet: number;
 	/** The minimum raise increment on this street (rule 7.4). */
 	readonly minRaise: number;
@@ -379,6 +401,90 @@ function describeAction(action: unknown): string {
  * `legalActions` does not allow.
  */
 export function apply(state: HandState, action: Action): HandState {
+	return applyAction(state, action, false).state;
+}
+
+/**
+ * Apply a legal action, pausing right before dealing an all-in runout when
+ * `deferAllInRunout` is true and at least two live players are all-in before the
+ * river (P14.1 unanimous Run It Twice consent prompt). Call {@link resolveRunout}
+ * once consent resolves to produce the exact same finished state as `apply`.
+ */
+export function applyOrDeferAllIn(
+	state: HandState,
+	action: Action
+): { readonly state: HandState; readonly pendingRunout: boolean } {
+	return applyAction(state, action, true);
+}
+
+/**
+ * Finish a hand paused before an all-in runout by {@link applyOrDeferAllIn}.
+ * With `runItTwice = false`, the finished state is byte-identical to standard `apply`;
+ * with `runItTwice = true`, it sets `config.runItTwice = true` and deals two boards.
+ */
+export function resolveRunout(state: HandState, runItTwice: boolean): HandState {
+	if (state.result !== null || state.toAct !== null) {
+		throw new IllegalActionError('hand is not waiting for an all-in runout');
+	}
+	const dealt = state.dealtIn;
+	const seats = dealt.length;
+	const live: number[] = [];
+	for (let s = 0; s < seats; s++) if (dealt[s] && !state.folded[s]) live.push(s);
+	if (live.length < 2) {
+		throw new IllegalActionError('an all-in runout needs at least two live players');
+	}
+	const baseConfig = runItTwice
+		? handConfig(state.config.smallBlind, state.config.bigBlind, state.config.ante, true)
+		: handConfig(state.config.smallBlind, state.config.bigBlind, state.config.ante, false);
+	const builder = new Builder({ ...state, config: baseConfig });
+	if (runItTwice && builder.board.length < 5) {
+		const shared = builder.board.length;
+		builder.dealThrough(RIVER);
+		builder.secondBoard = dealSecondBoard(
+			builder.base.dealtIn,
+			builder.base.deck,
+			builder.board,
+			shared
+		);
+		builder.settleRunItTwice(live);
+	} else {
+		builder.dealThrough(RIVER);
+		builder.settle(live, true, true);
+	}
+	return builder.build();
+}
+
+/**
+ * Opt-in Rabbit Hunting (rule 14.4 / D-41): for a hand that ended without a
+ * showdown before the river, return the next board street that would have been
+ * dealt from the same committed deck (preserving rule 1.4 burn positions).
+ * Returns `null` if the hand is still in progress, reached showdown, or already
+ * dealt all five board cards.
+ */
+export function rabbitHuntNextStreet(
+	state: HandState
+): { readonly street: Street; readonly cards: readonly number[] } | null {
+	const result = state.result;
+	if (result === null || result.showdown || state.board.length >= 5) return null;
+	let n = 0;
+	for (const flag of state.dealtIn) if (flag) n++;
+	if (state.board.length === 0) {
+		return { street: FLOP, cards: state.deck.slice(2 * n + 1, 2 * n + 4) };
+	}
+	if (state.board.length === 3) {
+		return { street: TURN, cards: [state.deck[2 * n + 5]] };
+	}
+	if (state.board.length === 4) {
+		return { street: RIVER, cards: [state.deck[2 * n + 7]] };
+	}
+	return null;
+}
+
+function applyAction(
+	state: HandState,
+	action: Action,
+	deferAllInRunout: boolean
+): { readonly state: HandState; readonly pendingRunout: boolean } {
 	const legal = legalActions(state);
 	if (
 		typeof action !== 'object' ||
@@ -420,7 +526,8 @@ export function apply(state: HandState, action: Action): HandState {
 		added,
 		allIn: builder.stacks[seat] === 0 && kind !== 'fold'
 	});
-	return builder.advance((seat + 1) % numSeats(state));
+	const next = builder.advance((seat + 1) % numSeats(state), deferAllInRunout);
+	return { state: next, pendingRunout: builder.pendingRunout };
 }
 
 /** Mutable working copy of a state, used inside one transition. */
@@ -433,11 +540,13 @@ class Builder {
 	actedAt: (number | null)[];
 	street: Street;
 	board: readonly number[];
+	secondBoard?: readonly number[];
 	currentBet: number;
 	minRaise: number;
 	actions: ActionRecord[];
 	toAct: number | null = null;
 	result: HandResult | null = null;
+	pendingRunout = false;
 
 	constructor(state: HandState) {
 		this.base = state;
@@ -448,6 +557,7 @@ class Builder {
 		this.actedAt = [...state.actedAt];
 		this.street = state.street;
 		this.board = state.board;
+		this.secondBoard = state.secondBoard;
 		this.currentBet = state.currentBet;
 		this.minRaise = state.minRaise;
 		this.actions = [...state.actions];
@@ -455,7 +565,7 @@ class Builder {
 
 	build(): HandState {
 		const base = this.base;
-		return {
+		const out: HandState = {
 			config: base.config,
 			button: base.button,
 			smallBlindSeat: base.smallBlindSeat,
@@ -471,6 +581,7 @@ class Builder {
 			actedAt: this.actedAt,
 			street: this.street,
 			board: this.board,
+			...(this.secondBoard !== undefined ? { secondBoard: this.secondBoard } : {}),
 			currentBet: this.currentBet,
 			minRaise: this.minRaise,
 			toAct: this.toAct,
@@ -478,10 +589,11 @@ class Builder {
 			actions: this.actions,
 			result: this.result
 		};
+		return out;
 	}
 
 	/** Find the next player to act from `start` clockwise, or move the hand on. */
-	advance(start: number): HandState {
+	advance(start: number, deferAllInRunout = false): HandState {
 		const dealt = this.base.dealtIn;
 		const seats = dealt.length;
 		for (;;) {
@@ -496,8 +608,20 @@ class Builder {
 			// Rule 6.4: no more betting once at most one player still in has chips
 			// and has matched the current bet.
 			if (active.length === 0 || (active.length === 1 && this.streetBets[active[0]] >= current)) {
-				this.dealThrough(RIVER);
-				this.settle(live, true, true);
+				if (deferAllInRunout && this.board.length < 5) {
+					this.toAct = null;
+					this.pendingRunout = true;
+					return this.build();
+				}
+				if (this.base.config.runItTwice && this.board.length < 5) {
+					const shared = this.board.length;
+					this.dealThrough(RIVER);
+					this.secondBoard = dealSecondBoard(dealt, this.base.deck, this.board, shared);
+					this.settleRunItTwice(live);
+				} else {
+					this.dealThrough(RIVER);
+					this.settle(live, true, true);
+				}
 				return this.build();
 			}
 			for (let step = 0; step < seats; step++) {
@@ -536,6 +660,95 @@ class Builder {
 		this.street = Math.max(this.street, street) as Street;
 	}
 
+	settleRunItTwice(live: number[]): void {
+		const base = this.base;
+		const seats = base.dealtIn.length;
+		const contributions = [...this.contributions];
+		const uncalled = uncalledBet(contributions);
+		if (uncalled !== null) {
+			const [seat, amount] = uncalled;
+			contributions[seat] -= amount;
+			this.stacks[seat] += amount;
+			this.contributions[seat] -= amount;
+		}
+		const pots = buildPots(contributions, live);
+		const boardOne = [...this.board];
+		const boardTwo = [...(this.secondBoard as readonly number[])];
+		const ranksOne = evaluateBoard(base, live, boardOne);
+		const ranksTwo = evaluateBoard(base, live, boardTwo);
+		const [shown, mucked] = showOrder(base, this.actions, live, pots, ranksOne, true);
+
+		const totalWinnings: number[] = new Array(seats).fill(0);
+		const runOneWinnings: number[] = new Array(seats).fill(0);
+		const runTwoWinnings: number[] = new Array(seats).fill(0);
+		const runOnePots: Pot[] = [];
+		const runTwoPots: Pot[] = [];
+		const combinedPots: Pot[] = [];
+
+		for (const pot of pots) {
+			const halfTwo = Math.floor(pot.amount / 2);
+			const halfOne = pot.amount - halfTwo;
+
+			const awardHalf = (half: number, ranks: readonly (number | null)[]): Pot => {
+				let best = Infinity;
+				for (const s of pot.eligible) best = Math.min(best, ranks[s] as number);
+				const winners = pot.eligible.filter((s) => ranks[s] === best);
+				const [ordered, shares] = split(half, winners, base.button, seats);
+				return { amount: half, eligible: [...pot.eligible], winners: ordered, shares };
+			};
+
+			const p1 = awardHalf(halfOne, ranksOne);
+			const p2 = awardHalf(halfTwo, ranksTwo);
+
+			const potBySeat: number[] = new Array(seats).fill(0);
+			p1.winners.forEach((seat, i) => {
+				runOneWinnings[seat] += p1.shares[i];
+				potBySeat[seat] += p1.shares[i];
+			});
+			p2.winners.forEach((seat, i) => {
+				runTwoWinnings[seat] += p2.shares[i];
+				potBySeat[seat] += p2.shares[i];
+			});
+			const combinedWinners: number[] = [];
+			for (let s = 0; s < seats; s++) if (potBySeat[s] > 0) combinedWinners.push(s);
+			combinedWinners.sort(
+				(a, b) =>
+					((a + 2 * seats - base.button - 1) % seats) - ((b + 2 * seats - base.button - 1) % seats)
+			);
+			const combinedShares = combinedWinners.map((seat) => potBySeat[seat]);
+			combinedWinners.forEach((seat, i) => {
+				totalWinnings[seat] += combinedShares[i];
+				this.stacks[seat] += combinedShares[i];
+			});
+
+			runOnePots.push(p1);
+			runTwoPots.push(p2);
+			combinedPots.push({
+				amount: pot.amount,
+				eligible: pot.eligible,
+				winners: combinedWinners,
+				shares: combinedShares
+			});
+		}
+
+		const runs: RunOutcome[] = [
+			{ board: boardOne, handRanks: ranksOne, pots: runOnePots, winnings: runOneWinnings },
+			{ board: boardTwo, handRanks: ranksTwo, pots: runTwoPots, winnings: runTwoWinnings }
+		];
+		this.toAct = null;
+		this.result = {
+			uncalled,
+			pots: combinedPots,
+			showdown: true,
+			tabled: true,
+			shown,
+			mucked,
+			handRanks: ranksOne,
+			winnings: totalWinnings,
+			runs
+		};
+	}
+
 	settle(live: number[], showdown: boolean, tabled: boolean): void {
 		const base = this.base;
 		const seats = base.dealtIn.length;
@@ -548,14 +761,11 @@ class Builder {
 			this.contributions[seat] -= amount;
 		}
 		const pots = buildPots(contributions, live);
-		const ranks: (number | null)[] = new Array(seats).fill(null);
+		let ranks: (number | null)[] = new Array(seats).fill(null);
 		let shown: number[] = [];
 		let mucked: number[] = [];
 		if (showdown) {
-			for (const seat of live) {
-				const hole = base.holeCards[seat] as HoleCards;
-				ranks[seat] = evaluate([...hole, ...this.board]);
-			}
+			ranks = evaluateBoard(base, live, this.board);
 			[shown, mucked] = showOrder(base, this.actions, live, pots, ranks, tabled);
 		}
 		const winnings: number[] = new Array(seats).fill(0);
@@ -588,6 +798,47 @@ class Builder {
 			winnings
 		};
 	}
+}
+
+/** Deal the independent second board for Run It Twice (rule 14.2). */
+function dealSecondBoard(
+	dealtIn: readonly boolean[],
+	deck: readonly number[],
+	boardOne: readonly number[],
+	shared: number
+): number[] {
+	let n = 0;
+	for (const flag of dealtIn) if (flag) n++;
+	const board = boardOne.slice(0, shared);
+	let cursor = 2 * n + 8;
+	if (board.length < 3) {
+		cursor += 1; // burn before flop 2
+		board.push(...deck.slice(cursor, cursor + 3));
+		cursor += 3;
+	}
+	if (board.length < 4) {
+		cursor += 1; // burn before turn 2
+		board.push(deck[cursor]);
+		cursor += 1;
+	}
+	if (board.length < 5) {
+		cursor += 1; // burn before river 2
+		board.push(deck[cursor]);
+	}
+	return board;
+}
+
+function evaluateBoard(
+	base: HandState,
+	live: readonly number[],
+	board: readonly number[]
+): (number | null)[] {
+	const ranks: (number | null)[] = new Array(base.dealtIn.length).fill(null);
+	for (const seat of live) {
+		const hole = base.holeCards[seat] as HoleCards;
+		ranks[seat] = evaluate([...hole, ...board]);
+	}
+	return ranks;
 }
 
 /** Rule 12: which hands are shown, in order, and which are mucked. */

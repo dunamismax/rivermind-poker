@@ -174,7 +174,7 @@ export class TestServer {
 			await tick();
 			const busy = [...this.tables.manager.tables.values()].some((runner) => {
 				const table = runner.table;
-				if (runner.lock.busy || runner.mayDeal()) return true;
+				if (runner.lock.busy || runner.mayDeal() || runner.needsAutoRebuy()) return true;
 				const seat = table.toAct;
 				return seat !== null && table.seats[seat]?.bot !== null;
 			});

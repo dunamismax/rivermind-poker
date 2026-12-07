@@ -27,7 +27,8 @@ import {
 	verify
 } from './auth.ts';
 import { CLIENT_HEADER, clientKind } from './clients.ts';
-import { HttpError } from './errors.ts';
+import { HttpError, RequestError } from './errors.ts';
+import { TableError } from '../table/table.ts';
 import {
 	HAND_FORMAT_KINDS,
 	HAND_RESULT_FILTERS,
@@ -127,6 +128,7 @@ import { parseCookies } from './socket.ts';
 import { ACCOUNT_SUSPENDED, type Tables } from './tables.ts';
 import { VOICE_PATH, type VoiceOffer, type VoiceTokenResponse } from '../../voice/signalling.ts';
 import {
+	array,
 	bool,
 	int,
 	Invalid,
@@ -173,8 +175,24 @@ const NewTableWithClubRequest = object({
 	big_blind: optional(int(), 100),
 	buy_in: optional(nullable(int()), null),
 	private: optional(bool(), false),
+	name: optional(nullable(str({ maxLength: 64 })), null),
+	small_blind: optional(nullable(int({ ge: 1 })), null),
+	ante: optional(nullable(int({ ge: 0 })), null),
+	max_buy_in_bb: optional(nullable(int({ ge: 40, le: 200 })), null),
+	action_seconds: optional(nullable(int({ ge: 1 })), null),
+	time_bank_seconds: optional(nullable(int({ ge: 0 })), null),
+	seat_bots: optional(nullable(array(nullable(str({ maxLength: 40 })), { maxLength: 9 })), null),
+	allow_run_it_twice: optional(nullable(bool()), null),
+	allow_rabbit_hunt: optional(nullable(bool()), null),
 	club_id: optional(nullable(str({ maxLength: 64 })), null)
 });
+
+const HostPauseHttpRequest = object({ paused: bool() });
+const HostBotHttpRequest = object({
+	seat: int({ ge: 0, le: 8 }),
+	bot: nullable(str({ maxLength: 40 }))
+});
+const HostKickHttpRequest = object({ seat: int({ ge: 0, le: 8 }) });
 
 const NewTournamentWithClubRequest = object({
 	seats: optional(int({ ge: 2, le: 9 }), 6),
@@ -2289,12 +2307,73 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			const seats = queryIntOrNull(params, 'seats');
 			const bigBlind = queryIntOrNull(params, 'big_blind');
 			const open = queryBool(params, 'open', false);
+			const maxBuyInBbParam = queryIntOrNull(params, 'max_buy_in_bb');
+			const deepParam = params.has('deep') ? queryBool(params, 'deep', false) : null;
+			const maxBuyInBb =
+				maxBuyInBbParam ?? (deepParam === true ? 200 : deepParam === false ? 100 : null);
+			const anteFilter = params.has('ante') ? queryBool(params, 'ante', true) : null;
 			const player = await playerOf(request);
 			const blocks = await site.safety.blocksInvolving(player.playerId);
 			const response: p.TableListResponse = {
-				tables: tables.listTables(player.playerId, seats, bigBlind, open, blocks)
+				tables: tables.listTables(player.playerId, seats, bigBlind, open, blocks, {
+					maxBuyInBb,
+					ante: anteFilter
+				})
 			};
 			return json(response);
+		};
+
+		function hostError(error: unknown): never {
+			if (error instanceof TableError || error instanceof RequestError) {
+				const status =
+					error.code === 'unknown_table'
+						? 404
+						: error.code === 'seat_taken'
+							? 409
+							: error.message.includes('only the table host')
+								? 403
+								: 400;
+				throw new HttpError(status, error.message);
+			}
+			throw error;
+		}
+
+		const hostPause: Route = async (request, [tableId]) => {
+			const asked = await body(request, HostPauseHttpRequest);
+			const player = await playerOf(request);
+			try {
+				await tables.hostPause(player.playerId, tableId, asked.paused);
+			} catch (error) {
+				hostError(error);
+			}
+			return new Response(null, { status: 204 });
+		};
+
+		const hostBot: Route = async (request, [tableId]) => {
+			const asked = await body(request, HostBotHttpRequest);
+			const player = await playerOf(request);
+			try {
+				await tables.hostManageBot(player.playerId, tableId, asked.seat, asked.bot);
+			} catch (error) {
+				hostError(error);
+			}
+			return new Response(null, { status: 204 });
+		};
+
+		const hostKick: Route = async (request, [tableId]) => {
+			const asked = await body(request, HostKickHttpRequest);
+			const player = await playerOf(request);
+			try {
+				const res = await tables.hostKick(player.playerId, tableId, asked.seat);
+				return json({
+					table_id: res.tableId,
+					seat: res.seat,
+					name: res.name,
+					deferred: res.deferred
+				});
+			} catch (error) {
+				hostError(error);
+			}
 		};
 
 		const invite: Route = async (request, [code]) => {
@@ -2551,6 +2630,9 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			{ pattern: /^\/api\/practice\/setup$/, methods: { POST: practiceSetup } },
 			{ pattern: /^\/api\/reports$/, methods: { POST: report } },
 			{ pattern: /^\/api\/tables\/([^/]+)\/voice$/, methods: { POST: voiceToken } },
+			{ pattern: /^\/api\/tables\/([^/]+)\/host\/pause$/, methods: { POST: hostPause } },
+			{ pattern: /^\/api\/tables\/([^/]+)\/host\/bot$/, methods: { POST: hostBot } },
+			{ pattern: /^\/api\/tables\/([^/]+)\/host\/kick$/, methods: { POST: hostKick } },
 			{ pattern: /^\/api\/voice$/, methods: { GET: voiceOffer } }
 		);
 	}

@@ -54,18 +54,22 @@ import { blindSeats, initialButton, nextButton } from '../engine/seating.ts';
 import {
 	Action,
 	apply,
+	applyOrDeferAllIn,
 	handConfig,
 	IllegalActionError,
 	isOver,
 	legalActions,
 	numSeats,
 	potTotal,
+	rabbitHuntNextStreet,
+	resolveRunout,
 	startHand,
 	STREET_LABELS,
 	timeoutAction,
 	finalStacks,
 	type HandConfig,
-	type HandState
+	type HandState,
+	type Street
 } from '../engine/state.ts';
 import { seatView, type SeatView } from '../engine/view.ts';
 
@@ -73,6 +77,37 @@ export const DEFAULT_MIN_BUY_IN_BB = 40;
 export const DEFAULT_MAX_BUY_IN_BB = 100;
 /** How long a held seat waits for its player to buy in (rule 2.4). */
 export const RESERVE_SECONDS = 60;
+/** How long a private-table Run It Twice all-in prompt waits for unanimous consent (P14.1). */
+export const RUN_IT_TWICE_VOTE_SECONDS = 8;
+
+export type AutoRebuyMode = 'off' | 'below_threshold' | 'full_stack';
+
+/** Per-seat cash-table auto-top-up configuration stored on a seated player (P13.3). */
+export interface AutoRebuySetting {
+	readonly mode: 'below_threshold' | 'full_stack';
+	readonly target: number;
+	readonly threshold: number;
+}
+
+/** Pending unanimous Run It Twice consent vote on an opt-in private table (P14.1). */
+export interface RunItTwiceVoteState {
+	readonly seats: readonly number[];
+	readonly votes: Record<number, boolean>;
+	/** Whole seconds since the epoch when the prompt expires (declining by default). */
+	readonly deadline: number;
+}
+
+/** Next-street board reveal triggered by opt-in Rabbit Hunting on a private table (P14.1). */
+export interface RabbitHuntState {
+	readonly street: Street;
+	readonly cards: readonly number[];
+}
+
+/** Rabbit-hunted cards recorded for a finished hand so deal proofs open them (P14.1, D-8). */
+export interface HandRabbitHunt {
+	readonly handNo: number;
+	readonly cards: readonly string[];
+}
 
 /** Why a table refused a request. Clients branch on these codes. */
 export type TableErrorCode =
@@ -190,10 +225,14 @@ export interface Player {
 	sittingOut: boolean;
 	/** Sit out when the current hand ends. */
 	sitOutNext: boolean;
+	/** Sit out automatically right before posting the next big blind (P13.1, cash only). */
+	sitOutNextBb?: boolean;
 	/** Leave when the current hand ends, folding at every turn until then. */
 	leaving: boolean;
 	/** Chips to add when the current hand ends. */
 	pendingRebuy: number;
+	/** Cash-table automatic between-hand top-up preference (P13.3); omitted when off. */
+	autoRebuy?: AutoRebuySetting;
 	/** Tournament add-on chips to add when the current hand ends (P16.2). */
 	pendingAddon?: number;
 	timeBank: number;
@@ -374,12 +413,22 @@ export class Table {
 	finished: Finished[] = [];
 	/** Post-hand voluntary reveals not yet taken with `drainReveals` (P8.1). */
 	handReveals: HandReveal[] = [];
+	/** Post-hand rabbit-hunt reveals not yet taken with `drainRabbitHunts` (P14.1). */
+	handRabbitHunts: HandRabbitHunt[] = [];
 	/** Players who left, not yet taken with `drainDepartures`. */
 	departures: Departure[] = [];
 	/** Seats that voluntarily revealed their cards after `hand` ended (P8.1). */
 	voluntaryShown = new Set<number>();
 	/** Seats that explicitly mucked after `hand` ended, dismissing the show prompt (P8.1). */
 	voluntaryMucked = new Set<number>();
+	/** Opt-in private house rule: unanimous all-in Run It Twice (P14.1, D-41). */
+	allowRunItTwice = false;
+	/** Opt-in private house rule: post-fold Rabbit Hunting (P14.1, D-41). */
+	allowRabbitHunt = false;
+	/** Active Run It Twice unanimous consent prompt while all live seats are all-in pre-river. */
+	runItTwiceVote: RunItTwiceVoteState | null = null;
+	/** Next-street cards revealed after an uncontested pre-river fold via Rabbit Hunting. */
+	rabbitHunted: RabbitHuntState | null = null;
 	/**
 	 * The current hand's secret salts and its commitment, when it was dealt with
 	 * them (P7.9, deal.ts); null for a hand dealt without, as the tests' are.
@@ -660,7 +709,11 @@ export class Table {
 		if (!player.leaving) {
 			player.leaving = true;
 			this.emit('leaving', { seat });
-			this.foldAbsent();
+			if (this.runItTwiceVote !== null && this.runItTwiceVote.seats.includes(seat)) {
+				this.resolveRunItTwiceVote(false);
+			} else {
+				this.foldAbsent();
+			}
 		}
 		return null;
 	}
@@ -668,6 +721,7 @@ export class Table {
 	/** Sit out now, or when the current hand ends if the player is in it. */
 	sitOut(playerId: string): void {
 		const [seat, player] = this.seated(playerId);
+		player.sitOutNextBb = false;
 		if (player.sittingOut || player.sitOutNext) return;
 		if (this.inHand(seat)) {
 			player.sitOutNext = true;
@@ -683,15 +737,139 @@ export class Table {
 		}
 	}
 
+	/**
+	 * Toggle sitting out right before the next hand where this seat would post the big blind
+	 * (P13.1, cash tables only). Lets players finish their free orbit hands first.
+	 */
+	setSitOutNextBb(playerId: string, enabled: boolean): void {
+		const [seat, player] = this.seated(playerId);
+		if (this.tournament) {
+			throw new TableError('bad_request', 'sit out next big blind is for cash tables only');
+		}
+		if (player.leaving) {
+			throw new TableError('bad_request', 'a player who is leaving cannot sit out');
+		}
+		if (enabled) {
+			if (player.sittingOut || player.sitOutNext) {
+				player.sitOutNextBb = false;
+				return;
+			}
+			if (player.sitOutNextBb) return;
+			player.sitOutNextBb = true;
+			this.emit('sitting_out_next_bb', { seat, enabled: true });
+		} else {
+			if (!player.sitOutNextBb) return;
+			player.sitOutNextBb = false;
+			this.emit('sitting_out_next_bb', { seat, enabled: false });
+		}
+	}
+
+	/**
+	 * Sit out any cash seat queued with `sitOutNextBb` that would post the big blind on the
+	 * next dealt hand (P13.1). Repeats if sitting one out shifts the big blind onto another
+	 * queued seat. Returns whether any seat was sat out.
+	 */
+	applySitOutNextBb(): boolean {
+		if (this.tournament || this.handInProgress || this.button === null) return false;
+		let changed = false;
+		for (;;) {
+			const dealt = this.dealtInNext();
+			if (dealt.length < 2) break;
+			const nextBtn = nextButton(this.button, new Set(dealt), this.config.seatCount);
+			const [, nextBb] = blindSeats(nextBtn, new Set(dealt), this.config.seatCount);
+			const player = this.seats[nextBb];
+			if (!player || !player.sitOutNextBb) break;
+			player.sitOutNextBb = false;
+			player.sittingOut = true;
+			this.emit('sat_out', { seat: nextBb, reason: 'next_bb' });
+			changed = true;
+		}
+		return changed;
+	}
+
 	/** Come back from sitting out; dealt in from the next hand (rule 2.2). */
 	sitIn(playerId: string): void {
 		const [seat, player] = this.seated(playerId);
 		if (player.leaving)
 			throw new TableError('bad_request', 'a player who is leaving cannot sit in');
-		if (!(player.sittingOut || player.sitOutNext)) return;
+		if (!(player.sittingOut || player.sitOutNext || player.sitOutNextBb)) return;
 		player.sittingOut = false;
 		player.sitOutNext = false;
+		player.sitOutNextBb = false;
 		this.emit('sat_in', { seat });
+	}
+
+	/** Configure per-seat cash-table automatic top-up between hands (P13.3). */
+	setAutoRebuy(
+		playerId: string,
+		mode: AutoRebuyMode,
+		target: number | null = null,
+		threshold: number | null = null
+	): void {
+		const [seat, player] = this.seated(playerId);
+		if (this.tournament) throw new TableError('bad_request', 'a tournament has no rebuys');
+		if (player.leaving) {
+			throw new TableError('bad_request', 'a player who is leaving cannot configure auto-rebuy');
+		}
+		if (mode === 'off') {
+			delete player.autoRebuy;
+			this.emit('auto_rebuy', { seat, mode: 'off' });
+			return;
+		}
+		const { minBuyIn, maxBuyIn } = this.config;
+		const resolvedTarget = target ?? maxBuyIn;
+		if (
+			!Number.isInteger(resolvedTarget) ||
+			resolvedTarget < minBuyIn ||
+			resolvedTarget > maxBuyIn
+		) {
+			throw new TableError(
+				'bad_buy_in',
+				`auto-rebuy target must be ${minBuyIn} to ${maxBuyIn} chips`
+			);
+		}
+		let resolvedThreshold: number;
+		if (mode === 'full_stack') {
+			resolvedThreshold = resolvedTarget;
+		} else {
+			resolvedThreshold = threshold ?? Math.min(minBuyIn, resolvedTarget);
+			if (
+				!Number.isInteger(resolvedThreshold) ||
+				resolvedThreshold < 1 ||
+				resolvedThreshold > resolvedTarget
+			) {
+				throw new TableError(
+					'bad_buy_in',
+					`auto-rebuy threshold must be 1 to ${resolvedTarget} chips`
+				);
+			}
+		}
+		player.autoRebuy = { mode, target: resolvedTarget, threshold: resolvedThreshold };
+		this.emit('auto_rebuy', {
+			seat,
+			mode,
+			target: resolvedTarget,
+			threshold: resolvedThreshold
+		});
+	}
+
+	/** Chips needed right now to satisfy `seat`'s auto-rebuy setting between hands, or 0 (P13.3). */
+	autoRebuyNeeded(seat: number): number {
+		if (this.tournament || this.handInProgress) return 0;
+		const player = this.seats[seat];
+		if (
+			player === null ||
+			player.bot !== null ||
+			player.leaving ||
+			player.sittingOut ||
+			!player.autoRebuy
+		) {
+			return 0;
+		}
+		const { mode, target, threshold } = player.autoRebuy;
+		const trigger = mode === 'full_stack' ? target : threshold;
+		if (player.stack >= trigger) return 0;
+		return Math.max(0, Math.min(this.config.maxBuyIn, target) - player.stack);
 	}
 
 	/** Record that the player's connection dropped or came back (rule 13.2). */
@@ -978,6 +1156,8 @@ export class Table {
 		this.hand = state;
 		this.voluntaryShown.clear();
 		this.voluntaryMucked.clear();
+		this.runItTwiceVote = null;
+		this.rabbitHunted = null;
 		this.deal = salts === null ? null : { salts, commitment: dealCommitment(state.deck, salts) };
 		this.handPlayers = this.seats.map((p) => p?.playerId ?? null);
 		this.handNo += 1;
@@ -1039,6 +1219,8 @@ export class Table {
 		this.hand = state;
 		this.voluntaryShown.clear();
 		this.voluntaryMucked.clear();
+		this.runItTwiceVote = null;
+		this.rabbitHunted = null;
 		this.deal = salts === null ? null : { salts, commitment: dealCommitment(state.deck, salts) };
 		this.handPlayers = this.seats.map((p) => p?.playerId ?? null);
 		this.handNo += 1;
@@ -1119,12 +1301,23 @@ export class Table {
 		if (hand === null || isOver(hand)) {
 			throw new TableError('hand_over', 'there is no hand in progress');
 		}
+		if (this.runItTwiceVote !== null) {
+			throw new TableError('not_your_turn', 'waiting for Run It Twice consent');
+		}
 		if (hand.toAct !== seat) {
 			throw new TableError('not_your_turn', `it is S${hand.toAct}'s turn, not S${seat}'s`);
 		}
+		const deferRit = this.allowRunItTwice && !this.tournament;
 		let after: HandState;
+		let pendingRunout = false;
 		try {
-			after = apply(hand, action);
+			if (deferRit) {
+				const res = applyOrDeferAllIn(hand, action);
+				after = res.state;
+				pendingRunout = res.pendingRunout;
+			} else {
+				after = apply(hand, action);
+			}
 		} catch (error) {
 			if (!(error instanceof IllegalActionError)) throw error;
 			throw new TableError('illegal_action', `That is not allowed now: ${describeLegal(hand)}.`);
@@ -1144,8 +1337,130 @@ export class Table {
 		}
 		this.turn = null;
 		this.hand = after;
+		if (pendingRunout) {
+			this.emitAction(hand, after);
+			this.beginRunItTwiceVote(after);
+			return;
+		}
 		this.afterChange(hand, after);
 		this.foldAbsent();
+	}
+
+	/** Start an 8-second unanimous Run It Twice consent vote for all live all-in seats (P14.1). */
+	private beginRunItTwiceVote(state: HandState): void {
+		const live: number[] = [];
+		for (let s = 0; s < state.dealtIn.length; s++) {
+			if (state.dealtIn[s] && !state.folded[s]) live.push(s);
+		}
+		const liveHumans = live.filter((s) => this.seats[s]?.bot === null && !this.seats[s]?.leaving);
+		if (liveHumans.length === 0 || live.some((s) => this.seats[s]?.leaving)) {
+			this.resolveRunItTwiceVote(false);
+			return;
+		}
+		const votes: Record<number, boolean> = {};
+		for (const s of live) {
+			if (this.seats[s]?.bot !== null) votes[s] = true;
+		}
+		const deadline = Math.ceil(this.clock() + RUN_IT_TWICE_VOTE_SECONDS);
+		this.runItTwiceVote = { seats: live, votes, deadline };
+		this.emit('run_it_twice_prompt', { seats: live, deadline });
+	}
+
+	/** Cast a Run It Twice vote during an active all-in prompt (P14.1). */
+	voteRunItTwice(playerId: string, accept: boolean): void {
+		const [seat] = this.seated(playerId);
+		const vote = this.runItTwiceVote;
+		if (vote === null || this.hand === null || isOver(this.hand)) {
+			throw new TableError('illegal_action', 'there is no active Run It Twice vote');
+		}
+		if (!vote.seats.includes(seat) || this.handPlayers[seat] !== playerId) {
+			throw new TableError('illegal_action', 'only players all-in in this hand may vote');
+		}
+		if (Object.hasOwn(vote.votes, seat) && vote.votes[seat] === accept) return;
+		vote.votes[seat] = accept;
+		this.emit('run_it_twice_vote', { seat, accept });
+		if (!accept) {
+			this.resolveRunItTwiceVote(false);
+			return;
+		}
+		if (vote.seats.every((s) => vote.votes[s] === true)) {
+			this.resolveRunItTwiceVote(true);
+		}
+	}
+
+	/** Resolve a timed-out Run It Twice vote as single-board. Returns whether it expired. */
+	checkRunItTwiceVote(): boolean {
+		const vote = this.runItTwiceVote;
+		if (vote === null || this.clock() < vote.deadline) return false;
+		this.resolveRunItTwiceVote(false);
+		return true;
+	}
+
+	private resolveRunItTwiceVote(runItTwice: boolean): void {
+		const before = this.hand;
+		this.runItTwiceVote = null;
+		if (before === null || isOver(before)) return;
+		const final = resolveRunout(before, runItTwice);
+		this.hand = final;
+		if (final.board.length > before.board.length) {
+			this.emit('board', {
+				street: STREET_LABELS[final.street],
+				cards: final.board.slice(before.board.length).map(cardStr),
+				board: final.board.map(cardStr)
+			});
+		}
+		this.emit('run_it_twice_resolved', {
+			accepted: runItTwice && final.secondBoard !== undefined,
+			...(final.secondBoard !== undefined ? { second_board: final.secondBoard.map(cardStr) } : {})
+		});
+		this.finishHand(final);
+	}
+
+	/** Whether `playerId` may trigger opt-in Rabbit Hunting right now (P14.1, rule 14.4). */
+	canRabbitHunt(playerId: string): boolean {
+		if (!this.allowRabbitHunt || this.tournament) return false;
+		if (this.rabbitHunted !== null) return false;
+		if (this.seatOf(playerId) === null) return false;
+		const hand = this.hand;
+		if (hand === null || !isOver(hand) || hand.result === null) return false;
+		return !hand.result.showdown && hand.board.length < 5;
+	}
+
+	/**
+	 * Reveal the single next board street after an uncontested pre-river fold on an opt-in
+	 * private table (P14.1, rule 14.4). Never mutates the hand state, pot, or payouts.
+	 */
+	rabbitHunt(playerId: string): RabbitHuntState {
+		const [seat] = this.seated(playerId);
+		if (!this.allowRabbitHunt || this.tournament) {
+			throw new TableError('illegal_action', 'rabbit hunting is not enabled at this table');
+		}
+		const hand = this.hand;
+		if (hand === null || !isOver(hand) || hand.result === null) {
+			throw new TableError(
+				'hand_in_progress',
+				'rabbit hunting is only available after a hand ends'
+			);
+		}
+		if (this.rabbitHunted !== null) {
+			throw new TableError('illegal_action', 'the next street was already revealed');
+		}
+		const revealed = rabbitHuntNextStreet(hand);
+		if (revealed === null) {
+			throw new TableError(
+				'illegal_action',
+				'rabbit hunting is only available after a pre-river fold'
+			);
+		}
+		this.rabbitHunted = revealed;
+		const cardCodes = revealed.cards.map(cardStr);
+		this.handRabbitHunts.push({ handNo: this.handNo, cards: cardCodes });
+		this.emit('rabbit_hunt', {
+			seat,
+			street: STREET_LABELS[revealed.street],
+			cards: cardCodes
+		});
+		return revealed;
 	}
 
 	/** Rule 13.1: the seat to act checks if it can, otherwise folds. */
@@ -1289,7 +1604,7 @@ export class Table {
 		}
 	}
 
-	private afterChange(before: HandState | null, after: HandState): void {
+	private emitAction(before: HandState | null, after: HandState): void {
 		if (before !== null && after.actions.length > before.actions.length) {
 			const record = after.actions[after.actions.length - 1];
 			this.emit('action', {
@@ -1302,6 +1617,10 @@ export class Table {
 				pot: potTotal(after)
 			});
 		}
+	}
+
+	private afterChange(before: HandState | null, after: HandState): void {
+		this.emitAction(before, after);
 		const shown = before !== null ? before.board.length : 0;
 		if (after.board.length > shown) {
 			this.emit('board', {
@@ -1443,12 +1762,14 @@ export class Table {
 			}
 			if (player.sitOutNext) {
 				player.sitOutNext = false;
+				player.sitOutNextBb = false;
 				player.sittingOut = true;
 				const away = player.absentHands >= orbit;
 				player.absentHands = 0;
 				this.emit('sat_out', { seat, reason: away ? 'away' : 'asked' });
 			}
 		}
+		this.applySitOutNextBb();
 	}
 
 	/**
@@ -1489,8 +1810,11 @@ export class Table {
 
 	// Events
 
-	/** A note for the table's people with no change to its seats or hand (P11.6). */
-	note(kind: 'tournament_finished' | 'tournament_moved', data: EventData): void {
+	/** A note for the table's people with no change to its seats or hand (P11.6, P14.1). */
+	note(
+		kind: 'tournament_finished' | 'tournament_moved' | 'table_paused' | 'host_changed',
+		data: EventData
+	): void {
 		this.emit(kind, data);
 	}
 
@@ -1515,6 +1839,12 @@ export class Table {
 		const reveals = this.handReveals;
 		this.handReveals = [];
 		return reveals;
+	}
+
+	drainRabbitHunts(): HandRabbitHunt[] {
+		const hunts = this.handRabbitHunts;
+		this.handRabbitHunts = [];
+		return hunts;
 	}
 
 	drainDepartures(): Departure[] {

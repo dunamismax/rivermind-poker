@@ -83,6 +83,23 @@ function voluntaryShownOf(record: Record<string, unknown>, seatCount: number): n
 	return out;
 }
 
+/** Rabbit-hunted card codes recorded on a hand history document (P14.1, D-8). */
+function rabbitHuntCardsOf(record: Record<string, unknown>): number[] {
+	const raw = record.rabbit_hunt_cards;
+	if (!Array.isArray(raw)) return [];
+	const out: number[] = [];
+	for (const value of raw) {
+		if (typeof value === 'string') {
+			try {
+				out.push(card(value));
+			} catch {
+				// ignore malformed entries
+			}
+		}
+	}
+	return out;
+}
+
 /** A hand as the player in `seat` may see it: their cards and the hands shown, nothing mucked. */
 export function handDetail(played: PlayedHand, seat: number): p.HandDetail {
 	const state = replayRecord(played.record);
@@ -112,11 +129,14 @@ export function handDetail(played: PlayedHand, seat: number): p.HandDetail {
 		(found, n: string) => names.get(Number(n)) ?? found
 	);
 	// The deal's proof (P7.9) opens only what this viewer saw: their cards, the board
-	// dealt and the hands shown (including voluntary post-hand reveals, never mucked cards).
+	// dealt (including board 2 for Run It Twice and rabbit-hunted street cards, P14.1)
+	// and the hands shown (including voluntary post-hand reveals, never mucked cards).
 	const salts = recordSalts(played.record);
 	const visible = [
 		...(state.holeCards[seat] ?? []),
 		...state.board,
+		...(state.secondBoard ?? []),
+		...rabbitHuntCardsOf(played.record),
 		...[...shown].flatMap((s) => state.holeCards[s] ?? [])
 	];
 	const detail: p.HandDetail = {
@@ -148,6 +168,19 @@ export function handDetail(played: PlayedHand, seat: number): p.HandDetail {
 		text
 	};
 	if (salts !== null) detail.deal = dealProof(state.deck, salts, visible);
+	if (state.secondBoard !== undefined) detail.second_board = toCards(state.secondBoard);
+	if (result.runs && result.runs.length === 2) {
+		detail.runs = result.runs.map((run) => ({
+			board: toCards(run.board),
+			pots: run.pots.map((pot) => ({
+				amount: pot.amount,
+				eligible: [...pot.eligible],
+				winners: [...pot.winners],
+				shares: [...pot.shares]
+			})),
+			winnings: [...run.winnings]
+		}));
+	}
 	return detail;
 }
 
@@ -194,7 +227,8 @@ export function tableSummary(
 		hold: yourHold(table, playerId),
 		waitlist_position: table.waitlistPosition(playerId),
 		blocked: players.some(([, player]) => blocks.has(player.playerId)),
-		...(runner.tournament !== null ? { tournament: tournamentInfo(runner, playerId) } : {})
+		...(runner.tournament !== null ? { tournament: tournamentInfo(runner, playerId) } : {}),
+		...(config.ante > 0 ? { ante: config.ante } : {})
 	};
 }
 
@@ -420,7 +454,11 @@ const actions = (state: HandState): p.ActionRecord[] =>
  * Everything one player may see at a table: their own hole cards, the cards
  * shown at showdown and public information, never another seat's hidden cards.
  */
-export function tableView(runner: TableRunner, playerId: string): p.TableView {
+export function tableView(
+	runner: TableRunner,
+	playerId: string,
+	minBuyInForYou?: number
+): p.TableView {
 	const table = runner.table;
 	const config = table.config;
 	const youSeat = table.seatOf(playerId);
@@ -431,6 +469,13 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 	const shown = new Set(shownList);
 	const muckedList = table.effectiveMucked();
 	const voluntary = runner.options.voluntaryMucking;
+	const privateHostId =
+		runner.options.privateHostControls &&
+		runner.private &&
+		runner.tournament === null &&
+		runner.practice === null
+			? runner.hostId
+			: null;
 	const seats: (p.SeatInfo | null)[] = table.seats.map((player, seat) => {
 		if (player === null) return null;
 		const dealt =
@@ -460,7 +505,9 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 			connected: player.connected,
 			has_cards: hasCards,
 			cards,
-			...(voluntary && dealt && table.isSeatMucked(seat) ? { mucked: true } : {})
+			...(voluntary && dealt && table.isSeatMucked(seat) ? { mucked: true } : {}),
+			...(player.sitOutNextBb ? { sit_out_next_bb: true } : {}),
+			...(privateHostId !== null && player.playerId === privateHostId ? { host: true } : {})
 		};
 	});
 	let handInfo: p.HandInfo | null = null;
@@ -484,7 +531,21 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 				winnings: [...result.winnings],
 				net: hand.stacks.map((stack, s) =>
 					hand.dealtIn[s] ? stack - (hand.startingStacks[s] ?? 0) : 0
-				)
+				),
+				...(result.runs && result.runs.length === 2
+					? {
+							runs: result.runs.map((run) => ({
+								board: toCards(run.board),
+								pots: run.pots.map((pot) => ({
+									amount: pot.amount,
+									eligible: [...pot.eligible],
+									winners: [...pot.winners],
+									shares: [...pot.shares]
+								})),
+								winnings: [...run.winnings]
+							}))
+						}
+					: {})
 			};
 		}
 		handInfo = {
@@ -503,6 +564,26 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 		};
 		const commitment = runner.commitment;
 		if (commitment !== null) handInfo.commitment = commitment;
+		if (hand.secondBoard !== undefined) handInfo.second_board = toCards(hand.secondBoard);
+		if (table.runItTwiceVote !== null) {
+			const vote = table.runItTwiceVote;
+			handInfo.run_it_twice_vote = {
+				seats: [...vote.seats],
+				accepted: vote.seats.filter((s) => vote.votes[s] === true),
+				deadline: vote.deadline,
+				can_vote:
+					youSeat !== null &&
+					vote.seats.includes(youSeat) &&
+					table.handPlayers[youSeat] === playerId &&
+					!Object.hasOwn(vote.votes, youSeat)
+			};
+		}
+		if (table.rabbitHunted !== null) {
+			handInfo.rabbit_hunt = {
+				street: STREET_LABELS[table.rabbitHunted.street],
+				cards: toCards(table.rabbitHunted.cards)
+			};
+		}
 	}
 	const turn = inProgress ? table.turn : null;
 	let legal: p.Legal | null = null;
@@ -531,7 +612,9 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 			min_buy_in: config.minBuyIn,
 			max_buy_in: config.maxBuyIn,
 			action_seconds: config.actionSeconds,
-			time_bank_seconds: config.timeBankSeconds
+			time_bank_seconds: config.timeBankSeconds,
+			...(table.allowRunItTwice ? { allow_run_it_twice: true } : {}),
+			...(table.allowRabbitHunt ? { allow_rabbit_hunt: true } : {})
 		},
 		seats,
 		hand: handInfo,
@@ -555,7 +638,22 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 			pending_rebuy: you?.pendingRebuy ?? 0,
 			sitting_out: you?.sittingOut ?? false,
 			sitting_out_next: you?.sitOutNext ?? false,
-			...(voluntary && table.canShowCards(playerId) ? { can_show: true, can_muck: true } : {})
+			...(voluntary && table.canShowCards(playerId) ? { can_show: true, can_muck: true } : {}),
+			...(you?.sitOutNextBb ? { sit_out_next_bb: true } : {}),
+			...(you?.autoRebuy
+				? {
+						auto_rebuy: {
+							mode: you.autoRebuy.mode,
+							target: you.autoRebuy.target,
+							threshold: you.autoRebuy.threshold
+						}
+					}
+				: {}),
+			...(minBuyInForYou !== undefined && minBuyInForYou > config.minBuyIn
+				? { min_buy_in_for_you: minBuyInForYou }
+				: {}),
+			...(privateHostId !== null && privateHostId === playerId ? { host: true } : {}),
+			...(table.canRabbitHunt(playerId) ? { can_rabbit_hunt: true } : {})
 		},
 		private: runner.private,
 		invite: runner.invite,
@@ -563,7 +661,8 @@ export function tableView(runner: TableRunner, playerId: string): p.TableView {
 		waitlist: table.waitlist.length,
 		practice: runner.practice !== null,
 		...(runner.setup !== null ? { setup: runner.setup } : {}),
-		...(runner.tournament !== null ? { tournament: tournamentInfo(runner, playerId) } : {})
+		...(runner.tournament !== null ? { tournament: tournamentInfo(runner, playerId) } : {}),
+		...(runner.hostPaused ? { paused: true } : {})
 	};
 }
 
@@ -639,6 +738,22 @@ export function tableEvents(events: readonly TableEvent[]): p.TableEvent[] {
 				break;
 			case 'cards_shown':
 				out.cards = (data.cards as string[]).map((c) => toCard(card(c)));
+				break;
+			case 'rabbit_hunt':
+				out.street = data.street;
+				out.cards = (data.cards as string[]).map((c) => toCard(card(c)));
+				break;
+			case 'run_it_twice_resolved':
+				out.reason = data.accepted ? 'accepted' : 'declined';
+				if (Array.isArray(data.second_board)) {
+					out.cards = (data.second_board as string[]).map((c) => toCard(card(c)));
+				}
+				break;
+			case 'host_changed':
+				out.name = data.name;
+				break;
+			case 'table_paused':
+				out.reason = data.paused ? 'paused' : 'resumed';
 				break;
 		}
 		return out;

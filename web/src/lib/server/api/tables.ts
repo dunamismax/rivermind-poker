@@ -95,7 +95,7 @@ import { publicRef, sameText } from './auth.ts';
 import { HttpError, RequestError } from './errors.ts';
 import type { PlayerRecord } from './players.ts';
 import { PROTOCOL_VERSION } from './protocol.ts';
-import { REACTIONS, type Reaction, type RelationKind } from './safety.ts';
+import { handleAllowed, REACTIONS, type Reaction, type RelationKind } from './safety.ts';
 import { PRACTICE_BLINDS, sizes, STAKES, type Site } from './site.ts';
 import { normalizePublicRef } from './notes.ts';
 import { clubGameNotice, turnNotice, waitlistSeatReadyNotice } from './push.ts';
@@ -137,6 +137,18 @@ export const IDLE_CLOSED = 'The table closed after six hours without anyone usin
 export const OWNER_CLOSED = 'The owner closed this table.';
 /** What a player removed from a seat by a moderator is told (P12.3). */
 export const OWNER_KICKED = 'A moderator removed you from this table.';
+/** What a player removed from a private table by its host is told (P14.1). */
+export const HOST_KICKED = 'The table host removed you from this table.';
+/** Buy-in depth tiers allowed on public cash tables (P13.3). */
+export const PUBLIC_MAX_BUY_IN_BBS = [100, 200] as const;
+/** Action clock durations (seconds) selectable on private home-game tables (P14.1). */
+export const PRIVATE_ACTION_SECONDS = [15, 20, 30, 45, 60] as const;
+/** Time bank reserves (seconds) selectable on private home-game tables (P14.1). */
+export const PRIVATE_TIME_BANK_SECONDS = [0, 30, 60] as const;
+/** Public cash-table rat-holing guard duration: 30 minutes (P13.3, D-41). */
+export const RAT_HOLE_WINDOW_SECONDS = 30 * 60;
+/** Maximum character length for custom private table names (P14.1). */
+export const MAX_TABLE_NAME_LENGTH = 48;
 /** What a suspended player is told when trying to play, connect or write (P12.3). */
 export const ACCOUNT_SUSPENDED = 'This account is suspended.';
 /** What a practice table closed to make room for another says (P6A.5). */
@@ -227,6 +239,8 @@ export interface TablesOptions {
 	maxPractice?: number;
 	/** A shared table no person uses closes after this long (six hours, `TABLE_IDLE_SECONDS`). */
 	idleSeconds?: number;
+	/** Public cash-table rat-holing cooldown in seconds (30 minutes, `RAT_HOLE_WINDOW_SECONDS`, P13.3). */
+	ratHoleSeconds?: number;
 	/** With a store, tables are saved after every change and restored at start-up. */
 	store?: TableStorage | null;
 	/** Makes table ids and invite codes; tests pass fixed ones. */
@@ -275,8 +289,11 @@ export class Tables {
 	readonly maxTables: number;
 	readonly maxPractice: number;
 	readonly idleSeconds: number;
+	readonly ratHoleSeconds: number;
 	readonly store: TableStorage | null;
 	readonly manager: TableManager;
+	/** Public cash-table rat-holing memory: `${tableId}\n${playerId}` -> last cash-out stack & time (P13.3, D-41). */
+	private readonly ratHole = new Map<string, { stack: number; at: number }>();
 	/** (table id, player id) -> open sockets following that table. */
 	private readonly watchers = new Map<string, number>();
 	readonly connections = new Set<Connection>();
@@ -324,6 +341,7 @@ export class Tables {
 		this.maxTables = options.maxTables ?? 200;
 		this.maxPractice = options.maxPractice ?? 300;
 		this.idleSeconds = options.idleSeconds ?? TABLE_IDLE_SECONDS;
+		this.ratHoleSeconds = options.ratHoleSeconds ?? RAT_HOLE_WINDOW_SECONDS;
 		this.store = options.store ?? null;
 		this.inviteCodes = options.inviteCodes ?? (() => randomBytes(12).toString('base64url'));
 		this.onTable = options.onTable ?? null;
@@ -648,6 +666,11 @@ export class Tables {
 	}
 
 	private setup(runner: TableRunner): void {
+		// Record public cash-table cash-out stacks before saver/cashOut drains departures (P13.3, D-41).
+		runner.beforePublish.push((r) => this.recordRatHole(r));
+		if (runner.practice === null && runner.tournament === null) {
+			runner.autoRebuyHook = (r) => this.runAutoRebuy(r);
+		}
 		if (this.store !== null) {
 			// Pays departing chips in the same transaction as the save.
 			const saver = new TableSaver(this.store, this.log);
@@ -660,6 +683,87 @@ export class Tables {
 		runner.listeners.push((r, events) => this.watchTable(r, events));
 		this.voice?.watch(runner);
 		this.onTable?.(runner);
+	}
+
+	/**
+	 * Remember cash-out stacks for 30 minutes on public cash tables (P13.3, D-41).
+	 * Strictly NEVER applied to private, practice, or tournament tables.
+	 */
+	private recordRatHole(runner: TableRunner): void {
+		if (
+			this.ratHoleSeconds <= 0 ||
+			runner.private ||
+			runner.practice !== null ||
+			runner.tournament !== null
+		) {
+			return;
+		}
+		const now = this.options.clock.now();
+		for (const d of runner.table.departures) {
+			if (!d.left || d.bot) continue;
+			this.ratHole.set(`${runner.tableId}\n${d.playerId}`, { stack: d.chips, at: now });
+		}
+	}
+
+	/**
+	 * Minimum buy-in required for `playerId` at `runner`, accounting for the 30-minute
+	 * public cash-table rat-holing guard (P13.3, D-41). Private/practice tables always
+	 * return `config.minBuyIn`.
+	 */
+	minimumBuyInFor(playerId: string, runner: TableRunner): number {
+		const config = runner.table.config;
+		if (runner.private || runner.practice !== null || runner.tournament !== null) {
+			return config.minBuyIn;
+		}
+		const key = `${runner.tableId}\n${playerId}`;
+		const record = this.ratHole.get(key);
+		if (record === undefined) return config.minBuyIn;
+		if (this.options.clock.now() - record.at >= this.ratHoleSeconds) {
+			this.ratHole.delete(key);
+			return config.minBuyIn;
+		}
+		return Math.max(config.minBuyIn, Math.min(record.stack, config.maxBuyIn));
+	}
+
+	/**
+	 * Server-authoritative cash-table auto-top-up between hands (P13.3, D-1).
+	 * Debits the player's play-chip wallet and applies a standard `rebuy` (refunding if
+	 * refused), strictly respecting wallet balance and buy-in bounds.
+	 */
+	private async runAutoRebuy(runner: TableRunner): Promise<void> {
+		if (runner.closed || runner.practice !== null || runner.tournament !== null) return;
+		if (runner.table.handInProgress) return;
+		const config = runner.table.config;
+		for (const [seat, player] of runner.table.players()) {
+			if (player.bot !== null) continue;
+			const need = runner.table.autoRebuyNeeded(seat);
+			if (need <= 0) continue;
+			const balance = await this.site.wallet.balance(player.playerId);
+			const amount = Math.min(need, balance);
+			if (amount <= 0 || player.stack + amount < config.minBuyIn) {
+				runner.markAutoRebuyAttempted(player.playerId);
+				continue;
+			}
+			try {
+				await this.payIn(player.playerId, amount, 'rebuy', runner.tableId);
+			} catch (error) {
+				if (error instanceof RequestError) {
+					runner.markAutoRebuyAttempted(player.playerId);
+					continue;
+				}
+				throw error;
+			}
+			try {
+				await runner.rebuy(player.playerId, amount);
+			} catch (error) {
+				await this.refund(player.playerId, amount, runner.tableId);
+				if (error instanceof TableError) {
+					runner.markAutoRebuyAttempted(player.playerId);
+					continue;
+				}
+				throw error;
+			}
+		}
 	}
 
 	/** Without a database: pay departing chips back to the wallets (practice chips stay at the table). */
@@ -682,6 +786,7 @@ export class Tables {
 	private rememberHands(runner: TableRunner): void {
 		const archive = this.site.memoryHands;
 		if (archive === null) return;
+		const houseRules = runner.table.allowRunItTwice || runner.table.allowRabbitHunt;
 		for (const finished of runner.table.finished) {
 			archive.add(
 				runner.tableId,
@@ -690,11 +795,15 @@ export class Tables {
 				runner.practice !== null,
 				this.site.clock(),
 				runner.tournament !== null,
-				runner.clubId
+				runner.clubId,
+				houseRules
 			);
 		}
 		for (const reveal of runner.table.handReveals) {
 			archive.reveal(runner.tableId, reveal.handNo, reveal.shown);
+		}
+		for (const hunt of runner.table.handRabbitHunts) {
+			archive.rabbitHunt(runner.tableId, hunt.handNo, hunt.cards);
 		}
 	}
 
@@ -956,20 +1065,34 @@ export class Tables {
 	}
 
 	/** The buy-in asked for, or as much of the maximum as the wallet holds. */
-	async buyInFor(playerId: string, config: TableConfig, requested: number | null): Promise<number> {
+	async buyInFor(
+		playerId: string,
+		config: TableConfig,
+		requested: number | null,
+		minRequired: number = config.minBuyIn
+	): Promise<number> {
+		const low = Math.max(config.minBuyIn, minRequired);
+		const ratHoled = low > config.minBuyIn;
 		if (requested === null) {
 			const balance = await this.site.wallet.balance(playerId);
 			const buyIn = Math.min(config.maxBuyIn, balance);
-			if (buyIn < config.minBuyIn) {
+			if (buyIn < low) {
 				throw new HttpError(
 					400,
-					`You have ${commas(balance)} chips; this table needs at least ${commas(config.minBuyIn)}.`
+					ratHoled
+						? `You recently cashed out of this table; returning within 30 minutes requires at least ${commas(low)} chips (you have ${commas(balance)}).`
+						: `You have ${commas(balance)} chips; this table needs at least ${commas(config.minBuyIn)}.`
 				);
 			}
 			return buyIn;
 		}
-		if (!(config.minBuyIn <= requested && requested <= config.maxBuyIn)) {
-			throw new HttpError(400, `buy_in must be ${config.minBuyIn} to ${config.maxBuyIn}`);
+		if (!(low <= requested && requested <= config.maxBuyIn)) {
+			throw new HttpError(
+				400,
+				ratHoled
+					? `Returning to this public table within 30 minutes requires buying in for at least ${commas(low)} chips (up to ${commas(config.maxBuyIn)}).`
+					: `buy_in must be ${config.minBuyIn} to ${config.maxBuyIn}`
+			);
 		}
 		return requested;
 	}
@@ -1015,10 +1138,22 @@ export class Tables {
 		return null;
 	}
 
+	/** Normalize a user-supplied bot kind (`easy` -> `heuristic`). */
+	private normalizeBotKind(kind: string): string {
+		return kind === 'easy' ? 'heuristic' : kind;
+	}
+
 	/** Start a table with the player in seat 0. Resolves to its id, the seat and any invite code. */
 	async createTable(
 		player: PlayerRecord,
-		request: Required<p.NewTableRequest> & { club_id?: string | null }
+		request: p.NewTableRequest & {
+			seats: number;
+			bots: string | null;
+			big_blind: number;
+			buy_in: number | null;
+			private: boolean;
+			club_id?: string | null;
+		}
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		this.checkSeatedLimit(player.playerId);
@@ -1031,46 +1166,192 @@ export class Tables {
 			}
 			clubTag = club.tag;
 		}
+		const isPrivate = request.private || clubId !== null;
+		const allowRunItTwice = request.allow_run_it_twice === true;
+		const allowRabbitHunt = request.allow_rabbit_hunt === true;
+		const customName = request.name ?? null;
+		const customSmallBlind = request.small_blind ?? null;
+		const customActionSeconds = request.action_seconds ?? null;
+		const customTimeBankSeconds = request.time_bank_seconds ?? null;
+		const rawSeatBots = request.seat_bots ?? null;
+
+		if (!isPrivate) {
+			if (allowRunItTwice) {
+				throw new HttpError(400, 'Run It Twice is available on private tables only.');
+			}
+			if (allowRabbitHunt) {
+				throw new HttpError(400, 'Rabbit Hunting is available on private tables only.');
+			}
+			if (customName !== null) {
+				throw new HttpError(400, 'Custom table names are available on private tables only.');
+			}
+			if (customSmallBlind !== null) {
+				throw new HttpError(400, 'Custom blinds are available on private tables only.');
+			}
+			if (customActionSeconds !== null) {
+				throw new HttpError(400, 'Custom action clocks are available on private tables only.');
+			}
+			if (customTimeBankSeconds !== null) {
+				throw new HttpError(400, 'Custom time banks are available on private tables only.');
+			}
+			if (rawSeatBots !== null) {
+				throw new HttpError(400, 'Per-seat bot mixes are available on private tables only.');
+			}
+		}
+
 		const kinds = Object.keys(this.bots);
-		if (request.bots !== null && !Object.hasOwn(this.bots, request.bots)) {
+		const defaultBot = request.bots !== null ? this.normalizeBotKind(request.bots) : null;
+		if (defaultBot !== null && !Object.hasOwn(this.bots, defaultBot)) {
 			throw new HttpError(400, `bots must be one of ${pythonList([...kinds].sort())} or null`);
 		}
-		if (request.bots !== null && !this.site.botPlays(request.bots, request.seats)) {
+		if (defaultBot !== null && !this.site.botPlays(defaultBot, request.seats)) {
 			throw new HttpError(
 				400,
-				`${BOT_LABELS[request.bots] ?? request.bots} plays only at tables of ${sizes(this.site.trained[request.bots]?.seats ?? [])} seats`
+				`${BOT_LABELS[defaultBot] ?? defaultBot} plays only at tables of ${sizes(this.site.trained[defaultBot]?.seats ?? [])} seats`
 			);
 		}
-		const stakes = STAKES.find(([, big]) => big === request.big_blind);
-		if (stakes === undefined) {
-			const bigs = STAKES.map(([, big]) => big).sort((a, b) => a - b);
-			throw new HttpError(400, `big_blind must be one of ${pythonList(bigs)}`);
+
+		// Per-seat bot mix validation (private tables only, P14.1).
+		let seatBots: (string | null)[] | null = null;
+		if (rawSeatBots !== null) {
+			if (rawSeatBots.length > request.seats) {
+				throw new HttpError(
+					400,
+					`seat_bots cannot have more entries than seats (${request.seats})`
+				);
+			}
+			if (rawSeatBots[0] !== null && rawSeatBots[0] !== undefined) {
+				throw new HttpError(400, 'Seat 1 is reserved for the table host.');
+			}
+			seatBots = new Array<string | null>(request.seats).fill(null);
+			for (let s = 1; s < rawSeatBots.length; s++) {
+				const raw = rawSeatBots[s];
+				if (raw === null || raw === undefined) continue;
+				const kind = this.normalizeBotKind(raw);
+				if (!Object.hasOwn(this.bots, kind)) {
+					throw new HttpError(
+						400,
+						`seat_bots[${s}] must be one of ${pythonList([...kinds].sort())} or null`
+					);
+				}
+				if (!this.site.botPlays(kind, request.seats)) {
+					throw new HttpError(
+						400,
+						`${BOT_LABELS[kind] ?? kind} plays only at tables of ${sizes(this.site.trained[kind]?.seats ?? [])} seats`
+					);
+				}
+				seatBots[s] = kind;
+			}
 		}
+
+		// Stakes & ante validation (P13.3, P14.1).
+		let smallBlind: number;
+		const bigBlind = request.big_blind;
+		if (!isPrivate) {
+			const stakes = STAKES.find(([, big]) => big === bigBlind);
+			if (stakes === undefined) {
+				const bigs = STAKES.map(([, big]) => big).sort((a, b) => a - b);
+				throw new HttpError(400, `big_blind must be one of ${pythonList(bigs)}`);
+			}
+			smallBlind = stakes[0];
+		} else {
+			if (!Number.isInteger(bigBlind) || bigBlind < 2 || bigBlind > 10_000) {
+				throw new HttpError(400, 'big_blind must be between 2 and 10,000 chips.');
+			}
+			const knownStakes = STAKES.find(([, big]) => big === bigBlind);
+			smallBlind = customSmallBlind ?? knownStakes?.[0] ?? Math.max(1, Math.floor(bigBlind / 2));
+			if (!Number.isInteger(smallBlind) || smallBlind < 1 || smallBlind > bigBlind) {
+				throw new HttpError(400, 'small_blind must be between 1 and big_blind.');
+			}
+		}
+		const ante = request.ante ?? 0;
+		if (!Number.isInteger(ante) || ante < 0 || ante > bigBlind) {
+			throw new HttpError(400, `ante must be between 0 and ${bigBlind} chips.`);
+		}
+
+		// Buy-in depth tier (P13.3: 100 or 200 BB on public; P14.1: 40..200 BB on private).
+		const maxBuyInBb = request.max_buy_in_bb ?? 100;
+		if (!isPrivate) {
+			if (!(PUBLIC_MAX_BUY_IN_BBS as readonly number[]).includes(maxBuyInBb)) {
+				throw new HttpError(
+					400,
+					`max_buy_in_bb must be one of ${pythonList([...PUBLIC_MAX_BUY_IN_BBS])}`
+				);
+			}
+		} else if (!Number.isInteger(maxBuyInBb) || maxBuyInBb < 40 || maxBuyInBb > 200) {
+			throw new HttpError(400, 'max_buy_in_bb must be between 40 and 200.');
+		}
+
+		// Custom clock settings (private tables only, P14.1).
+		const actionSeconds = customActionSeconds ?? 20;
+		if (
+			customActionSeconds !== null &&
+			!(PRIVATE_ACTION_SECONDS as readonly number[]).includes(actionSeconds)
+		) {
+			throw new HttpError(
+				400,
+				`action_seconds must be one of ${pythonList([...PRIVATE_ACTION_SECONDS])}`
+			);
+		}
+		const timeBankSeconds = customTimeBankSeconds ?? 30;
+		if (
+			customTimeBankSeconds !== null &&
+			!(PRIVATE_TIME_BANK_SECONDS as readonly number[]).includes(timeBankSeconds)
+		) {
+			throw new HttpError(
+				400,
+				`time_bank_seconds must be one of ${pythonList([...PRIVATE_TIME_BANK_SECONDS])}`
+			);
+		}
+
+		// Custom private table name validation (profanity-filtered via handleAllowed, P14.1).
+		let resolvedCustomName: string | null = null;
+		if (customName !== null) {
+			const trimmed = customName.trim();
+			if (trimmed.length < 1 || [...trimmed].length > MAX_TABLE_NAME_LENGTH) {
+				throw new HttpError(400, `Table name must be 1 to ${MAX_TABLE_NAME_LENGTH} characters.`);
+			}
+			if (!handleAllowed(trimmed)) {
+				throw new HttpError(400, 'That table name is not allowed.');
+			}
+			resolvedCustomName = trimmed;
+		}
+
 		const config = tableConfig({
 			seatCount: request.seats,
-			smallBlind: stakes[0],
-			bigBlind: request.big_blind
+			smallBlind,
+			bigBlind,
+			ante,
+			maxBuyIn: maxBuyInBb * bigBlind,
+			actionSeconds,
+			timeBankSeconds
 		});
 		const buyIn = await this.buyInFor(player.playerId, config, request.buy_in);
 		this.makeRoom(false);
-		const baseName =
-			request.bots === null
+		const fill = seatBots !== null ? null : defaultBot;
+		const defaultBaseName =
+			fill === null
 				? `${request.seats}-seat table`
-				: request.bots === 'lifelike'
-					? `${request.seats}-seat table with ${BOT_LABELS[request.bots]} bots`
-					: `${request.seats}-seat table with ${BOT_LABELS[request.bots] ?? request.bots}s`;
+				: fill === 'lifelike'
+					? `${request.seats}-seat table with ${BOT_LABELS[fill]} bots`
+					: `${request.seats}-seat table with ${BOT_LABELS[fill] ?? fill}s`;
+		const baseName = resolvedCustomName ?? defaultBaseName;
 		const name = clubTag ? `[${clubTag}] ${baseName}` : baseName;
-		const isPrivate = request.private || clubId !== null;
 		const invite = isPrivate ? this.inviteCodes() : null;
 		const runner = this.manager.create(config, {
 			name,
 			lobby: {
-				fill: request.bots,
+				fill,
 				private: isPrivate,
 				invite,
+				...(isPrivate ? { host_id: player.playerId } : {}),
 				...(clubId !== null ? { club_id: clubId } : {})
 			}
 		});
+		if (isPrivate) {
+			runner.table.allowRunItTwice = allowRunItTwice;
+			runner.table.allowRabbitHunt = allowRabbitHunt;
+		}
 		try {
 			await this.payIn(player.playerId, buyIn, 'buy_in', runner.tableId);
 		} catch (error) {
@@ -1080,8 +1361,13 @@ export class Tables {
 		}
 		try {
 			// Bots first: with requirePerson, nothing is dealt until the person sits.
-			if (request.bots !== null) {
-				for (let seat = 1; seat < request.seats; seat++) await runner.seatBot(seat, request.bots);
+			if (seatBots !== null) {
+				for (let seat = 1; seat < request.seats; seat++) {
+					const kind = seatBots[seat];
+					if (kind !== null) await runner.seatBot(seat, kind);
+				}
+			} else if (fill !== null) {
+				for (let seat = 1; seat < request.seats; seat++) await runner.seatBot(seat, fill);
 			}
 			await runner.sit(0, player.playerId, player.handle, buyIn);
 		} catch (error) {
@@ -1093,6 +1379,89 @@ export class Tables {
 			void this.notifyClubGameOpened(clubId, player.playerId, runner.tableId, name);
 		}
 		return { tableId: runner.tableId, seat: 0, invite };
+	}
+
+	/** Live private-table host control: pause or resume dealing between hands (P14.1). */
+	async hostPause(playerId: string, tableId: string, paused: boolean): Promise<void> {
+		const runner = this.runner(tableId);
+		await runner.setHostPaused(playerId, paused);
+	}
+
+	/** Live private-table host control: add, swap, or remove (null) a bot in `seat` (P14.1). */
+	async hostManageBot(
+		playerId: string,
+		tableId: string,
+		seat: number,
+		bot: string | null
+	): Promise<void> {
+		const runner = this.runner(tableId);
+		let resolved: string | null = null;
+		if (bot !== null) {
+			resolved = this.normalizeBotKind(bot);
+			if (!Object.hasOwn(this.bots, resolved)) {
+				const kinds = Object.keys(this.bots).sort();
+				throw new RequestError('bad_request', `bot must be one of ${pythonList(kinds)} or null`);
+			}
+			if (!this.site.botPlays(resolved, runner.table.config.seatCount)) {
+				throw new RequestError(
+					'bad_request',
+					`${BOT_LABELS[resolved] ?? resolved} plays only at tables of ${sizes(this.site.trained[resolved]?.seats ?? [])} seats`
+				);
+			}
+		}
+		await runner.hostManageBot(playerId, seat, resolved);
+	}
+
+	/**
+	 * Live private-table host control: kick a seated human player cleanly (P14.1).
+	 * Between hands they leave immediately and their chips return to their wallet;
+	 * mid-hand they are marked leaving, folded on turn, and paid back when the hand finishes.
+	 */
+	async hostKick(
+		hostPlayerId: string,
+		tableId: string,
+		seat: number
+	): Promise<{ tableId: string; seat: number; playerId: string; name: string; deferred: boolean }> {
+		const runner = this.runner(tableId);
+		if (!runner.private || runner.practice !== null || runner.tournament !== null) {
+			throw new RequestError('bad_request', 'only private cash tables support host kicks');
+		}
+		if (runner.hostId !== hostPlayerId) {
+			throw new RequestError('bad_request', 'only the table host can kick players');
+		}
+		if (!Number.isInteger(seat) || seat < 0 || seat >= runner.table.config.seatCount) {
+			throw new RequestError('unknown_seat', `there is no seat ${String(seat)}`);
+		}
+		const occupant = runner.table.seats[seat];
+		if (occupant === null) {
+			throw new RequestError('not_seated', `S${seat} is empty`);
+		}
+		if (occupant.bot !== null) {
+			throw new RequestError('bad_request', 'use bot controls to remove a bot');
+		}
+		if (occupant.playerId === hostPlayerId) {
+			throw new RequestError('bad_request', 'you cannot kick yourself; leave the table instead');
+		}
+		const targetId = occupant.playerId;
+		const name = occupant.name;
+		try {
+			await runner.leave(targetId);
+		} catch (error) {
+			if (!(error instanceof TableError && error.code === 'not_seated')) throw error;
+		}
+		const deferred = runner.table.seatOf(targetId) !== null;
+		for (const connection of [...this.connections]) {
+			if (connection.playerId !== targetId || !connection.tables.has(tableId)) continue;
+			connection.send({
+				type: 'error',
+				code: 'bad_request',
+				message: HOST_KICKED,
+				table_id: tableId
+			});
+			await this.unfollow(connection, tableId);
+			connection.send({ type: 'left_table', table_id: tableId });
+		}
+		return { tableId, seat, playerId: targetId, name, deferred };
 	}
 
 	/** Send opt-in `push_settings.club` notifications to other members of a club (P14.3). */
@@ -1918,15 +2287,23 @@ export class Tables {
 		seats: number | null,
 		bigBlind: number | null,
 		openOnly: boolean,
-		blocks: ReadonlySet<string> = new Set()
+		blocks: ReadonlySet<string> = new Set(),
+		filters: { maxBuyInBb?: number | null; ante?: boolean | null } = {}
 	): p.TableSummary[] {
 		const summaries: p.TableSummary[] = [];
+		const maxBuyInBb = filters.maxBuyInBb ?? null;
+		const anteFilter = filters.ante ?? null;
 		for (const runner of this.openTables()) {
 			if (runner.practice !== null || (runner.private && !runner.isMember(playerId))) continue;
 			if (runner.tournament !== null) continue; // listed by listTournaments (P11.6)
 			const config = runner.table.config;
 			if (seats !== null && config.seatCount !== seats) continue;
 			if (bigBlind !== null && config.bigBlind !== bigBlind) continue;
+			if (maxBuyInBb !== null && Math.round(config.maxBuyIn / config.bigBlind) !== maxBuyInBb) {
+				continue;
+			}
+			if (anteFilter === true && config.ante <= 0) continue;
+			if (anteFilter === false && config.ante > 0) continue;
 			const summary = tableSummary(runner, playerId, blocks);
 			if (openOnly && !(summary.free_seats || summary.bot_seats)) continue;
 			summaries.push(summary);
@@ -2094,7 +2471,10 @@ export class Tables {
 		) {
 			throw new HttpError(409, 'You cannot sit at that table.');
 		}
-		const amount = holdOnly ? null : await this.buyInFor(playerId, runner.table.config, buyIn);
+		const minRequired = this.minimumBuyInFor(playerId, runner);
+		const amount = holdOnly
+			? null
+			: await this.buyInFor(playerId, runner.table.config, buyIn, minRequired);
 		let held: { seat: number; ready: boolean };
 		try {
 			held = await runner.reserve(playerId, player.handle, seat);
@@ -2147,8 +2527,9 @@ export class Tables {
 			if (!mine && !(table.freeSeats().length || table.botSeats().length)) continue;
 			if (table.players().some(([, other]) => blocks.has(other.playerId))) continue;
 			const buyIn = request.buy_in;
-			if (buyIn !== null && !(config.minBuyIn <= buyIn && buyIn <= config.maxBuyIn)) continue;
-			if ((buyIn || config.minBuyIn) > balance) continue;
+			const minRequired = this.minimumBuyInFor(playerId, runner);
+			if (buyIn !== null && !(minRequired <= buyIn && buyIn <= config.maxBuyIn)) continue;
+			if ((buyIn || minRequired) > balance) continue;
 			const now = table.freeSeats().length > 0 || table.botSeats().some((s) => !table.inHand(s));
 			candidates.push({ key: [Number(mine), table.people(), Number(now)], runner });
 		}
@@ -2197,11 +2578,13 @@ export class Tables {
 			throw new HttpError(409, 'You cannot sit at that table.');
 		}
 		const balance = await this.site.wallet.balance(player.playerId);
-		const minimum = runner.table.config.minBuyIn;
+		const minimum = this.minimumBuyInFor(player.playerId, runner);
 		if (balance < minimum) {
 			throw new HttpError(
 				400,
-				`You have ${commas(balance)} chips; this table needs at least ${commas(minimum)}.`
+				minimum > runner.table.config.minBuyIn
+					? `You recently cashed out of this table; returning within 30 minutes requires at least ${commas(minimum)} chips (you have ${commas(balance)}).`
+					: `You have ${commas(balance)} chips; this table needs at least ${commas(minimum)}.`
 			);
 		}
 		try {
@@ -2353,6 +2736,9 @@ export class Tables {
 		for (const key of [...this.watchers.keys()]) {
 			if (key.startsWith(prefix)) this.watchers.delete(key);
 		}
+		for (const key of [...this.ratHole.keys()]) {
+			if (key.startsWith(prefix)) this.ratHole.delete(key);
+		}
 		if (runner !== null && runner.practice !== null) {
 			if (this.practice.get(runner.practice) === tableId) this.practice.delete(runner.practice);
 		}
@@ -2435,10 +2821,11 @@ export class Tables {
 		playerId: string,
 		events: readonly TableEvent[] = []
 	): p.TableMessage {
+		const minBuyIn = this.minimumBuyInFor(playerId, runner);
 		return {
 			type: 'table',
 			table_id: runner.tableId,
-			view: tableView(runner, playerId),
+			view: tableView(runner, playerId, minBuyIn),
 			events: tableEvents(events)
 		};
 	}
@@ -2557,6 +2944,15 @@ export class Tables {
 				if (runner.table.players().some(([, other]) => blocks.has(other.playerId))) {
 					throw new RequestError('bad_request', 'You cannot sit at that table.');
 				}
+				const minRequired = this.minimumBuyInFor(playerId, runner);
+				if (message.buy_in < minRequired) {
+					throw new RequestError(
+						'bad_buy_in',
+						minRequired > runner.table.config.minBuyIn
+							? `Returning to this public table within 30 minutes requires buying in for at least ${commas(minRequired)} chips.`
+							: `the stack after buying in must be ${runner.table.config.minBuyIn} to ${runner.table.config.maxBuyIn} chips`
+					);
+				}
 				await this.payIn(playerId, message.buy_in, 'buy_in', tableId);
 				try {
 					await runner.sit(message.seat, playerId, connection.name, message.buy_in);
@@ -2578,8 +2974,34 @@ export class Tables {
 			case 'sit_out':
 				await runner.sitOut(playerId);
 				break;
+			case 'sit_out_next_bb':
+				await runner.setSitOutNextBb(playerId, message.enabled);
+				break;
 			case 'sit_in':
 				await runner.sitIn(playerId);
+				break;
+			case 'set_auto_rebuy':
+				await runner.setAutoRebuy(
+					playerId,
+					message.mode,
+					message.target ?? null,
+					message.threshold ?? null
+				);
+				break;
+			case 'host_pause':
+				await this.hostPause(playerId, tableId, message.paused);
+				break;
+			case 'host_bot':
+				await this.hostManageBot(playerId, tableId, message.seat, message.bot);
+				break;
+			case 'host_kick':
+				await this.hostKick(playerId, tableId, message.seat);
+				break;
+			case 'run_it_twice_vote':
+				await runner.voteRunItTwice(playerId, message.accept);
+				break;
+			case 'rabbit_hunt':
+				await runner.rabbitHunt(playerId);
 				break;
 			case 'rebuy':
 				if (runner.practice !== null) {

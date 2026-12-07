@@ -82,7 +82,63 @@ export interface Card {
 }
 
 /** Any message after the hello. */
-export type ClientMessage = JoinTableMessage | LeaveTableMessage | SitMessage | SitOutMessage | SitInMessage | RebuyMessage | ActMessage | RefreshMessage | ReactMessage | ShowCardsMessage | MuckCardsMessage | VisibilityMessage;
+export type ClientMessage =
+	| JoinTableMessage
+	| LeaveTableMessage
+	| SitMessage
+	| SitOutMessage
+	| SitOutNextBbMessage
+	| SitInMessage
+	| RebuyMessage
+	| SetAutoRebuyMessage
+	| ActMessage
+	| RefreshMessage
+	| ReactMessage
+	| ShowCardsMessage
+	| MuckCardsMessage
+	| VisibilityMessage
+	| HostPauseMessage
+	| HostBotMessage
+	| HostKickMessage
+	| RunItTwiceVoteMessage
+	| RabbitHuntMessage;
+
+/** Per-seat cash-table auto-top-up mode (P13.3). */
+export type AutoRebuyMode = 'off' | 'below_threshold' | 'full_stack';
+
+/** Per-seat cash-table auto-top-up configuration (P13.3). */
+export interface AutoRebuyConfig {
+	mode: AutoRebuyMode;
+	/** Desired stack in chips to top up to (defaults to table max_buy_in). */
+	target?: number | null;
+	/** Trigger threshold in chips for `below_threshold` mode. */
+	threshold?: number | null;
+}
+
+/** Per-board outcome in an opt-in private Run It Twice hand (P14.1, rule 14). */
+export interface HandRunResult {
+	board: Card[];
+	pots: PotResult[];
+	winnings: number[];
+}
+
+/** Active unanimous Run It Twice consent prompt during a pre-river all-in (P14.1). */
+export interface RunItTwiceVote {
+	/** Seats eligible to vote. */
+	seats: number[];
+	/** Seats that have already accepted. */
+	accepted: number[];
+	/** Whole seconds since the epoch when the prompt expires (defaults to single board). */
+	deadline: number;
+	/** True when the viewer is an eligible voter who has not yet voted. */
+	can_vote: boolean;
+}
+
+/** Opt-in post-fold next-street board reveal on a private table (P14.1, rule 14.4). */
+export interface RabbitHuntReveal {
+	street: Street;
+	cards: Card[];
+}
 
 /** A focused basic-strategy drill category (P10.6). */
 export type DrillKind = 'preflop_open' | 'facing_3bet' | 'short_stack' | 'river_bluff_catch';
@@ -271,7 +327,41 @@ export interface ErrorMessage {
 }
 
 /** What a `TableEvent` reports. The fields it sets are listed per kind. */
-export type EventKind = 'seated' | 'left' | 'leaving' | 'sat_out' | 'sitting_out_next' | 'sat_in' | 'rebuy_pending' | 'rebought' | 'rebuy_dropped' | 'connected' | 'disconnected' | 'hand_started' | 'turn' | 'timed_out' | 'action' | 'board' | 'hand_ended' | 'reserved' | 'reservation_ended' | 'waitlist' | 'cards_shown' | 'cards_mucked' | 'level' | 'eliminated' | 'tournament_finished' | 'tournament_moved';
+export type EventKind =
+	| 'seated'
+	| 'left'
+	| 'leaving'
+	| 'sat_out'
+	| 'sitting_out_next'
+	| 'sitting_out_next_bb'
+	| 'sat_in'
+	| 'rebuy_pending'
+	| 'rebought'
+	| 'rebuy_dropped'
+	| 'auto_rebuy'
+	| 'connected'
+	| 'disconnected'
+	| 'hand_started'
+	| 'turn'
+	| 'timed_out'
+	| 'action'
+	| 'board'
+	| 'hand_ended'
+	| 'reserved'
+	| 'reservation_ended'
+	| 'waitlist'
+	| 'cards_shown'
+	| 'cards_mucked'
+	| 'level'
+	| 'eliminated'
+	| 'tournament_finished'
+	| 'tournament_moved'
+	| 'table_paused'
+	| 'host_changed'
+	| 'run_it_twice_prompt'
+	| 'run_it_twice_vote'
+	| 'run_it_twice_resolved'
+	| 'rabbit_hunt';
 
 /** `GET /api/hands/{hand_id}`: a hand the viewer played, with every card they may see. */
 export interface HandDetail {
@@ -286,6 +376,10 @@ export interface HandDetail {
 	text: string;
 	/** The deal's proof (P7.9), for a hand dealt with a commitment. */
 	deal?: DealProof | null;
+	/** Second board when Run It Twice ran on a private table (P14.1). */
+	second_board?: Card[] | null;
+	/** Per-board breakdown when Run It Twice ran on a private table (P14.1). */
+	runs?: HandRunResult[] | null;
 }
 
 /** The current hand, or the last one until the next starts. */
@@ -306,6 +400,12 @@ export interface HandInfo {
 	result: HandResult | null;
 	/** The deal's commitment (P7.9), for a hand dealt with one: see `DealProof`. */
 	commitment?: string | null;
+	/** Second board when Run It Twice ran on a private table (P14.1). */
+	second_board?: Card[] | null;
+	/** Active unanimous Run It Twice consent prompt during an all-in before the river (P14.1). */
+	run_it_twice_vote?: RunItTwiceVote | null;
+	/** Revealed next board street after an uncontested pre-river fold when Rabbit Hunting is enabled (P14.1). */
+	rabbit_hunt?: RabbitHuntReveal | null;
 }
 
 /** `GET /api/hands`, with optional `limit` (1 to 50) and `before` (a hand id, for the next page). */
@@ -581,6 +681,8 @@ export interface HandResult {
 	winnings: number[];
 	/** Chips won or lost in the hand per seat (0 for seats not dealt in). */
 	net: number[];
+	/** Per-board breakdown when Run It Twice ran on a private table (P14.1). */
+	runs?: HandRunResult[] | null;
 }
 
 /** A seat dealt into the hand. Cards are set only for the viewer and for hands shown at showdown. */
@@ -695,12 +797,30 @@ export interface NewTableRequest {
 	seats?: number;
 	/** The kind of bot in every other seat, which gives up its seat when a person wants it; null leaves the seats for people. */
 	bots?: string | null;
-	/** One of the config's stakes. */
+	/** One of the config's stakes (or custom 2..10000 on private tables, P14.1). */
 	big_blind?: number;
 	/** Defaults to as much of the maximum as the wallet holds. */
 	buy_in?: number | null;
 	/** Unlisted; people join with the invite code. */
 	private?: boolean;
+	/** Optional custom name for a private table (profanity-filtered, P14.1). */
+	name?: string | null;
+	/** Optional custom small blind for a private table (P14.1). */
+	small_blind?: number | null;
+	/** Optional per-hand ante in chips (P13.3, P14.1). */
+	ante?: number | null;
+	/** Buy-in depth tier in big blinds: 100 (40–100 BB) or 200 (40–200 BB) on public; 40–200 on private (P13.3, P14.1). */
+	max_buy_in_bb?: number | null;
+	/** Custom action clock in seconds (15, 20, 30, 45, 60) on private tables only (P14.1). */
+	action_seconds?: number | null;
+	/** Custom time bank in seconds (0, 30, 60) on private tables only (P14.1). */
+	time_bank_seconds?: number | null;
+	/** Per-seat bot mix for private tables (index 0 is host seat; null leaves a seat open for humans, P14.1). */
+	seat_bots?: (string | null)[] | null;
+	/** Opt-in unanimous Run It Twice house rule (private tables only, D-41, P14.1). */
+	allow_run_it_twice?: boolean | null;
+	/** Opt-in post-fold Rabbit Hunting house rule (private tables only, D-41, P14.1). */
+	allow_rabbit_hunt?: boolean | null;
 }
 
 /** `POST /api/tables`, status 201. */
@@ -796,6 +916,52 @@ export interface RebuyMessage {
 	type: 'rebuy';
 	table_id: string;
 	amount: number;
+}
+
+/** Configure automatic between-hand cash-table top-up from the play-chip wallet (P13.3). */
+export interface SetAutoRebuyMessage {
+	type: 'set_auto_rebuy';
+	table_id: string;
+	mode: AutoRebuyMode;
+	/** Target stack in chips (defaults to table max_buy_in). */
+	target?: number | null;
+	/** Trigger threshold in chips for `below_threshold` mode (defaults to table min_buy_in). */
+	threshold?: number | null;
+}
+
+/** Private table host command: pause or resume dealing between hands (P14.1). */
+export interface HostPauseMessage {
+	type: 'host_pause';
+	table_id: string;
+	paused: boolean;
+}
+
+/** Private table host command: add, swap, or remove (null) a bot in a seat (P14.1). */
+export interface HostBotMessage {
+	type: 'host_bot';
+	table_id: string;
+	seat: number;
+	bot: string | null;
+}
+
+/** Private table host command: remove a seated player cleanly (P14.1). */
+export interface HostKickMessage {
+	type: 'host_kick';
+	table_id: string;
+	seat: number;
+}
+
+/** Vote to accept or decline running it twice during an all-in prompt on a private table (P14.1). */
+export interface RunItTwiceVoteMessage {
+	type: 'run_it_twice_vote';
+	table_id: string;
+	accept: boolean;
+}
+
+/** Reveal the next board street after an uncontested pre-river fold on a private table (P14.1). */
+export interface RabbitHuntMessage {
+	type: 'rabbit_hunt';
+	table_id: string;
 }
 
 export interface RefreshMessage {
@@ -898,6 +1064,10 @@ export interface SeatInfo {
 	cards: Card[] | null;
 	/** True after a hand ends when this seat mucked its hand unseen (P8.1). */
 	mucked?: boolean;
+	/** True when this cash seat is queued to sit out right before posting the next big blind (P13.1). */
+	sit_out_next_bb?: boolean;
+	/** True when this seat is the current host of a private home-game table (P14.1). */
+	host?: boolean;
 }
 
 export type SeatKind = 'human' | 'bot';
@@ -1035,6 +1205,13 @@ export interface SitOutMessage {
 	table_id: string;
 }
 
+/** Toggle sitting out automatically right before posting the next big blind (P13.1, cash tables). */
+export interface SitOutNextBbMessage {
+	type: 'sit_out_next_bb';
+	table_id: string;
+	enabled: boolean;
+}
+
 export interface Stakes {
 	small_blind: number;
 	big_blind: number;
@@ -1094,6 +1271,10 @@ export interface TableSettings {
 	max_buy_in: number;
 	action_seconds: number;
 	time_bank_seconds: number;
+	/** Opt-in unanimous Run It Twice house rule enabled (private tables only, P14.1). */
+	allow_run_it_twice?: boolean;
+	/** Opt-in post-fold Rabbit Hunting house rule enabled (private tables only, P14.1). */
+	allow_rabbit_hunt?: boolean;
 }
 
 /** A table as the lobby lists it. */
@@ -1129,6 +1310,8 @@ export interface TableSummary {
 	blocked: boolean;
 	/** A tournament table's tournament (P11.6); absent at any other table. */
 	tournament?: TournamentInfo | null;
+	/** Optional per-hand ante in chips when non-zero (P13.3). */
+	ante?: number;
 }
 
 /** Everything one player may see at a table. */
@@ -1157,6 +1340,8 @@ export interface TableView {
 	setup?: PracticeSetup | null;
 	/** A tournament table's tournament (P11.6); absent at any other table. */
 	tournament?: TournamentInfo | null;
+	/** True when a private table host has paused dealing between hands (P14.1). */
+	paused?: boolean;
 }
 
 /** The clock of the seat to act, in seconds since the epoch on the server. */
@@ -1262,6 +1447,16 @@ export interface You {
 	can_show?: boolean;
 	/** True after a hand ends when the viewer may explicitly muck and dismiss the show prompt (P8.1). */
 	can_muck?: boolean;
+	/** True when the viewer is queued to sit out right before posting the next big blind (P13.1). */
+	sit_out_next_bb?: boolean;
+	/** Active cash-table auto-top-up configuration for the viewer's seat (P13.3). */
+	auto_rebuy?: AutoRebuyConfig | null;
+	/** Elevated minimum buy-in for this viewer under the 30-minute public rat-holing guard (P13.3). */
+	min_buy_in_for_you?: number | null;
+	/** True when the viewer is the current host of this private home-game table (P14.1). */
+	host?: boolean;
+	/** True after an uncontested pre-river fold when the viewer may trigger Rabbit Hunting (P14.1). */
+	can_rabbit_hunt?: boolean;
 }
 
 // Tournaments (P11.6): play-money Sit-and-Go tournaments, D-1. Chips at a tournament

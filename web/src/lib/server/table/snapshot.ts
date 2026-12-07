@@ -20,12 +20,14 @@
 // table, whose current blinds are its config's, and `moved_out`, players on their
 // way to another table of a multi-table tournament with the chips they carry.
 
+import { card, cardStr } from '../../engine/cards.ts';
 import { FormatError, stateFromDict, stateToDict, type JsonObject } from '../engine/history.ts';
 import { dealCommitment, parseSalts } from './deal.ts';
-import { numSeats } from '../engine/state.ts';
+import { numSeats, type Street } from '../engine/state.ts';
 import {
 	Table,
 	tableConfig,
+	type AutoRebuySetting,
 	type Player,
 	type Reservation,
 	type TableConfig,
@@ -103,6 +105,17 @@ function player(data: unknown): Player {
 		if (pa < 0) throw new Bad('a player cannot hold negative chips');
 		if (pa > 0) found.pendingAddon = pa;
 	}
+	if (data.sit_out_next_bb === true) found.sitOutNextBb = true;
+	if (isObject(data.auto_rebuy)) {
+		const mode = data.auto_rebuy.mode;
+		if (mode === 'below_threshold' || mode === 'full_stack') {
+			const target = int(field(data.auto_rebuy, 'target'), 'auto_rebuy.target');
+			const threshold = int(field(data.auto_rebuy, 'threshold'), 'auto_rebuy.threshold');
+			if (target > 0 && threshold > 0) {
+				found.autoRebuy = { mode, target, threshold } satisfies AutoRebuySetting;
+			}
+		}
+	}
 	if (found.stack < 0 || found.pendingRebuy < 0) {
 		throw new Bad('a player cannot hold negative chips');
 	}
@@ -132,6 +145,7 @@ export function tableToDict(table: Table): JsonObject {
 		table.events.length ||
 		table.finished.length ||
 		table.handReveals.length ||
+		table.handRabbitHunts.length ||
 		table.departures.length
 	) {
 		throw new Error("drain a table's events, finished hands and departures before saving it");
@@ -146,6 +160,14 @@ export function tableToDict(table: Table): JsonObject {
 			const out: JsonObject = {};
 			for (const [name, key] of PLAYER_FIELDS) out[name] = seated[key];
 			if (seated.pendingAddon && seated.pendingAddon > 0) out.pending_addon = seated.pendingAddon;
+			if (seated.sitOutNextBb) out.sit_out_next_bb = true;
+			if (seated.autoRebuy) {
+				out.auto_rebuy = {
+					mode: seated.autoRebuy.mode,
+					target: seated.autoRebuy.target,
+					threshold: seated.autoRebuy.threshold
+				};
+			}
 			return out;
 		}),
 		hand: table.hand === null ? null : stateToDict(table.hand),
@@ -182,7 +204,28 @@ export function tableToDict(table: Table): JsonObject {
 		...(table.tournament ? { tournament: true } : {}),
 		...(table.bigBlindAnte ? { big_blind_ante: true } : {}),
 		...(table.bbaHand !== null && table.handInProgress ? { bba_hand: { ...table.bbaHand } } : {}),
-		...(table.movedOut.length ? { moved_out: table.movedOut.map((m) => ({ ...m })) } : {})
+		...(table.movedOut.length ? { moved_out: table.movedOut.map((m) => ({ ...m })) } : {}),
+		...(table.allowRunItTwice ? { allow_run_it_twice: true } : {}),
+		...(table.allowRabbitHunt ? { allow_rabbit_hunt: true } : {}),
+		...(table.runItTwiceVote !== null && table.handInProgress
+			? {
+					run_it_twice_vote: {
+						seats: [...table.runItTwiceVote.seats],
+						votes: Object.fromEntries(
+							Object.entries(table.runItTwiceVote.votes).map(([k, v]) => [k, v])
+						),
+						deadline: table.runItTwiceVote.deadline
+					}
+				}
+			: {}),
+		...(table.rabbitHunted !== null
+			? {
+					rabbit_hunted: {
+						street: table.rabbitHunted.street,
+						cards: table.rabbitHunted.cards.map(cardStr)
+					}
+				}
+			: {})
 	};
 }
 
@@ -307,6 +350,33 @@ export function tableFromDict(data: unknown, clock?: () => number): Table {
 			for (const s of data.voluntary_mucked) {
 				const seat = int(s, 'voluntary_mucked');
 				if (seat >= 0 && seat < config.seatCount) table.voluntaryMucked.add(seat);
+			}
+		}
+		table.allowRunItTwice = data.allow_run_it_twice === true;
+		table.allowRabbitHunt = data.allow_rabbit_hunt === true;
+		if (isObject(data.run_it_twice_vote) && table.handInProgress) {
+			const seats = list(field(data.run_it_twice_vote, 'seats'), 'run_it_twice_vote.seats').map(
+				(s) => int(s, 'run_it_twice_vote.seats')
+			);
+			const deadline = int(field(data.run_it_twice_vote, 'deadline'), 'run_it_twice_vote.deadline');
+			const rawVotes = field(data.run_it_twice_vote, 'votes');
+			const votes: Record<number, boolean> = {};
+			if (isObject(rawVotes)) {
+				for (const [k, v] of Object.entries(rawVotes)) {
+					const seat = Number(k);
+					if (Number.isInteger(seat) && typeof v === 'boolean') votes[seat] = v;
+				}
+			}
+			table.runItTwiceVote = { seats, votes, deadline };
+		}
+		if (isObject(data.rabbit_hunted)) {
+			const street = int(field(data.rabbit_hunted, 'street'), 'rabbit_hunted.street');
+			const cards = list(field(data.rabbit_hunted, 'cards'), 'rabbit_hunted.cards').map((c) => {
+				if (typeof c !== 'string') throw new Bad('rabbit_hunted card must be a string');
+				return card(c);
+			});
+			if (street >= 1 && street <= 3 && cards.length > 0) {
+				table.rabbitHunted = { street: street as Street, cards };
 			}
 		}
 		return table;

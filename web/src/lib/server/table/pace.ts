@@ -84,7 +84,8 @@ export function handPauseFor(pause: number | HandPause, state: HandState): numbe
 	const shown = result.shown.length;
 	const base = Math.min(pause.most, pause.showdown + pause.perShown * Math.max(0, shown - 2));
 	const last = state.actions.length ? state.actions[state.actions.length - 1].street : null;
-	return base + pause.runoutBeat * runoutSteps(last, state.board.length).length;
+	const steps = runoutSteps(last, state.board.length).length;
+	return base + pause.runoutBeat * (state.secondBoard ? steps * 2 : steps);
 }
 
 /** Which of a pace's spans an action takes. */

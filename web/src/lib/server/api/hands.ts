@@ -309,17 +309,20 @@ export class MemoryHands implements HandArchive {
 		practice = false,
 		at = wallClock(),
 		tournament = false,
-		clubId: string | null = null
+		clubId: string | null = null,
+		houseRules = false
 	): PlayedHand {
 		const seats = seatRecords(finished);
 		const handId = this.next++;
+		const record = withDeal(handRecord(finished.state), finished.salts);
+		if (houseRules) record.house_rules = true;
 		const hand: PlayedHand = {
 			handId: String(handId),
 			tableId,
 			tableName,
 			handNo: finished.handNo,
 			at,
-			record: withDeal(handRecord(finished.state), finished.salts),
+			record,
 			seats,
 			practice,
 			tournament,
@@ -344,6 +347,16 @@ export class MemoryHands implements HandArchive {
 		for (const hand of this.kept.values()) {
 			if (hand.tableId === tableId && hand.handNo === handNo) {
 				hand.record.voluntary_shown = [...seats];
+				break;
+			}
+		}
+	}
+
+	/** Persist rabbit-hunted cards on an already-stored hand so deal proofs open them (P14.1, D-8). */
+	rabbitHunt(tableId: string, handNo: number, cards: readonly string[]): void {
+		for (const hand of this.kept.values()) {
+			if (hand.tableId === tableId && hand.handNo === handNo) {
+				hand.record.rabbit_hunt_cards = [...cards];
 				break;
 			}
 		}
@@ -527,7 +540,9 @@ export class MemoryHands implements HandArchive {
 		const groups = new Map<string, TotalsGroup>();
 		for (const hand of this.kept.values()) {
 			if (hand.practice || hand.tournament || (since !== null && hand.at < since)) continue;
-			const bigBlind = Number((hand.record.config as JsonObject).big_blind);
+			const cfg = hand.record.config as JsonObject;
+			if (cfg.run_it_twice === true || hand.record.house_rules === true) continue;
+			const bigBlind = Number(cfg.big_blind);
 			for (const seat of hand.seats) {
 				if (seat.playerId === null || seat.playerId === DELETED_PLAYER) continue;
 				if (playerId !== undefined && seat.playerId !== playerId) continue;
@@ -1176,6 +1191,11 @@ export class DatabaseHands implements HandArchive {
 			JOIN players p ON p.id = hp.player_id
 			CROSS JOIN LATERAL (SELECT coalesce(hp.big_blind, t.big_blind) AS big_blind) h_bb
 			WHERE NOT t.practice AND NOT t.tournament AND h.ended_at IS NOT NULL AND ${window} AND ${who}
+				AND NOT EXISTS (
+					SELECT 1 FROM hand_histories hh
+					WHERE hh.hand_id = h.id
+						AND (hh.record->'config'->>'run_it_twice' = 'true' OR hh.record->>'house_rules' = 'true')
+				)
 			GROUP BY hp.player_id, p.username, h_bb.big_blind
 		`);
 		return result.rows.map((r) => ({

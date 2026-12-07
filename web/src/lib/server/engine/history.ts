@@ -38,6 +38,7 @@ import {
 	type HoleCards,
 	type Post,
 	type PostKind,
+	type RunOutcome,
 	type Street
 } from './state.ts';
 
@@ -97,7 +98,13 @@ function cardList(cs: readonly number[]): string[] {
 }
 
 function configDoc(config: HandConfig): JsonObject {
-	return { small_blind: config.smallBlind, big_blind: config.bigBlind, ante: config.ante };
+	const doc: JsonObject = {
+		small_blind: config.smallBlind,
+		big_blind: config.bigBlind,
+		ante: config.ante
+	};
+	if (config.runItTwice) doc.run_it_twice = true;
+	return doc;
 }
 
 function actionDoc(action: Action): JsonObject {
@@ -153,10 +160,12 @@ function parseCards(value: unknown): number[] {
 
 function parseConfig(value: unknown): HandConfig {
 	if (!isObject(value)) throw new FormatError('config must be an object');
+	const runItTwice = 'run_it_twice' in value ? boolean(value.run_it_twice, 'run_it_twice') : false;
 	return handConfig(
 		field(value, 'small_blind') as number,
 		field(value, 'big_blind') as number,
-		('ante' in value ? value.ante : 0) as number
+		('ante' in value ? value.ante : 0) as number,
+		runItTwice
 	);
 }
 
@@ -218,6 +227,7 @@ export function handRecord(state: HandState): JsonObject {
 	if (state.result !== null) {
 		doc.final_stacks = finalStacks(state);
 		doc.board = cardList(state.board);
+		if (state.secondBoard !== undefined) doc.second_board = cardList(state.secondBoard);
 	}
 	return doc;
 }
@@ -235,12 +245,23 @@ export function replayRecord(data: unknown): HandState {
 	if ('board' in record && dumps(cardList(state.board)) !== dumps(record.board as Json)) {
 		throw new FormatError('replay does not reproduce the recorded board');
 	}
+	const hasRecordedSecond = 'second_board' in record;
+	const hasReplayedSecond = state.secondBoard !== undefined;
+	if (
+		hasRecordedSecond !== hasReplayedSecond ||
+		(hasRecordedSecond &&
+			hasReplayedSecond &&
+			dumps(cardList(state.secondBoard as readonly number[])) !==
+				dumps(record.second_board as Json))
+	) {
+		throw new FormatError('replay does not reproduce the recorded second board');
+	}
 	return state;
 }
 
 /** A complete, versioned snapshot of a state. */
 export function stateToDict(state: HandState): JsonObject {
-	return {
+	const doc: JsonObject = {
 		format: FORMAT,
 		kind: STATE_KIND,
 		game: 'no_limit_holdem',
@@ -278,10 +299,26 @@ export function stateToDict(state: HandState): JsonObject {
 		})),
 		result: state.result === null ? null : resultDoc(state.result)
 	};
+	if (state.secondBoard !== undefined) doc.second_board = cardList(state.secondBoard);
+	return doc;
+}
+
+function runDoc(run: RunOutcome): JsonObject {
+	return {
+		board: cardList(run.board),
+		hand_ranks: [...run.handRanks],
+		pots: run.pots.map((p) => ({
+			amount: p.amount,
+			eligible: [...p.eligible],
+			winners: [...p.winners],
+			shares: [...p.shares]
+		})),
+		winnings: [...run.winnings]
+	};
 }
 
 function resultDoc(result: HandResult): JsonObject {
-	return {
+	const doc: JsonObject = {
 		uncalled: result.uncalled === null ? null : [...result.uncalled],
 		pots: result.pots.map((p) => ({
 			amount: p.amount,
@@ -296,6 +333,8 @@ function resultDoc(result: HandResult): JsonObject {
 		hand_ranks: [...result.handRanks],
 		winnings: [...result.winnings]
 	};
+	if (result.runs && result.runs.length > 0) doc.runs = result.runs.map(runDoc);
+	return doc;
 }
 
 export function stateFromDict(data: unknown): HandState {
@@ -309,6 +348,10 @@ export function stateFromDict(data: unknown): HandState {
 			return [card(pair[0] as string), card(pair[1] as string)];
 		});
 		const resultData = field(data, 'result');
+		const secondBoard =
+			'second_board' in data && data.second_board !== null
+				? parseCards(data.second_board)
+				: undefined;
 		return {
 			config: parseConfig(field(data, 'config')),
 			button: integer(field(data, 'button'), 'button'),
@@ -327,6 +370,7 @@ export function stateFromDict(data: unknown): HandState {
 			actedAt: list(field(data, 'acted_at'), 'acted_at').map((v) => optionalInteger(v, 'acted_at')),
 			street: parseStreet(field(data, 'street')),
 			board: parseCards(field(data, 'board')),
+			...(secondBoard !== undefined ? { secondBoard } : {}),
 			currentBet: integer(field(data, 'current_bet'), 'current_bet'),
 			minRaise: integer(field(data, 'min_raise'), 'min_raise'),
 			toAct: optionalInteger(field(data, 'to_act'), 'to_act'),
@@ -358,6 +402,29 @@ export function stateFromDict(data: unknown): HandState {
 	});
 }
 
+function parsePot(p: unknown): Pot {
+	if (!isObject(p)) throw new FormatError('a pot must be an object');
+	const seats = (key: string) => list(field(p, key), key).map((v) => integer(v, key));
+	return {
+		amount: integer(field(p, 'amount'), 'amount'),
+		eligible: seats('eligible'),
+		winners: seats('winners'),
+		shares: seats('shares')
+	};
+}
+
+function parseRun(data: unknown): RunOutcome {
+	if (!isObject(data)) throw new FormatError('a run must be an object');
+	return {
+		board: parseCards(field(data, 'board')),
+		handRanks: list(field(data, 'hand_ranks'), 'hand_ranks').map((v) =>
+			optionalInteger(v, 'hand_ranks')
+		),
+		pots: list(field(data, 'pots'), 'pots').map(parsePot),
+		winnings: list(field(data, 'winnings'), 'winnings').map((v) => integer(v, 'winnings'))
+	};
+}
+
 function parseResult(data: unknown): HandResult {
 	if (!isObject(data)) throw new FormatError('result must be an object');
 	const ints = (key: string) => list(field(data, key), key).map((v) => integer(v, key));
@@ -367,18 +434,11 @@ function parseResult(data: unknown): HandResult {
 		const values = list(uncalled, 'uncalled');
 		pair = [integer(values[0], 'uncalled'), integer(values[1], 'uncalled')];
 	}
+	const runs =
+		'runs' in data && data.runs !== null ? list(data.runs, 'runs').map(parseRun) : undefined;
 	return {
 		uncalled: pair,
-		pots: list(field(data, 'pots'), 'pots').map((p): Pot => {
-			if (!isObject(p)) throw new FormatError('a pot must be an object');
-			const seats = (key: string) => list(field(p, key), key).map((v) => integer(v, key));
-			return {
-				amount: integer(field(p, 'amount'), 'amount'),
-				eligible: seats('eligible'),
-				winners: seats('winners'),
-				shares: seats('shares')
-			};
-		}),
+		pots: list(field(data, 'pots'), 'pots').map(parsePot),
 		showdown: boolean(field(data, 'showdown'), 'showdown'),
 		tabled: boolean(field(data, 'tabled'), 'tabled'),
 		shown: ints('shown'),
@@ -386,7 +446,8 @@ function parseResult(data: unknown): HandResult {
 		handRanks: list(field(data, 'hand_ranks'), 'hand_ranks').map((v) =>
 			optionalInteger(v, 'hand_ranks')
 		),
-		winnings: ints('winnings')
+		winnings: ints('winnings'),
+		...(runs !== undefined && runs.length > 0 ? { runs } : {})
 	};
 }
 
@@ -515,25 +576,42 @@ export function formatText(
 				lines.push(`S${seat} shows ${hand(state.holeCards[seat] as HoleCards)}`);
 			}
 		}
-		while (street < RIVER && state.board.length >= 3 + street) {
-			street = (street + 1) as Street;
-			lines.push(streetHeader(street, state.board));
-		}
-		if (result.showdown) {
-			lines.push('*** Showdown ***');
-			const seats = result.tabled ? result.shown : [...result.shown, ...result.mucked];
-			for (const seat of seats) {
-				const hole = state.holeCards[seat] as HoleCards;
-				const rank = result.handRanks[seat] as number;
-				if (shown.has(seat)) lines.push(`S${seat} shows ${hand(hole)} (${describe(rank)})`);
-				else if (visible(seat)) lines.push(`S${seat} mucks ${hand(hole)}`);
-				else lines.push(`S${seat} mucks`);
+		if (result.runs && result.runs.length === 2) {
+			result.runs.forEach((run, idx) => {
+				lines.push(`*** Run ${idx + 1} ***`);
+				let runStreet: Street = street;
+				while (runStreet < RIVER && run.board.length >= 3 + runStreet) {
+					runStreet = (runStreet + 1) as Street;
+					lines.push(streetHeader(runStreet, run.board));
+				}
+				lines.push(`*** Showdown (Run ${idx + 1}) ***`);
+				for (const seat of result.shown) {
+					const hole = state.holeCards[seat] as HoleCards;
+					const rank = run.handRanks[seat] as number;
+					lines.push(`S${seat} shows ${hand(hole)} (${describe(rank)})`);
+				}
+			});
+		} else {
+			while (street < RIVER && state.board.length >= 3 + street) {
+				street = (street + 1) as Street;
+				lines.push(streetHeader(street, state.board));
 			}
-		} else if (extraShown && extraShown.length > 0) {
-			for (const seat of extraShown) {
-				const hole = state.holeCards[seat];
-				if (hole !== null && state.dealtIn[seat] && !state.folded[seat]) {
-					lines.push(`S${seat} shows ${hand(hole)}`);
+			if (result.showdown) {
+				lines.push('*** Showdown ***');
+				const seats = result.tabled ? result.shown : [...result.shown, ...result.mucked];
+				for (const seat of seats) {
+					const hole = state.holeCards[seat] as HoleCards;
+					const rank = result.handRanks[seat] as number;
+					if (shown.has(seat)) lines.push(`S${seat} shows ${hand(hole)} (${describe(rank)})`);
+					else if (visible(seat)) lines.push(`S${seat} mucks ${hand(hole)}`);
+					else lines.push(`S${seat} mucks`);
+				}
+			} else if (extraShown && extraShown.length > 0) {
+				for (const seat of extraShown) {
+					const hole = state.holeCards[seat];
+					if (hole !== null && state.dealtIn[seat] && !state.folded[seat]) {
+						lines.push(`S${seat} shows ${hand(hole)}`);
+					}
 				}
 			}
 		}

@@ -67,7 +67,14 @@ import {
 	type BotThinkContext,
 	type HandPause
 } from './pace.ts';
-import { Table, TableError, type Departure, type TableConfig, type TableEvent } from './table.ts';
+import {
+	Table,
+	TableError,
+	type AutoRebuyMode,
+	type Departure,
+	type TableConfig,
+	type TableEvent
+} from './table.ts';
 import {
 	applyLevel,
 	decided,
@@ -193,6 +200,11 @@ export interface RunnerOptions {
 	 * legacy recorded contract session (`table-contract.testing.ts`).
 	 */
 	voluntaryMucking: boolean;
+	/**
+	 * Exposes private-table host metadata in `TableView` (P14.1); false only for the
+	 * legacy recorded contract session (`table-contract.testing.ts`).
+	 */
+	privateHostControls: boolean;
 	/** Where failures are reported. */
 	log: Log;
 }
@@ -225,6 +237,7 @@ export function runnerOptions(options: Partial<RunnerOptions> = {}): RunnerOptio
 		dealer: () => cryptoDealer,
 		dealSalts: cryptoSalts,
 		voluntaryMucking: true,
+		privateHostControls: true,
 		log: consoleLog,
 		...options
 	};
@@ -269,6 +282,10 @@ export interface LobbyState {
 	tournament?: TournamentState;
 	/** Optional Home-Game Club owning this private table (P14.3). */
 	club_id?: string;
+	/** Current host player id of a private cash table (P14.1). */
+	host_id?: string;
+	/** True while the private table host has paused dealing between hands (P14.1). */
+	paused?: boolean;
 }
 
 export interface RunnerSettings {
@@ -285,6 +302,10 @@ export interface RunnerSettings {
 	tournament?: TournamentState | null;
 	/** Optional Home-Game Club owning this private table (P14.3). */
 	clubId?: string | null;
+	/** Current host player id of a private cash table (P14.1). */
+	hostId?: string | null;
+	/** True while the private table host has paused dealing between hands (P14.1). */
+	hostPaused?: boolean;
 }
 
 export class TableRunner {
@@ -292,7 +313,7 @@ export class TableRunner {
 	readonly table: Table;
 	name: string;
 	/** The kind of bot that takes free seats, or null to leave them for people. */
-	readonly fill: string | null;
+	fill: string | null;
 	/** Private tables are not listed; people join them with `invite`. */
 	readonly private: boolean;
 	readonly invite: string | null;
@@ -300,6 +321,16 @@ export class TableRunner {
 	readonly practice: string | null;
 	/** Optional Home-Game Club owning this private table (P14.3). */
 	readonly clubId: string | null;
+	/** Current host player id on a private cash table, transferable if the host leaves (P14.1). */
+	hostId: string | null;
+	/** True when the private table host has paused dealing between hands (P14.1). */
+	hostPaused: boolean;
+	/** Cash-table hook invoked between hands to debit play chips for auto-top-up (P13.3). */
+	autoRebuyHook: ((runner: TableRunner) => Promise<void>) | null = null;
+	/** Players whose auto-rebuy could not be funded since the last hand/config change (prevents spin). */
+	private readonly autoRebuyAttempted = new Set<string>();
+	/** Mid-hand host bot swaps waiting for the old bot to finish the current hand (P14.1). */
+	private readonly pendingSeatBots = new Map<number, string>();
 	readonly bots: Readonly<Record<string, BotPolicy>>;
 	readonly options: RunnerOptions;
 	readonly rng: Dealer;
@@ -380,6 +411,8 @@ export class TableRunner {
 		this.invite = settings.invite ?? null;
 		this.practice = settings.practice ?? null;
 		this.clubId = settings.clubId ?? null;
+		this.hostId = settings.hostId ?? null;
+		this.hostPaused = settings.hostPaused === true;
 		this.bots = { ...bots };
 		this.options = options;
 		this.rng = options.dealer();
@@ -452,6 +485,8 @@ export class TableRunner {
 		if (this.setup !== null) state.setup = this.setup;
 		if (this.tournament !== null) state.tournament = this.tournament;
 		if (this.clubId !== null) state.club_id = this.clubId;
+		if (this.hostId !== null) state.host_id = this.hostId;
+		if (this.hostPaused) state.paused = true;
 		return state;
 	}
 
@@ -883,8 +918,21 @@ export class TableRunner {
 		return this.change(() => this.table.sitOut(playerId));
 	}
 
+	setSitOutNextBb(playerId: string, enabled: boolean): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			if (this.tournament !== null) {
+				throw new TableError('bad_request', 'sit out next big blind is for cash tables only');
+			}
+			this.table.setSitOutNextBb(playerId, enabled);
+		});
+	}
+
 	sitIn(playerId: string): Promise<void> {
-		return this.change(() => this.table.sitIn(playerId));
+		return this.change(() => {
+			this.autoRebuyAttempted.delete(playerId);
+			this.table.sitIn(playerId);
+		});
 	}
 
 	setConnected(playerId: string, connected: boolean): Promise<void> {
@@ -894,7 +942,133 @@ export class TableRunner {
 	rebuy(playerId: string, amount: number): Promise<void> {
 		return this.change(() => {
 			this.refuseIfClosed();
+			this.autoRebuyAttempted.delete(playerId);
 			this.table.rebuy(playerId, amount);
+		});
+	}
+
+	/** Configure per-seat cash-table automatic between-hand top-up (P13.3). */
+	setAutoRebuy(
+		playerId: string,
+		mode: AutoRebuyMode,
+		target: number | null = null,
+		threshold: number | null = null
+	): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			if (this.practice !== null) {
+				throw new TableError(
+					'bad_request',
+					'practice tables refill automatically when you run out'
+				);
+			}
+			if (this.tournament !== null) {
+				throw new TableError('bad_request', 'a tournament has no rebuys');
+			}
+			this.autoRebuyAttempted.delete(playerId);
+			this.table.setAutoRebuy(playerId, mode, target, threshold);
+		});
+	}
+
+	/** Mark a player's auto-rebuy as attempted (e.g. insufficient wallet chips) until next hand. */
+	markAutoRebuyAttempted(playerId: string): void {
+		this.autoRebuyAttempted.add(playerId);
+	}
+
+	/** Whether any seated cash human currently needs an auto-rebuy top-up (P13.3). */
+	needsAutoRebuy(): boolean {
+		if (this.practice !== null || this.tournament !== null || this.table.handInProgress) {
+			return false;
+		}
+		for (const [seat, player] of this.table.players()) {
+			if (
+				player.bot === null &&
+				!this.autoRebuyAttempted.has(player.playerId) &&
+				this.table.autoRebuyNeeded(seat) > 0
+			) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Private table host control: pause or resume dealing between hands (P14.1). */
+	setHostPaused(playerId: string, paused: boolean): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			if (!this.private || this.practice !== null || this.tournament !== null) {
+				throw new TableError('bad_request', 'only private cash tables can be paused by a host');
+			}
+			if (this.hostId !== playerId) {
+				throw new TableError('bad_request', 'only the table host can pause or resume dealing');
+			}
+			if (this.hostPaused === paused) return;
+			this.hostPaused = paused;
+			this.table.note('table_paused', { paused });
+		});
+	}
+
+	/** Private table host control: add, swap, or remove (null) a bot in `seat` (P14.1). */
+	hostManageBot(playerId: string, seat: number, botKind: string | null): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			if (!this.private || this.practice !== null || this.tournament !== null) {
+				throw new TableError('bad_request', 'only private cash tables support host bot controls');
+			}
+			if (this.hostId !== playerId) {
+				throw new TableError('bad_request', 'only the table host can manage bots');
+			}
+			if (!Number.isInteger(seat) || seat < 0 || seat >= this.table.config.seatCount) {
+				throw new TableError('unknown_seat', `there is no seat ${String(seat)}`);
+			}
+			if (botKind !== null && !Object.hasOwn(this.bots, botKind)) {
+				throw new TableError('bad_request', `no bot called '${botKind}'`);
+			}
+			const hold = this.table.reservations.get(seat);
+			if (hold !== undefined) {
+				throw new TableError('seat_taken', `S${seat} is held for another player`);
+			}
+			const occupant = this.table.seats[seat];
+			if (occupant !== null && occupant.bot === null) {
+				throw new TableError('seat_taken', `S${seat} is occupied by a player`);
+			}
+			// Manual host bot management turns off automatic fill so open seats stay open.
+			this.fill = null;
+			if (botKind === null) {
+				this.pendingSeatBots.delete(seat);
+				if (occupant !== null) this.table.leave(occupant.playerId);
+				return;
+			}
+			if (occupant === null) {
+				this.pendingSeatBots.delete(seat);
+				this.sitBot(seat, botKind);
+				return;
+			}
+			if (occupant.bot === botKind && !occupant.leaving) return;
+			if (!this.table.inHand(seat)) {
+				this.pendingSeatBots.delete(seat);
+				this.table.leave(occupant.playerId);
+				this.sitBot(seat, botKind);
+			} else {
+				this.pendingSeatBots.set(seat, botKind);
+				this.table.leave(occupant.playerId);
+			}
+		});
+	}
+
+	/** Cast a unanimous Run It Twice consent vote during a pre-river all-in prompt (P14.1). */
+	voteRunItTwice(playerId: string, accept: boolean): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			this.table.voteRunItTwice(playerId, accept);
+		});
+	}
+
+	/** Trigger opt-in Rabbit Hunting after an uncontested pre-river fold (P14.1). */
+	rabbitHunt(playerId: string): Promise<void> {
+		return this.change(() => {
+			this.refuseIfClosed();
+			this.table.rabbitHunt(playerId);
 		});
 	}
 
@@ -1000,6 +1174,15 @@ export class TableRunner {
 		const table = this.table;
 		this.settleBot();
 		table.settleSeats();
+		// Apply any deferred mid-hand host bot swaps once the old bot has vacated the seat (P14.1).
+		if (this.pendingSeatBots.size > 0) {
+			for (const [seat, kind] of [...this.pendingSeatBots]) {
+				if (table.seats[seat] === null && !table.reservations.has(seat)) {
+					this.pendingSeatBots.delete(seat);
+					this.sitBot(seat, kind);
+				}
+			}
+		}
 		if (this.fill !== null && table.people()) {
 			for (const seat of table.freeSeats()) this.sitBot(seat, this.fill);
 		}
@@ -1010,9 +1193,25 @@ export class TableRunner {
 				}
 			}
 		}
+		// Automatically transfer private cash table host to the next seated human if host left (P14.1).
+		if (
+			this.private &&
+			this.practice === null &&
+			this.tournament === null &&
+			this.hostId !== null &&
+			table.seatOf(this.hostId) === null
+		) {
+			const humans = table.players().filter(([, p]) => p.bot === null);
+			const next = humans.find(([, p]) => !p.leaving) ?? humans[0];
+			if (next !== undefined) {
+				this.hostId = next[1].playerId;
+				table.note('host_changed', { seat: next[0], name: next[1].name });
+			}
+		}
 		this.tournamentStep();
 		const events = table.drainEvents();
 		if (!events.length || this.isClosed) return;
+		if (events.some((e) => e.kind === 'hand_ended')) this.autoRebuyAttempted.clear();
 		for (const finished of table.finished) this.session.observeHand(finished);
 		this.session.syncSeats(table.seats);
 		for (let s = 0; s < table.config.seatCount; s++) {
@@ -1023,6 +1222,7 @@ export class TableRunner {
 		// Whatever the hooks did not take is not kept: tables play on for days.
 		table.drainFinished();
 		table.drainReveals();
+		table.drainRabbitHunts();
 		table.drainDepartures();
 		for (const listener of [...this.listeners]) {
 			try {
@@ -1059,7 +1259,7 @@ export class TableRunner {
 
 	mayDeal(): boolean {
 		const table = this.table;
-		if (this.handHold) return false;
+		if (this.handHold || this.hostPaused) return false;
 		if (this.tournament !== null) {
 			if (this.tournament.status !== 'running') return false;
 			if (isOnBreak(this.tournament, this.options.clock.now())) return false;
@@ -1078,11 +1278,22 @@ export class TableRunner {
 
 	private async step(): Promise<void> {
 		const table = this.table;
+		if (!table.handInProgress && this.autoRebuyHook !== null && this.needsAutoRebuy()) {
+			await this.autoRebuyHook(this);
+			return;
+		}
 		if (this.mayDeal()) {
 			const wait = table.hand !== null ? handPauseFor(this.options.handPause, table.hand) : 0;
 			if (wait) await this.pause(wait);
+			if (!table.handInProgress && this.autoRebuyHook !== null && this.needsAutoRebuy()) {
+				await this.autoRebuyHook(this);
+			}
 			await this.lock.run(async () => {
 				if (this.isClosed || !this.mayDeal()) return;
+				if (table.applySitOutNextBb() && !this.mayDeal()) {
+					await this.changed();
+					return;
+				}
 				const salts = this.options.dealSalts?.() ?? null;
 				if (this.pendingSetup !== null) {
 					const spec = this.pendingSetup;
@@ -1121,11 +1332,14 @@ export class TableRunner {
 		}
 		const turn = seat !== null ? table.turn : null;
 		const hold = table.reservationDeadline();
+		const ritDeadline = table.runItTwiceVote?.deadline ?? null;
 		const breakEnd =
 			this.tournament !== null && typeof this.tournament.break_until === 'number'
 				? this.tournament.break_until
 				: null;
-		const deadlines = [turn?.final ?? null, hold, breakEnd].filter((t): t is number => t !== null);
+		const deadlines = [turn?.final ?? null, hold, ritDeadline, breakEnd].filter(
+			(t): t is number => t !== null
+		);
 		const deadline = deadlines.length ? Math.min(...deadlines) : null;
 		if (await this.options.clock.wait(this.wake, deadline)) return; // something changed; look again
 		await this.lock.run(async () => {
@@ -1134,6 +1348,7 @@ export class TableRunner {
 				syncBreak(this.tournament, this.options.clock.now());
 			}
 			if (table.turn === turn) table.checkClock();
+			table.checkRunItTwiceVote();
 			await this.changed(); // also lets a hold that ran out go
 		});
 	}
@@ -1325,7 +1540,9 @@ export class TableManager {
 			setup:
 				lobby.setup && typeof lobby.setup === 'object' ? (lobby.setup as p.PracticeSetup) : null,
 			tournament: lobby.tournament === undefined ? null : tournamentFromJson(lobby.tournament),
-			clubId: text(lobby.club_id)
+			clubId: text(lobby.club_id),
+			hostId: text(lobby.host_id),
+			hostPaused: lobby.paused === true
 		});
 		runner.adoptBots();
 		this.tables.set(tableId, runner);

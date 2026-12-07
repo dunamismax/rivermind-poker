@@ -149,6 +149,28 @@ export function nullable<T>(schema: Schema<T>): Schema<T | null> {
 	return (value, loc, issues) => (value === null ? null : schema(value, loc, issues));
 }
 
+export interface ArrayOptions {
+	maxLength?: number;
+}
+
+/** A JSON array whose every item passes `item`. */
+export function array<T>(item: Schema<T>, { maxLength }: ArrayOptions = {}): Schema<T[]> {
+	return (value, loc, issues) => {
+		if (!Array.isArray(value)) return fail(issues, loc, 'Input should be a valid list');
+		if (maxLength !== undefined && value.length > maxLength) {
+			return fail(issues, loc, `List should have at most ${maxLength} items`);
+		}
+		const out: T[] = [];
+		let ok = true;
+		for (let i = 0; i < value.length; i++) {
+			const res = item(value[i], [...loc, i], issues);
+			if (res === FAILED) ok = false;
+			else out.push(res);
+		}
+		return ok ? out : FAILED;
+	};
+}
+
 /** A field with a default: used when the field is missing. */
 export interface Optional<T> {
 	schema: Schema<T>;
