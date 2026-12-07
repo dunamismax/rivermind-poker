@@ -1,14 +1,17 @@
 import RiverMindKit
 import SafariServices
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// “Your hands” (the site's `/hands`, P5D.8): every hand the guest was dealt into, newest
-/// first, each opened to replay with its written history, and practice again from a
-/// practice hand.
+/// “Your hands” (the site's `/hands`, P5D.8, upgraded to Hand History Studio in P15.1):
+/// filtered, searchable, bookmarked list of every hand the guest was dealt into, newest
+/// first, with personal exports (PokerStars, PHH, JSON) and upgraded Replay.
 struct HandsView: View {
     let lobby: LobbyModel
     let table: TableConnection
     @State private var model: HandsModel
+    @State private var showingFilters = false
+    @Environment(Preferences.self) private var preferences
 
     init(lobby: LobbyModel, table: TableConnection) {
         self.lobby = lobby
@@ -22,6 +25,7 @@ struct HandsView: View {
                 Text("Every hand you were dealt into, newest first. Open one to step through it: your cards, the board, every action and the hands shown at showdown. Folded and mucked hands stay hidden.")
                     .kitFont(Metrics.textS)
                     .foregroundStyle(Palette.mist.text)
+                filterBar
             }
             if let stats = model.stats {
                 StatsSection(stats: stats)
@@ -34,25 +38,38 @@ struct HandsView: View {
                 }
             }
             Section {
-                if model.loaded && model.hands.isEmpty && model.error == nil {
-                    Text("No hands yet. Sit down at a table and they will appear here.")
+                if model.loaded && model.items.isEmpty && model.error == nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(
+                            model.filters.isEmpty
+                                ? "No hands yet. Sit down at a table and they will appear here."
+                                : "No hands match the active filters."
+                        )
                         .foregroundStyle(Palette.mist.text)
-                        .accessibilityIdentifier("hands.empty")
-                }
-                ForEach(model.hands, id: \.handID) { hand in
-                    NavigationLink {
-                        HandDetailView(lobby: lobby, table: table, model: model, handID: hand.handID)
-                    } label: {
-                        HandRow(hand: hand)
+                        if !model.filters.isEmpty {
+                            Button("Clear filters") {
+                                Task { await model.clearFilters() }
+                            }
+                            .buttonStyle(.kit(small: true))
+                            .accessibilityIdentifier("hands.emptyClear")
+                        }
                     }
-                    .accessibilityIdentifier("hands.row.\(hand.handNo)")
+                    .accessibilityIdentifier("hands.empty")
+                }
+                ForEach(model.items) { item in
+                    NavigationLink {
+                        HandDetailView(lobby: lobby, table: table, model: model, handID: item.handID)
+                    } label: {
+                        HandRow(item: item, displayInBB: preferences.displayInBB)
+                    }
+                    .accessibilityIdentifier("hands.row.\(item.handNo)")
                 }
                 if model.more {
                     Button("Older hands") { Task { await model.load(older: true) } }
                         .disabled(model.loading)
                         .accessibilityIdentifier("hands.more")
                 }
-                if model.loading && model.hands.isEmpty {
+                if model.loading && model.items.isEmpty {
                     ProgressView("Loading hands…")
                 }
             }
@@ -60,10 +77,188 @@ struct HandsView: View {
         .scrollContentBackground(.hidden)
         .navigationTitle("Your hands")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingFilters = true
+                } label: {
+                    let count = model.filters.activeCount
+                    Label(
+                        count > 0 ? "Filters (\(count))" : "Filters",
+                        systemImage: count > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
+                    )
+                }
+                .accessibilityIdentifier("hands.filters.open")
+            }
+        }
+        .sheet(isPresented: $showingFilters) {
+            HandFiltersSheet(initial: model.filters) { next in
+                Task { await model.applyFilters(next) }
+            }
+        }
         .refreshable { await model.load() }
         .task { if !model.loaded { await model.load() } }
         .kitPage()
         .accessibilityIdentifier("hands")
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                let count = model.filters.activeCount
+                Button {
+                    showingFilters = true
+                } label: {
+                    Label(
+                        count > 0 ? "Filters (\(count))" : "Filters",
+                        systemImage: "slider.horizontal.3"
+                    )
+                }
+                .buttonStyle(.kit(chosen: count > 0, small: true))
+                .accessibilityIdentifier("hands.filters.pill")
+
+                let bookmarkedOnly = model.filters.bookmarked == true
+                Button {
+                    var next = model.filters
+                    next.bookmarked = bookmarkedOnly ? nil : true
+                    Task { await model.applyFilters(next) }
+                } label: {
+                    Label("Bookmarked", systemImage: bookmarkedOnly ? "bookmark.fill" : "bookmark")
+                }
+                .buttonStyle(.kit(chosen: bookmarkedOnly, small: true))
+                .accessibilityIdentifier("hands.filter.bookmarked")
+
+                if count > 0 {
+                    Button("Clear") {
+                        Task { await model.clearFilters() }
+                    }
+                    .buttonStyle(.kit(.slate, small: true))
+                    .accessibilityIdentifier("hands.filters.clear")
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+/// Filter sheet for `GET /api/hands` (P15.1): format, stakes, seats, result, showdown,
+/// position, opponent, bookmarked status, and tag.
+struct HandFiltersSheet: View {
+    @State private var draft: HandStudioFilters
+    let apply: (HandStudioFilters) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(initial: HandStudioFilters, apply: @escaping (HandStudioFilters) -> Void) {
+        _draft = State(initialValue: initial)
+        self.apply = apply
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Format & Result") {
+                    Picker("Format", selection: $draft.kind) {
+                        Text("All").tag(Optional<HandFormatKind>.none)
+                        ForEach(HandFormatKind.allCases, id: \.self) { kind in
+                            Text(kind.title).tag(Optional(kind))
+                        }
+                    }
+                    .accessibilityIdentifier("hands.filter.kind")
+
+                    Picker("Result", selection: $draft.result) {
+                        Text("All").tag(Optional<HandResultFilter>.none)
+                        ForEach(HandResultFilter.allCases, id: \.self) { res in
+                            Text(res.title).tag(Optional(res))
+                        }
+                    }
+                    .accessibilityIdentifier("hands.filter.result")
+
+                    Picker("Showdown", selection: $draft.showdown) {
+                        Text("Any").tag(Optional<Bool>.none)
+                        Text("Reached showdown").tag(Optional(true))
+                        Text("No showdown").tag(Optional(false))
+                    }
+                    .accessibilityIdentifier("hands.filter.showdown")
+                }
+
+                Section("Table & Position") {
+                    TextField("Stakes (e.g. 50/100 or 100)", text: $draft.stakes)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("hands.filter.stakes")
+
+                    Picker("Seats", selection: $draft.seats) {
+                        Text("Any").tag(Optional<Int>.none)
+                        ForEach(2...9, id: \.self) { n in
+                            Text("\(n) seats").tag(Optional(n))
+                        }
+                    }
+                    .accessibilityIdentifier("hands.filter.seats")
+
+                    Picker("Position", selection: $draft.position) {
+                        Text("Any").tag(Optional<HandPositionFilter>.none)
+                        ForEach(HandPositionFilter.allCases, id: \.self) { pos in
+                            Text(pos.rawValue).tag(Optional(pos))
+                        }
+                    }
+                    .accessibilityIdentifier("hands.filter.position")
+
+                    TextField("Opponent name", text: $draft.opponent)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("hands.filter.opponent")
+                }
+
+                Section("Bookmarks & Tags") {
+                    Picker("Bookmarked", selection: $draft.bookmarked) {
+                        Text("Any").tag(Optional<Bool>.none)
+                        Text("Bookmarked only").tag(Optional(true))
+                        Text("Not bookmarked").tag(Optional(false))
+                    }
+                    .accessibilityIdentifier("hands.filter.bookmarkedPicker")
+
+                    TextField("Tag (e.g. Bluff, Review)", text: $draft.tag)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("hands.filter.tag")
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(HandStudio.presetTags, id: \.self) { preset in
+                                let active = draft.tag.caseInsensitiveCompare(preset) == .orderedSame
+                                Button(preset) {
+                                    draft.tag = active ? "" : preset
+                                }
+                                .buttonStyle(.kit(chosen: active, small: true))
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .navigationTitle("Filter hands")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    if !draft.isEmpty {
+                        Button("Reset") {
+                            draft = HandStudioFilters()
+                        }
+                        .accessibilityIdentifier("hands.filter.reset")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        apply(draft)
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("hands.filter.apply")
+                }
+            }
+            .kitPage()
+        }
     }
 }
 
@@ -115,29 +310,53 @@ struct StatsSection: View {
     }
 }
 
-/// A listed hand: where and when, the guest's cards and what they won or lost.
+/// A listed hand: where and when, bookmark/tags, the guest's cards and what they won or lost.
 struct HandRow: View {
-    let hand: HandSummary
+    let item: HandStudioSummary
+    var displayInBB = false
+
+    private var hand: HandSummary { item.summary }
 
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(HandWords.title(hand))
-                    .foregroundStyle(Palette.paper.color)
-                    .lineLimit(2)
+                HStack(spacing: 5) {
+                    if item.bookmark != nil {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: Metrics.textXS))
+                            .foregroundStyle(Palette.gold.color)
+                            .accessibilityLabel("Bookmarked")
+                    }
+                    Text(HandWords.title(hand))
+                        .foregroundStyle(Palette.paper.color)
+                        .lineLimit(2)
+                }
                 HStack(spacing: 6) {
-                    if hand.practice == true { Tag(text: "Practice", colour: Palette.gold, ink: Palette.ink) }
+                    if item.practice { Tag(text: "Practice", colour: Palette.gold, ink: Palette.ink) }
+                    if item.tournament { Tag(text: "Tournament", colour: Palette.blueDeep, ink: Palette.blueLight) }
                     Text(HandWords.when(hand.at))
                         .foregroundStyle(Palette.paperShade.text)
                 }
                 .kitFont(Metrics.textS)
+                if let bookmark = item.bookmark, !bookmark.tags.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(Array(bookmark.tags.prefix(3)), id: \.self) { tag in
+                            Tag(text: tag, colour: Palette.slate, ink: Palette.goldLight)
+                        }
+                        if bookmark.tags.count > 3 {
+                            Text("+\(bookmark.tags.count - 3)")
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.paperShade.text)
+                        }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: -CardView.width * 0.36 * 0.5) {
                 ForEach(Array(hand.cards.enumerated()), id: \.offset) { CardView($0.element, k: 0.36) }
             }
             .accessibilityHidden(true)
-            Text(HandWords.signed(hand.net))
+            Text(ChipFormat.signed(hand.net, bigBlind: hand.bigBlind, inBB: displayInBB))
                 .foregroundStyle(HandTone.colour(hand.net))
                 .frame(minWidth: 60, alignment: .trailing)
         }
@@ -145,12 +364,32 @@ struct HandRow: View {
     }
 }
 
-/// One hand: the replayer, its written history, and for a practice hand a way back to play.
+/// Transferable wrapper for native iOS `ShareLink` personal hand exports (P15.1, D-37).
+struct PersonalHandExportItem: Transferable, Sendable {
+    let filename: String
+    let content: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .plainText) { item in
+            Data(item.content.utf8)
+        }
+        .suggestedFileName { $0.filename }
+    }
+}
+
+/// One hand: the upgraded replayer, private study bookmark, personal exports (`ShareLink` + Copy),
+/// written history, and for a practice hand a way back to play.
 struct HandDetailView: View {
     let lobby: LobbyModel
     let table: TableConnection
     let model: HandsModel
     let handID: String
+
+    @State private var showingBookmarkEditor = false
+    @State private var showingExportSheet = false
+    @State private var defaultExport: HandExportFile?
+    @State private var copyStatus: String?
+    @State private var exportError: String?
 
     var body: some View {
         ScrollView {
@@ -160,6 +399,21 @@ struct HandDetailView: View {
                         .kitFont(Metrics.textS)
                         .foregroundStyle(Palette.paperShade.text)
                         .accessibilityIdentifier("hand.meta")
+
+                    if let copyStatus {
+                        Label(copyStatus, systemImage: "checkmark.circle.fill")
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.greenLight.color)
+                            .accessibilityIdentifier("hand.copyStatus")
+                    }
+                    if let exportError {
+                        Label(exportError, systemImage: "exclamationmark.triangle")
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.redLight.color)
+                    }
+
+                    bookmarkCard
+
                     HandReplayView(
                         detail: detail,
                         roomy: true,
@@ -173,6 +427,7 @@ struct HandDetailView: View {
                     }
                         .padding(12)
                         .kitFrame(.inset)
+
                     if detail.hand.practice == true {
                         Button {
                             Task { await lobby.startPractice(on: table) }
@@ -204,11 +459,357 @@ struct HandDetailView: View {
                 ProgressView().padding(40)
             }
         }
-        .navigationTitle(model.hands.first { $0.handID == handID }.map { "Hand #\($0.handNo)" } ?? "Hand")
+        .navigationTitle(model.items.first { $0.handID == handID }.map { "Hand #\($0.handNo)" } ?? "Hand")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: handID) { await model.show(handID) }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showingBookmarkEditor = true
+                } label: {
+                    Image(systemName: model.openBookmark != nil ? "bookmark.fill" : "bookmark")
+                }
+                .accessibilityLabel(model.openBookmark != nil ? "Edit bookmark" : "Bookmark hand")
+                .accessibilityIdentifier("hand.bookmarkButton")
+
+                Menu {
+                    ForEach(HandExportFormat.allCases, id: \.self) { format in
+                        Button("Copy \(format.label)") {
+                            Task { await copyExport(format: format) }
+                        }
+                        .accessibilityIdentifier("hand.copy.\(format.rawValue)")
+                    }
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .accessibilityLabel("Copy hand export")
+                .accessibilityIdentifier("hand.copyMenu")
+
+                if let exported = defaultExport {
+                    ShareLink(
+                        item: PersonalHandExportItem(filename: exported.filename, content: exported.content),
+                        preview: SharePreview(exported.filename)
+                    ) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Share personal export")
+                    .accessibilityIdentifier("hand.shareLink")
+                } else {
+                    Button {
+                        showingExportSheet = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Export hand")
+                    .accessibilityIdentifier("hand.exportButton")
+                }
+
+                Button {
+                    showingExportSheet = true
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Export formats")
+                .accessibilityIdentifier("hand.exportFormats")
+            }
+        }
+        .sheet(isPresented: $showingBookmarkEditor) {
+            BookmarkEditorSheet(
+                initial: model.openBookmark,
+                onSave: { tags, note in
+                    _ = try await model.saveBookmark(handID: handID, tags: tags, note: note)
+                },
+                onDelete: model.openBookmark != nil
+                    ? { try await model.deleteBookmark(handID: handID) }
+                    : nil
+            )
+        }
+        .sheet(isPresented: $showingExportSheet) {
+            HandExportSheet(model: model, handID: handID, initialFile: defaultExport)
+        }
+        .task(id: handID) {
+            await model.show(handID)
+            defaultExport = try? await model.exportHand(handID, format: .pokerstars)
+        }
         .kitPage()
         .accessibilityIdentifier("hand.detail")
+    }
+
+    @ViewBuilder private var bookmarkCard: some View {
+        if let bookmark = model.openBookmark {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("Private study bookmark", systemImage: "bookmark.fill")
+                        .kitFont(Metrics.textS)
+                        .foregroundStyle(Palette.goldLight.color)
+                    Spacer()
+                    Button("Edit") { showingBookmarkEditor = true }
+                        .buttonStyle(.kit(small: true))
+                        .accessibilityIdentifier("hand.bookmarkEdit")
+                }
+                if !bookmark.tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(bookmark.tags, id: \.self) { tag in
+                                Tag(text: tag, colour: Palette.slate, ink: Palette.goldLight)
+                            }
+                        }
+                    }
+                }
+                if !bookmark.note.isEmpty {
+                    Text(bookmark.note)
+                        .kitFont(Metrics.textS)
+                        .foregroundStyle(Palette.paper.color)
+                        .accessibilityIdentifier("hand.bookmarkNote")
+                }
+            }
+            .padding(10)
+            .kitFrame(.inset)
+            .accessibilityIdentifier("hand.bookmarkCard")
+        }
+    }
+
+    private func copyExport(format: HandExportFormat) async {
+        exportError = nil
+        do {
+            let file = try await model.exportHand(handID, format: format)
+            UIPasteboard.general.string = file.content
+            copyStatus = "Copied \(format.shortLabel) export"
+            try? await Task.sleep(for: .seconds(3))
+            if copyStatus == "Copied \(format.shortLabel) export" { copyStatus = nil }
+        } catch {
+            exportError = error.localizedDescription
+        }
+    }
+}
+
+/// Private study bookmark editor (tags + ≤500-char study note, P15.1).
+struct BookmarkEditorSheet: View {
+    @State private var tags: [String]
+    @State private var customTag = ""
+    @State private var note: String
+    @State private var saving = false
+    @State private var error: String?
+    let onSave: ([String], String) async throws -> Void
+    let onDelete: (() async throws -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    init(
+        initial: HandBookmark?,
+        onSave: @escaping ([String], String) async throws -> Void,
+        onDelete: (() async throws -> Void)?
+    ) {
+        _tags = State(initialValue: initial?.tags ?? [])
+        _note = State(initialValue: initial?.note ?? "")
+        self.onSave = onSave
+        self.onDelete = onDelete
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], spacing: 6) {
+                        ForEach(HandStudio.presetTags, id: \.self) { preset in
+                            let selected = tags.contains { $0.caseInsensitiveCompare(preset) == .orderedSame }
+                            Button(preset) {
+                                tags = HandStudio.toggleTag(tags, preset)
+                            }
+                            .buttonStyle(.kit(chosen: selected, small: true, wide: true))
+                            .accessibilityIdentifier("bookmark.tag.\(preset)")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    HStack {
+                        TextField("Custom tag", text: $customTag)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("bookmark.customTag")
+                        Button("Add") {
+                            let next = HandStudio.toggleTag(tags, customTag)
+                            if next != tags {
+                                tags = next
+                                customTag = ""
+                            }
+                        }
+                        .disabled(customTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tags.count >= HandStudio.maxTags)
+                        .accessibilityIdentifier("bookmark.addTag")
+                    }
+                    if !tags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(tags, id: \.self) { tag in
+                                    Button {
+                                        tags = HandStudio.toggleTag(tags, tag)
+                                    } label: {
+                                        Label(tag, systemImage: "xmark.circle.fill")
+                                    }
+                                    .buttonStyle(.kit(.slate, small: true))
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Tags (\(tags.count)/\(HandStudio.maxTags))")
+                }
+
+                Section {
+                    TextEditor(text: $note)
+                        .frame(minHeight: 110)
+                        .onChange(of: note) { _, value in
+                            if value.count > HandStudio.maxNoteLength {
+                                note = String(value.prefix(HandStudio.maxNoteLength))
+                            }
+                        }
+                        .accessibilityIdentifier("bookmark.note")
+                } header: {
+                    Text("Private study note")
+                } footer: {
+                    Text("\(note.count)/\(HandStudio.maxNoteLength) characters. Visible only to you.")
+                }
+
+                if let error {
+                    Section {
+                        Text(error).foregroundStyle(Palette.redLight.color)
+                    }
+                }
+
+                if let onDelete {
+                    Section {
+                        Button("Remove bookmark", role: .destructive) {
+                            Task {
+                                saving = true
+                                defer { saving = false }
+                                do {
+                                    try await onDelete()
+                                    dismiss()
+                                } catch {
+                                    self.error = error.localizedDescription
+                                }
+                            }
+                        }
+                        .disabled(saving)
+                        .accessibilityIdentifier("bookmark.delete")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .navigationTitle("Study bookmark")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving…" : "Save") {
+                        Task {
+                            saving = true
+                            defer { saving = false }
+                            do {
+                                try await onSave(tags, note)
+                                dismiss()
+                            } catch {
+                                self.error = error.localizedDescription
+                            }
+                        }
+                    }
+                    .disabled(saving)
+                    .accessibilityIdentifier("bookmark.save")
+                }
+            }
+            .kitPage()
+        }
+    }
+}
+
+/// Personal export sheet with format picker (PokerStars, PHH, JSON), native `ShareLink`,
+/// and one-tap Copy (strictly personal exports, never public URLs per D-37).
+struct HandExportSheet: View {
+    let model: HandsModel
+    let handID: String
+    @State private var format: HandExportFormat = .pokerstars
+    @State private var file: HandExportFile?
+    @State private var loading = false
+    @State private var error: String?
+    @State private var copied = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: HandsModel, handID: String, initialFile: HandExportFile?) {
+        self.model = model
+        self.handID = handID
+        _file = State(initialValue: initialFile)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("Format", selection: $format) {
+                    ForEach(HandExportFormat.allCases, id: \.self) { fmt in
+                        Text(fmt.shortLabel).tag(fmt)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("hand.export.format")
+
+                if let file {
+                    HStack(spacing: 8) {
+                        ShareLink(
+                            item: PersonalHandExportItem(filename: file.filename, content: file.content),
+                            preview: SharePreview(file.filename)
+                        ) {
+                            Label("Share \(file.format.shortLabel)", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.kit(.amber, wide: true))
+                        .accessibilityIdentifier("hand.export.share")
+
+                        Button(copied ? "Copied" : "Copy") {
+                            UIPasteboard.general.string = file.content
+                            copied = true
+                        }
+                        .buttonStyle(.kit(wide: true))
+                        .accessibilityIdentifier("hand.export.copy")
+                    }
+
+                    ScrollView {
+                        Text(file.content)
+                            .kitFont(Metrics.textXS, design: .monospaced)
+                            .foregroundStyle(Palette.paper.color)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(10)
+                    .kitFrame(.inset)
+                } else if let error {
+                    Text(error).foregroundStyle(Palette.redLight.color)
+                } else {
+                    ProgressView("Preparing export…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Text("Personal export only. Folded and mucked opponent cards stay hidden.")
+                    .kitFont(Metrics.textXS)
+                    .foregroundStyle(Palette.mist.text)
+            }
+            .padding()
+            .navigationTitle("Export hand")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task(id: format) {
+                copied = false
+                if file?.format == format { return }
+                loading = true
+                error = nil
+                file = nil
+                defer { loading = false }
+                do {
+                    file = try await model.exportHand(handID, format: format)
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+            .kitPage()
+        }
     }
 }
 

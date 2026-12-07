@@ -10,11 +10,14 @@ struct ActionPanelView: View {
     let hand: HandInfo
     let turnSeq: Int
     let disabled: Bool
+    var bigBlind: Int = 100
+    var myStack: Int = 0
     /// A hardware keyboard's keys (P6.5, P5D.12): F, C, R and 1 to 5, as the page's.
     var keys = false
     let act: (ActionKind, Int?) -> Void
 
     @State private var sizing = ActionSizing()
+    @State private var pendingAllIn: (action: ActionKind, amount: Int?)?
     /// Inside the frame's own six-point border: the rows fill the rest of the zone exactly
     /// (two rows of small buttons, the main row and the gaps between them).
     static let inset = (TableMetrics.zone - 12 - 2 * ButtonPalette.smallHeight - TableMetrics.main - 2 * TableMetrics.gap) / 2
@@ -28,54 +31,31 @@ struct ActionPanelView: View {
         return (target - legal.minTo) / bucket
     }
 
+    private func submitAction(_ action: ActionKind, amount: Int?) {
+        let isAllInRaise = (action == .bet || action == .raise) && (amount ?? 0) >= legal.maxTo
+        let isAllInCall = action == .call && myStack > 0 && legal.call >= myStack
+        if preferences.confirmAllIn && (isAllInRaise || isAllInCall) {
+            pendingAllIn = (action, amount)
+        } else {
+            act(action, amount)
+        }
+    }
+
     var body: some View {
-        let presets = Bet.presets(legal, hand)
+        let presets = Bet.streetPresets(
+            legal, hand: hand, bigBlind: bigBlind,
+            preflopBBs: preferences.preflopPresets,
+            postflopFractions: preferences.postflopPresets)
         let target = sizing.target(legal)
         let lit = sizing.lit(presets, legal)
+        let inBB = preferences.displayInBB
         // No spacing of the stack's own: a spacer is one of its children, and spacing around
         // it made the panel taller than the zone, which moved the main row (P5D.7).
         VStack(spacing: 0) {
             if ActionSizing.hasSizing(legal) {
                 VStack(spacing: TableMetrics.gap) {
-                    HStack(spacing: 6) {
-                        ForEach(presets, id: \.label) { preset in
-                            Button(ActionSizing.face(preset.label)) { sizing.pick(preset) }
-                                .buttonStyle(.kit(chosen: preset.label == lit, small: true, wide: true))
-                                .accessibilityLabel("\(preset.label): \(preset.amount)")
-                                .accessibilityAddTraits(preset.label == lit ? .isSelected : [])
-                                .accessibilityIdentifier("table.preset.\(preset.label)")
-                        }
-                    }
-                    .frame(height: ButtonPalette.smallHeight)
-                    HStack(spacing: 10) {
-                        Slider(
-                            value: Binding(
-                                get: { Double(target) },
-                                set: { sizing.set($0.rounded()) }),
-                            in: Double(legal.minTo)...Double(legal.maxTo), step: 1
-                        )
-                        .sensoryFeedback(.selection, trigger: sliderTick(target)) { old, new in
-                            preferences.haptics && old != new
-                        }
-                        .accessibilityLabel(legal.raiseKind == .bet ? "Bet amount" : "Raise to")
-                        .accessibilityValue(String(target))
-                        .accessibilityIdentifier("table.slider")
-                        TextField(
-                            "Amount",
-                            value: Binding(get: { target }, set: { sizing.set(Double($0)) }),
-                            format: .number.grouping(.never)
-                        )
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .textFieldStyle(KitFieldStyle())
-                        .focused($typing)
-                        .frame(width: 96)
-                        .accessibilityLabel(legal.raiseKind == .bet ? "Bet amount in chips" : "Raise to, in chips")
-                        .accessibilityIdentifier("table.amount")
-                    }
-                    // The field is a little taller than the row and draws into the gaps; the
-                    // row itself keeps its height, so the main row never moves.
-                    .frame(height: ButtonPalette.smallHeight)
+                    presetsRow(presets: presets, lit: lit, inBB: inBB)
+                    sliderRow(target: target, inBB: inBB)
                 }
             }
             Spacer(minLength: TableMetrics.gap)
@@ -89,13 +69,15 @@ struct ActionPanelView: View {
                 } else {
                     Color.clear.frame(maxWidth: .infinity)
                 }
-                Button(Bet.callLabel(legal)) { act(legal.canCheck ? .check : .call, nil) }
+                Button(Bet.callLabel(legal, bigBlind: bigBlind, inBB: inBB)) {
+                    submitAction(legal.canCheck ? .check : .call, amount: nil)
+                }
                     .buttonStyle(MainActionStyle(kind: .blue))
                     .accessibilityIdentifier("table.call")
                 if ActionSizing.canRaise(legal), let kind = legal.raiseKind {
-                    Button(Bet.raiseLabel(legal, target)) {
+                    Button(Bet.raiseLabel(legal, target, bigBlind: bigBlind, inBB: inBB)) {
                         typing = false
-                        act(kind == .bet ? .bet : .raise, target)
+                        submitAction(kind == .bet ? .bet : .raise, amount: target)
                     }
                     .buttonStyle(MainActionStyle(kind: .amber))
                     .accessibilityIdentifier("table.raise")
@@ -116,11 +98,35 @@ struct ActionPanelView: View {
         .accessibilityLabel("Your action")
         .accessibilityIdentifier("table.actions")
         .onAppear { sizing.follow(turnSeq: turnSeq, legal: legal) }
-        .onChange(of: turnSeq) { _, seq in sizing.follow(turnSeq: seq, legal: legal) }
+        .onChange(of: turnSeq) { _, seq in
+            pendingAllIn = nil
+            sizing.follow(turnSeq: seq, legal: legal)
+        }
+        .confirmationDialog(
+            "Go all-in?",
+            isPresented: Binding(get: { pendingAllIn != nil }, set: { if !$0 { pendingAllIn = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let pending = pendingAllIn {
+                let amt = pending.amount ?? legal.call
+                Button(
+                    "Confirm all-in (\(ChipFormat.amount(amt, bigBlind: bigBlind, inBB: inBB)))",
+                    role: .destructive
+                ) {
+                    let chosen = pending
+                    pendingAllIn = nil
+                    act(chosen.action, chosen.amount)
+                }
+                .accessibilityIdentifier("table.confirmAllIn")
+            }
+            Button("Cancel", role: .cancel) { pendingAllIn = nil }
+        } message: {
+            Text("All-in confirmation is on in Settings.")
+        }
         .toolbar {
             // The keyboard covers the panel: the amount being typed is shown above it.
             ToolbarItemGroup(placement: .keyboard) {
-                Text(Bet.raiseLabel(legal, target))
+                Text(Bet.raiseLabel(legal, target, bigBlind: bigBlind, inBB: inBB))
                     .foregroundStyle(Palette.goldLight.color)
                 Spacer()
                 Button("Done") { typing = false }
@@ -130,6 +136,53 @@ struct ActionPanelView: View {
 }
 
 extension ActionPanelView {
+    fileprivate func presetsRow(presets: [BetPreset], lit: String?, inBB: Bool) -> some View {
+        HStack(spacing: 4) {
+            ForEach(presets, id: \.label) { preset in
+                let isSelected = preset.label == lit
+                let spoken = "\(preset.label): \(ChipFormat.amount(preset.amount, bigBlind: bigBlind, inBB: inBB))"
+                Button(ActionSizing.face(preset.label)) { sizing.pick(preset) }
+                    .buttonStyle(.kit(chosen: isSelected, small: true, wide: true))
+                    .accessibilityLabel(spoken)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("table.preset.\(preset.label)")
+            }
+        }
+        .frame(height: ButtonPalette.smallHeight)
+    }
+
+    fileprivate func sliderRow(target: Int, inBB: Bool) -> some View {
+        HStack(spacing: 10) {
+            Slider(
+                value: Binding(
+                    get: { Double(target) },
+                    set: { sizing.set(Double(Bet.snapToBigBlind($0, legal: legal, bigBlind: bigBlind))) }),
+                in: Double(legal.minTo)...Double(legal.maxTo), step: 1
+            )
+            .sensoryFeedback(.selection, trigger: sliderTick(target)) { old, new in
+                preferences.haptics && old != new
+            }
+            .accessibilityLabel(legal.raiseKind == .bet ? "Bet amount" : "Raise to")
+            .accessibilityValue(ChipFormat.amount(target, bigBlind: bigBlind, inBB: inBB))
+            .accessibilityIdentifier("table.slider")
+            TextField(
+                "Amount",
+                value: Binding(get: { target }, set: { sizing.set(Double($0)) }),
+                format: .number.grouping(.never)
+            )
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .textFieldStyle(KitFieldStyle())
+            .focused($typing)
+            .frame(width: 96)
+            .accessibilityLabel(legal.raiseKind == .bet ? "Bet amount in chips" : "Raise to, in chips")
+            .accessibilityIdentifier("table.amount")
+        }
+        // The field is a little taller than the row and draws into the gaps; the
+        // row itself keeps its height, so the main row never moves.
+        .frame(height: ButtonPalette.smallHeight)
+    }
+
     /// The keys as shortcuts that need no focus, each acting as its button would and only
     /// where that button is offered.
     @ViewBuilder fileprivate func shortcuts(presets: [BetPreset], target: Int) -> some View {

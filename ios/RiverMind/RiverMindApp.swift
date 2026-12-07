@@ -4,10 +4,11 @@ import SwiftUI
 @main
 struct RiverMindApp: App {
     @State private var lobby = LobbyModel(client: RiverMindApp.client, build: RiverMindApp.build)
-    /// The guest's table, followed across launches (P5D.3).
-    @State private var table = TableConnection(
+    /// Multi-table manager (P13.4): follows up to 4 simultaneous tables, restoring the last
+    /// table across launches (P5D.3) and keeping E2E voice scoped to the active table (D-15).
+    @State private var multiTable = MultiTableSession(
         client: RiverMindApp.client, memory: DefaultsTableMemory(server: RiverMindApp.server))
-    /// What the guest chose in the settings (P5D.13).
+    /// What the guest chose in the settings (P5D.13, P13.1, P13.2).
     @State private var preferences = Preferences()
     @Environment(\.scenePhase) private var scenePhase
     /// Push notifications (P11.5): opt-in in the settings, once the server offers APNs.
@@ -29,22 +30,32 @@ struct RiverMindApp: App {
                 .kitPage()  // the site's night and gold, dark whatever the phone's appearance (Q-12)
                 .environment(preferences)
                 .environment(push)
+                .environment(multiTable)
                 .environment(\.cardBack, preferences.cardBack)
                 .environment(\.feltTheme, preferences.feltTheme)
                 .environment(\.deckColors, preferences.deckColors)
+                .onChange(of: preferences.autoJumpTurn, initial: true) { _, on in
+                    multiTable.autoJumpToTurn = on
+                }
+                .onChange(of: lobby.balance, initial: true) { _, balance in
+                    multiTable.syncBalance(balance)
+                }
+                .onChange(of: lobby.state) { _, state in
+                    if case .deleted = state { multiTable.forgetAll() }
+                }
                 .task {
-                    table.watchNetwork()
-                    table.start()
+                    multiTable.watchNetwork()
+                    multiTable.start()
                     PushDelegate.push = push
                     await push.start()
                 }
         }
         .onChange(of: scenePhase) { _, phase in
-            // Q-16: out of voice, the table lets go in the background and rejoins on return.
+            // Q-16: out of voice, open tables let go in the background and rejoin on return.
             switch phase {
-            case .active: table.phase(.active)
-            case .background: table.phase(.background)
-            default: table.phase(.inactive)
+            case .active: multiTable.phase(.active)
+            case .background: multiTable.phase(.background)
+            default: multiTable.phase(.inactive)
             }
         }
     }
@@ -60,7 +71,7 @@ struct RiverMindApp: App {
             } else if let size = Self.window {
                 // `RIVERMIND_WINDOW=WxH` gives the app a window of that size inside the screen,
                 // as split view and Stage Manager do, for the layout's UI test (P5D.12).
-                RootView(model: lobby, table: table)
+                RootView(model: lobby, multiTable: multiTable)
                     .frame(width: size.width, height: size.height)
                     .background {
                         // Where the window is, for the test: an element of its own, so the
@@ -73,10 +84,10 @@ struct RiverMindApp: App {
                     .border(Color.gray)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                RootView(model: lobby, table: table)
+                RootView(model: lobby, multiTable: multiTable)
             }
         #else
-            RootView(model: lobby, table: table)
+            RootView(model: lobby, multiTable: multiTable)
         #endif
     }
 

@@ -162,3 +162,38 @@ public final class AppPush {
         defaults.set(on, forKey: Self.key)
     }
 }
+
+/// Deep links opened from a tapped push notification or universal link (P11.5, P13.4).
+public enum AppRoute: Sendable, Hashable {
+    /// A private table invite (`/?invite=<code>`).
+    case invite(String)
+    /// Jump directly to a table (`/?table=<table_id>`).
+    case table(String)
+    /// Open the friends screen (`/friends`).
+    case friends
+
+    public static func parse(_ url: URL) -> AppRoute? {
+        parse(url.absoluteString)
+    }
+
+    public static func parse(_ raw: String) -> AppRoute? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let code = LobbyWords.inviteCode(in: trimmed) {
+            return .invite(code)
+        }
+        let normalized = trimmed.hasPrefix("/") ? "https://rivermindpoker.com" + trimmed : trimmed
+        guard let components = URLComponents(string: normalized) else { return nil }
+        if let table = components.queryItems?.first(where: { $0.name == "table" })?.value?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !table.isEmpty
+        {
+            return .table(table)
+        }
+        let path = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        if path == "friends" {
+            return .friends
+        }
+        return nil
+    }
+}

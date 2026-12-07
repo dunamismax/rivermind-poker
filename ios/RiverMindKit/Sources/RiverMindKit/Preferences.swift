@@ -71,6 +71,49 @@ import Observation
         didSet { defaults.set(autoMuckLosing, forKey: Keys.autoMuckLosing) }
     }
 
+    /// Display stacks, pots, bets, blinds and action labels in Big Blinds (P13.1).
+    /// Defaults to `false` so existing raw-chip views and snapshot tests remain unchanged.
+    public var displayInBB: Bool {
+        didSet { defaults.set(displayInBB, forKey: Keys.displayInBB) }
+    }
+
+    /// Ask for confirmation before committing an all-in bet/raise (P13.1).
+    public var confirmAllIn: Bool {
+        didSet { defaults.set(confirmAllIn, forKey: Keys.confirmAllIn) }
+    }
+
+    /// Customizable preflop open-raise multipliers in big blinds (P13.1).
+    public var preflopPresets: [Double] {
+        didSet {
+            let valid = Self.sanitizePreflopPresets(preflopPresets)
+            if valid != preflopPresets {
+                preflopPresets = valid
+                return
+            }
+            defaults.set(valid, forKey: Keys.preflopPresets)
+        }
+    }
+
+    /// Customizable postflop pot-fraction presets (P13.1).
+    public var postflopPresets: [Double] {
+        didSet {
+            let valid = Self.sanitizePostflopPresets(postflopPresets)
+            if valid != postflopPresets {
+                postflopPresets = valid
+                return
+            }
+            defaults.set(valid, forKey: Keys.postflopPresets)
+        }
+    }
+
+    /// Automatically jump to another open table when your turn starts there (P13.4).
+    public var autoJumpTurn: Bool {
+        didSet { defaults.set(autoJumpTurn, forKey: Keys.autoJumpTurn) }
+    }
+
+    nonisolated public static let defaultPreflopPresets: [Double] = [2.0, 2.5, 3.0, 4.0]
+    nonisolated public static let defaultPostflopPresets: [Double] = [0.33, 0.5, 0.75, 1.0, 1.25]
+
     nonisolated public static let autoMuckHint =
         "Hide losing hands automatically at showdown (you can still choose Show cards before the next hand). Winning hands and all-in showdowns are always shown."
 
@@ -98,6 +141,38 @@ import Observation
         speed = defaults.string(forKey: Keys.speed).flatMap(Speed.init(rawValue:)) ?? .normal
         shortcuts = defaults.object(forKey: Keys.shortcuts) as? Bool ?? true
         autoMuckLosing = defaults.object(forKey: Keys.autoMuckLosing) as? Bool ?? true
+        displayInBB = defaults.object(forKey: Keys.displayInBB) as? Bool ?? false
+        confirmAllIn = defaults.object(forKey: Keys.confirmAllIn) as? Bool ?? false
+        if let rawPre = defaults.array(forKey: Keys.preflopPresets) as? [Double] {
+            preflopPresets = Self.sanitizePreflopPresets(rawPre)
+        } else {
+            preflopPresets = Self.defaultPreflopPresets
+        }
+        if let rawPost = defaults.array(forKey: Keys.postflopPresets) as? [Double] {
+            postflopPresets = Self.sanitizePostflopPresets(rawPost)
+        } else {
+            postflopPresets = Self.defaultPostflopPresets
+        }
+        autoJumpTurn = defaults.object(forKey: Keys.autoJumpTurn) as? Bool ?? false
+    }
+
+    public func resetBetPresets() {
+        preflopPresets = Self.defaultPreflopPresets
+        postflopPresets = Self.defaultPostflopPresets
+    }
+
+    public static func sanitizePreflopPresets(_ values: [Double]) -> [Double] {
+        let cleaned = values
+            .filter { $0.isFinite && $0 >= 1.5 && $0 <= 20.0 }
+            .map { ($0 * 10).rounded() / 10 }
+        return cleaned.isEmpty ? defaultPreflopPresets : Array(cleaned.prefix(5))
+    }
+
+    public static func sanitizePostflopPresets(_ values: [Double]) -> [Double] {
+        let cleaned = values
+            .filter { $0.isFinite && $0 >= 0.1 && $0 <= 5.0 }
+            .map { ($0 * 100).rounded() / 100 }
+        return cleaned.isEmpty ? defaultPostflopPresets : Array(cleaned.prefix(5))
     }
 
     /// Resolves the viewer's own avatar asset name, respecting their local picker choice.
@@ -130,6 +205,11 @@ import Observation
         static let speed = "rivermind.speed"
         static let shortcuts = "rivermind.shortcuts"
         static let autoMuckLosing = "rivermind.autoMuckLosing"
+        static let displayInBB = "rivermind.displayInBB"
+        static let confirmAllIn = "rivermind.confirmAllIn"
+        static let preflopPresets = "rivermind.preflopPresets"
+        static let postflopPresets = "rivermind.postflopPresets"
+        static let autoJumpTurn = "rivermind.autoJumpTurn"
     }
 }
 

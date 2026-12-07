@@ -133,6 +133,9 @@ public final class TableConnection {
     /// Runs after each `table` message at the followed table has been taken in: for a
     /// screen that reacts to the change itself (a haptic on the guest's turn), and tests.
     public var onTable: (@MainActor (TableMessage) -> Void)?
+    /// Optional hooks used by `MultiTableSession` (P13.4) to track open table lifecycles.
+    public var onFollow: (@MainActor (_ previous: String?, _ next: String) -> Void)?
+    public var onStop: (@MainActor (_ previous: String?, _ closedMessage: String?) -> Void)?
 
     private let client: APIClient
     private let makeSocket: SocketMaker
@@ -191,6 +194,7 @@ public final class TableConnection {
 
     /// Follows a table, seated or not: the socket says hello and joins it.
     public func follow(_ tableID: String) {
+        let previous = self.tableID
         autoSit = nil
         closeSocket()
         self.tableID = tableID
@@ -201,6 +205,7 @@ public final class TableConnection {
         closedMessage = nil
         memory?.save(tableID)
         open()
+        onFollow?(previous, tableID)
     }
 
     /// Follows the table a seat was taken or held at, and sits as soon as a held seat is
@@ -478,7 +483,8 @@ public final class TableConnection {
         retries = 0
     }
 
-    private func stop() {
+    private func stop(closedMessage: String? = nil) {
+        let previous = tableID
         autoSit = nil
         closeSocket()
         memory?.save(nil)
@@ -489,6 +495,8 @@ public final class TableConnection {
         clearSeatActions()
         status = .idle
         suspended = false
+        if let closedMessage { self.closedMessage = closedMessage }
+        onStop?(previous, closedMessage)
     }
 
     private func clearReactions() {
@@ -587,19 +595,16 @@ public final class TableConnection {
             return
         case let .tableClosed(closed):
             guard closed.tableID == tableID else { return }
-            stop()
-            closedMessage = closed.message
+            stop(closedMessage: closed.message)
         case let .error(error):
             pending = false
             if error.code == .unknownTable {
-                stop()
-                closedMessage = Self.closedTableMessage
+                stop(closedMessage: Self.closedTableMessage)
                 return
             }
             if error.code == .unauthorized {
                 player = nil
-                stop()
-                closedMessage = error.message
+                stop(closedMessage: error.message)
                 return
             }
             notify(error.message)

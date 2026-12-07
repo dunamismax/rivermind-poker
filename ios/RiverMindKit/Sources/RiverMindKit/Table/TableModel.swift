@@ -89,6 +89,8 @@ public final class TableModel {
     public private(set) var reported: String?
     /// The box ticked ahead of the turn (P6.5): “Check/fold” or “Call any”.
     public var ahead = AheadOfTurn()
+    /// Expanded safer pre-action state (P13.1): Check/fold, Check, Fold, Call <exact>, Call any.
+    public var smartAhead = SmartAheadOfTurn()
     /// An all-in runout shown a street at a time (P6A.16): the table draws `runout.shown(view)`.
     public let runout = RunoutStage()
     /// Practice-only strategy coach state (P10.6). Strictly unused on wallet tables.

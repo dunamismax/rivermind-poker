@@ -201,6 +201,7 @@ struct SettingsView: View {
                     Text(Preferences.autoMuckHint)
                 }
                 voiceSection
+                bettingSection
                 if let push, push.offered { notificationsSection(push) }
             }
             .scrollContentBackground(.hidden)
@@ -269,6 +270,25 @@ struct SettingsView: View {
 
     private var shown: AppVoice? { voice ?? own }
 
+    @ViewBuilder private var bettingSection: some View {
+        Section {
+            Toggle("Display amounts in BB", isOn: $preferences.displayInBB)
+                .accessibilityIdentifier("settings.displayInBB")
+            Toggle("Confirm all-in", isOn: $preferences.confirmAllIn)
+                .accessibilityIdentifier("settings.confirmAllIn")
+            Toggle("Auto-jump to turn (multi-table)", isOn: $preferences.autoJumpTurn)
+                .accessibilityIdentifier("settings.autoJumpTurn")
+            NavigationLink("Bet presets") {
+                BetPresetsSettingsView(preferences: preferences)
+            }
+            .accessibilityIdentifier("settings.betPresets")
+        } header: {
+            Text("Betting & display")
+        } footer: {
+            Text("Switch stacks, pots and action buttons between chips and big blinds, customize preflop and postflop bet buttons, or guard all-in taps.")
+        }
+    }
+
     @ViewBuilder private var voiceSection: some View {
         Section {
             if let voice = shown, let state = voice.state {
@@ -314,4 +334,72 @@ struct SettingsView: View {
 extension EnvironmentValues {
     /// The card back the guest chose, for every face-down card (P5D.13).
     @Entry var cardBack: CardBack = .burgundy
+}
+
+/// Customizable preflop BB multipliers and postflop pot-fraction presets (P13.1).
+struct BetPresetsSettingsView: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(preferences.preflopPresets.indices, id: \.self) { index in
+                    let value = preferences.preflopPresets[index]
+                    Stepper(
+                        "Open #\(index + 1): \(Bet.preflopMultiplierLabel(value)) BB",
+                        value: Binding(
+                            get: { preferences.preflopPresets[index] },
+                            set: { next in
+                                var copy = preferences.preflopPresets
+                                copy[index] = min(20.0, max(1.5, (next * 10).rounded() / 10))
+                                preferences.preflopPresets = copy
+                            }
+                        ),
+                        in: 1.5...20.0,
+                        step: 0.5
+                    )
+                    .accessibilityIdentifier("settings.preset.preflop.\(index)")
+                }
+            } header: {
+                Text("Preflop open sizes (BB)")
+            } footer: {
+                Text("Used when opening an unopened pot preflop. Facing a raise automatically offers 3-bet sizing.")
+            }
+
+            Section {
+                ForEach(preferences.postflopPresets.indices, id: \.self) { index in
+                    let value = preferences.postflopPresets[index]
+                    Stepper(
+                        "Postflop #\(index + 1): \(Bet.postflopFractionLabel(value))",
+                        value: Binding(
+                            get: { preferences.postflopPresets[index] },
+                            set: { next in
+                                var copy = preferences.postflopPresets
+                                copy[index] = min(5.0, max(0.1, (next * 100).rounded() / 100))
+                                preferences.postflopPresets = copy
+                            }
+                        ),
+                        in: 0.1...5.0,
+                        step: 0.05
+                    )
+                    .accessibilityIdentifier("settings.preset.postflop.\(index)")
+                }
+            } header: {
+                Text("Postflop pot fractions")
+            } footer: {
+                Text("Duplicate clamped sizes are hidden automatically, and All-in stays at the end.")
+            }
+
+            Section {
+                Button("Reset to defaults") {
+                    preferences.resetBetPresets()
+                }
+                .accessibilityIdentifier("settings.presets.reset")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .navigationTitle("Bet presets")
+        .navigationBarTitleDisplayMode(.inline)
+        .kitPage()
+    }
 }

@@ -9,15 +9,24 @@ import Observation
 public final class HandsModel {
     public let client: APIClient
 
-    public private(set) var hands: [HandSummary] = []
+    /// P15.1 Hand Studio items with optional tournament flag and private bookmark metadata.
+    public private(set) var items: [HandStudioSummary] = []
+    /// Plain `HandSummary` list for backwards compatibility with existing callers/tests.
+    public var hands: [HandSummary] { items.map(\.summary) }
+    /// Active `GET /api/hands` query filters (P15.1).
+    public var filters = HandStudioFilters()
     /// Whether older hands follow the last one listed.
     public private(set) var more = false
     public private(set) var loading = false
     public private(set) var error: String?
     /// The hand opened, to replay.
     public var open: HandDetail?
+    /// Private bookmark attached to `open`, if any (P15.1).
+    public private(set) var openBookmark: HandBookmark?
     /// The hand being fetched, while it is.
     public private(set) var opening: String?
+    /// Whether a bookmark mutation is in flight.
+    public private(set) var savingBookmark = false
     /// Whether the first page has been asked for.
     public private(set) var loaded = false
     /// The guest's competitive stats (P6.2), once loaded. The list works without them.
@@ -27,7 +36,7 @@ public final class HandsModel {
         self.client = client
     }
 
-    /// The newest hands, or with `older` the page after the last one listed.
+    /// The newest hands matching `filters`, or with `older` the page after the last one listed.
     public func load(older: Bool = false) async {
         guard !loading else { return }
         loading = true
@@ -37,8 +46,12 @@ public final class HandsModel {
             loaded = true
         }
         do {
-            let page = try await client.hands(before: older ? hands.last?.handID : nil)
-            hands = older ? hands + page.hands.filter { new in !hands.contains { $0.handID == new.handID } } : page.hands
+            let page = try await client.handsStudio(
+                filters: filters,
+                before: older ? items.last?.handID : nil)
+            items = older
+                ? items + page.hands.filter { new in !items.contains { $0.handID == new.handID } }
+                : page.hands
             more = page.more
             // The figures come after the list, which is what the page is for, as on the site.
             if !older, let stats = try? await client.stats() { self.stats = stats }
@@ -47,20 +60,71 @@ public final class HandsModel {
         }
     }
 
-    /// Opens one of the guest's hands.
+    /// Apply new studio filters and reload from page 1 (P15.1).
+    public func applyFilters(_ next: HandStudioFilters) async {
+        filters = next
+        await load(older: false)
+    }
+
+    /// Reset all studio filters and reload (P15.1).
+    public func clearFilters() async {
+        filters = HandStudioFilters()
+        await load(older: false)
+    }
+
+    /// Opens one of the guest's hands (with any private study bookmark).
     public func show(_ handID: String) async {
         guard opening == nil else { return }
         opening = handID
+        error = nil
         defer { opening = nil }
         do {
-            open = try await client.hand(handID)
+            let studio = try await client.handStudio(handID)
+            open = studio.detail
+            openBookmark = studio.bookmark
         } catch {
             self.error = error.localizedDescription
         }
     }
 
+    /// Save or update a private study bookmark for `handID` (P15.1).
+    @discardableResult
+    public func saveBookmark(handID: String, tags: [String], note: String) async throws -> HandBookmark {
+        savingBookmark = true
+        defer { savingBookmark = false }
+        let saved = try await client.saveHandBookmark(handID, tags: tags, note: note)
+        let bookmark = saved.bookmark
+        if open?.hand.handID == handID { openBookmark = bookmark }
+        if let idx = items.firstIndex(where: { $0.handID == handID }) {
+            items[idx].bookmark = bookmark
+        }
+        return bookmark
+    }
+
+    /// Remove a private study bookmark for `handID` (P15.1).
+    public func deleteBookmark(handID: String) async throws {
+        savingBookmark = true
+        defer { savingBookmark = false }
+        try await client.deleteHandBookmark(handID)
+        if open?.hand.handID == handID { openBookmark = nil }
+        if let idx = items.firstIndex(where: { $0.handID == handID }) {
+            items[idx].bookmark = nil
+        }
+    }
+
+    /// Fetch a personal single-hand export in PokerStars, PHH or JSON format (P15.1, D-37).
+    public func exportHand(_ handID: String, format: HandExportFormat) async throws -> HandExportFile {
+        try await client.exportHand(handID, format: format)
+    }
+
+    /// Fetch a personal filtered batch export (P15.1, D-37).
+    public func exportFiltered(format: HandExportFormat) async throws -> HandExportFile {
+        try await client.exportHands(filters: filters, format: format)
+    }
+
     public func close() {
         open = nil
+        openBookmark = nil
     }
 }
 

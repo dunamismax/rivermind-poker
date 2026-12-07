@@ -182,9 +182,57 @@ public struct APIClient: Sendable {
         return try await send("GET", "/api/hands", query: query)
     }
 
+    /// `GET /api/hands` with full P15.1 filters, tournament flag and private bookmark metadata.
+    public func handsStudio(
+        filters: HandStudioFilters = HandStudioFilters(),
+        limit: Int? = nil,
+        before: String? = nil
+    ) async throws -> HandStudioListResponse {
+        try await send("GET", "/api/hands", query: filters.queryItems(limit: limit, before: before))
+    }
+
     /// `GET /api/hands/{id}`: a hand this guest played, with every card they may see.
     public func hand(_ id: String) async throws -> HandDetail {
         try await send("GET", "/api/hands/\(Self.segment(id))")
+    }
+
+    /// `GET /api/hands/{id}` with optional P15.1 private bookmark metadata.
+    public func handStudio(_ id: String) async throws -> HandStudioDetail {
+        try await send("GET", "/api/hands/\(Self.segment(id))")
+    }
+
+    /// `POST /api/hands/{id}/bookmark`: create or update a private study bookmark (P15.1).
+    public func saveHandBookmark(_ id: String, tags: [String], note: String) async throws -> HandBookmarkResponse {
+        try await send(
+            "POST", "/api/hands/\(Self.segment(id))/bookmark",
+            body: HandBookmarkRequest(tags: tags, note: note))
+    }
+
+    /// `DELETE /api/hands/{id}/bookmark`: remove a private study bookmark (P15.1).
+    public func deleteHandBookmark(_ id: String) async throws {
+        let _: Empty? = try await send("DELETE", "/api/hands/\(Self.segment(id))/bookmark")
+    }
+
+    /// `GET /api/hands/{id}/export?format=...`: personal export of one hand (P15.1, D-37).
+    public func exportHand(_ id: String, format: HandExportFormat) async throws -> HandExportFile {
+        let query = [URLQueryItem(name: "format", value: format.rawValue)]
+        let (data, http) = try await sendRaw(
+            "GET", "/api/hands/\(Self.segment(id))/export", query: query,
+            accept: format == .json ? "application/json" : "text/plain")
+        return Self.parseExport(data: data, http: http, format: format, handID: id)
+    }
+
+    /// `GET /api/hands/export?format=...`: personal batch export of filtered hands (P15.1, D-37).
+    public func exportHands(
+        filters: HandStudioFilters = HandStudioFilters(),
+        format: HandExportFormat,
+        limit: Int? = nil
+    ) async throws -> HandExportFile {
+        let query = filters.queryItems(limit: limit, format: format)
+        let (data, http) = try await sendRaw(
+            "GET", "/api/hands/export", query: query,
+            accept: format == .json ? "application/json" : "text/plain")
+        return Self.parseExport(data: data, http: http, format: format, handID: nil)
     }
 
     /// `GET /api/stats`: the guest's competitive stats, from their hands at wallet tables (P6.2).
@@ -244,12 +292,14 @@ public struct APIClient: Sendable {
             ?? text
     }
 
-    func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data?) -> URLRequest {
+    func request(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: Data?, accept: String = "application/json"
+    ) -> URLRequest {
         var components = URLComponents(url: server.url(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue(AppBuild.clientHeader, forHTTPHeaderField: AppBuild.clientHeaderName)
         if let body {
             request.httpBody = body
@@ -259,6 +309,17 @@ public struct APIClient: Sendable {
             request.setValue("\(SessionCookie.name)=\(cookie)", forHTTPHeaderField: "Cookie")
         }
         return request
+    }
+
+    func sendRaw(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], accept: String = "*/*", renew: Bool = true
+    ) async throws -> (Data, HTTPURLResponse) {
+        do {
+            return try await exchangeRaw(request(method, path, query: query, body: nil, accept: accept))
+        } catch APIError.status(401, _) where renew {
+            _ = try await startSession()
+            return try await exchangeRaw(request(method, path, query: query, body: nil, accept: accept))
+        }
     }
 
     func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> T {
@@ -279,7 +340,7 @@ public struct APIClient: Sendable {
         }
     }
 
-    func exchange<T: Decodable>(_ request: URLRequest) async throws -> T {
+    func exchangeRaw(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let data: Data
         let response: URLResponse
         do {
@@ -306,6 +367,11 @@ public struct APIClient: Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw APIError.status(http.statusCode, detail: Self.detail(of: data))
         }
+        return (data, http)
+    }
+
+    func exchange<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let (data, http) = try await exchangeRaw(request)
         if http.statusCode == 204 || data.isEmpty, let none = Optional<Empty>.none as? T {
             return none
         }
@@ -314,6 +380,23 @@ public struct APIClient: Sendable {
         } catch {
             throw APIError.unreadable(String(describing: error))
         }
+    }
+
+    static func parseExport(
+        data: Data, http: HTTPURLResponse, format: HandExportFormat, handID: String?
+    ) -> HandExportFile {
+        let fallback = HandStudio.exportFilename(format: format, handID: handID)
+        var filename = fallback
+        if let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
+           let range = disposition.range(of: "filename=")
+        {
+            let raw = disposition[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " \";"))
+            if !raw.isEmpty { filename = raw }
+        }
+        let contentType = http.value(forHTTPHeaderField: "Content-Type")
+            ?? (format == .json ? "application/json; charset=utf-8" : "text/plain; charset=utf-8")
+        let content = String(decoding: data, as: UTF8.self)
+        return HandExportFile(format: format, filename: filename, content: content, contentType: contentType)
     }
 
     /// The `detail` of an error body, `{"detail": "..."}`, when it is a string.

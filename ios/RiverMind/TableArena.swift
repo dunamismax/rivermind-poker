@@ -147,8 +147,12 @@ struct TableArena: View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 if let hand, result == nil {
+                    let bb = view.settings.bigBlind
+                    let potText = preferences.displayInBB
+                        ? "Pot \(ChipFormat.bb(hand.pot, bigBlind: bb))"
+                        : "Pot \(hand.pot)"
                     ArtView(named: "pot").frame(width: 40, height: 22)
-                    Text("Pot \(hand.pot)")
+                    Text(potText)
                         .contentTransition(motion == nil ? .identity : .numericText(value: Double(hand.pot)))
                         .animation(motion.map { .easeOut(duration: 0.3 * $0) }, value: hand.pot)
                         .font(.system(size: Metrics.textM, weight: .semibold))
@@ -174,7 +178,14 @@ struct TableArena: View {
             .accessibilityIdentifier("table.board")
             VStack(spacing: 2) {
                 if let result {
-                    ForEach(Array(Bet.potLines(result) { TableWords.nameOf(view, $0) }.enumerated()), id: \.offset) {
+                    ForEach(
+                        Array(
+                            Bet.potLines(result, bigBlind: view.settings.bigBlind, inBB: preferences.displayInBB) {
+                                TableWords.nameOf(view, $0)
+                            }.enumerated()
+                        ),
+                        id: \.offset
+                    ) {
                         Text($0.element)
                     }
                 }
@@ -187,7 +198,12 @@ struct TableArena: View {
             .frame(maxWidth: stage.width - 120)
             .accessibilityElement(children: .ignore)
             // One line per pot, as the page's result reads.
-            .accessibilityLabel(result.map { Bet.potLines($0) { TableWords.nameOf(view, $0) }.joined(separator: "\n") } ?? "")
+            .accessibilityLabel(
+                result.map {
+                    Bet.potLines($0, bigBlind: view.settings.bigBlind, inBB: preferences.displayInBB) {
+                        TableWords.nameOf(view, $0)
+                    }.joined(separator: "\n")
+                } ?? "")
             .accessibilityHidden(result == nil)
             .accessibilityIdentifier("table.result")
         }
@@ -219,13 +235,15 @@ struct TableArena: View {
             MySeatView(
                 info: info, avatar: preferences.avatarName(for: info), cards: info.cards,
                 madeHand: madeHand, timeBank: timeBank, winning: winning, button: hand?.button == seat, turn: turn,
-                clockOffset: table.clockOffset, won: won, reaction: reaction, actionBadge: actionBadge, width: mine.width
+                clockOffset: table.clockOffset, won: won, reaction: reaction, actionBadge: actionBadge, width: mine.width,
+                bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB
             )
             .position(x: point.x, y: stage.height + Self.hang - mine.height / 2)
         } else {
             PodView(
                 info: info, side: side, button: hand?.button == seat, turn: turn, clockOffset: table.clockOffset,
-                won: won, reaction: reaction, actionBadge: actionBadge, relation: relation, winning: winning
+                won: won, reaction: reaction, actionBadge: actionBadge, relation: relation, winning: winning,
+                bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB
             )
             .seatVoice(seat)
             .scaleEffect(scale)
@@ -243,7 +261,7 @@ struct TableArena: View {
             let top = place == 0 ? min(y, stage.height + Self.hang - mine.height - 16) : y
             // Landing, it pops in; collected, it slides to the pot, where the pot's line stands.
             let pot = CGPoint(x: stage.width / 2, y: stage.height * (shape == .wide ? 0.46 : 0.5) - 70)
-            BetChip(amount: info.bet, bigBlind: view.settings.bigBlind)
+            BetChip(amount: info.bet, bigBlind: view.settings.bigBlind, displayInBB: preferences.displayInBB)
                 .scaleEffect(scale)
                 .position(x: x, y: top)
                 .transition(
@@ -276,11 +294,16 @@ extension TableArena {
 struct BetChip: View {
     let amount: Int
     let bigBlind: Int
+    var displayInBB = false
+
+    private var label: String {
+        displayInBB ? "Bet \(ChipFormat.bb(amount, bigBlind: bigBlind))" : "Bet \(amount)"
+    }
 
     var body: some View {
         HStack(spacing: 3) {
             ArtView(named: Faces.chip(amount, bigBlind: bigBlind)).frame(width: 14, height: 14)
-            Text("Bet \(amount)")
+            Text(label)
                 .font(.system(size: Metrics.textXS, weight: .semibold))
                 .foregroundStyle(Palette.paper.color)
                 .monospacedDigit()
@@ -291,7 +314,7 @@ struct BetChip: View {
         .background(Palette.ink.color.opacity(0.94), in: .capsule)
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Bet \(amount)")
+        .accessibilityLabel(label)
     }
 }
 
@@ -470,6 +493,8 @@ struct PodView: View {
     var actionBadge: ShownAction? = nil
     let relation: String
     var winning: Set<Card> = []
+    var bigBlind: Int = 100
+    var displayInBB = false
 
     /// The pod's outer size; its frame's border takes six points of each side.
     static let size = CGSize(width: 86, height: 64)
@@ -487,9 +512,11 @@ struct PodView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            Text(ConfigResponse.chips(info.stack))
+            Text(ChipFormat.amount(info.stack, bigBlind: bigBlind, inBB: displayInBB))
                 .font(.system(size: Metrics.textXS).monospacedDigit())
                 .foregroundStyle(Palette.goldLight.color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             HStack(spacing: 3) {
                 if info.kind == .bot { SmallTag(text: "Bot", colour: Palette.violetDeep, ink: Palette.violetLight) }
                 let status = Faces.status(info)
@@ -534,7 +561,7 @@ struct PodView: View {
                         .accessibilityIdentifier("table.action.\(info.seat)")
                 }
                 if won > 0 {
-                    Text("+\(ConfigResponse.chips(won))")
+                    Text(ChipFormat.signed(won, bigBlind: bigBlind, inBB: displayInBB))
                         .font(.system(size: Metrics.textS, weight: .bold))
                         .foregroundStyle(Palette.goldLight.color)
                         .inkShadow()
@@ -631,6 +658,8 @@ struct MySeatView: View {
     let reaction: String?
     var actionBadge: ShownAction? = nil
     let width: Double
+    var bigBlind: Int = 100
+    var displayInBB = false
 
     static let cardK = 0.8
     /// The plate's outer height; its frame's border takes six points of each side.
@@ -687,9 +716,11 @@ struct MySeatView: View {
                         .foregroundStyle(Palette.goldLight.color)
                         .lineLimit(1)
                     HStack(spacing: 4) {
-                        Text(ConfigResponse.chips(info.stack))
+                        Text(ChipFormat.amount(info.stack, bigBlind: bigBlind, inBB: displayInBB))
                             .font(.system(size: Metrics.textS).monospacedDigit())
                             .foregroundStyle(Palette.paper.color)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                             .accessibilityIdentifier("table.myStack")
                         let status = Faces.status(info)
                         if !status.isEmpty { SmallTag(text: status, colour: Palette.ink, ink: Palette.paperShade) }
@@ -737,7 +768,7 @@ struct MySeatView: View {
                         .accessibilityIdentifier("table.action.\(info.seat)")
                 }
                 if won > 0 {
-                    Text("+\(ConfigResponse.chips(won))")
+                    Text(ChipFormat.signed(won, bigBlind: bigBlind, inBB: displayInBB))
                         .font(.system(size: Metrics.textM, weight: .bold))
                         .foregroundStyle(Palette.goldLight.color)
                         .inkShadow()

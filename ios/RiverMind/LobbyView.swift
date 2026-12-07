@@ -1,31 +1,48 @@
 import RiverMindKit
 import SwiftUI
 
-/// The app's root: the lobby, or the table the guest follows.
+/// The app's root: the lobby, or the active table the guest follows (up to 4 open in P13.4).
 struct RootView: View {
     let model: LobbyModel
-    let table: TableConnection
+    let multiTable: MultiTableSession
+    @State private var showingFriendsInLobby = false
+    @State private var showingFriendsOverTable = false
+
+    private var activeTable: TableConnection? { multiTable.activeConnection }
 
     var body: some View {
         Group {
-            if table.tableID != nil {
-                TableScreen(model: model, table: table)
+            if let active = activeTable {
+                // Keying by tableID cleanly tears down E2E voice on the previous table before
+                // mounting the next one, keeping voice strictly scoped to one table at a time (D-15).
+                TableScreen(model: model, table: active)
+                    .id(active.tableID ?? "")
             } else {
-                LobbyView(model: model, table: table)
+                LobbyView(
+                    model: model,
+                    table: multiTable.standby,
+                    openFriends: $showingFriendsInLobby
+                )
+            }
+        }
+        .sheet(isPresented: $showingFriendsOverTable) {
+            NavigationStack {
+                FriendsView(lobby: model, table: multiTable.targetConnection)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingFriendsOverTable = false }
+                        }
+                    }
             }
         }
         .task { await model.load() }
-        // An invite link opens it in the lobby, or over the table the guest is at (P6A.3:
-        // `InviteCard`), launch included (P5D.8 makes the site's links open the app).
+        // Invite links, table deep links (`/?table=<id>`) and `/friends` routes (P6A.3, P11.5, P13.4).
         .onOpenURL { url in
-            guard let code = LobbyWords.inviteCode(in: url.absoluteString) else { return }
-            Task { await model.openInvite(code) }
+            handleRoute(url)
         }
-        // A tapped notification's invite opens the same way (P11.5).
         .task {
             PushDelegate.opener = { url in
-                guard let code = LobbyWords.inviteCode(in: url.absoluteString) else { return }
-                Task { await model.openInvite(code) }
+                handleRoute(url)
             }
         }
         #if DEBUG
@@ -38,9 +55,9 @@ struct RootView: View {
             // `-practice` sits the guest at their practice table at launch, for the UI tests.
             .task(id: model.isReady) {
                 guard model.isReady, ProcessInfo.processInfo.arguments.contains("-practice"),
-                      table.tableID == nil
+                      multiTable.activeTableID == nil
                 else { return }
-                await model.startPractice(on: table)
+                await model.startPractice(on: multiTable.standby)
             }
             // `RIVERMIND_TABLE_SEATS=n` (and `RIVERMIND_TABLE_BOTS=kind`) sits the guest at a new
             // table of n seats with bots at launch, for the table's UI tests and screenshots.
@@ -53,16 +70,34 @@ struct RootView: View {
                 model.form.seats = seats
                 model.form.bots = environment["RIVERMIND_TABLE_BOTS"] ?? "calling_station"
                 model.form.buyInBlinds = Int(environment["RIVERMIND_TABLE_BUY_IN"] ?? "") ?? 100
-                await model.newTable(config, on: table)
+                await model.newTable(config, on: multiTable.standby)
             }
             // `RIVERMIND_JOIN_TABLE=id` takes a seat at that table at launch, for the UI tests.
             .task(id: model.isReady) {
                 guard model.isReady, let id = ProcessInfo.processInfo.environment["RIVERMIND_JOIN_TABLE"]
                 else { return }
                 await leaveRejoined(but: id)
-                await model.takeSeat(at: id, on: table)
+                await model.takeSeat(at: id, on: multiTable.standby)
             }
         #endif
+    }
+
+    private func handleRoute(_ url: URL) {
+        guard let route = AppRoute.parse(url) else { return }
+        switch route {
+        case let .invite(code):
+            Task { await model.openInvite(code) }
+        case let .table(tableID):
+            showingFriendsOverTable = false
+            showingFriendsInLobby = false
+            multiTable.openOrFocus(tableID)
+        case .friends:
+            if activeTable != nil {
+                showingFriendsOverTable = true
+            } else {
+                showingFriendsInLobby = true
+            }
+        }
     }
 
     #if DEBUG
@@ -70,11 +105,11 @@ struct RootView: View {
         /// `keep`. The leave goes once the socket is open, or the server would never hear it
         /// and keep the guest's chips at that table.
         private func leaveRejoined(but keep: String?) async {
-            guard let rejoined = table.tableID, rejoined != keep else { return }
-            for _ in 0..<100 where table.status != .open && table.tableID != nil {
+            guard let active = multiTable.activeConnection, let rejoined = active.tableID, rejoined != keep else { return }
+            for _ in 0..<100 where active.status != .open && active.tableID != nil {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            if table.tableID != nil { table.leave() }
+            if active.tableID != nil { active.leave() }
             await model.refreshWallet()
         }
     #endif
@@ -86,6 +121,7 @@ struct RootView: View {
 struct LobbyView: View {
     let model: LobbyModel
     let table: TableConnection
+    @Binding var openFriends: Bool
     @Environment(Preferences.self) private var preferences
     @State private var showingSettings = false
     #if DEBUG
@@ -94,6 +130,12 @@ struct LobbyView: View {
         /// opened before that (CI, iOS 26.5).
         @State private var showingGallery = false
     #endif
+
+    init(model: LobbyModel, table: TableConnection, openFriends: Binding<Bool> = .constant(false)) {
+        self.model = model
+        self.table = table
+        _openFriends = openFriends
+    }
 
     var body: some View {
         NavigationStack {
@@ -125,6 +167,9 @@ struct LobbyView: View {
                             }
                         }
                     #endif
+                }
+                .navigationDestination(isPresented: $openFriends) {
+                    FriendsView(lobby: model, table: table)
                 }
                 #if DEBUG
                     .navigationDestination(isPresented: $showingGallery) { GalleryView() }
@@ -199,13 +244,36 @@ struct LobbyList: View {
     @State private var reading: URL?
     /// The new-table form is open (P6A.1's first button, or “Play with a friend”).
     @State private var creating = false
+    @Environment(MultiTableSession.self) private var multiTable: MultiTableSession?
+    @Environment(Preferences.self) private var preferences
 
     var body: some View {
         List {
-            // What answers something the guest just did comes first: a table that closed, an
-            // error, an invite they opened. Then the owner's order (P6A.1): a table of one's
-            // own, practice, the wallet and the open tables.
-            if let message = table.closedMessage {
+            // What answers something the guest just did comes first: open tables, a table that
+            // closed, an error, an invite they opened. Then the owner's order (P6A.1).
+            if let multiTable, !multiTable.pills.isEmpty {
+                Section("Open tables (\(multiTable.pills.count)/\(MultiTableSession.maxTables))") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(multiTable.pills) { pill in
+                                TablePillButton(pill: pill, displayInBB: preferences.displayInBB) {
+                                    multiTable.focus(pill.id)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .accessibilityIdentifier("lobby.openTables")
+                }
+            }
+            if let message = multiTable?.limitMessage {
+                Section {
+                    Label(message, systemImage: "info.circle")
+                        .foregroundStyle(Palette.goldLight.color)
+                        .accessibilityIdentifier("lobby.tableLimit")
+                }
+            }
+            if let message = multiTable?.closedMessage ?? table.closedMessage {
                 Section {
                     Label(message, systemImage: "info.circle")
                         .foregroundStyle(Palette.mist.text)

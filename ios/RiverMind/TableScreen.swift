@@ -66,6 +66,7 @@ struct TableContent: View {
     @State private var settingsAfterLog = false
     @State private var menuSeat: Int?
     @Environment(Preferences.self) private var preferences
+    @Environment(MultiTableSession.self) private var multiTable: MultiTableSession?
     /// The newest event VoiceOver has been told of (P5D.13).
     @State private var spokenSeq: Int?
     /// The newest event whose sound/haptic cue has been played (P13.2).
@@ -93,7 +94,12 @@ struct TableContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !wide { bar }
+            if !wide {
+                if let multiTable, multiTable.pills.count > 1 {
+                    TableSwitcherBar(multiTable: multiTable)
+                }
+                bar
+            }
             felt
                 // An invite opened at the table (P6A.3) lies over the felt as the review does,
                 // so the zone and the turn's buttons stay where they are and can be played.
@@ -112,6 +118,9 @@ struct TableContent: View {
         .safeAreaInset(edge: .trailing, spacing: 8) {
             if wide {
                 VStack(spacing: 0) {
+                    if let multiTable, multiTable.pills.count > 1 {
+                        TableSwitcherBar(multiTable: multiTable)
+                    }
                     bar
                     Spacer(minLength: 0)
                     zone
@@ -269,6 +278,7 @@ struct TableContent: View {
             model.runout.follow(view)
             voice.update(view: view, relations: model.relations)
             model.ahead.follow(view)
+            model.smartAhead.follow(view)
             model.followCoach(view)
         }
         .onChange(of: model.relations) { _, relations in voice.update(view: table.view, relations: relations) }
@@ -368,8 +378,8 @@ struct TableContent: View {
         case .deal:
             TableSounds.shared.play(.deal, if: preferences.sounds, volume: vol)
         case .turn:
-            // A box ticked ahead of the turn (P6.5) takes it, without the chime.
-            if let view = table.view, let move = model.ahead.due(view) {
+            // A box ticked ahead of the turn (P6.5, P13.1) takes it, without the chime.
+            if let view = table.view, let move = model.smartAhead.due(view) {
                 if table.connected && !table.pending { _ = table.act(move) }
                 return
             }
@@ -558,10 +568,12 @@ struct TableBar: View {
     let table: TableConnection
     @Binding var showingLog: Bool
     @Binding var showingCoach: Bool
+    @Environment(Preferences.self) private var preferences
+    @Environment(MultiTableSession.self) private var multiTable: MultiTableSession?
 
     var body: some View {
         let view = table.view
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button {
                 table.leave()
             } label: {
@@ -571,6 +583,16 @@ struct TableBar: View {
             .buttonStyle(.kit(small: true))
             .accessibilityLabel(view?.you.seat != nil ? "Leave table" : "Lobby")
             .accessibilityIdentifier("table.leave")
+            if let multiTable, multiTable.canAddTable {
+                Button {
+                    multiTable.showLobby()
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.kit(small: true))
+                .accessibilityLabel("Open another table")
+                .accessibilityIdentifier("table.addTable")
+            }
             if let invite = view?.invite, let link = URL(string: inviteLink(invite)) {
                 ShareLink(
                     item: link, subject: Text("RiverMind Poker"),
@@ -607,7 +629,11 @@ struct TableBar: View {
             if let view {
                 HStack(spacing: 4) {
                     ArtView(named: "chip-red").frame(width: 14, height: 14)
-                    Text("\(view.settings.smallBlind)/\(view.settings.bigBlind)")
+                    Text(
+                        ChipFormat.blinds(
+                            small: view.settings.smallBlind, big: view.settings.bigBlind,
+                            inBB: preferences.displayInBB)
+                    )
                         .font(.system(size: Metrics.textS))
                         .foregroundStyle(Palette.paperShade.text)
                 }
@@ -617,6 +643,12 @@ struct TableBar: View {
                     "Blinds \(view.settings.smallBlind)/\(view.settings.bigBlind), \(view.settings.seatCount) seats"
                         + (view.practice == true ? ", practice chips" : ""))
                 .accessibilityIdentifier("table.stakes")
+                Button(preferences.displayInBB ? "BB" : "Chips") {
+                    preferences.displayInBB.toggle()
+                }
+                .buttonStyle(.kit(chosen: preferences.displayInBB, small: true))
+                .accessibilityLabel(preferences.displayInBB ? "Display in big blinds, on" : "Display in chips")
+                .accessibilityIdentifier("table.bbToggle")
             }
             Button {
                 showingLog = true
@@ -633,6 +665,129 @@ struct TableBar: View {
 
     private func inviteLink(_ code: String) -> String {
         LobbyWords.inviteLink(origin: lobby.server.origin.absoluteString, code: code)
+    }
+}
+
+/// Compact quick-switch table pill bar for up to 4 simultaneous tables (P13.4).
+/// Shows turn-urgency badges, hole cards, pot, and an optional automatic jump-to-turn toggle.
+struct TableSwitcherBar: View {
+    let multiTable: MultiTableSession
+    @Environment(Preferences.self) private var preferences
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(multiTable.pills) { pill in
+                        TablePillButton(pill: pill, displayInBB: preferences.displayInBB) {
+                            multiTable.focus(pill.id)
+                        }
+                    }
+                    if multiTable.canAddTable {
+                        Button {
+                            multiTable.showLobby()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: Metrics.textXS, weight: .bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Palette.slate.color, in: .capsule)
+                                .foregroundStyle(Palette.paper.color)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Add table")
+                        .accessibilityIdentifier("table.switcher.add")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            Button {
+                preferences.autoJumpTurn.toggle()
+            } label: {
+                Image(systemName: preferences.autoJumpTurn ? "bolt.fill" : "bolt")
+                    .font(.system(size: Metrics.textXS, weight: .semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(
+                        preferences.autoJumpTurn ? Palette.gold.color : Palette.slate.color,
+                        in: .capsule)
+                    .foregroundStyle(preferences.autoJumpTurn ? Palette.ink.color : Palette.mist.text)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                preferences.autoJumpTurn ? "Auto-jump to turn, on" : "Auto-jump to turn, off")
+            .accessibilityIdentifier("table.switcher.autoJump")
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 36)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("table.switcher")
+    }
+}
+
+/// One pill inside `TableSwitcherBar` or `LobbyView`'s open-tables strip (P13.4).
+struct TablePillButton: View {
+    let pill: TablePillSummary
+    let displayInBB: Bool
+    let tap: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let secondsLeft: Int? = pill.turnFinal.map { finalTime in
+                max(0, Int((finalTime - (context.date.timeIntervalSince1970 - pill.clockOffset)).rounded(.up)))
+            }
+            let urgent = pill.isMyTurn && !pill.isActive
+            Button(action: tap) {
+                HStack(spacing: 5) {
+                    if pill.isMyTurn {
+                        Circle()
+                            .fill((secondsLeft ?? 30) <= 10 ? Palette.redLight.color : Palette.goldLight.color)
+                            .frame(width: 7, height: 7)
+                    }
+                    Text(pill.title)
+                        .font(.system(size: Metrics.textXS, weight: .semibold))
+                        .foregroundStyle(pill.isActive ? Palette.ink.color : Palette.paper.color)
+                    if !pill.holeCards.isEmpty {
+                        Text(pill.holeCards.map(Wording.shortCard).joined())
+                            .font(.system(size: Metrics.textXS, weight: .bold).monospaced())
+                            .foregroundStyle(pill.isActive ? Palette.ink.color : Palette.goldLight.color)
+                    }
+                    if pill.pot > 0 {
+                        Text(ChipFormat.amount(pill.pot, bigBlind: pill.bigBlind, inBB: displayInBB))
+                            .font(.system(size: Metrics.textXS).monospacedDigit())
+                            .foregroundStyle(pill.isActive ? Palette.ink.color.opacity(0.85) : Palette.paperShade.text)
+                    }
+                    if let secondsLeft {
+                        Text("\(secondsLeft)s")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .foregroundStyle(
+                                pill.isActive
+                                    ? Palette.ink.color
+                                    : (secondsLeft <= 10 ? Palette.redLight.color : Palette.goldLight.color))
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    pill.isActive
+                        ? Palette.gold.color
+                        : (urgent ? Palette.amberDeep.color : Palette.deepSlate.color),
+                    in: .capsule)
+                .overlay(
+                    Capsule().strokeBorder(
+                        pill.isActive
+                            ? Palette.goldLight.color
+                            : (urgent ? Palette.gold.color : Palette.slate.color),
+                        lineWidth: urgent || pill.isActive ? 1.5 : 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                "\(pill.title)"
+                    + (pill.isMyTurn ? ", your turn" : "")
+                    + (secondsLeft.map { ", \($0) seconds left" } ?? "")
+                    + (pill.isActive ? ", active" : ""))
+            .accessibilityIdentifier("table.pill.\(pill.id)")
+        }
     }
 }
 
@@ -741,7 +896,10 @@ struct TableZone: View {
                 if let legal = view.you.legal, let hand = view.hand, let turn = view.turn {
                     ActionPanelView(
                         legal: legal, hand: hand, turnSeq: turn.seq,
-                        disabled: !table.connected || table.pending, keys: preferences.shortcuts
+                        disabled: !table.connected || table.pending,
+                        bigBlind: view.settings.bigBlind,
+                        myStack: TableWords.me(view)?.stack ?? 0,
+                        keys: preferences.shortcuts
                     ) { action, amount in
                         model.notePracticeAction()
                         table.act(action, amount: amount)
@@ -803,21 +961,15 @@ struct DockLine: View {
             .accessibilityLabel("Out of practice chips")
             .accessibilityIdentifier("table.outOfChips")
         } else if PreAction.offered(view) {
-            // Ahead of the turn (P6.5): in the line's place, above the main buttons' row and
-            // never in it. The seat to act shows its clock, so the line is not missed.
-            HStack(spacing: 8) {
-                ForEach(PreAction.allCases, id: \.self) { choice in
-                    let on = model.ahead.choice == choice
-                    Button {
-                        model.ahead.choose(choice, !on, in: view)
-                    } label: {
-                        Label(choice.text, systemImage: on ? "checkmark.square.fill" : "square")
-                    }
-                    .buttonStyle(.kit(chosen: on, small: true))
-                    .accessibilityLabel(choice.text)
-                    .accessibilityHint(choice.hint)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                    .accessibilityIdentifier("table.pre.\(choice.rawValue)")
+            // Ahead of the turn (P6.5, expanded in P13.1): in the line's place, above the main
+            // buttons' row and never in it. Single horizontal row so zero layout shift.
+            let options = SmartAheadOfTurn.options(for: view)
+            let bb = view.settings.bigBlind
+            let inBB = preferences.displayInBB
+            ViewThatFits(in: .horizontal) {
+                preActionRow(options: options, bigBlind: bb, inBB: inBB)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    preActionRow(options: options, bigBlind: bb, inBB: inBB)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 20)
@@ -867,6 +1019,25 @@ struct DockLine: View {
                 .buttonStyle(.kit(small: true))
                 .disabled(model.review.loading)
                 .accessibilityIdentifier("table.reviewHand")
+        }
+    }
+
+    private func preActionRow(options: [TablePreAction], bigBlind: Int, inBB: Bool) -> some View {
+        HStack(spacing: 6) {
+            ForEach(options, id: \.id) { option in
+                let on = model.smartAhead.choice?.id == option.id
+                let label = option.label(bigBlind: bigBlind, inBB: inBB)
+                Button {
+                    model.smartAhead.choose(option, !on, in: view)
+                } label: {
+                    Label(label, systemImage: on ? "checkmark.square.fill" : "square")
+                }
+                .buttonStyle(.kit(chosen: on, small: true))
+                .accessibilityLabel(label)
+                .accessibilityHint(option.hint)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("table.pre.\(option.id)")
+            }
         }
     }
 }
