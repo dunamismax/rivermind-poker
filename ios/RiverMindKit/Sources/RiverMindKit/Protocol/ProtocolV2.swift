@@ -396,14 +396,21 @@ public enum ClientMessage: Codable, Sendable, Hashable {
     case leaveTable(LeaveTableMessage)
     case sit(SitMessage)
     case sitOut(SitOutMessage)
+    case sitOutNextBB(SitOutNextBbMessage)
     case sitIn(SitInMessage)
     case rebuy(RebuyMessage)
+    case setAutoRebuy(SetAutoRebuyMessage)
     case act(ActMessage)
     case refresh(RefreshMessage)
     case react(ReactMessage)
     case showCards(ShowCardsMessage)
     case muckCards(MuckCardsMessage)
     case visibility(VisibilityMessage)
+    case hostPause(HostPauseMessage)
+    case hostBot(HostBotMessage)
+    case hostKick(HostKickMessage)
+    case runItTwiceVote(RunItTwiceVoteMessage)
+    case rabbitHunt(RabbitHuntMessage)
 
     /// The `type` that names the message.
     public var type: String {
@@ -412,14 +419,21 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case .leaveTable: "leave_table"
         case .sit: "sit"
         case .sitOut: "sit_out"
+        case .sitOutNextBB: "sit_out_next_bb"
         case .sitIn: "sit_in"
         case .rebuy: "rebuy"
+        case .setAutoRebuy: "set_auto_rebuy"
         case .act: "act"
         case .refresh: "refresh"
         case .react: "react"
         case .showCards: "show_cards"
         case .muckCards: "muck_cards"
         case .visibility: "visibility"
+        case .hostPause: "host_pause"
+        case .hostBot: "host_bot"
+        case .hostKick: "host_kick"
+        case .runItTwiceVote: "run_it_twice_vote"
+        case .rabbitHunt: "rabbit_hunt"
         }
     }
 
@@ -434,14 +448,21 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case "leave_table": self = .leaveTable(try LeaveTableMessage(from: decoder))
         case "sit": self = .sit(try SitMessage(from: decoder))
         case "sit_out": self = .sitOut(try SitOutMessage(from: decoder))
+        case "sit_out_next_bb": self = .sitOutNextBB(try SitOutNextBbMessage(from: decoder))
         case "sit_in": self = .sitIn(try SitInMessage(from: decoder))
         case "rebuy": self = .rebuy(try RebuyMessage(from: decoder))
+        case "set_auto_rebuy": self = .setAutoRebuy(try SetAutoRebuyMessage(from: decoder))
         case "act": self = .act(try ActMessage(from: decoder))
         case "refresh": self = .refresh(try RefreshMessage(from: decoder))
         case "react": self = .react(try ReactMessage(from: decoder))
         case "show_cards": self = .showCards(try ShowCardsMessage(from: decoder))
         case "muck_cards": self = .muckCards(try MuckCardsMessage(from: decoder))
         case "visibility": self = .visibility(try VisibilityMessage(from: decoder))
+        case "host_pause": self = .hostPause(try HostPauseMessage(from: decoder))
+        case "host_bot": self = .hostBot(try HostBotMessage(from: decoder))
+        case "host_kick": self = .hostKick(try HostKickMessage(from: decoder))
+        case "run_it_twice_vote": self = .runItTwiceVote(try RunItTwiceVoteMessage(from: decoder))
+        case "rabbit_hunt": self = .rabbitHunt(try RabbitHuntMessage(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .tag, in: try decoder.container(keyedBy: TagKey.self),
@@ -455,15 +476,223 @@ public enum ClientMessage: Codable, Sendable, Hashable {
         case let .leaveTable(message): try message.encode(to: encoder)
         case let .sit(message): try message.encode(to: encoder)
         case let .sitOut(message): try message.encode(to: encoder)
+        case let .sitOutNextBB(message): try message.encode(to: encoder)
         case let .sitIn(message): try message.encode(to: encoder)
         case let .rebuy(message): try message.encode(to: encoder)
+        case let .setAutoRebuy(message): try message.encode(to: encoder)
         case let .act(message): try message.encode(to: encoder)
         case let .refresh(message): try message.encode(to: encoder)
         case let .react(message): try message.encode(to: encoder)
         case let .showCards(message): try message.encode(to: encoder)
         case let .muckCards(message): try message.encode(to: encoder)
         case let .visibility(message): try message.encode(to: encoder)
+        case let .hostPause(message): try message.encode(to: encoder)
+        case let .hostBot(message): try message.encode(to: encoder)
+        case let .hostKick(message): try message.encode(to: encoder)
+        case let .runItTwiceVote(message): try message.encode(to: encoder)
+        case let .rabbitHunt(message): try message.encode(to: encoder)
         }
+    }
+}
+
+/// Per-seat cash-table auto-top-up mode (P13.3).
+///
+/// A value this build does not know decodes as itself.
+public struct AutoRebuyMode: RawRepresentable, Codable, Sendable, Hashable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static let off = AutoRebuyMode(rawValue: "off")
+    public static let belowThreshold = AutoRebuyMode(rawValue: "below_threshold")
+    public static let fullStack = AutoRebuyMode(rawValue: "full_stack")
+
+    /// The values this build knows, in the protocol's order.
+    public static let known: [AutoRebuyMode] = [
+        .off,
+        .belowThreshold,
+        .fullStack,
+    ]
+
+    /// Whether this build knows the value.
+    public var isKnown: Bool { Self.known.contains(self) }
+}
+
+/// Per-seat cash-table auto-top-up configuration (P13.3).
+public struct AutoRebuyConfig: Codable, Sendable, Hashable {
+    public var mode: AutoRebuyMode
+    /// Desired stack in chips to top up to (defaults to table max_buy_in).
+    public var target: Int?
+    /// Trigger threshold in chips for `below_threshold` mode.
+    public var threshold: Int?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case target
+        case threshold
+    }
+
+    public init(
+        mode: AutoRebuyMode,
+        target: Int? = nil,
+        threshold: Int? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.mode = mode
+        self.target = target
+        self.threshold = threshold
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mode
+        case target
+        case threshold
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try container.decode(AutoRebuyMode.self, forKey: .mode)
+        target = try container.decodeIfPresent(Int.self, forKey: .target)
+        threshold = try container.decodeIfPresent(Int.self, forKey: .threshold)
+        if container.contains(.target), try container.decodeNil(forKey: .target) { nulls.insert(.target) }
+        if container.contains(.threshold), try container.decodeNil(forKey: .threshold) { nulls.insert(.threshold) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(mode, forKey: .mode)
+        if let target { try container.encode(target, forKey: .target) } else if nulls.contains(.target) { try container.encodeNil(forKey: .target) }
+        if let threshold { try container.encode(threshold, forKey: .threshold) } else if nulls.contains(.threshold) { try container.encodeNil(forKey: .threshold) }
+    }
+}
+
+/// Per-board outcome in an opt-in private Run It Twice hand (P14.1, rule 14).
+public struct HandRunResult: Codable, Sendable, Hashable {
+    public var board: [Card]
+    public var pots: [PotResult]
+    public var winnings: [Int]
+
+    public init(
+        board: [Card],
+        pots: [PotResult],
+        winnings: [Int]
+    ) {
+        self.board = board
+        self.pots = pots
+        self.winnings = winnings
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case board
+        case pots
+        case winnings
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        board = try container.decode([Card].self, forKey: .board)
+        pots = try container.decode([PotResult].self, forKey: .pots)
+        winnings = try container.decode([Int].self, forKey: .winnings)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(board, forKey: .board)
+        try container.encode(pots, forKey: .pots)
+        try container.encode(winnings, forKey: .winnings)
+    }
+}
+
+/// Active unanimous Run It Twice consent prompt during a pre-river all-in (P14.1).
+public struct RunItTwiceVote: Codable, Sendable, Hashable {
+    /// Seats eligible to vote.
+    public var seats: [Int]
+    /// Seats that have already accepted.
+    public var accepted: [Int]
+    /// Whole seconds since the epoch when the prompt expires (defaults to single board).
+    public var deadline: Int
+    /// True when the viewer is an eligible voter who has not yet voted.
+    public var canVote: Bool
+
+    public init(
+        seats: [Int],
+        accepted: [Int],
+        deadline: Int,
+        canVote: Bool
+    ) {
+        self.seats = seats
+        self.accepted = accepted
+        self.deadline = deadline
+        self.canVote = canVote
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case seats
+        case accepted
+        case deadline
+        case canVote = "can_vote"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        seats = try container.decode([Int].self, forKey: .seats)
+        accepted = try container.decode([Int].self, forKey: .accepted)
+        deadline = try container.decode(Int.self, forKey: .deadline)
+        canVote = try container.decode(Bool.self, forKey: .canVote)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(seats, forKey: .seats)
+        try container.encode(accepted, forKey: .accepted)
+        try container.encode(deadline, forKey: .deadline)
+        try container.encode(canVote, forKey: .canVote)
+    }
+}
+
+/// Opt-in post-fold next-street board reveal on a private table (P14.1, rule 14.4).
+public struct RabbitHuntReveal: Codable, Sendable, Hashable {
+    public var street: Street
+    public var cards: [Card]
+
+    public init(
+        street: Street,
+        cards: [Card]
+    ) {
+        self.street = street
+        self.cards = cards
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case street
+        case cards
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        street = try container.decode(Street.self, forKey: .street)
+        cards = try container.decode([Card].self, forKey: .cards)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(street, forKey: .street)
+        try container.encode(cards, forKey: .cards)
     }
 }
 
@@ -1431,10 +1660,12 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
     public static let leaving = EventKind(rawValue: "leaving")
     public static let satOut = EventKind(rawValue: "sat_out")
     public static let sittingOutNext = EventKind(rawValue: "sitting_out_next")
+    public static let sittingOutNextBB = EventKind(rawValue: "sitting_out_next_bb")
     public static let satIn = EventKind(rawValue: "sat_in")
     public static let rebuyPending = EventKind(rawValue: "rebuy_pending")
     public static let rebought = EventKind(rawValue: "rebought")
     public static let rebuyDropped = EventKind(rawValue: "rebuy_dropped")
+    public static let autoRebuy = EventKind(rawValue: "auto_rebuy")
     public static let connected = EventKind(rawValue: "connected")
     public static let disconnected = EventKind(rawValue: "disconnected")
     public static let handStarted = EventKind(rawValue: "hand_started")
@@ -1452,6 +1683,12 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
     public static let eliminated = EventKind(rawValue: "eliminated")
     public static let tournamentFinished = EventKind(rawValue: "tournament_finished")
     public static let tournamentMoved = EventKind(rawValue: "tournament_moved")
+    public static let tablePaused = EventKind(rawValue: "table_paused")
+    public static let hostChanged = EventKind(rawValue: "host_changed")
+    public static let runItTwicePrompt = EventKind(rawValue: "run_it_twice_prompt")
+    public static let runItTwiceVote = EventKind(rawValue: "run_it_twice_vote")
+    public static let runItTwiceResolved = EventKind(rawValue: "run_it_twice_resolved")
+    public static let rabbitHunt = EventKind(rawValue: "rabbit_hunt")
 
     /// The values this build knows, in the protocol's order.
     public static let known: [EventKind] = [
@@ -1460,10 +1697,12 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
         .leaving,
         .satOut,
         .sittingOutNext,
+        .sittingOutNextBB,
         .satIn,
         .rebuyPending,
         .rebought,
         .rebuyDropped,
+        .autoRebuy,
         .connected,
         .disconnected,
         .handStarted,
@@ -1481,6 +1720,12 @@ public struct EventKind: RawRepresentable, Codable, Sendable, Hashable, CustomSt
         .eliminated,
         .tournamentFinished,
         .tournamentMoved,
+        .tablePaused,
+        .hostChanged,
+        .runItTwicePrompt,
+        .runItTwiceVote,
+        .runItTwiceResolved,
+        .rabbitHunt,
     ]
 
     /// Whether this build knows the value.
@@ -1500,6 +1745,10 @@ public struct HandDetail: Codable, Sendable, Hashable {
     public var text: String
     /// The deal's proof (P7.9), for a hand dealt with a commitment.
     public var deal: DealProof?
+    /// Second board when Run It Twice ran on a private table (P14.1).
+    public var secondBoard: [Card]?
+    /// Per-board breakdown when Run It Twice ran on a private table (P14.1).
+    public var runs: [HandRunResult]?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -1507,6 +1756,8 @@ public struct HandDetail: Codable, Sendable, Hashable {
     /// An optional field that may be written as null.
     public enum Null: Sendable, Hashable {
         case deal
+        case secondBoard
+        case runs
     }
 
     public init(
@@ -1519,6 +1770,8 @@ public struct HandDetail: Codable, Sendable, Hashable {
         uncalled: Uncalled? = nil,
         text: String,
         deal: DealProof? = nil,
+        secondBoard: [Card]? = nil,
+        runs: [HandRunResult]? = nil,
         nulls: Set<Null> = []
     ) {
         self.hand = hand
@@ -1530,6 +1783,8 @@ public struct HandDetail: Codable, Sendable, Hashable {
         self.uncalled = uncalled
         self.text = text
         self.deal = deal
+        self.secondBoard = secondBoard
+        self.runs = runs
         self.nulls = nulls
     }
 
@@ -1543,6 +1798,8 @@ public struct HandDetail: Codable, Sendable, Hashable {
         case uncalled
         case text
         case deal
+        case secondBoard = "second_board"
+        case runs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1556,7 +1813,11 @@ public struct HandDetail: Codable, Sendable, Hashable {
         uncalled = try container.decodeIfPresent(Uncalled.self, forKey: .uncalled)
         text = try container.decode(String.self, forKey: .text)
         deal = try container.decodeIfPresent(DealProof.self, forKey: .deal)
+        secondBoard = try container.decodeIfPresent([Card].self, forKey: .secondBoard)
+        runs = try container.decodeIfPresent([HandRunResult].self, forKey: .runs)
         if container.contains(.deal), try container.decodeNil(forKey: .deal) { nulls.insert(.deal) }
+        if container.contains(.secondBoard), try container.decodeNil(forKey: .secondBoard) { nulls.insert(.secondBoard) }
+        if container.contains(.runs), try container.decodeNil(forKey: .runs) { nulls.insert(.runs) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1570,6 +1831,8 @@ public struct HandDetail: Codable, Sendable, Hashable {
         if let uncalled { try container.encode(uncalled, forKey: .uncalled) } else { try container.encodeNil(forKey: .uncalled) }
         try container.encode(text, forKey: .text)
         if let deal { try container.encode(deal, forKey: .deal) } else if nulls.contains(.deal) { try container.encodeNil(forKey: .deal) }
+        if let secondBoard { try container.encode(secondBoard, forKey: .secondBoard) } else if nulls.contains(.secondBoard) { try container.encodeNil(forKey: .secondBoard) }
+        if let runs { try container.encode(runs, forKey: .runs) } else if nulls.contains(.runs) { try container.encodeNil(forKey: .runs) }
     }
 }
 
@@ -1591,6 +1854,12 @@ public struct HandInfo: Codable, Sendable, Hashable {
     public var result: HandResult?
     /// The deal's commitment (P7.9), for a hand dealt with one: see `DealProof`.
     public var commitment: String?
+    /// Second board when Run It Twice ran on a private table (P14.1).
+    public var secondBoard: [Card]?
+    /// Active unanimous Run It Twice consent prompt during an all-in before the river (P14.1).
+    public var runItTwiceVote: RunItTwiceVote?
+    /// Revealed next board street after an uncontested pre-river fold when Rabbit Hunting is enabled (P14.1).
+    public var rabbitHunt: RabbitHuntReveal?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -1598,6 +1867,9 @@ public struct HandInfo: Codable, Sendable, Hashable {
     /// An optional field that may be written as null.
     public enum Null: Sendable, Hashable {
         case commitment
+        case secondBoard
+        case runItTwiceVote
+        case rabbitHunt
     }
 
     public init(
@@ -1614,6 +1886,9 @@ public struct HandInfo: Codable, Sendable, Hashable {
         actions: [ActionRecord],
         result: HandResult? = nil,
         commitment: String? = nil,
+        secondBoard: [Card]? = nil,
+        runItTwiceVote: RunItTwiceVote? = nil,
+        rabbitHunt: RabbitHuntReveal? = nil,
         nulls: Set<Null> = []
     ) {
         self.handNo = handNo
@@ -1629,6 +1904,9 @@ public struct HandInfo: Codable, Sendable, Hashable {
         self.actions = actions
         self.result = result
         self.commitment = commitment
+        self.secondBoard = secondBoard
+        self.runItTwiceVote = runItTwiceVote
+        self.rabbitHunt = rabbitHunt
         self.nulls = nulls
     }
 
@@ -1646,6 +1924,9 @@ public struct HandInfo: Codable, Sendable, Hashable {
         case actions
         case result
         case commitment
+        case secondBoard = "second_board"
+        case runItTwiceVote = "run_it_twice_vote"
+        case rabbitHunt = "rabbit_hunt"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1663,7 +1944,13 @@ public struct HandInfo: Codable, Sendable, Hashable {
         actions = try container.decode([ActionRecord].self, forKey: .actions)
         result = try container.decodeIfPresent(HandResult.self, forKey: .result)
         commitment = try container.decodeIfPresent(String.self, forKey: .commitment)
+        secondBoard = try container.decodeIfPresent([Card].self, forKey: .secondBoard)
+        runItTwiceVote = try container.decodeIfPresent(RunItTwiceVote.self, forKey: .runItTwiceVote)
+        rabbitHunt = try container.decodeIfPresent(RabbitHuntReveal.self, forKey: .rabbitHunt)
         if container.contains(.commitment), try container.decodeNil(forKey: .commitment) { nulls.insert(.commitment) }
+        if container.contains(.secondBoard), try container.decodeNil(forKey: .secondBoard) { nulls.insert(.secondBoard) }
+        if container.contains(.runItTwiceVote), try container.decodeNil(forKey: .runItTwiceVote) { nulls.insert(.runItTwiceVote) }
+        if container.contains(.rabbitHunt), try container.decodeNil(forKey: .rabbitHunt) { nulls.insert(.rabbitHunt) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1681,6 +1968,9 @@ public struct HandInfo: Codable, Sendable, Hashable {
         try container.encode(actions, forKey: .actions)
         if let result { try container.encode(result, forKey: .result) } else { try container.encodeNil(forKey: .result) }
         if let commitment { try container.encode(commitment, forKey: .commitment) } else if nulls.contains(.commitment) { try container.encodeNil(forKey: .commitment) }
+        if let secondBoard { try container.encode(secondBoard, forKey: .secondBoard) } else if nulls.contains(.secondBoard) { try container.encodeNil(forKey: .secondBoard) }
+        if let runItTwiceVote { try container.encode(runItTwiceVote, forKey: .runItTwiceVote) } else if nulls.contains(.runItTwiceVote) { try container.encodeNil(forKey: .runItTwiceVote) }
+        if let rabbitHunt { try container.encode(rabbitHunt, forKey: .rabbitHunt) } else if nulls.contains(.rabbitHunt) { try container.encodeNil(forKey: .rabbitHunt) }
     }
 }
 
@@ -2934,6 +3224,16 @@ public struct HandResult: Codable, Sendable, Hashable {
     public var winnings: [Int]
     /// Chips won or lost in the hand per seat (0 for seats not dealt in).
     public var net: [Int]
+    /// Per-board breakdown when Run It Twice ran on a private table (P14.1).
+    public var runs: [HandRunResult]?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case runs
+    }
 
     public init(
         pots: [PotResult],
@@ -2942,7 +3242,9 @@ public struct HandResult: Codable, Sendable, Hashable {
         shown: [Int],
         mucked: [Int],
         winnings: [Int],
-        net: [Int]
+        net: [Int],
+        runs: [HandRunResult]? = nil,
+        nulls: Set<Null> = []
     ) {
         self.pots = pots
         self.uncalled = uncalled
@@ -2951,6 +3253,8 @@ public struct HandResult: Codable, Sendable, Hashable {
         self.mucked = mucked
         self.winnings = winnings
         self.net = net
+        self.runs = runs
+        self.nulls = nulls
     }
 
     enum CodingKeys: String, CodingKey {
@@ -2961,6 +3265,7 @@ public struct HandResult: Codable, Sendable, Hashable {
         case mucked
         case winnings
         case net
+        case runs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -2972,6 +3277,8 @@ public struct HandResult: Codable, Sendable, Hashable {
         mucked = try container.decode([Int].self, forKey: .mucked)
         winnings = try container.decode([Int].self, forKey: .winnings)
         net = try container.decode([Int].self, forKey: .net)
+        runs = try container.decodeIfPresent([HandRunResult].self, forKey: .runs)
+        if container.contains(.runs), try container.decodeNil(forKey: .runs) { nulls.insert(.runs) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -2983,6 +3290,7 @@ public struct HandResult: Codable, Sendable, Hashable {
         try container.encode(mucked, forKey: .mucked)
         try container.encode(winnings, forKey: .winnings)
         try container.encode(net, forKey: .net)
+        if let runs { try container.encode(runs, forKey: .runs) } else if nulls.contains(.runs) { try container.encodeNil(forKey: .runs) }
     }
 }
 
@@ -3467,12 +3775,30 @@ public struct NewTableRequest: Codable, Sendable, Hashable {
     public var seats: Int?
     /// The kind of bot in every other seat, which gives up its seat when a person wants it; null leaves the seats for people.
     public var bots: String?
-    /// One of the config's stakes.
+    /// One of the config's stakes (or custom 2..10000 on private tables, P14.1).
     public var bigBlind: Int?
     /// Defaults to as much of the maximum as the wallet holds.
     public var buyIn: Int?
     /// Unlisted; people join with the invite code.
     public var isPrivate: Bool?
+    /// Optional custom name for a private table (profanity-filtered, P14.1).
+    public var name: String?
+    /// Optional custom small blind for a private table (P14.1).
+    public var smallBlind: Int?
+    /// Optional per-hand ante in chips (P13.3, P14.1).
+    public var ante: Int?
+    /// Buy-in depth tier in big blinds: 100 (40–100 BB) or 200 (40–200 BB) on public; 40–200 on private (P13.3, P14.1).
+    public var maxBuyInBB: Int?
+    /// Custom action clock in seconds (15, 20, 30, 45, 60) on private tables only (P14.1).
+    public var actionSeconds: Int?
+    /// Custom time bank in seconds (0, 30, 60) on private tables only (P14.1).
+    public var timeBankSeconds: Int?
+    /// Per-seat bot mix for private tables (index 0 is host seat; null leaves a seat open for humans, P14.1).
+    public var seatBots: [String?]?
+    /// Opt-in unanimous Run It Twice house rule (private tables only, D-41, P14.1).
+    public var allowRunItTwice: Bool?
+    /// Opt-in post-fold Rabbit Hunting house rule (private tables only, D-41, P14.1).
+    public var allowRabbitHunt: Bool?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -3481,6 +3807,15 @@ public struct NewTableRequest: Codable, Sendable, Hashable {
     public enum Null: Sendable, Hashable {
         case bots
         case buyIn
+        case name
+        case smallBlind
+        case ante
+        case maxBuyInBB
+        case actionSeconds
+        case timeBankSeconds
+        case seatBots
+        case allowRunItTwice
+        case allowRabbitHunt
     }
 
     public init(
@@ -3489,6 +3824,15 @@ public struct NewTableRequest: Codable, Sendable, Hashable {
         bigBlind: Int? = nil,
         buyIn: Int? = nil,
         isPrivate: Bool? = nil,
+        name: String? = nil,
+        smallBlind: Int? = nil,
+        ante: Int? = nil,
+        maxBuyInBB: Int? = nil,
+        actionSeconds: Int? = nil,
+        timeBankSeconds: Int? = nil,
+        seatBots: [String?]? = nil,
+        allowRunItTwice: Bool? = nil,
+        allowRabbitHunt: Bool? = nil,
         nulls: Set<Null> = []
     ) {
         self.seats = seats
@@ -3496,6 +3840,15 @@ public struct NewTableRequest: Codable, Sendable, Hashable {
         self.bigBlind = bigBlind
         self.buyIn = buyIn
         self.isPrivate = isPrivate
+        self.name = name
+        self.smallBlind = smallBlind
+        self.ante = ante
+        self.maxBuyInBB = maxBuyInBB
+        self.actionSeconds = actionSeconds
+        self.timeBankSeconds = timeBankSeconds
+        self.seatBots = seatBots
+        self.allowRunItTwice = allowRunItTwice
+        self.allowRabbitHunt = allowRabbitHunt
         self.nulls = nulls
     }
 
@@ -3505,6 +3858,15 @@ public struct NewTableRequest: Codable, Sendable, Hashable {
         case bigBlind = "big_blind"
         case buyIn = "buy_in"
         case isPrivate = "private"
+        case name
+        case smallBlind = "small_blind"
+        case ante
+        case maxBuyInBB = "max_buy_in_bb"
+        case actionSeconds = "action_seconds"
+        case timeBankSeconds = "time_bank_seconds"
+        case seatBots = "seat_bots"
+        case allowRunItTwice = "allow_run_it_twice"
+        case allowRabbitHunt = "allow_rabbit_hunt"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -3514,8 +3876,26 @@ public struct NewTableRequest: Codable, Sendable, Hashable {
         bigBlind = try container.decodeIfPresent(Int.self, forKey: .bigBlind)
         buyIn = try container.decodeIfPresent(Int.self, forKey: .buyIn)
         isPrivate = try container.decodeIfPresent(Bool.self, forKey: .isPrivate)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        smallBlind = try container.decodeIfPresent(Int.self, forKey: .smallBlind)
+        ante = try container.decodeIfPresent(Int.self, forKey: .ante)
+        maxBuyInBB = try container.decodeIfPresent(Int.self, forKey: .maxBuyInBB)
+        actionSeconds = try container.decodeIfPresent(Int.self, forKey: .actionSeconds)
+        timeBankSeconds = try container.decodeIfPresent(Int.self, forKey: .timeBankSeconds)
+        seatBots = try container.decodeIfPresent([String?].self, forKey: .seatBots)
+        allowRunItTwice = try container.decodeIfPresent(Bool.self, forKey: .allowRunItTwice)
+        allowRabbitHunt = try container.decodeIfPresent(Bool.self, forKey: .allowRabbitHunt)
         if container.contains(.bots), try container.decodeNil(forKey: .bots) { nulls.insert(.bots) }
         if container.contains(.buyIn), try container.decodeNil(forKey: .buyIn) { nulls.insert(.buyIn) }
+        if container.contains(.name), try container.decodeNil(forKey: .name) { nulls.insert(.name) }
+        if container.contains(.smallBlind), try container.decodeNil(forKey: .smallBlind) { nulls.insert(.smallBlind) }
+        if container.contains(.ante), try container.decodeNil(forKey: .ante) { nulls.insert(.ante) }
+        if container.contains(.maxBuyInBB), try container.decodeNil(forKey: .maxBuyInBB) { nulls.insert(.maxBuyInBB) }
+        if container.contains(.actionSeconds), try container.decodeNil(forKey: .actionSeconds) { nulls.insert(.actionSeconds) }
+        if container.contains(.timeBankSeconds), try container.decodeNil(forKey: .timeBankSeconds) { nulls.insert(.timeBankSeconds) }
+        if container.contains(.seatBots), try container.decodeNil(forKey: .seatBots) { nulls.insert(.seatBots) }
+        if container.contains(.allowRunItTwice), try container.decodeNil(forKey: .allowRunItTwice) { nulls.insert(.allowRunItTwice) }
+        if container.contains(.allowRabbitHunt), try container.decodeNil(forKey: .allowRabbitHunt) { nulls.insert(.allowRabbitHunt) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -3525,6 +3905,15 @@ public struct NewTableRequest: Codable, Sendable, Hashable {
         try container.encodeIfPresent(bigBlind, forKey: .bigBlind)
         if let buyIn { try container.encode(buyIn, forKey: .buyIn) } else if nulls.contains(.buyIn) { try container.encodeNil(forKey: .buyIn) }
         try container.encodeIfPresent(isPrivate, forKey: .isPrivate)
+        if let name { try container.encode(name, forKey: .name) } else if nulls.contains(.name) { try container.encodeNil(forKey: .name) }
+        if let smallBlind { try container.encode(smallBlind, forKey: .smallBlind) } else if nulls.contains(.smallBlind) { try container.encodeNil(forKey: .smallBlind) }
+        if let ante { try container.encode(ante, forKey: .ante) } else if nulls.contains(.ante) { try container.encodeNil(forKey: .ante) }
+        if let maxBuyInBB { try container.encode(maxBuyInBB, forKey: .maxBuyInBB) } else if nulls.contains(.maxBuyInBB) { try container.encodeNil(forKey: .maxBuyInBB) }
+        if let actionSeconds { try container.encode(actionSeconds, forKey: .actionSeconds) } else if nulls.contains(.actionSeconds) { try container.encodeNil(forKey: .actionSeconds) }
+        if let timeBankSeconds { try container.encode(timeBankSeconds, forKey: .timeBankSeconds) } else if nulls.contains(.timeBankSeconds) { try container.encodeNil(forKey: .timeBankSeconds) }
+        if let seatBots { try container.encode(seatBots, forKey: .seatBots) } else if nulls.contains(.seatBots) { try container.encodeNil(forKey: .seatBots) }
+        if let allowRunItTwice { try container.encode(allowRunItTwice, forKey: .allowRunItTwice) } else if nulls.contains(.allowRunItTwice) { try container.encodeNil(forKey: .allowRunItTwice) }
+        if let allowRabbitHunt { try container.encode(allowRabbitHunt, forKey: .allowRabbitHunt) } else if nulls.contains(.allowRabbitHunt) { try container.encodeNil(forKey: .allowRabbitHunt) }
     }
 }
 
@@ -4099,6 +4488,243 @@ public struct RebuyMessage: Codable, Sendable, Hashable {
     }
 }
 
+/// Configure automatic between-hand cash-table top-up from the play-chip wallet (P13.3).
+public struct SetAutoRebuyMessage: Codable, Sendable, Hashable {
+    public static let type = "set_auto_rebuy"
+
+    public var tableID: String
+    public var mode: AutoRebuyMode
+    /// Target stack in chips (defaults to table max_buy_in).
+    public var target: Int?
+    /// Trigger threshold in chips for `below_threshold` mode (defaults to table min_buy_in).
+    public var threshold: Int?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case target
+        case threshold
+    }
+
+    public init(
+        tableID: String,
+        mode: AutoRebuyMode,
+        target: Int? = nil,
+        threshold: Int? = nil,
+        nulls: Set<Null> = []
+    ) {
+        self.tableID = tableID
+        self.mode = mode
+        self.target = target
+        self.threshold = threshold
+        self.nulls = nulls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+        case mode
+        case target
+        case threshold
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        mode = try container.decode(AutoRebuyMode.self, forKey: .mode)
+        target = try container.decodeIfPresent(Int.self, forKey: .target)
+        threshold = try container.decodeIfPresent(Int.self, forKey: .threshold)
+        if container.contains(.target), try container.decodeNil(forKey: .target) { nulls.insert(.target) }
+        if container.contains(.threshold), try container.decodeNil(forKey: .threshold) { nulls.insert(.threshold) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+        try container.encode(mode, forKey: .mode)
+        if let target { try container.encode(target, forKey: .target) } else if nulls.contains(.target) { try container.encodeNil(forKey: .target) }
+        if let threshold { try container.encode(threshold, forKey: .threshold) } else if nulls.contains(.threshold) { try container.encodeNil(forKey: .threshold) }
+    }
+}
+
+/// Private table host command: pause or resume dealing between hands (P14.1).
+public struct HostPauseMessage: Codable, Sendable, Hashable {
+    public static let type = "host_pause"
+
+    public var tableID: String
+    public var paused: Bool
+
+    public init(
+        tableID: String,
+        paused: Bool
+    ) {
+        self.tableID = tableID
+        self.paused = paused
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+        case paused
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        paused = try container.decode(Bool.self, forKey: .paused)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+        try container.encode(paused, forKey: .paused)
+    }
+}
+
+/// Private table host command: add, swap, or remove (null) a bot in a seat (P14.1).
+public struct HostBotMessage: Codable, Sendable, Hashable {
+    public static let type = "host_bot"
+
+    public var tableID: String
+    public var seat: Int
+    public var bot: String?
+
+    public init(
+        tableID: String,
+        seat: Int,
+        bot: String? = nil
+    ) {
+        self.tableID = tableID
+        self.seat = seat
+        self.bot = bot
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+        case seat
+        case bot
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        seat = try container.decode(Int.self, forKey: .seat)
+        bot = try container.decodeIfPresent(String.self, forKey: .bot)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+        try container.encode(seat, forKey: .seat)
+        if let bot { try container.encode(bot, forKey: .bot) } else { try container.encodeNil(forKey: .bot) }
+    }
+}
+
+/// Private table host command: remove a seated player cleanly (P14.1).
+public struct HostKickMessage: Codable, Sendable, Hashable {
+    public static let type = "host_kick"
+
+    public var tableID: String
+    public var seat: Int
+
+    public init(
+        tableID: String,
+        seat: Int
+    ) {
+        self.tableID = tableID
+        self.seat = seat
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+        case seat
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        seat = try container.decode(Int.self, forKey: .seat)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+        try container.encode(seat, forKey: .seat)
+    }
+}
+
+/// Vote to accept or decline running it twice during an all-in prompt on a private table (P14.1).
+public struct RunItTwiceVoteMessage: Codable, Sendable, Hashable {
+    public static let type = "run_it_twice_vote"
+
+    public var tableID: String
+    public var accept: Bool
+
+    public init(
+        tableID: String,
+        accept: Bool
+    ) {
+        self.tableID = tableID
+        self.accept = accept
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+        case accept
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        accept = try container.decode(Bool.self, forKey: .accept)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+        try container.encode(accept, forKey: .accept)
+    }
+}
+
+/// Reveal the next board street after an uncontested pre-river fold on a private table (P14.1).
+public struct RabbitHuntMessage: Codable, Sendable, Hashable {
+    public static let type = "rabbit_hunt"
+
+    public var tableID: String
+
+    public init(
+        tableID: String
+    ) {
+        self.tableID = tableID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+    }
+}
+
 public struct RefreshMessage: Codable, Sendable, Hashable {
     public static let type = "refresh"
 
@@ -4522,6 +5148,10 @@ public struct SeatInfo: Codable, Sendable, Hashable {
     public var cards: [Card]?
     /// True after a hand ends when this seat mucked its hand unseen (P8.1).
     public var mucked: Bool?
+    /// True when this cash seat is queued to sit out right before posting the next big blind (P13.1).
+    public var sitOutNextBB: Bool?
+    /// True when this seat is the current host of a private home-game table (P14.1).
+    public var host: Bool?
 
     public init(
         seat: Int,
@@ -4539,7 +5169,9 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         connected: Bool,
         hasCards: Bool,
         cards: [Card]? = nil,
-        mucked: Bool? = nil
+        mucked: Bool? = nil,
+        sitOutNextBB: Bool? = nil,
+        host: Bool? = nil
     ) {
         self.seat = seat
         self.name = name
@@ -4557,6 +5189,8 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         self.hasCards = hasCards
         self.cards = cards
         self.mucked = mucked
+        self.sitOutNextBB = sitOutNextBB
+        self.host = host
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4576,6 +5210,8 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         case hasCards = "has_cards"
         case cards
         case mucked
+        case sitOutNextBB = "sit_out_next_bb"
+        case host
     }
 
     public init(from decoder: any Decoder) throws {
@@ -4596,6 +5232,8 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         hasCards = try container.decode(Bool.self, forKey: .hasCards)
         cards = try container.decodeIfPresent([Card].self, forKey: .cards)
         mucked = try container.decodeIfPresent(Bool.self, forKey: .mucked)
+        sitOutNextBB = try container.decodeIfPresent(Bool.self, forKey: .sitOutNextBB)
+        host = try container.decodeIfPresent(Bool.self, forKey: .host)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -4616,6 +5254,8 @@ public struct SeatInfo: Codable, Sendable, Hashable {
         try container.encode(hasCards, forKey: .hasCards)
         if let cards { try container.encode(cards, forKey: .cards) } else { try container.encodeNil(forKey: .cards) }
         try container.encodeIfPresent(mucked, forKey: .mucked)
+        try container.encodeIfPresent(sitOutNextBB, forKey: .sitOutNextBB)
+        try container.encodeIfPresent(host, forKey: .host)
     }
 }
 
@@ -5232,6 +5872,41 @@ public struct SitOutMessage: Codable, Sendable, Hashable {
     }
 }
 
+/// Toggle sitting out automatically right before posting the next big blind (P13.1, cash tables).
+public struct SitOutNextBbMessage: Codable, Sendable, Hashable {
+    public static let type = "sit_out_next_bb"
+
+    public var tableID: String
+    public var enabled: Bool
+
+    public init(
+        tableID: String,
+        enabled: Bool
+    ) {
+        self.tableID = tableID
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case tableID = "table_id"
+        case enabled
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tableID = try container.decode(String.self, forKey: .tableID)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.type, forKey: .type)
+        try container.encode(tableID, forKey: .tableID)
+        try container.encode(enabled, forKey: .enabled)
+    }
+}
+
 public struct Stakes: Codable, Sendable, Hashable {
     public var smallBlind: Int
     public var bigBlind: Int
@@ -5570,6 +6245,10 @@ public struct TableSettings: Codable, Sendable, Hashable {
     public var maxBuyIn: Int
     public var actionSeconds: Double
     public var timeBankSeconds: Double
+    /// Opt-in unanimous Run It Twice house rule enabled (private tables only, P14.1).
+    public var allowRunItTwice: Bool?
+    /// Opt-in post-fold Rabbit Hunting house rule enabled (private tables only, P14.1).
+    public var allowRabbitHunt: Bool?
 
     public init(
         seatCount: Int,
@@ -5579,7 +6258,9 @@ public struct TableSettings: Codable, Sendable, Hashable {
         minBuyIn: Int,
         maxBuyIn: Int,
         actionSeconds: Double,
-        timeBankSeconds: Double
+        timeBankSeconds: Double,
+        allowRunItTwice: Bool? = nil,
+        allowRabbitHunt: Bool? = nil
     ) {
         self.seatCount = seatCount
         self.smallBlind = smallBlind
@@ -5589,6 +6270,8 @@ public struct TableSettings: Codable, Sendable, Hashable {
         self.maxBuyIn = maxBuyIn
         self.actionSeconds = actionSeconds
         self.timeBankSeconds = timeBankSeconds
+        self.allowRunItTwice = allowRunItTwice
+        self.allowRabbitHunt = allowRabbitHunt
     }
 
     enum CodingKeys: String, CodingKey {
@@ -5600,6 +6283,8 @@ public struct TableSettings: Codable, Sendable, Hashable {
         case maxBuyIn = "max_buy_in"
         case actionSeconds = "action_seconds"
         case timeBankSeconds = "time_bank_seconds"
+        case allowRunItTwice = "allow_run_it_twice"
+        case allowRabbitHunt = "allow_rabbit_hunt"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -5612,6 +6297,8 @@ public struct TableSettings: Codable, Sendable, Hashable {
         maxBuyIn = try container.decode(Int.self, forKey: .maxBuyIn)
         actionSeconds = try container.decode(Double.self, forKey: .actionSeconds)
         timeBankSeconds = try container.decode(Double.self, forKey: .timeBankSeconds)
+        allowRunItTwice = try container.decodeIfPresent(Bool.self, forKey: .allowRunItTwice)
+        allowRabbitHunt = try container.decodeIfPresent(Bool.self, forKey: .allowRabbitHunt)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -5624,6 +6311,8 @@ public struct TableSettings: Codable, Sendable, Hashable {
         try container.encode(maxBuyIn, forKey: .maxBuyIn)
         try container.encode(actionSeconds, forKey: .actionSeconds)
         try container.encode(timeBankSeconds, forKey: .timeBankSeconds)
+        try container.encodeIfPresent(allowRunItTwice, forKey: .allowRunItTwice)
+        try container.encodeIfPresent(allowRabbitHunt, forKey: .allowRabbitHunt)
     }
 }
 
@@ -5660,6 +6349,8 @@ public struct TableSummary: Codable, Sendable, Hashable {
     public var blocked: Bool
     /// A tournament table's tournament (P11.6); absent at any other table.
     public var tournament: TournamentInfo?
+    /// Optional per-hand ante in chips when non-zero (P13.3).
+    public var ante: Int?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -5690,6 +6381,7 @@ public struct TableSummary: Codable, Sendable, Hashable {
         waitlistPosition: Int? = nil,
         blocked: Bool,
         tournament: TournamentInfo? = nil,
+        ante: Int? = nil,
         nulls: Set<Null> = []
     ) {
         self.tableID = tableID
@@ -5712,6 +6404,7 @@ public struct TableSummary: Codable, Sendable, Hashable {
         self.waitlistPosition = waitlistPosition
         self.blocked = blocked
         self.tournament = tournament
+        self.ante = ante
         self.nulls = nulls
     }
 
@@ -5736,6 +6429,7 @@ public struct TableSummary: Codable, Sendable, Hashable {
         case waitlistPosition = "waitlist_position"
         case blocked
         case tournament
+        case ante
     }
 
     public init(from decoder: any Decoder) throws {
@@ -5760,6 +6454,7 @@ public struct TableSummary: Codable, Sendable, Hashable {
         waitlistPosition = try container.decodeIfPresent(Int.self, forKey: .waitlistPosition)
         blocked = try container.decode(Bool.self, forKey: .blocked)
         tournament = try container.decodeIfPresent(TournamentInfo.self, forKey: .tournament)
+        ante = try container.decodeIfPresent(Int.self, forKey: .ante)
         if container.contains(.tournament), try container.decodeNil(forKey: .tournament) { nulls.insert(.tournament) }
     }
 
@@ -5785,6 +6480,7 @@ public struct TableSummary: Codable, Sendable, Hashable {
         if let waitlistPosition { try container.encode(waitlistPosition, forKey: .waitlistPosition) } else { try container.encodeNil(forKey: .waitlistPosition) }
         try container.encode(blocked, forKey: .blocked)
         if let tournament { try container.encode(tournament, forKey: .tournament) } else if nulls.contains(.tournament) { try container.encodeNil(forKey: .tournament) }
+        try container.encodeIfPresent(ante, forKey: .ante)
     }
 }
 
@@ -5814,6 +6510,8 @@ public struct TableView: Codable, Sendable, Hashable {
     public var setup: PracticeSetup?
     /// A tournament table's tournament (P11.6); absent at any other table.
     public var tournament: TournamentInfo?
+    /// True when a private table host has paused dealing between hands (P14.1).
+    public var paused: Bool?
     /// The optional fields written as an explicit null when they are nil, rather than
     /// left out: those that came as null, and those a request means as null.
     public var nulls: Set<Null> = []
@@ -5841,6 +6539,7 @@ public struct TableView: Codable, Sendable, Hashable {
         practice: Bool? = nil,
         setup: PracticeSetup? = nil,
         tournament: TournamentInfo? = nil,
+        paused: Bool? = nil,
         nulls: Set<Null> = []
     ) {
         self.tableID = tableID
@@ -5859,6 +6558,7 @@ public struct TableView: Codable, Sendable, Hashable {
         self.practice = practice
         self.setup = setup
         self.tournament = tournament
+        self.paused = paused
         self.nulls = nulls
     }
 
@@ -5879,6 +6579,7 @@ public struct TableView: Codable, Sendable, Hashable {
         case practice
         case setup
         case tournament
+        case paused
     }
 
     public init(from decoder: any Decoder) throws {
@@ -5899,6 +6600,7 @@ public struct TableView: Codable, Sendable, Hashable {
         practice = try container.decodeIfPresent(Bool.self, forKey: .practice)
         setup = try container.decodeIfPresent(PracticeSetup.self, forKey: .setup)
         tournament = try container.decodeIfPresent(TournamentInfo.self, forKey: .tournament)
+        paused = try container.decodeIfPresent(Bool.self, forKey: .paused)
         if container.contains(.setup), try container.decodeNil(forKey: .setup) { nulls.insert(.setup) }
         if container.contains(.tournament), try container.decodeNil(forKey: .tournament) { nulls.insert(.tournament) }
     }
@@ -5921,6 +6623,7 @@ public struct TableView: Codable, Sendable, Hashable {
         try container.encodeIfPresent(practice, forKey: .practice)
         if let setup { try container.encode(setup, forKey: .setup) } else if nulls.contains(.setup) { try container.encodeNil(forKey: .setup) }
         if let tournament { try container.encode(tournament, forKey: .tournament) } else if nulls.contains(.tournament) { try container.encodeNil(forKey: .tournament) }
+        try container.encodeIfPresent(paused, forKey: .paused)
     }
 }
 
@@ -6352,6 +7055,25 @@ public struct You: Codable, Sendable, Hashable {
     public var canShow: Bool?
     /// True after a hand ends when the viewer may explicitly muck and dismiss the show prompt (P8.1).
     public var canMuck: Bool?
+    /// True when the viewer is queued to sit out right before posting the next big blind (P13.1).
+    public var sitOutNextBB: Bool?
+    /// Active cash-table auto-top-up configuration for the viewer's seat (P13.3).
+    public var autoRebuy: AutoRebuyConfig?
+    /// Elevated minimum buy-in for this viewer under the 30-minute public rat-holing guard (P13.3).
+    public var minBuyInForYou: Int?
+    /// True when the viewer is the current host of this private home-game table (P14.1).
+    public var host: Bool?
+    /// True after an uncontested pre-river fold when the viewer may trigger Rabbit Hunting (P14.1).
+    public var canRabbitHunt: Bool?
+    /// The optional fields written as an explicit null when they are nil, rather than
+    /// left out: those that came as null, and those a request means as null.
+    public var nulls: Set<Null> = []
+
+    /// An optional field that may be written as null.
+    public enum Null: Sendable, Hashable {
+        case autoRebuy
+        case minBuyInForYou
+    }
 
     public init(
         playerID: String,
@@ -6364,7 +7086,13 @@ public struct You: Codable, Sendable, Hashable {
         sittingOut: Bool,
         sittingOutNext: Bool,
         canShow: Bool? = nil,
-        canMuck: Bool? = nil
+        canMuck: Bool? = nil,
+        sitOutNextBB: Bool? = nil,
+        autoRebuy: AutoRebuyConfig? = nil,
+        minBuyInForYou: Int? = nil,
+        host: Bool? = nil,
+        canRabbitHunt: Bool? = nil,
+        nulls: Set<Null> = []
     ) {
         self.playerID = playerID
         self.seat = seat
@@ -6377,6 +7105,12 @@ public struct You: Codable, Sendable, Hashable {
         self.sittingOutNext = sittingOutNext
         self.canShow = canShow
         self.canMuck = canMuck
+        self.sitOutNextBB = sitOutNextBB
+        self.autoRebuy = autoRebuy
+        self.minBuyInForYou = minBuyInForYou
+        self.host = host
+        self.canRabbitHunt = canRabbitHunt
+        self.nulls = nulls
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6391,6 +7125,11 @@ public struct You: Codable, Sendable, Hashable {
         case sittingOutNext = "sitting_out_next"
         case canShow = "can_show"
         case canMuck = "can_muck"
+        case sitOutNextBB = "sit_out_next_bb"
+        case autoRebuy = "auto_rebuy"
+        case minBuyInForYou = "min_buy_in_for_you"
+        case host
+        case canRabbitHunt = "can_rabbit_hunt"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -6406,6 +7145,13 @@ public struct You: Codable, Sendable, Hashable {
         sittingOutNext = try container.decode(Bool.self, forKey: .sittingOutNext)
         canShow = try container.decodeIfPresent(Bool.self, forKey: .canShow)
         canMuck = try container.decodeIfPresent(Bool.self, forKey: .canMuck)
+        sitOutNextBB = try container.decodeIfPresent(Bool.self, forKey: .sitOutNextBB)
+        autoRebuy = try container.decodeIfPresent(AutoRebuyConfig.self, forKey: .autoRebuy)
+        minBuyInForYou = try container.decodeIfPresent(Int.self, forKey: .minBuyInForYou)
+        host = try container.decodeIfPresent(Bool.self, forKey: .host)
+        canRabbitHunt = try container.decodeIfPresent(Bool.self, forKey: .canRabbitHunt)
+        if container.contains(.autoRebuy), try container.decodeNil(forKey: .autoRebuy) { nulls.insert(.autoRebuy) }
+        if container.contains(.minBuyInForYou), try container.decodeNil(forKey: .minBuyInForYou) { nulls.insert(.minBuyInForYou) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -6421,6 +7167,11 @@ public struct You: Codable, Sendable, Hashable {
         try container.encode(sittingOutNext, forKey: .sittingOutNext)
         try container.encodeIfPresent(canShow, forKey: .canShow)
         try container.encodeIfPresent(canMuck, forKey: .canMuck)
+        try container.encodeIfPresent(sitOutNextBB, forKey: .sitOutNextBB)
+        if let autoRebuy { try container.encode(autoRebuy, forKey: .autoRebuy) } else if nulls.contains(.autoRebuy) { try container.encodeNil(forKey: .autoRebuy) }
+        if let minBuyInForYou { try container.encode(minBuyInForYou, forKey: .minBuyInForYou) } else if nulls.contains(.minBuyInForYou) { try container.encodeNil(forKey: .minBuyInForYou) }
+        try container.encodeIfPresent(host, forKey: .host)
+        try container.encodeIfPresent(canRabbitHunt, forKey: .canRabbitHunt)
     }
 }
 

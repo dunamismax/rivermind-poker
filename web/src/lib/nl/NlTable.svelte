@@ -1379,7 +1379,7 @@
 			<!-- Always-visible live tournament HUD (P16.1, P16.2): next-level/break clock,
 			     BBA indicator, average stack, viewer rank, bubble/H4H/ITM/break badge & lobby link. -->
 			<div
-				class="tournament-hud flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-deep-slate bg-ink px-3 py-1 text-xs text-paper-shade phone:px-2"
+				class="tournament-hud flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-deep-slate bg-ink px-3 py-1 text-xs text-paper-shade phone:px-2"
 				role="group"
 				aria-label="Tournament HUD"
 				data-tournament-hud

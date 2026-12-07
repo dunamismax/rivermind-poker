@@ -369,13 +369,15 @@
 	     table another seat's is the bar on its plate. -->
 	<div
 		class={[
-			'below grid justify-items-center',
+			'below grid justify-items-center phone:grid-cols-1',
 			me
 				? 'absolute inset-x-0 top-full'
 				: 'relative min-h-11 phone:absolute phone:inset-x-0 phone:top-full phone:min-h-0'
 		]}
 	>
-		<div class="tags flex min-h-0 justify-center gap-3">
+		<div
+			class="tags flex min-h-0 justify-center gap-3 phone:w-full phone:flex-wrap phone:gap-x-1 phone:gap-y-0"
+		>
 			{#if info.kind === 'bot'}
 				<span class="bot text-violet-light {tag}">
 					Bot{#if !info.name.startsWith(botLabel(info.bot))}<span class="kind phone:hidden">

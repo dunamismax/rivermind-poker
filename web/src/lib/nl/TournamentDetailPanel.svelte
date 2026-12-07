@@ -620,7 +620,7 @@
 			{:else}
 				<ol class="grid gap-2 text-s">
 					{#each detail.payout_tiers as tier (tier.place)}
-						<li class="ui-inset flex items-center justify-between gap-3 px-4 py-2">
+						<li class="ui-inset flex flex-wrap items-center justify-between gap-3 px-4 py-2">
 							<span class="text-paper">{ordinal(tier.place)}</span>
 							<span class="text-xs text-mist">{tier.percent}%</span>
 							<span class="text-gold-light">{commas(tier.prize)} chips</span>

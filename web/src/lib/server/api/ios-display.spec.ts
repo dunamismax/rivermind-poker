@@ -467,7 +467,9 @@ const EVENTS: Omit<p.TableEvent, 'seq'>[] = [
 	{ kind: 'leaving', seat: 1 },
 	{ kind: 'waitlist', count: 2 },
 	{ kind: 'sitting_out_next', seat: 0 },
+	{ kind: 'sitting_out_next_bb', seat: 0 },
 	{ kind: 'rebuy_pending', seat: 0, amount: 100 },
+	{ kind: 'auto_rebuy', seat: 0, amount: 200 },
 	{ kind: 'cards_shown', seat: 1, cards: parse('As Kd') },
 	{ kind: 'cards_shown', seat: 1 },
 	{ kind: 'cards_mucked', seat: 2 },
@@ -476,7 +478,13 @@ const EVENTS: Omit<p.TableEvent, 'seq'>[] = [
 	{ kind: 'level', amount: 100, added: 50, count: 0 },
 	{ kind: 'level', amount: 200, added: 100, count: 20 },
 	{ kind: 'tournament_finished' },
-	{ kind: 'tournament_moved' }
+	{ kind: 'tournament_moved' },
+	{ kind: 'table_paused', reason: 'paused' },
+	{ kind: 'host_changed', seat: 1, name: 'Bob' },
+	{ kind: 'run_it_twice_prompt', count: 2 },
+	{ kind: 'run_it_twice_vote', seat: 0, reason: 'yes' },
+	{ kind: 'run_it_twice_resolved', reason: 'twice' },
+	{ kind: 'rabbit_hunt', seat: 0, street: 'turn', cards: parse('Qh') }
 ];
 
 function eventCases(messages: p.TableMessage[]) {

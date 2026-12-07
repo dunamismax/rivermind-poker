@@ -32,8 +32,9 @@ test('the settings page exposes opt-in tournament and waitlist push toggles when
 	page,
 	cspViolations
 }) => {
-	let savedPayload: Record<string, unknown> | null = null;
+	const savedPayloads: Array<Record<string, unknown>> = [];
 	await page.route('**/api/push', async (route) => {
+		const latest = savedPayloads.at(-1);
 		await route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -46,14 +47,15 @@ test('the settings page exposes opt-in tournament and waitlist push toggles when
 					friends: true,
 					invites: true,
 					club: false,
-					tournament: Boolean(savedPayload?.tournament),
-					waitlist: Boolean(savedPayload?.waitlist)
+					tournament: Boolean(latest?.tournament),
+					waitlist: Boolean(latest?.waitlist)
 				}
 			})
 		});
 	});
 	await page.route('**/api/push/preferences', async (route) => {
-		savedPayload = route.request().postDataJSON() as Record<string, unknown>;
+		const payload = route.request().postDataJSON() as Record<string, unknown>;
+		savedPayloads.push(payload);
 		await route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -61,7 +63,7 @@ test('the settings page exposes opt-in tournament and waitlist push toggles when
 				web_key: 'BTestKeyForSettingsToggleCheck',
 				apns: false,
 				subscriptions: 1,
-				preferences: savedPayload
+				preferences: payload
 			})
 		});
 	});
@@ -81,10 +83,10 @@ test('the settings page exposes opt-in tournament and waitlist push toggles when
 
 	await tournamentBox.check();
 	await expect(tournamentBox).toBeChecked();
-	expect(savedPayload?.tournament).toBe(true);
+	expect(savedPayloads.at(-1)?.tournament).toBe(true);
 
 	await waitlistBox.check();
 	await expect(waitlistBox).toBeChecked();
-	expect(savedPayload?.waitlist).toBe(true);
+	expect(savedPayloads.at(-1)?.waitlist).toBe(true);
 	expect(cspViolations).toEqual([]);
 });
