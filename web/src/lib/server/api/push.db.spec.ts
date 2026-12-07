@@ -52,7 +52,27 @@ describe.skipIf(!url)('push subscriptions on PostgreSQL', () => {
 		expect(await store.remove('p1', 'https://push.test/2')).toBe(false);
 		expect(await store.preferences('p1')).toEqual(DEFAULT_PREFERENCES);
 		await store.setPreferences('p1', { turn: false, friends: true, invites: false });
-		expect(await store.preferences('p1')).toEqual({ turn: false, friends: true, invites: false });
+		expect(await store.preferences('p1')).toEqual({
+			turn: false,
+			friends: true,
+			invites: false,
+			club: false
+		});
+		await store.setPreferences('p1', { turn: false, friends: true, invites: false, club: true });
+		expect(await store.preferences('p1')).toEqual({
+			turn: false,
+			friends: true,
+			invites: false,
+			club: true
+		});
+		// Legacy update omitting `club` preserves the opt-in club flag.
+		await store.setPreferences('p1', { turn: true, friends: true, invites: false });
+		expect(await store.preferences('p1')).toEqual({
+			turn: true,
+			friends: true,
+			invites: false,
+			club: true
+		});
 		await db.execute(sql`DELETE FROM players WHERE id = 'p1'`);
 		expect(await store.subscriptions('p1')).toEqual([]);
 		expect(await store.preferences('p1')).toEqual(DEFAULT_PREFERENCES);

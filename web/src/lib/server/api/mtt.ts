@@ -90,6 +90,8 @@ export interface MttState {
 	payouts: number[];
 	/** The open tables, by id. */
 	tables: string[];
+	/** Optional Home-Game Club owning this private tournament (P14.3). */
+	club_id?: string | null;
 }
 
 /** Store for MTT states; `TableStore` keeps them in PostgreSQL, paying with the save. */
@@ -267,25 +269,35 @@ export class Mtts {
 	}
 
 	/**
-	 * Whether `playerId` may follow or view an open MTT table (P12.1): anyone for a public
-	 * MTT, and any entrant (playing or eliminated) or invite holder for a private MTT.
+	 * Whether `playerId` may follow or view an open MTT table (P12.1, P14.3): anyone for a
+	 * public MTT, and any entrant, club member, or invite holder for a private/club MTT.
 	 */
-	canWatchTable(runner: TableRunner, playerId: string, invite: string | null = null): boolean {
+	async canWatchTable(
+		runner: TableRunner,
+		playerId: string,
+		invite: string | null = null
+	): Promise<boolean> {
 		const id = runner.tournament?.mtt;
 		if (id === undefined) return false;
 		const state = this.states.get(id);
 		if (state === undefined || state.status === 'cancelled') return false;
 		if (!state.private) return true;
-		return (
+		if (
 			state.registered.some((e) => e.player_id === playerId) ||
 			state.entrants.some((e) => e.player_id === playerId) ||
 			mttInviteMatches(state, invite)
-		);
+		) {
+			return true;
+		}
+		if (state.club_id) {
+			return this.tables.site.clubs.isMember(state.club_id, playerId);
+		}
+		return false;
 	}
 
 	// Requests
 
-	get(id: string, playerId: string, invite: string | null = null): MttState {
+	async get(id: string, playerId: string, invite: string | null = null): Promise<MttState> {
 		const state = this.states.get(id);
 		if (state === undefined || state.status === 'cancelled')
 			throw new HttpError(404, 'That tournament no longer exists.');
@@ -293,14 +305,17 @@ export class Mtts {
 			state.registered.some((e) => e.player_id === playerId) ||
 			state.entrants.some((e) => e.player_id === playerId);
 		if (state.private && !member && !mttInviteMatches(state, invite)) {
-			throw new HttpError(404, 'That tournament no longer exists.');
+			const clubMember = state.club_id
+				? await this.tables.site.clubs.isMember(state.club_id, playerId)
+				: false;
+			if (!clubMember) throw new HttpError(404, 'That tournament no longer exists.');
 		}
 		return state;
 	}
 
 	async create(
 		player: PlayerRecord,
-		request: Required<p.NewTournamentRequest>
+		request: Required<p.NewTournamentRequest> & { club_id?: string | null }
 	): Promise<{ id: string; invite: string | null }> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		if (!MTT_SEATS.includes(request.seats)) {
@@ -329,14 +344,26 @@ export class Mtts {
 				`${BOT_LABELS[bots] ?? bots} does not play tables of ${request.seats}.`
 			);
 		}
+		const clubId = request.club_id ?? null;
+		let clubTag: string | null = null;
+		if (clubId !== null) {
+			const club = await this.tables.site.clubs.get(clubId);
+			if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+				throw new HttpError(403, 'You must be a member of that club to open a club tournament.');
+			}
+			clubTag = club.tag;
+		}
 		this.tables.makeRoomFor(tableSizes(field, request.seats).length);
 		const id = MTT_PREFIX + randomBytes(9).toString('base64url');
 		const free = request.buy_in === 0 ? 'Free' : `${request.buy_in.toLocaleString('en-US')}-chip`;
+		const isPrivate = request.private || clubId !== null;
 		const state: MttState = {
 			format: 1,
 			kind: 'mtt',
 			id,
-			name: `${free} ${field}-player tournament`,
+			name: clubTag
+				? `[${clubTag}] ${free} ${field}-player tournament`
+				: `${free} ${field}-player tournament`,
 			status: 'registering',
 			buy_in: request.buy_in,
 			start_stack: START_STACK,
@@ -344,8 +371,8 @@ export class Mtts {
 			level: 0,
 			host: player.playerId,
 			fill: bots,
-			private: request.private,
-			invite: request.private ? randomBytes(12).toString('base64url') : null,
+			private: isPrivate,
+			invite: isPrivate ? randomBytes(12).toString('base64url') : null,
 			seats: request.seats,
 			field,
 			started_at: null,
@@ -356,7 +383,8 @@ export class Mtts {
 			places: [],
 			pool: 0,
 			payouts: [],
-			tables: []
+			tables: [],
+			...(clubId !== null ? { club_id: clubId } : {})
 		};
 		this.states.set(id, state);
 		try {
@@ -365,12 +393,15 @@ export class Mtts {
 			this.states.delete(id);
 			throw error;
 		}
+		if (clubId !== null) {
+			void this.tables.notifyClubGameOpened(clubId, player.playerId, id, state.name);
+		}
 		return { id, invite: state.invite };
 	}
 
-	register(player: PlayerRecord, id: string, invite: string | null): Promise<MttState> {
-		if (player.suspendedAt) return Promise.reject(new HttpError(403, ACCOUNT_SUSPENDED));
-		const state = this.get(id, player.playerId, invite);
+	async register(player: PlayerRecord, id: string, invite: string | null): Promise<MttState> {
+		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
+		const state = await this.get(id, player.playerId, invite);
 		return this.lock(id).run(async () => {
 			if (state.status !== 'registering') {
 				throw new HttpError(409, 'That tournament has already started.');
@@ -404,8 +435,8 @@ export class Mtts {
 		});
 	}
 
-	unregister(playerId: string, id: string): Promise<void> {
-		const state = this.get(id, playerId);
+	async unregister(playerId: string, id: string): Promise<void> {
+		const state = await this.get(id, playerId);
 		return this.lock(id).run(async () => {
 			if (state.status !== 'registering') {
 				throw new HttpError(
@@ -427,8 +458,8 @@ export class Mtts {
 		});
 	}
 
-	start(playerId: string, id: string): Promise<void> {
-		const state = this.get(id, playerId);
+	async start(playerId: string, id: string): Promise<void> {
+		const state = await this.get(id, playerId);
 		return this.lock(id).run(async () => {
 			if (state.status !== 'registering') throw new HttpError(409, 'The tournament has started.');
 			if (state.host !== playerId)
@@ -482,7 +513,8 @@ export class Mtts {
 						fill: null,
 						private: state.private,
 						invite: null,
-						tournament: this.tableCopy(state)
+						tournament: this.tableCopy(state),
+						...(state.club_id ? { club_id: state.club_id } : {})
 					}
 				}
 			);
@@ -753,7 +785,8 @@ export class Mtts {
 				prize: place.prize,
 				entrants: state.entrants.length,
 				buyIn: state.buy_in,
-				finishedAt: state.finished_at
+				finishedAt: state.finished_at,
+				clubId: state.club_id ?? null
 			});
 		}
 		await this.save(state, credits, results);
@@ -951,6 +984,26 @@ export class Mtts {
 				state.entrants.some((e) => e.player_id === playerId);
 			if (state.private && !member) continue;
 			if (state.status === 'finished' && !member) continue;
+			out.push(this.summary(state, playerId, blocks));
+		}
+		return out;
+	}
+
+	/** Open/registering MTTs belonging to `clubId` (P14.3). */
+	listForClub(
+		clubId: string,
+		playerId: string,
+		blocks: ReadonlySet<string> = new Set()
+	): p.TableSummary[] {
+		const out: p.TableSummary[] = [];
+		for (const state of this.states.values()) {
+			if (state.club_id !== clubId) continue;
+			if (
+				state.status === 'cancelled' ||
+				state.status === 'finished' ||
+				this.cancelling.has(state.id)
+			)
+				continue;
 			out.push(this.summary(state, playerId, blocks));
 		}
 		return out;

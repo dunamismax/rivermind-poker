@@ -23,16 +23,22 @@ import {
 	type VapidKeys
 } from './push-crypto.ts';
 
-export type PushKind = 'turn' | 'friend' | 'invite';
+export type PushKind = 'turn' | 'friend' | 'invite' | 'club';
 
-/** What a player turned on; all three once they subscribe. */
+/** What a player turned on; turn/friends/invites default on, club alerts are opt-in (P11.5, P14.3). */
 export interface PushPreferences {
 	turn: boolean;
 	friends: boolean;
 	invites: boolean;
+	club?: boolean;
 }
 
-export const DEFAULT_PREFERENCES: PushPreferences = { turn: true, friends: true, invites: true };
+export const DEFAULT_PREFERENCES: PushPreferences = {
+	turn: true,
+	friends: true,
+	invites: true,
+	club: false
+};
 
 export interface PushSubscriptionRecord {
 	id: string;
@@ -67,13 +73,30 @@ export function turnNotice(tableId: string, tableName: string, seconds: number):
 	};
 }
 
+/** Build an opt-in Home-Game Club alert when a club cash table or tournament opens (P14.3). */
+export function clubGameNotice(
+	clubId: string,
+	clubName: string,
+	tableId: string,
+	gameLabel: string
+): Notice {
+	return {
+		kind: 'club',
+		title: `${clubName}: game open`,
+		body: `${gameLabel} is now open for club members.`,
+		url: `/clubs?club=${encodeURIComponent(clubId)}&table=${encodeURIComponent(tableId)}`,
+		tag: `club-${clubId}`
+	};
+}
+
 /** The most subscriptions one player keeps; the oldest goes when another is added. */
 export const MAX_SUBSCRIPTIONS = 10;
 /** The least time between two notifications of one kind to one player, in seconds. */
 export const KIND_GAP_SECONDS: Readonly<Record<PushKind, number>> = {
 	turn: 20,
 	friend: 30,
-	invite: 30
+	invite: 30,
+	club: 30
 };
 /** The most notifications to one player in an hour. */
 export const HOURLY_LIMIT = 30;
@@ -152,11 +175,17 @@ export class MemoryPushStore implements PushStore {
 	}
 
 	async preferences(playerId: string): Promise<PushPreferences> {
-		return this.prefs.get(playerId) ?? DEFAULT_PREFERENCES;
+		return this.prefs.get(playerId) ?? { ...DEFAULT_PREFERENCES };
 	}
 
 	async setPreferences(playerId: string, preferences: PushPreferences): Promise<void> {
-		this.prefs.set(playerId, { ...preferences });
+		const prev = this.prefs.get(playerId) ?? DEFAULT_PREFERENCES;
+		this.prefs.set(playerId, {
+			turn: preferences.turn,
+			friends: preferences.friends,
+			invites: preferences.invites,
+			club: preferences.club ?? prev.club ?? false
+		});
 	}
 
 	async erase(playerId: string): Promise<void> {
@@ -234,15 +263,18 @@ export class DatabasePushStore implements PushStore {
 			.from(pushSettings)
 			.where(eq(pushSettings.playerId, playerId));
 		return row
-			? { turn: row.turn, friends: row.friends, invites: row.invites }
-			: DEFAULT_PREFERENCES;
+			? { turn: row.turn, friends: row.friends, invites: row.invites, club: row.club }
+			: { ...DEFAULT_PREFERENCES };
 	}
 
 	async setPreferences(playerId: string, p: PushPreferences): Promise<void> {
+		const existing = p.club === undefined ? await this.preferences(playerId) : null;
+		const club = p.club ?? existing?.club ?? false;
+		const next = { turn: p.turn, friends: p.friends, invites: p.invites, club };
 		await this.db
 			.insert(pushSettings)
-			.values({ playerId, ...p })
-			.onConflictDoUpdate({ target: pushSettings.playerId, set: { ...p } });
+			.values({ playerId, ...next })
+			.onConflictDoUpdate({ target: pushSettings.playerId, set: next });
 	}
 
 	/** Rows go with the player's own (ON DELETE CASCADE). */
@@ -516,7 +548,7 @@ export class Notifier {
 	/** Drop rate-limit history for a player (e.g. when erased). */
 	forget(playerId: string): void {
 		this.hour.delete(playerId);
-		for (const kind of ['turn', 'friend', 'invite'] as const) {
+		for (const kind of ['turn', 'friend', 'invite', 'club'] as const) {
 			this.last.delete(`${playerId}\n${kind}`);
 		}
 	}
@@ -580,7 +612,9 @@ export class Notifier {
 					? prefs.turn
 					: notice.kind === 'friend'
 						? prefs.friends
-						: prefs.invites;
+						: notice.kind === 'club'
+							? prefs.club === true
+							: prefs.invites;
 			if (!on) return 0;
 			const now = this.clock();
 			if (!this.allowed(playerId, notice.kind, now)) return 0;

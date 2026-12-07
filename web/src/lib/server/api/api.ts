@@ -64,8 +64,22 @@ import {
 	type NoteImportInput,
 	type PlayerNoteTag
 } from './notes.ts';
-import { analyzeHandRecord } from '../bots/coach.ts';
+import { analyzeHandRecordDeep, importExternalHand } from '../bots/coach.ts';
+import type { NativeCoachSolver } from '../bots/native.ts';
 import { usernameChangeAt } from './accounts.ts';
+import {
+	CLUB_LEADERBOARD_PERIODS,
+	CLUB_ROLES,
+	CLUB_UNABLE,
+	clubNameProblem,
+	clubTagProblem,
+	normalizeClubName,
+	normalizeClubTag,
+	type ClubLeaderboardPeriod,
+	type ClubWithMembers
+} from './clubs.ts';
+import { ALL_DRILL_IDS, buildDrillProgressResponse, type DrillAttemptRating } from './drills.ts';
+import { findLeaks } from './leaks.ts';
 import { SignInFailed } from './google.ts';
 import {
 	APP_CALLBACK,
@@ -78,16 +92,8 @@ import {
 import {
 	AppSignInRequest,
 	DeleteGuestRequest,
-	NewTableRequest,
-	NewTournamentRequest,
-	PushPreferencesRequest,
-	PushSubscribeRequest,
-	PushUnsubscribeRequest,
 	TournamentRegisterRequest,
 	PROTOCOL_VERSION,
-	PracticeCoachRequest,
-	PracticeRequest,
-	PracticeSetupRequest,
 	QuickSeatRequest,
 	RelationRequest,
 	FriendInviteRequest,
@@ -98,7 +104,9 @@ import {
 	SessionRequest,
 	SignOutRequest,
 	UsernameRequest,
-	WaitlistRequest
+	WaitlistRequest,
+	PushSubscribeRequest,
+	PushUnsubscribeRequest
 } from './protocol.ts';
 import { PERIODS, RANKS } from './leaderboard.ts';
 import { MTT_FIELDS, MTT_PREFIX } from './mtt.ts';
@@ -113,7 +121,18 @@ import { OLDEST_APP_BUILD, STAKES, type Site } from './site.ts';
 import { parseCookies } from './socket.ts';
 import { ACCOUNT_SUSPENDED, type Tables } from './tables.ts';
 import { VOICE_PATH, type VoiceOffer, type VoiceTokenResponse } from '../../voice/signalling.ts';
-import { Invalid, parseJson, type Schema } from './validate.ts';
+import {
+	bool,
+	int,
+	Invalid,
+	nullable,
+	object,
+	oneOf,
+	optional,
+	parseJson,
+	str,
+	type Schema
+} from './validate.ts';
 import { handDetail, tableSummary } from './views.ts';
 import {
 	netOf,
@@ -140,6 +159,125 @@ const BOOKMARK_MAX_TAGS = 10;
 const BOOKMARK_MAX_TAG_LENGTH = 32;
 const BOOKMARK_MAX_NOTE_LENGTH = 500;
 const OPPONENT_MAX_LENGTH = 64;
+const IMPORT_HAND_MAX_LENGTH = 65_536;
+
+// Additive request schemas extending `protocol.ts` without modifying `protocol-v2.ts` (P14.3, P15.3).
+const NewTableWithClubRequest = object({
+	seats: optional(int({ ge: 2, le: 9 }), 6),
+	bots: optional(nullable(str()), 'heuristic' as string | null),
+	big_blind: optional(int(), 100),
+	buy_in: optional(nullable(int()), null),
+	private: optional(bool(), false),
+	club_id: optional(nullable(str({ maxLength: 64 })), null)
+});
+
+const NewTournamentWithClubRequest = object({
+	seats: optional(int({ ge: 2, le: 9 }), 6),
+	buy_in: optional(int({ ge: 0 }), 0),
+	level_seconds: optional(int({ ge: 1 }), 180),
+	bots: optional(nullable(str({ maxLength: 40 })), 'heuristic' as string | null),
+	private: optional(bool(), false),
+	kind: optional(oneOf(['sng', 'mtt'] as const), 'sng' as 'sng' | 'mtt'),
+	field: optional(nullable(int({ ge: 2, le: 100 })), null),
+	club_id: optional(nullable(str({ maxLength: 64 })), null)
+});
+
+const PushPreferencesWithClubRequest = object({
+	turn: bool(),
+	friends: bool(),
+	invites: bool(),
+	club: optional(nullable(bool()), null)
+});
+
+const PracticeExtendedRequest = object({
+	bot: optional(nullable(str({ maxLength: 40 })), null),
+	seats: optional(nullable(int({ ge: 2, le: 9 })), null),
+	stack_bb: optional(nullable(int({ ge: 10, le: 200 })), null)
+});
+
+const PracticeCoachExtendedRequest = object({
+	table_id: str({ maxLength: 64 }),
+	action_index: optional(nullable(int({ ge: 0, le: 500 })), null),
+	solve: optional(nullable(bool()), null)
+});
+
+const PracticeSetupExtendedRequest = object({
+	kind: oneOf(['replay', 'drill'] as const),
+	bot: optional(nullable(str({ maxLength: 40 })), null),
+	hand_id: optional(nullable(str({ maxLength: 40 })), null),
+	action_index: optional(nullable(int({ ge: 0, le: 500 })), null),
+	drill: optional(nullable(oneOf(ALL_DRILL_IDS)), null),
+	seats: optional(nullable(int({ ge: 2, le: 9 })), null),
+	stack_bb: optional(nullable(int({ ge: 10, le: 200 })), null)
+});
+
+const HandCoachPostRequest = object({
+	action_index: optional(nullable(int({ ge: 0, le: 500 })), null),
+	solve: optional(bool(), true)
+});
+
+const ImportHandRequest = object({
+	text: str({ maxLength: IMPORT_HAND_MAX_LENGTH }),
+	solve_spot: optional(nullable(int({ ge: 0, le: 20 })), null)
+});
+
+const CreateClubRequest = object({
+	name: str({ maxLength: 64 }),
+	tag: str({ maxLength: 16 })
+});
+
+const JoinClubRequest = object({
+	invite_code: str({ maxLength: 32 })
+});
+
+const ClubRoleRequest = object({
+	role: oneOf(CLUB_ROLES)
+});
+
+/** Parse `POST /api/drills/progress` body (P15.3). */
+async function parseDrillAttemptBody(request: Request): Promise<{
+	drill_id: (typeof ALL_DRILL_IDS)[number];
+	rating: DrillAttemptRating;
+	ev_loss_bb: number | null;
+}> {
+	const text = await request.text();
+	if (!text.trim()) throw new HttpError(400, 'Invalid request body: body: Field required');
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		throw new HttpError(400, 'Invalid JSON body.');
+	}
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		throw new HttpError(400, 'Drill progress body must be a JSON object.');
+	}
+	const obj = parsed as Record<string, unknown>;
+	if (
+		typeof obj.drill_id !== 'string' ||
+		!(ALL_DRILL_IDS as readonly string[]).includes(obj.drill_id)
+	) {
+		throw new HttpError(400, `drill_id must be one of ${ALL_DRILL_IDS.join(', ')}.`);
+	}
+	if (obj.rating !== 'solid' && obj.rating !== 'mixed' && obj.rating !== 'unusual') {
+		throw new HttpError(400, 'rating must be solid, mixed or unusual.');
+	}
+	let evLossBb: number | null = null;
+	if (obj.ev_loss_bb !== undefined && obj.ev_loss_bb !== null) {
+		if (
+			typeof obj.ev_loss_bb !== 'number' ||
+			!Number.isFinite(obj.ev_loss_bb) ||
+			obj.ev_loss_bb < 0
+		) {
+			throw new HttpError(400, 'ev_loss_bb must be a non-negative number or null.');
+		}
+		evLossBb = obj.ev_loss_bb;
+	}
+	return {
+		drill_id: obj.drill_id as (typeof ALL_DRILL_IDS)[number],
+		rating: obj.rating,
+		ev_loss_bb: evLossBb
+	};
+}
 
 /** Parse an epoch-seconds timestamp or ISO-8601 date string for `from`/`to` hand filters. */
 function queryTime(params: URLSearchParams, name: string): number | null {
@@ -541,6 +679,8 @@ export interface ApiOptions {
 	voiceOffered?: boolean;
 	/** How sign-in reaches Google (P11.1): the global `fetch` unless a test gives its own provider. */
 	fetch?: (input: string, init?: RequestInit) => Promise<Response>;
+	/** Optional override for the native `feltprep-engine` coach solver & parser (for tests, P15.3). */
+	coachSolver?: NativeCoachSolver | null;
 }
 
 export { HttpError };
@@ -1079,6 +1219,64 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		return json(await site.hands.analytics(player.playerId, undefined, filter));
 	};
 
+	/** Automated Leak Finder inspecting P15.2 stats against winning baselines (P15.3). */
+	const analyticsLeaks: Route = async (request) => {
+		const filter = parseStatsFilter(new URL(request.url).searchParams, site.clock());
+		const player = await readerOf(request);
+		const deep = await site.hands.analytics(player.playerId, undefined, filter);
+		return json(findLeaks(deep), 200, { 'cache-control': 'no-store' });
+	};
+
+	/** Persistent strategy drill catalog & spaced-repetition mastery progress (P15.3). */
+	const getDrillProgress: Route = async (request) => {
+		const player = await playerOf(request);
+		const now = site.clock();
+		const records = await site.drills.list(player.playerId, now);
+		return json(buildDrillProgressResponse(records, now), 200, { 'cache-control': 'no-store' });
+	};
+
+	const recordDrillProgress: Route = async (request) => {
+		const asked = await parseDrillAttemptBody(request);
+		const player = await playerOf(request);
+		const now = site.clock();
+		const recorded = await site.drills.record(
+			player.playerId,
+			asked.drill_id,
+			asked.rating,
+			asked.ev_loss_bb,
+			now
+		);
+		const all = await site.drills.list(player.playerId, now);
+		return json({ recorded, ...buildDrillProgressResponse(all, now) }, 200, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	/**
+	 * Ephemeral external PokerStars / PHH hand history import for private Replay & Coach study
+	 * (P15.3, Q-18: strictly in-memory, NEVER persisted to hands, stats, or training data).
+	 */
+	const importPracticeHand: Route = async (request) => {
+		const asked = await body(request, ImportHandRequest);
+		await coachReaderOf(request);
+		if (!asked.text.trim()) {
+			throw new HttpError(400, 'Paste a PokerStars or PHH hand history to import.');
+		}
+		try {
+			const imported = await importExternalHand(asked.text, {
+				solveSpotIndex: asked.solve_spot,
+				solver: options.coachSolver
+			});
+			return json(imported, 200, { 'cache-control': 'no-store' });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (message.includes('rivermind.node') || message.includes('unavailable')) {
+				throw new HttpError(503, message);
+			}
+			throw new HttpError(400, message);
+		}
+	};
+
 	/** A page of a leaderboard, and where the player stands on it (P11.3). */
 	const leaderboard: Route = async (request) => {
 		const params = new URL(request.url).searchParams;
@@ -1162,9 +1360,14 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 	};
 
 	const pushPreferences: Route = async (request) => {
-		const asked = await body(request, PushPreferencesRequest);
+		const asked = await body(request, PushPreferencesWithClubRequest);
 		const player = await playerOf(request);
-		await site.push.store.setPreferences(player.playerId, asked);
+		await site.push.store.setPreferences(player.playerId, {
+			turn: asked.turn,
+			friends: asked.friends,
+			invites: asked.invites,
+			...(asked.club === null ? {} : { club: asked.club })
+		});
 		return json(await pushConfig(player.playerId));
 	};
 
@@ -1477,13 +1680,23 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 	};
 
 	/**
-	 * Strategy coaching for a finished hand the player was dealt into (P8.6, P10.6).
+	 * Strategy coaching for a finished hand the player was dealt into (P8.6, P10.6, P15.3).
+	 * Supports GET (with optional `?action=N&solve=1`) and POST (with `{ action_index?, solve? }`).
 	 * Answers only for finished hands, only for the asking guest's own seat, and uses
 	 * only their own hole cards and public actions (zero hidden-card leakage).
 	 */
 	const handCoach: Route = async (request, [handId]) => {
-		const params = new URL(request.url).searchParams;
-		const onlyAction = queryIntOrNull(params, 'action');
+		let onlyAction: number | null;
+		let solve: boolean;
+		if (request.method === 'POST') {
+			const asked = await body(request, HandCoachPostRequest, true);
+			onlyAction = asked?.action_index ?? null;
+			solve = asked?.solve ?? true;
+		} else {
+			const params = new URL(request.url).searchParams;
+			onlyAction = queryIntOrNull(params, 'action');
+			solve = params.has('solve') ? queryBool(params, 'solve', false) : false;
+		}
 		const player = await coachReaderOf(request);
 		const played = await site.hands.get(handId);
 		const seat = played === null ? null : seatOf(played, player.playerId);
@@ -1491,21 +1704,245 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			throw new HttpError(404, 'No hand of yours has that number.');
 		}
 		const hard = tables?.hardPolicy() ?? null;
-		const { canReplayFromHere, decisions } = analyzeHandRecord(
+		const { canReplayFromHere, decisions } = await analyzeHandRecordDeep(
 			played.record,
 			seat,
 			hard,
-			onlyAction
+			{
+				onlyAction,
+				solve,
+				solver: options.coachSolver
+			}
 		);
 		if (onlyAction !== null && decisions.length === 0) {
 			throw new HttpError(400, 'That action is not one of your decisions in this hand.');
 		}
-		const response: p.HandCoachResponse = {
+		return json({
 			hand_id: played.handId,
 			can_replay_from_here: canReplayFromHere,
 			decisions
+		});
+	};
+
+	// Play-money Home-Game Clubs (P14.3, D-1 play-money only, Q-4 zero club text chat)
+
+	async function clubUnableBecause(player: PlayerRecord): Promise<string | null> {
+		if (!(await site.accounts.of(player.playerId))) return CLUB_UNABLE.guest;
+		if (!player.username) return CLUB_UNABLE.username;
+		return null;
+	}
+
+	async function clubDetailResponse(club: ClubWithMembers, viewerId: string) {
+		const blocks = await site.safety.blocksInvolving(viewerId);
+		const members = [];
+		for (const member of club.members) {
+			const rec = await site.player(member.playerId);
+			members.push({
+				ref: publicRef(member.playerId),
+				name: rec?.handle ?? 'Player',
+				role: member.role,
+				joined_at: member.joinedAt,
+				you: member.playerId === viewerId
+			});
+		}
+		const games = tables?.listClubGames(club.id, viewerId, blocks) ?? {
+			tables: [],
+			tournaments: []
 		};
-		return json(response);
+		const myRole = club.members.find((m) => m.playerId === viewerId)?.role ?? 'member';
+		return {
+			id: club.id,
+			name: club.name,
+			tag: club.tag,
+			invite_code: club.inviteCode,
+			role: myRole,
+			member_count: club.members.length,
+			season_started_at: club.seasonStartedAt,
+			created_at: club.createdAt,
+			members,
+			tables: games.tables,
+			tournaments: games.tournaments
+		};
+	}
+
+	const listClubs: Route = async (request) => {
+		const player = await playerOf(request);
+		const mine = await site.clubs.listForPlayer(player.playerId);
+		const blocks = await site.safety.blocksInvolving(player.playerId);
+		const items = mine.map((club) => {
+			const games = tables?.listClubGames(club.id, player.playerId, blocks) ?? {
+				tables: [],
+				tournaments: []
+			};
+			return {
+				id: club.id,
+				name: club.name,
+				tag: club.tag,
+				invite_code: club.inviteCode,
+				role: club.role,
+				member_count: club.memberCount,
+				active_games: games.tables.length + games.tournaments.length,
+				season_started_at: club.seasonStartedAt,
+				created_at: club.createdAt
+			};
+		});
+		return json({ clubs: items, unable: await clubUnableBecause(player) }, 200, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	const createClub: Route = async (request) => {
+		const asked = await body(request, CreateClubRequest);
+		const player = await playerOf(request);
+		const unable = await clubUnableBecause(player);
+		if (unable) throw new HttpError(403, unable);
+		const nameErr = clubNameProblem(asked.name);
+		if (nameErr) throw new HttpError(400, nameErr);
+		const tagErr = clubTagProblem(asked.tag);
+		if (tagErr) throw new HttpError(400, tagErr);
+		const made = await site.clubs.create(
+			player.playerId,
+			normalizeClubName(asked.name),
+			normalizeClubTag(asked.tag),
+			site.clock()
+		);
+		if (!made.ok) {
+			throw new HttpError(409, 'You belong to the maximum number of clubs.');
+		}
+		return json(await clubDetailResponse(made.club, player.playerId), 201, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	const joinClub: Route = async (request) => {
+		const asked = await body(request, JoinClubRequest);
+		const player = await playerOf(request);
+		const unable = await clubUnableBecause(player);
+		if (unable) throw new HttpError(403, unable);
+		const result = await site.clubs.joinByCode(player.playerId, asked.invite_code, site.clock());
+		if (!result.ok) {
+			if (result.reason === 'not_found') {
+				throw new HttpError(404, 'No club matches that invite code.');
+			}
+			if (result.reason === 'club_full') {
+				throw new HttpError(409, 'That club has reached its maximum roster size.');
+			}
+			throw new HttpError(409, 'You belong to the maximum number of clubs.');
+		}
+		return json(await clubDetailResponse(result.club, player.playerId), result.joined ? 201 : 200, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	const getClub: Route = async (request, [clubId]) => {
+		const player = await playerOf(request);
+		const club = await site.clubs.get(clubId);
+		if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+			throw new HttpError(404, 'Club not found.');
+		}
+		return json(await clubDetailResponse(club, player.playerId), 200, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	const leaveClub: Route = async (request, [clubId]) => {
+		const player = await playerOf(request);
+		const result = await site.clubs.leave(clubId, player.playerId);
+		if (!result.ok) throw new HttpError(404, 'Club not found.');
+		return new Response(null, { status: 204 });
+	};
+
+	const setClubMemberRole: Route = async (request, [clubId, ref]) => {
+		const asked = await body(request, ClubRoleRequest);
+		const player = await playerOf(request);
+		const club = await site.clubs.get(clubId);
+		if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+			throw new HttpError(404, 'Club not found.');
+		}
+		const target = club.members.find((m) => publicRef(m.playerId) === ref.toLowerCase());
+		if (!target) throw new HttpError(404, 'That player is not a member of this club.');
+		const result = await site.clubs.setRole(clubId, player.playerId, target.playerId, asked.role);
+		if (!result.ok) {
+			if (result.reason === 'forbidden') {
+				throw new HttpError(403, 'Only the club owner can change member roles.');
+			}
+			if (result.reason === 'self') {
+				throw new HttpError(400, 'You cannot change your own role.');
+			}
+			throw new HttpError(404, 'Club member not found.');
+		}
+		const updated = (await site.clubs.get(clubId))!;
+		return json(await clubDetailResponse(updated, player.playerId), 200, {
+			'cache-control': 'no-store'
+		});
+	};
+
+	const removeClubMember: Route = async (request, [clubId, ref]) => {
+		const player = await playerOf(request);
+		const club = await site.clubs.get(clubId);
+		if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+			throw new HttpError(404, 'Club not found.');
+		}
+		const target = club.members.find((m) => publicRef(m.playerId) === ref.toLowerCase());
+		if (!target) throw new HttpError(404, 'That player is not a member of this club.');
+		const result = await site.clubs.removeMember(clubId, player.playerId, target.playerId);
+		if (!result.ok) {
+			if (result.reason === 'forbidden') {
+				throw new HttpError(403, 'You do not have permission to remove that member.');
+			}
+			if (result.reason === 'self') {
+				throw new HttpError(400, 'Use leave to exit a club yourself.');
+			}
+			throw new HttpError(404, 'Club member not found.');
+		}
+		return new Response(null, { status: 204 });
+	};
+
+	const clubLeaderboard: Route = async (request, [clubId]) => {
+		const period = (new URL(request.url).searchParams.get('period') ?? 'season').toLowerCase();
+		if (!(CLUB_LEADERBOARD_PERIODS as readonly string[]).includes(period)) {
+			throw new HttpError(400, `period must be one of ${CLUB_LEADERBOARD_PERIODS.join(', ')}.`);
+		}
+		const player = await readerOf(request);
+		const club = await site.clubs.get(clubId);
+		if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+			throw new HttpError(404, 'Club not found.');
+		}
+		const rows =
+			(await site.clubs.leaderboard(clubId, period as ClubLeaderboardPeriod, {
+				memoryHands: site.memoryHands,
+				memoryTournaments: site.memoryTournaments
+			})) ?? [];
+		const entries = [];
+		for (let i = 0; i < rows.length; i++) {
+			const r = rows[i];
+			const rec = await site.player(r.playerId);
+			entries.push({
+				rank: i + 1,
+				ref: publicRef(r.playerId),
+				name: rec?.handle ?? 'Player',
+				role: r.role,
+				hands: r.hands,
+				cash_net: r.cashNet,
+				bb_per_100: r.hands === 0 ? null : Math.round((r.bbWon / r.hands) * 1000) / 10,
+				tournaments_played: r.tournamentsPlayed,
+				tournament_wins: r.tournamentWins,
+				tournament_cashes: r.tournamentCashes,
+				tournament_net: r.tournamentNet,
+				tournament_points: r.tournamentPoints,
+				you: r.playerId === player.playerId
+			});
+		}
+		return json(
+			{
+				club_id: club.id,
+				period,
+				season_started_at: club.seasonStartedAt,
+				entries
+			},
+			200,
+			{ 'cache-control': 'no-store' }
+		);
 	};
 
 	/**
@@ -1567,6 +2004,12 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/hands\/export$/, methods: { GET: exportHands } },
 		{ pattern: /^\/api\/stats$/, methods: { GET: stats } },
 		{ pattern: /^\/api\/analytics$/, methods: { GET: analytics } },
+		{ pattern: /^\/api\/analytics\/leaks$/, methods: { GET: analyticsLeaks } },
+		{
+			pattern: /^\/api\/drills\/progress$/,
+			methods: { GET: getDrillProgress, POST: recordDrillProgress }
+		},
+		{ pattern: /^\/api\/practice\/import-hand$/, methods: { POST: importPracticeHand } },
 		{ pattern: /^\/api\/leaderboard$/, methods: { GET: leaderboard } },
 		{ pattern: /^\/api\/tournaments\/history$/, methods: { GET: tournamentHistory } },
 		{ pattern: /^\/api\/push$/, methods: { GET: push } },
@@ -1574,7 +2017,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/push\/unsubscribe$/, methods: { POST: unsubscribe } },
 		{ pattern: /^\/api\/push\/preferences$/, methods: { PUT: pushPreferences } },
 		{ pattern: /^\/api\/tournaments\/leaderboard$/, methods: { GET: tournamentBoard } },
-		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach } },
+		{ pattern: /^\/api\/hands\/([^/]+)\/coach$/, methods: { GET: handCoach, POST: handCoach } },
 		{ pattern: /^\/api\/hands\/([^/]+)\/export$/, methods: { GET: exportHand } },
 		{
 			pattern: /^\/api\/hands\/([^/]+)\/bookmark$/,
@@ -1585,6 +2028,19 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/notes$/, methods: { GET: listNotes } },
 		{ pattern: /^\/api\/notes\/import$/, methods: { POST: importNotes } },
 		{ pattern: /^\/api\/notes\/([^/]+)$/, methods: { PUT: saveNote, DELETE: deleteNote } },
+		{ pattern: /^\/api\/clubs$/, methods: { GET: listClubs, POST: createClub } },
+		{ pattern: /^\/api\/clubs\/join$/, methods: { POST: joinClub } },
+		{ pattern: /^\/api\/clubs\/([^/]+)\/leave$/, methods: { POST: leaveClub } },
+		{ pattern: /^\/api\/clubs\/([^/]+)\/leaderboard$/, methods: { GET: clubLeaderboard } },
+		{
+			pattern: /^\/api\/clubs\/([^/]+)\/members\/([^/]+)\/role$/,
+			methods: { POST: setClubMemberRole }
+		},
+		{
+			pattern: /^\/api\/clubs\/([^/]+)\/members\/([^/]+)$/,
+			methods: { DELETE: removeClubMember }
+		},
+		{ pattern: /^\/api\/clubs\/([^/]+)$/, methods: { GET: getClub } },
 		{ pattern: /^\/api\/friends$/, methods: { GET: friendList, POST: askFriend } },
 		{ pattern: /^\/api\/friends\/invites\/([^/]+)$/, methods: { DELETE: dismissInvite } },
 		{ pattern: /^\/api\/friends\/([^/]+)\/accept$/, methods: { POST: acceptFriend } },
@@ -1597,7 +2053,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 	/** The routes that act on a running table (P4B.5b). */
 	function addTableRoutes(tables: Tables): void {
 		const newTable: Route = async (request) => {
-			const asked = await body(request, NewTableRequest);
+			const asked = await body(request, NewTableWithClubRequest);
 			const player = await playerOf(request);
 			const made = await tables.createTable(player, asked);
 			const response: p.NewTableResponse = {
@@ -1609,7 +2065,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		};
 
 		const newTournament: Route = async (request) => {
-			const asked = await body(request, NewTournamentRequest);
+			const asked = await body(request, NewTournamentWithClubRequest);
 			const player = await playerOf(request);
 			if (asked.kind === 'mtt') {
 				// A multi-table tournament has no table till it starts (P11.6).
@@ -1645,7 +2101,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 				const response: p.NewTableResponse = { table_id: tableId, seat: 0, invite: state.invite };
 				return json(response);
 			}
-			const runner = tables.tournamentRunner(tableId, player.playerId, asked.invite);
+			const runner = await tables.tournamentRunner(tableId, player.playerId, asked.invite);
 			const seat = await tables.register(player, runner);
 			const response: p.NewTableResponse = { table_id: tableId, seat, invite: runner.invite };
 			return json(response);
@@ -1654,8 +2110,12 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const unregister: Route = async (request, [tableId]) => {
 			const player = await playerOf(request);
 			if (tableId.startsWith(MTT_PREFIX)) await tables.mtts.unregister(player.playerId, tableId);
-			else
-				await tables.unregister(player.playerId, tables.tournamentRunner(tableId, player.playerId));
+			else {
+				await tables.unregister(
+					player.playerId,
+					await tables.tournamentRunner(tableId, player.playerId)
+				);
+			}
 			return new Response(null, { status: 204 });
 		};
 
@@ -1665,7 +2125,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			else {
 				await tables.startTournament(
 					player.playerId,
-					tables.tournamentRunner(tableId, player.playerId)
+					await tables.tournamentRunner(tableId, player.playerId)
 				);
 			}
 			return new Response(null, { status: 204 });
@@ -1711,20 +2171,20 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			}
 			// A seat at a tournament is a registration (P11.6): an invite opened in any
 			// client, an older app's included, sits the guest down as registering does.
-			const lobby = tables.lobbyRunner(tableId, player.playerId, asked.invite);
+			const lobby = await tables.lobbyRunner(tableId, player.playerId, asked.invite);
 			if (lobby.tournament !== null && !asked.hold_only) {
 				const seat = await tables.register(player, lobby);
 				const response: p.SeatResponse = { table_id: tableId, seat, seated: true, hold: null };
 				return json(response);
 			}
-			const runner = tables.seatingRunner(tableId, player.playerId, asked.invite);
+			const runner = await tables.seatingRunner(tableId, player.playerId, asked.invite);
 			return json(await tables.takeSeat(player, runner, asked.seat, asked.buy_in, asked.hold_only));
 		};
 
 		/** Give up a held seat (not a seat already sat in: leave the table for that). */
 		const giveUpSeat: Route = async (request, [tableId]) => {
 			const player = await playerOf(request);
-			const runner = tables.lobbyRunner(tableId, player.playerId);
+			const runner = await tables.lobbyRunner(tableId, player.playerId);
 			await runner.cancelReservation(player.playerId);
 			return new Response(null, { status: 204 });
 		};
@@ -1732,7 +2192,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const joinWaitlist: Route = async (request, [tableId]) => {
 			const asked = await body(request, WaitlistRequest);
 			const player = await playerOf(request);
-			const runner = tables.seatingRunner(tableId, player.playerId, asked.invite);
+			const runner = await tables.seatingRunner(tableId, player.playerId, asked.invite);
 			const position = await tables.joinWaitlist(player, runner);
 			const response: p.WaitlistResponse = { table_id: tableId, position };
 			return json(response);
@@ -1740,7 +2200,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 
 		const leaveWaitlist: Route = async (request, [tableId]) => {
 			const player = await playerOf(request);
-			const runner = tables.lobbyRunner(tableId, player.playerId);
+			const runner = await tables.lobbyRunner(tableId, player.playerId);
 			await runner.leaveWaitlist(player.playerId);
 			return new Response(null, { status: 204 });
 		};
@@ -1751,23 +2211,33 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			return json(await tables.quickSeat(player, asked));
 		};
 
-		/** Start the guest's practice table, or return the one they have (P6.0b). */
+		/** Start the guest's practice table (2, 6, or 9 seats; 20/40/100/200 BB; P6.0b, P15.3). */
 		const practice: Route = async (request) => {
-			const asked = await body(request, PracticeRequest, true);
+			const asked = await body(request, PracticeExtendedRequest, true);
 			const player = await playerOf(request);
-			return json(await tables.startPractice(player, asked?.bot ?? null));
+			return json(
+				await tables.startPractice(player, asked?.bot ?? null, {
+					seats: asked?.seats ?? null,
+					stackBb: asked?.stack_bb ?? null
+				})
+			);
 		};
 
-		/** Practice-only live strategy coach (P10.6): strictly refused on wallet tables. */
+		/** Practice-only live strategy coach (P10.6, P15.3): strictly refused on wallet tables. */
 		const practiceCoach: Route = async (request) => {
-			const asked = await body(request, PracticeCoachRequest);
+			const asked = await body(request, PracticeCoachExtendedRequest);
 			const player = await coachReaderOf(request);
-			return json(tables.coachPractice(player.playerId, asked.table_id, asked.action_index));
+			return json(
+				await tables.coachPractice(player.playerId, asked.table_id, asked.action_index, {
+					solve: asked.solve !== false,
+					solver: options.coachSolver
+				})
+			);
 		};
 
-		/** Start a set-up practice hand from a replay decision or a focused drill (P8.6, P10.6). */
+		/** Start a set-up practice hand from a replay decision or any of the 10 drills (P8.6, P10.6, P15.3). */
 		const practiceSetup: Route = async (request) => {
-			const asked = await body(request, PracticeSetupRequest);
+			const asked = await body(request, PracticeSetupExtendedRequest);
 			const player = await playerOf(request);
 			return json(await tables.startPracticeSetup(player, asked));
 		};
@@ -1776,7 +2246,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const report: Route = async (request, _params, info) => {
 			const asked = await body(request, ReportRequest);
 			const player = await playerOf(request);
-			const runner = tables.lobbyRunner(asked.table_id, player.playerId);
+			const runner = await tables.lobbyRunner(asked.table_id, player.playerId);
 			const target = tables.personAt(runner, asked.seat, player.playerId);
 			if (!limiters.report.allow(player.playerId)) {
 				throw new HttpError(
@@ -1825,7 +2295,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 			if (link.status !== 'friends' || blocks.has(link.otherId)) {
 				throw new HttpError(403, 'You can invite only your friends.');
 			}
-			tables.lobbyRunner(asked.table_id, player.playerId);
+			await tables.lobbyRunner(asked.table_id, player.playerId);
 			if ((await mutedBy(link.otherId)).has(player.playerId)) {
 				return new Response(null, { status: 204 });
 			}
@@ -1850,7 +2320,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		const setRelation: Route = async (request) => {
 			const asked = await body(request, RelationRequest);
 			const player = await playerOf(request);
-			const runner = tables.lobbyRunner(asked.table_id, player.playerId);
+			const runner = await tables.lobbyRunner(asked.table_id, player.playerId);
 			const target = tables.personAt(runner, asked.seat, player.playerId);
 			await site.setRelation(player.playerId, target, asked.kind);
 			// A block stops the two hearing each other in voice at once (P4C.5), and ends
@@ -1878,7 +2348,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 					'retry-after': String(Math.max(1, Math.round(wait)))
 				});
 			}
-			const runner = tables.lobbyRunner(tableId, player.playerId);
+			const runner = await tables.lobbyRunner(tableId, player.playerId);
 			const { token, seat } = await tables.voice.token(runner, player.playerId);
 			// Joining voice is using the table (P6A.18). Speaking itself never reaches this
 			// server, which hears no audio and no levels (D-15): a person in voice is seated

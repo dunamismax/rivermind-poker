@@ -78,6 +78,10 @@ export type ReportReason = (typeof REPORT_REASONS)[number];
 export const PLAYER_NOTE_TAGS = ['tag', 'lag', 'nit', 'station', 'maniac', 'friend'] as const;
 export type PlayerNoteTag = (typeof PLAYER_NOTE_TAGS)[number];
 
+/** Roles inside a play-money Home-Game Club (P14.3, D-1, Q-4: zero club text chat). */
+export const CLUB_ROLES = ['owner', 'admin', 'member'] as const;
+export type ClubRole = (typeof CLUB_ROLES)[number];
+
 /** An anonymous player, made on their first visit (P4.1). Their session cookie is signed by the server, so no session rows are stored. */
 export const players = pgTable(
 	'players',
@@ -332,10 +336,18 @@ export const pokerTables = pgTable(
 		/** A guest's practice table (P6.0b): no wallet chips, and its hands stay out of competitive stats. */
 		practice: boolean('practice').default(false).notNull(),
 		/** A tournament table (P11.6, P12.1): tournament chips stay out of cash stats without marking hands as practice. */
-		tournament: boolean('tournament').default(false).notNull()
+		tournament: boolean('tournament').default(false).notNull(),
+		/** Optional Home-Game Club owning this private table (P14.3). */
+		clubId: varchar('club_id', { length: 64 })
 	},
 	(t) => [
 		primaryKey({ name: 'pk_poker_tables', columns: [t.id] }),
+		foreignKey({
+			name: 'fk_poker_tables_club_id_clubs',
+			columns: [t.clubId],
+			foreignColumns: [clubs.id]
+		}).onDelete('set null'),
+		index('ix_poker_tables_club_id').on(t.clubId),
 		check('ck_poker_tables_seat_count', sql`seat_count BETWEEN 2 AND 9`),
 		check('ck_poker_tables_blinds', sql`small_blind > 0 AND big_blind >= small_blind`),
 		check('ck_poker_tables_ante', sql`ante >= 0`),
@@ -606,7 +618,9 @@ export const tournamentResults = pgTable(
 		/** Everyone who played it, bots included. */
 		entrants: smallint('entrants').notNull(),
 		buyIn: chips('buy_in').notNull(),
-		finishedAt: now('finished_at')
+		finishedAt: now('finished_at'),
+		/** Optional Home-Game Club this tournament belonged to (P14.3). */
+		clubId: varchar('club_id', { length: 64 })
 	},
 	(t) => [
 		primaryKey({ name: 'pk_tournament_results', columns: [t.tableId, t.playerId] }),
@@ -615,8 +629,14 @@ export const tournamentResults = pgTable(
 			columns: [t.playerId],
 			foreignColumns: [players.id]
 		}).onDelete('cascade'),
+		foreignKey({
+			name: 'fk_tournament_results_club_id_clubs',
+			columns: [t.clubId],
+			foreignColumns: [clubs.id]
+		}).onDelete('set null'),
 		index('ix_tournament_results_player_id').on(t.playerId),
 		index('ix_tournament_results_finished_at').on(t.finishedAt),
+		index('ix_tournament_results_club_id').on(t.clubId),
 		check('ck_tournament_results_place', sql`place BETWEEN 1 AND entrants`),
 		check('ck_tournament_results_prize', sql`prize >= 0`),
 		check('ck_tournament_results_buy_in', sql`buy_in >= 0`)
@@ -636,11 +656,19 @@ export const tournaments = pgTable(
 		status: varchar('status', { length: 16 }).notNull(),
 		state: jsonb('state').$type<Record<string, unknown>>().notNull(),
 		createdAt: now('created_at'),
-		updatedAt: now('updated_at')
+		updatedAt: now('updated_at'),
+		/** Optional Home-Game Club this multi-table tournament belongs to (P14.3). */
+		clubId: varchar('club_id', { length: 64 })
 	},
 	(t) => [
 		primaryKey({ name: 'pk_tournaments', columns: [t.id] }),
+		foreignKey({
+			name: 'fk_tournaments_club_id_clubs',
+			columns: [t.clubId],
+			foreignColumns: [clubs.id]
+		}).onDelete('set null'),
 		index('ix_tournaments_status').on(t.status),
+		index('ix_tournaments_club_id').on(t.clubId),
 		check(
 			'ck_tournaments_status',
 			sql`status IN ('registering', 'running', 'finished', 'cancelled')`
@@ -689,7 +717,9 @@ export const pushSettings = pgTable(
 		playerId: varchar('player_id', { length: 64 }).notNull(),
 		turn: boolean('turn').default(true).notNull(),
 		friends: boolean('friends').default(true).notNull(),
-		invites: boolean('invites').default(true).notNull()
+		invites: boolean('invites').default(true).notNull(),
+		/** Opt-in alerts when a Home-Game Club table or tournament opens (P14.3). */
+		club: boolean('club').default(false).notNull()
 	},
 	(t) => [
 		primaryKey({ name: 'pk_push_settings', columns: [t.playerId] }),
@@ -762,5 +792,100 @@ export const playerNotes = pgTable(
 			sql`tag IS NULL OR tag IN ('tag', 'lag', 'nit', 'station', 'maniac', 'friend')`
 		),
 		check('ck_player_notes_note', sql`char_length(note) <= 500`)
+	]
+);
+
+/**
+ * Persistent spaced-repetition mastery progress per player and strategy drill (P15.3).
+ * Erased cleanly on player deletion (`ON DELETE CASCADE` and `Site.erase`).
+ */
+export const drillProgress = pgTable(
+	'drill_progress',
+	{
+		playerId: varchar('player_id', { length: 64 }).notNull(),
+		drillId: varchar('drill_id', { length: 40 }).notNull(),
+		attempts: integer('attempts').default(0).notNull(),
+		solidCount: integer('solid_count').default(0).notNull(),
+		mixedCount: integer('mixed_count').default(0).notNull(),
+		unusualCount: integer('unusual_count').default(0).notNull(),
+		streak: integer('streak').default(0).notNull(),
+		bestStreak: integer('best_streak').default(0).notNull(),
+		masteryScore: doublePrecision('mastery_score').default(0).notNull(),
+		easeFactor: doublePrecision('ease_factor').default(2.5).notNull(),
+		intervalDays: doublePrecision('interval_days').default(0).notNull(),
+		nextReviewAt: stamp('next_review_at'),
+		lastPracticedAt: now('last_practiced_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_drill_progress', columns: [t.playerId, t.drillId] }),
+		foreignKey({
+			name: 'fk_drill_progress_player_id_players',
+			columns: [t.playerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		index('ix_drill_progress_player_id').on(t.playerId),
+		check(
+			'ck_drill_progress_counts',
+			sql`attempts >= 0 AND solid_count >= 0 AND mixed_count >= 0 AND unusual_count >= 0 AND streak >= 0 AND best_streak >= 0`
+		),
+		check('ck_drill_progress_mastery', sql`mastery_score >= 0 AND mastery_score <= 100`),
+		check('ck_drill_progress_ease', sql`ease_factor >= 1.3 AND interval_days >= 0`)
+	]
+);
+
+/**
+ * An invite-only play-money Home-Game Club (P14.3, D-1 play-money only, Q-4 zero club text chat).
+ * Signed-in username accounts create/join clubs by invite code, launch club-scoped private cash
+ * tables and tournaments, and track recurring club season/all-time standings.
+ */
+export const clubs = pgTable(
+	'clubs',
+	{
+		id: varchar('id', { length: 64 }).notNull(),
+		name: text('name').notNull(),
+		tag: varchar('tag', { length: 5 }).notNull(),
+		inviteCode: varchar('invite_code', { length: 32 }).notNull(),
+		ownerId: varchar('owner_id', { length: 64 }).notNull(),
+		seasonStartedAt: now('season_started_at'),
+		createdAt: now('created_at'),
+		updatedAt: now('updated_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_clubs', columns: [t.id] }),
+		unique('uq_clubs_invite_code').on(t.inviteCode),
+		foreignKey({
+			name: 'fk_clubs_owner_id_players',
+			columns: [t.ownerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		index('ix_clubs_owner_id').on(t.ownerId),
+		check('ck_clubs_name', sql`char_length(name) BETWEEN 3 AND 32`),
+		check('ck_clubs_tag', sql`char_length(tag) BETWEEN 2 AND 5`)
+	]
+);
+
+/** Membership and role of a signed-in account inside a Home-Game Club (P14.3). */
+export const clubMembers = pgTable(
+	'club_members',
+	{
+		clubId: varchar('club_id', { length: 64 }).notNull(),
+		playerId: varchar('player_id', { length: 64 }).notNull(),
+		role: varchar('role', { length: 16 }).$type<ClubRole>().notNull(),
+		joinedAt: now('joined_at')
+	},
+	(t) => [
+		primaryKey({ name: 'pk_club_members', columns: [t.clubId, t.playerId] }),
+		foreignKey({
+			name: 'fk_club_members_club_id_clubs',
+			columns: [t.clubId],
+			foreignColumns: [clubs.id]
+		}).onDelete('cascade'),
+		foreignKey({
+			name: 'fk_club_members_player_id_players',
+			columns: [t.playerId],
+			foreignColumns: [players.id]
+		}).onDelete('cascade'),
+		index('ix_club_members_player_id').on(t.playerId),
+		check('ck_club_members_role', sql`role IN ('owner', 'admin', 'member')`)
 	]
 );

@@ -158,6 +158,8 @@ export interface PlayedHand {
 	practice: boolean;
 	/** Played at a tournament table (P11.6, P12.1): excluded from cash stats without being practice. */
 	tournament?: boolean;
+	/** Optional Home-Game Club id owning the table where this hand was played (P14.3). */
+	clubId?: string | null;
 }
 
 /**
@@ -306,7 +308,8 @@ export class MemoryHands implements HandArchive {
 		finished: FinishedHand,
 		practice = false,
 		at = wallClock(),
-		tournament = false
+		tournament = false,
+		clubId: string | null = null
 	): PlayedHand {
 		const seats = seatRecords(finished);
 		const handId = this.next++;
@@ -319,7 +322,8 @@ export class MemoryHands implements HandArchive {
 			record: withDeal(handRecord(finished.state), finished.salts),
 			seats,
 			practice,
-			tournament
+			tournament,
+			...(clubId !== null ? { clubId } : {})
 		};
 		this.kept.set(handId, hand);
 		for (const seat of seats) {
@@ -343,6 +347,11 @@ export class MemoryHands implements HandArchive {
 				break;
 			}
 		}
+	}
+
+	/** All hands currently kept in memory (for club leaderboard aggregation without a database). */
+	all(): readonly PlayedHand[] {
+		return [...this.kept.values()];
 	}
 
 	async played(playerId: string, limit: number, before?: string | null): Promise<PlayedHand[]> {

@@ -32,6 +32,8 @@ import {
 import { publicRef, readSession, type Secret } from './auth.ts';
 import type { GoogleConfig } from './google.ts';
 import { ClientCounts } from './clients.ts';
+import { DatabaseClubs, MemoryClubs, type ClubStore } from './clubs.ts';
+import { DatabaseDrillProgress, MemoryDrillProgress, type DrillProgressStore } from './drills.ts';
 import { DatabaseFriends, MemoryFriends, type FriendStore } from './friends.ts';
 import { DatabaseNotes, MemoryNotes, normalizePublicRef, type NoteStore } from './notes.ts';
 import {
@@ -238,6 +240,10 @@ export interface SiteOptions {
 	friends?: FriendStore;
 	/** Private player notes and color tags (P14.2). */
 	notes?: NoteStore;
+	/** Strategy drill mastery & spaced repetition progress (P15.3). */
+	drills?: DrillProgressStore;
+	/** Play-money Home-Game Clubs (P14.3). */
+	clubs?: ClubStore;
 	/** People's tournament finishes (P11.6). */
 	tournaments?: TournamentStore;
 	/** Push notifications (P11.5): where they are kept and how they are sent; none by default. */
@@ -267,7 +273,10 @@ export class Site {
 	readonly hands: HandArchive;
 	readonly friends: FriendStore;
 	readonly notes: NoteStore;
+	readonly drills: DrillProgressStore;
+	readonly clubs: ClubStore;
 	readonly tournaments: TournamentStore;
+	readonly memoryTournaments: MemoryTournaments | null;
 	private readonly db: Database | null;
 	/** Push notifications (P11.5); sends nothing without a Web Push or APNs sender. */
 	readonly push: Notifier;
@@ -346,8 +355,12 @@ export class Site {
 		this.hands = options.hands ?? (db ? new DatabaseHands(db) : this.memoryHands!);
 		this.friends = options.friends ?? (db ? new DatabaseFriends(db) : new MemoryFriends());
 		this.notes = options.notes ?? (db ? new DatabaseNotes(db) : new MemoryNotes());
+		this.drills =
+			options.drills ?? (db ? new DatabaseDrillProgress(db) : new MemoryDrillProgress());
+		this.clubs = options.clubs ?? (db ? new DatabaseClubs(db) : new MemoryClubs());
+		this.memoryTournaments = options.tournaments || db ? null : new MemoryTournaments();
 		this.tournaments =
-			options.tournaments ?? (db ? new DatabaseTournaments(db) : new MemoryTournaments());
+			options.tournaments ?? (db ? new DatabaseTournaments(db) : this.memoryTournaments!);
 		this.push = new Notifier(
 			options.push?.store ?? (db ? new DatabasePushStore(db) : new MemoryPushStore()),
 			{ web: options.push?.web ?? null, apns: options.push?.apns ?? null },
@@ -658,6 +671,8 @@ export class Site {
 		await this.safety.erase(playerId);
 		await this.friends.erase(playerId);
 		await this.notes.erase(playerId);
+		await this.drills.erase(playerId);
+		await this.clubs.erase(playerId);
 		await this.tournaments.erase(playerId);
 		await this.push.store.erase(playerId);
 		await this.wallet.erase(playerId);

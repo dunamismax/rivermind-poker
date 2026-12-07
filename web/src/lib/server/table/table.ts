@@ -46,7 +46,7 @@
 // offers each free seat to the first player waiting.
 
 import { cardStr } from '../../engine/cards.ts';
-import type { SetupHandSpec } from '../bots/drills.ts';
+import type { MultiSetupHandSpec } from '../api/drills.ts';
 import { dealCommitment } from './deal.ts';
 import type { Random } from '../engine/random.ts';
 import { initialButton, nextButton } from '../engine/seating.ts';
@@ -954,25 +954,29 @@ export class Table {
 	}
 
 	/**
-	 * Deal a set-up practice hand from a replay decision or focused drill (P8.6, P10.6):
-	 * resets the two seats' stacks to `spec.startingStacks`, deals `spec.deck`, replays
-	 * `spec.actions` emitting public events, and stops on the guest's turn to act.
+	 * Deal a set-up practice hand from a replay decision or focused drill (P8.6, P10.6, P15.3):
+	 * resets the active practice seats' stacks to `spec.startingStacks`, deals `spec.deck`,
+	 * replays `spec.actions` emitting public events, and stops on the guest's turn to act.
 	 */
-	startSetupHand(spec: SetupHandSpec, salts: readonly string[] | null = null): HandState {
+	startSetupHand(spec: MultiSetupHandSpec, salts: readonly string[] | null = null): HandState {
 		if (this.handInProgress) {
 			throw new TableError('hand_in_progress', 'a hand is already in progress');
 		}
-		const p0 = this.seats[0];
-		const p1 = this.seats[1];
-		if (p0 === null || p1 === null || p0.sittingOut || p0.leaving || p1.sittingOut || p1.leaving) {
-			throw new TableError('bad_request', 'a set-up hand needs both practice seats active');
+		const seatCount = spec.startingStacks.length;
+		const seatIndices = Array.from({ length: seatCount }, (_, s) => s);
+		for (const seat of seatIndices) {
+			const player = this.seats[seat];
+			if (player === null || player.sittingOut || player.leaving) {
+				throw new TableError('bad_request', 'a set-up hand needs all practice seats active');
+			}
 		}
-		p0.stack = spec.startingStacks[0];
-		p1.stack = spec.startingStacks[1];
+		for (const seat of seatIndices) {
+			(this.seats[seat] as Player).stack = spec.startingStacks[seat];
+		}
 		let state = startHand(handConfigOf(this.config), [...spec.startingStacks], spec.button, {
 			deck: spec.deck
 		});
-		for (const seat of [0, 1]) {
+		for (const seat of seatIndices) {
 			const player = this.seats[seat] as Player;
 			player.actedThisHand = false;
 			player.timedOutThisHand = false;
@@ -994,7 +998,7 @@ export class Table {
 			button: spec.button,
 			small_blind_seat: state.smallBlindSeat,
 			big_blind_seat: state.bigBlindSeat,
-			dealt_in: [0, 1],
+			dealt_in: seatIndices,
 			stacks: [...state.startingStacks],
 			posts: state.posts.map((p) => ({
 				seat: p.seat,

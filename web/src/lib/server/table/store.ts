@@ -151,7 +151,8 @@ export class TableStore implements TableStorage {
 					state,
 					stateFormat: SNAPSHOT_FORMAT,
 					practice: typeof lobby.practice === 'string',
-					tournament: lobby.tournament !== undefined
+					tournament: lobby.tournament !== undefined,
+					clubId: typeof lobby.club_id === 'string' ? lobby.club_id : null
 				})
 				.onConflictDoUpdate({
 					target: pokerTables.id,
@@ -266,7 +267,7 @@ export class TableStore implements TableStorage {
 	 * refunds and storing its finishes in the same transaction. A cancelled one's row goes.
 	 */
 	async saveTournament(
-		state: { id: string; status: string },
+		state: { id: string; status: string; club_id?: string | null },
 		credits: readonly TournamentCredit[],
 		results: readonly TournamentResult[]
 	): Promise<void> {
@@ -278,12 +279,13 @@ export class TableStore implements TableStorage {
 				return;
 			}
 			const json = state as unknown as Record<string, unknown>;
+			const clubId = typeof state.club_id === 'string' ? state.club_id : null;
 			await tx
 				.insert(tournaments)
-				.values({ id: state.id, status: state.status, state: json })
+				.values({ id: state.id, status: state.status, state: json, clubId })
 				.onConflictDoUpdate({
 					target: tournaments.id,
-					set: { status: state.status, state: json, updatedAt: sql`now()` }
+					set: { status: state.status, state: json, clubId, updatedAt: sql`now()` }
 				});
 		});
 	}
@@ -395,7 +397,8 @@ export class TableStore implements TableStorage {
 					prize: r.prize,
 					entrants: r.entrants,
 					buyIn: r.buyIn,
-					finishedAt: sql`to_timestamp(${r.finishedAt})`
+					finishedAt: sql`to_timestamp(${r.finishedAt})`,
+					clubId: r.clubId ?? null
 				}))
 			)
 			.onConflictDoNothing({ target: [tournamentResults.tableId, tournamentResults.playerId] });

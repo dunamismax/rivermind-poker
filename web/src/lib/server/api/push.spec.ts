@@ -204,7 +204,24 @@ describe('push over the API', () => {
 			friends: true,
 			invites: true
 		});
-		expect(chose.preferences).toEqual({ turn: false, friends: true, invites: true });
+		expect(chose.preferences).toEqual({
+			turn: false,
+			friends: true,
+			invites: true,
+			club: false
+		});
+		const optedClub = await ann.json<p.PushConfigResponse>('PUT', '/api/push/preferences', {
+			turn: false,
+			friends: true,
+			invites: true,
+			club: true
+		});
+		expect(optedClub.preferences).toEqual({
+			turn: false,
+			friends: true,
+			invites: true,
+			club: true
+		});
 		const gone = await ann.json<p.PushConfigResponse>('POST', '/api/push/unsubscribe', {
 			endpoint: 'https://push.test/ann'
 		});

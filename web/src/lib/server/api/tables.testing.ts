@@ -8,6 +8,7 @@ import { ManualClock } from '../table/clock.ts';
 import { type Log, type RunnerOptions, type TableRunner } from '../table/runner.ts';
 import { seededDealer } from '../table/dealer.testing.ts';
 import type { TableStorage } from '../table/store.ts';
+import type { NativeCoachSolver } from '../bots/native.ts';
 import { createApi, type ApiHandler } from './api.ts';
 import { COOKIE_NAME } from './auth.ts';
 import { UNLIMITED, type Limits } from './safety.ts';
@@ -68,6 +69,8 @@ export interface ServerOptions {
 	now?: () => number;
 	/** Whether pages offer table voice (`GET /api/voice`, P4C.6). */
 	voiceOffered?: boolean;
+	/** Optional override for the native `feltprep-engine` coach solver & parser (P15.3). */
+	coachSolver?: NativeCoachSolver | null;
 }
 
 export class TestServer {
@@ -110,7 +113,8 @@ export class TestServer {
 		});
 		this.api = createApi(this.site, {
 			tables: this.tables,
-			voiceOffered: options.voiceOffered ?? false
+			voiceOffered: options.voiceOffered ?? false,
+			coachSolver: options.coachSolver
 		});
 		this.sockets = createSocketServer(this.tables);
 	}

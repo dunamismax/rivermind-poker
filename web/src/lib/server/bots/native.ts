@@ -47,7 +47,189 @@ export interface NativeMultiwaySearch {
 	multiwaySearchAct(bot: MultiwaySearchHandle, request: string): Promise<string>;
 }
 
-export interface NativeAddon extends NativeSearch, NativeLifelike, NativeMultiwaySearch {
+/** Bounded exact postflop solver and PHH/PokerStars parser via `feltprep-engine` (P15.3). */
+export interface NativeCoachSolver {
+	coachSolvePostflop(request: string): Promise<string>;
+	parseHandHistory(input: string): Promise<string>;
+}
+
+export interface CoachTournamentInput {
+	payouts: number[];
+	stacks: number[];
+	seats: [number, number];
+}
+
+export interface PostflopCoachRequest {
+	board: string;
+	oop_range: string;
+	ip_range: string;
+	starting_pot: number;
+	effective_stack: number;
+	big_blind?: number;
+	line?: string | null;
+	hero_cards?: string | null;
+	hero_action?: string | null;
+	bet_sizes?: number[] | null;
+	raise_sizes?: number[] | null;
+	raise_cap?: number | null;
+	allin_threshold?: number | null;
+	max_iterations?: number | null;
+	target_exploitability?: number | null;
+	time_limit_ms?: number | null;
+	tournament?: CoachTournamentInput | null;
+}
+
+export interface CoachActionSummary {
+	index: number;
+	label: string;
+	text: string;
+	short_code: string;
+	amount_to: number | null;
+	percent_of_pot: number | null;
+	range_frequency: number;
+	hero_frequency: number | null;
+	hero_ev_chips: number | null;
+	hero_ev_bb: number | null;
+	hero_ev_loss_bb: number | null;
+	hero_ev_loss_pct_of_pot: number | null;
+	grade: string | null;
+}
+
+export interface ChosenActionEval {
+	action_index: number;
+	label: string;
+	short_code: string;
+	frequency: number;
+	ev_chips: number;
+	ev_bb: number;
+	ev_loss_bb: number;
+	ev_loss_pct_of_pot: number;
+	grade: string;
+}
+
+export interface HeroComboCoach {
+	cards: string;
+	hand_class: string;
+	reach: number;
+	equity: number | null;
+	eqr: number | null;
+	ev_chips: number | null;
+	ev_bb: number | null;
+	best_ev_chips: number | null;
+	best_ev_bb: number | null;
+	best_action_index: number | null;
+	made_hand: string;
+	draws: string[];
+	chosen_action: ChosenActionEval | null;
+}
+
+export interface RangeMatrixCell {
+	row: number;
+	col: number;
+	label: string;
+	combo_count: number;
+	reach: number;
+	action_freqs: number[] | null;
+	ev_chips: number | null;
+	ev_bb: number | null;
+	equity: number | null;
+}
+
+export interface PostflopCoachResponse {
+	street: string;
+	board: string[];
+	node_id: number;
+	line: string;
+	line_matched: boolean;
+	acting_player: number;
+	acting_position: string;
+	pot: number;
+	effective_stack: number;
+	stacks: [number, number];
+	big_blind: number;
+	payoff_unit: string;
+	iterations: number;
+	exploitability_pct_of_pot: number;
+	reached_target: boolean;
+	timed_out: boolean;
+	elapsed_ms: number;
+	range_equity: number | null;
+	opponent_range_equity: number | null;
+	range_ev_chips: number | null;
+	range_ev_bb: number | null;
+	range_eqr: number | null;
+	actions: CoachActionSummary[];
+	hero: HeroComboCoach | null;
+	range_matrix: RangeMatrixCell[];
+}
+
+export interface ParsedActionEntry {
+	street: string;
+	player: string;
+	kind: string;
+	amount: number | null;
+	all_in: boolean;
+}
+
+export interface ParsedSeatSummary {
+	seat_number: number;
+	name: string;
+	position: string;
+	starting_stack: number;
+	hole_cards: string | null;
+	is_hero: boolean;
+}
+
+export interface SuggestedRanges {
+	oop_range: string;
+	ip_range: string;
+	note?: string;
+}
+
+export interface ImportedSpotSummary {
+	street: string;
+	board: string;
+	board_cards: string[];
+	active_players: number;
+	solvable_heads_up: boolean;
+	unsolvable_reason: string | null;
+	oop_position: string | null;
+	ip_position: string | null;
+	oop_player: string | null;
+	ip_player: string | null;
+	starting_pot_raw: number;
+	effective_stack_raw: number;
+	starting_pot_bb: number | null;
+	effective_stack_bb: number | null;
+	pot_type: string;
+	preflop_aggressor: string;
+	suggested_ranges: SuggestedRanges | null;
+	street_summary: string;
+}
+
+export interface ParsedHandSummary {
+	format: string;
+	hand_id: string | null;
+	table_name: string | null;
+	is_tournament: boolean;
+	unit_kind: string;
+	currency: string | null;
+	small_blind: number | null;
+	big_blind: number | null;
+	ante: number | null;
+	player_count: number;
+	hero_name: string | null;
+	hero_cards: string | null;
+	pot_type: string;
+	board: string[];
+	seats: ParsedSeatSummary[];
+	actions: ParsedActionEntry[];
+	spots: ImportedSpotSummary[];
+	warnings: string[];
+}
+
+export interface NativeAddon
+	extends NativeSearch, NativeLifelike, NativeMultiwaySearch, NativeCoachSolver {
 	map: MapFile;
 }
 
@@ -128,4 +310,46 @@ export function nativeMultiwaySearch(
 		}
 	}
 	return addon as NativeMultiwaySearch;
+}
+
+/**
+ * The addon's `feltprep-engine` postflop solver & hand-history parser (P15.3),
+ * or null when RIVERMIND_NATIVE is unset or an older addon build lacks these exports.
+ */
+export function nativeCoachSolver(env: NodeJS.ProcessEnv = process.env): NativeCoachSolver | null {
+	const path = env.RIVERMIND_NATIVE;
+	if (!path) return null;
+	let addon: Partial<NativeAddon>;
+	try {
+		addon = load(path);
+	} catch {
+		return null;
+	}
+	if (
+		typeof addon.coachSolvePostflop !== 'function' ||
+		typeof addon.parseHandHistory !== 'function'
+	) {
+		return null;
+	}
+	return addon as NativeCoachSolver;
+}
+
+/** Run `coachSolvePostflop` via the native addon, returning null when unavailable. */
+export async function solvePostflopNative(
+	request: PostflopCoachRequest,
+	addon: NativeCoachSolver | null = nativeCoachSolver()
+): Promise<PostflopCoachResponse | null> {
+	if (addon === null) return null;
+	const raw = await addon.coachSolvePostflop(JSON.stringify(request));
+	return JSON.parse(raw) as PostflopCoachResponse;
+}
+
+/** Parse external PHH or PokerStars hand text via the native addon, returning null when unavailable. */
+export async function parseHandHistoryNative(
+	input: string,
+	addon: NativeCoachSolver | null = nativeCoachSolver()
+): Promise<ParsedHandSummary | null> {
+	if (addon === null) return null;
+	const raw = await addon.parseHandHistory(input);
+	return JSON.parse(raw) as ParsedHandSummary;
 }

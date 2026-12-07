@@ -41,8 +41,17 @@ import { randomBytes, randomInt } from 'node:crypto';
 import type { Voice } from './voice.ts';
 import type * as p from '../../protocol-v2.ts';
 import { ChampionPolicy, HARD } from '../bots/champions.ts';
-import { analyzeDecision, decisionBeforeAction } from '../bots/coach.ts';
-import { buildDrillSetup, buildReplaySetup, type SetupHandSpec } from '../bots/drills.ts';
+import { analyzeDecisionDeep, decisionBeforeAction, type DeepCoachAdvice } from '../bots/coach.ts';
+import type { NativeCoachSolver } from '../bots/native.ts';
+import {
+	buildMultiDrillSetup,
+	buildMultiReplaySetup,
+	isDrillId,
+	PRACTICE_SEAT_COUNTS,
+	PRACTICE_STACK_BBS,
+	resolveDrillSeats,
+	type MultiSetupHandSpec
+} from './drills.ts';
 import { defaultBots } from '../bots/policies.ts';
 import { FormatError } from '../engine/history.ts';
 import { Action } from '../engine/state.ts';
@@ -77,7 +86,7 @@ import { PROTOCOL_VERSION } from './protocol.ts';
 import { REACTIONS, type Reaction, type RelationKind } from './safety.ts';
 import { PRACTICE_BLINDS, sizes, STAKES, type Site } from './site.ts';
 import { normalizePublicRef } from './notes.ts';
-import { turnNotice } from './push.ts';
+import { clubGameNotice, turnNotice } from './push.ts';
 import { commas } from './time.ts';
 import { tableEvents, tableSummary, tableView, yourHold } from './views.ts';
 import { Mtts } from './mtt.ts';
@@ -655,7 +664,8 @@ export class Tables {
 				finished,
 				runner.practice !== null,
 				this.site.clock(),
-				runner.tournament !== null
+				runner.tournament !== null,
+				runner.clubId
 			);
 		}
 		for (const reveal of runner.table.handReveals) {
@@ -983,10 +993,19 @@ export class Tables {
 	/** Start a table with the player in seat 0. Resolves to its id, the seat and any invite code. */
 	async createTable(
 		player: PlayerRecord,
-		request: Required<p.NewTableRequest>
+		request: Required<p.NewTableRequest> & { club_id?: string | null }
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		this.checkSeatedLimit(player.playerId);
+		const clubId = request.club_id ?? null;
+		let clubTag: string | null = null;
+		if (clubId !== null) {
+			const club = await this.site.clubs.get(clubId);
+			if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+				throw new HttpError(403, 'You must be a member of that club to open a club table.');
+			}
+			clubTag = club.tag;
+		}
 		const kinds = Object.keys(this.bots);
 		if (request.bots !== null && !Object.hasOwn(this.bots, request.bots)) {
 			throw new HttpError(400, `bots must be one of ${pythonList([...kinds].sort())} or null`);
@@ -1009,16 +1028,23 @@ export class Tables {
 		});
 		const buyIn = await this.buyInFor(player.playerId, config, request.buy_in);
 		this.makeRoom(false);
-		const name =
+		const baseName =
 			request.bots === null
 				? `${request.seats}-seat table`
 				: request.bots === 'lifelike'
 					? `${request.seats}-seat table with ${BOT_LABELS[request.bots]} bots`
 					: `${request.seats}-seat table with ${BOT_LABELS[request.bots] ?? request.bots}s`;
-		const invite = request.private ? this.inviteCodes() : null;
+		const name = clubTag ? `[${clubTag}] ${baseName}` : baseName;
+		const isPrivate = request.private || clubId !== null;
+		const invite = isPrivate ? this.inviteCodes() : null;
 		const runner = this.manager.create(config, {
 			name,
-			lobby: { fill: request.bots, private: request.private, invite }
+			lobby: {
+				fill: request.bots,
+				private: isPrivate,
+				invite,
+				...(clubId !== null ? { club_id: clubId } : {})
+			}
 		});
 		try {
 			await this.payIn(player.playerId, buyIn, 'buy_in', runner.tableId);
@@ -1038,7 +1064,29 @@ export class Tables {
 			this.scheduleClose(runner.tableId, 'The table could not be set up.');
 			throw error;
 		}
+		if (clubId !== null) {
+			void this.notifyClubGameOpened(clubId, player.playerId, runner.tableId, name);
+		}
 		return { tableId: runner.tableId, seat: 0, invite };
+	}
+
+	/** Send opt-in `push_settings.club` notifications to other members of a club (P14.3). */
+	async notifyClubGameOpened(
+		clubId: string,
+		creatorId: string,
+		tableId: string,
+		gameLabel: string
+	): Promise<void> {
+		const club = await this.site.clubs.get(clubId);
+		if (!club) return;
+		const blocks = await this.site.safety.blocksInvolving(creatorId);
+		const notice = clubGameNotice(club.id, club.name, tableId, gameLabel);
+		for (const member of club.members) {
+			if (member.playerId === creatorId || blocks.has(member.playerId)) continue;
+			const relations = await this.site.relationsOf(member.playerId);
+			if (relations.get(creatorId)?.kind === 'mute') continue;
+			void this.site.push.notify(member.playerId, notice);
+		}
 	}
 
 	// Tournaments (P11.6)
@@ -1050,10 +1098,19 @@ export class Tables {
 	 */
 	async createTournament(
 		player: PlayerRecord,
-		request: Required<p.NewTournamentRequest>
+		request: Required<p.NewTournamentRequest> & { club_id?: string | null }
 	): Promise<{ tableId: string; seat: number; invite: string | null }> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
 		this.checkSeatedLimit(player.playerId);
+		const clubId = request.club_id ?? null;
+		let clubTag: string | null = null;
+		if (clubId !== null) {
+			const club = await this.site.clubs.get(clubId);
+			if (!club || !club.members.some((m) => m.playerId === player.playerId)) {
+				throw new HttpError(403, 'You must be a member of that club to open a club tournament.');
+			}
+			clubTag = club.tag;
+		}
 		if (!Number.isInteger(request.seats) || request.seats < 2 || request.seats > 9) {
 			throw new HttpError(400, 'seats must be 2 to 9');
 		}
@@ -1084,8 +1141,10 @@ export class Tables {
 		});
 		this.makeRoom(false);
 		const free = request.buy_in === 0 ? 'Free' : `${commas(request.buy_in)}-chip`;
-		const name = `${free} ${request.seats}-seat Sit & Go`;
-		const invite = request.private ? this.inviteCodes() : null;
+		const baseName = `${free} ${request.seats}-seat Sit & Go`;
+		const name = clubTag ? `[${clubTag}] ${baseName}` : baseName;
+		const isPrivate = request.private || clubId !== null;
+		const invite = isPrivate ? this.inviteCodes() : null;
 		const tournament = newTournament({
 			buyIn: request.buy_in,
 			levelSeconds: request.level_seconds,
@@ -1094,10 +1153,19 @@ export class Tables {
 		});
 		const runner = this.manager.create(config, {
 			name,
-			lobby: { fill: null, private: request.private, invite, tournament }
+			lobby: {
+				fill: null,
+				private: isPrivate,
+				invite,
+				tournament,
+				...(clubId !== null ? { club_id: clubId } : {})
+			}
 		});
 		try {
 			const seat = await this.register(player, runner);
+			if (clubId !== null) {
+				void this.notifyClubGameOpened(clubId, player.playerId, runner.tableId, name);
+			}
 			return { tableId: runner.tableId, seat, invite };
 		} catch (error) {
 			this.scheduleClose(runner.tableId, 'The tournament was not needed.');
@@ -1168,11 +1236,42 @@ export class Tables {
 		}
 	}
 
-	/** A tournament table the player may see (public, theirs, or with its invite). */
-	tournamentRunner(tableId: string, playerId: string, invite: string | null = null): TableRunner {
-		const runner = this.lobbyRunner(tableId, playerId, invite);
+	/** A tournament table the player may see (public, theirs, club member, or with its invite). */
+	async tournamentRunner(
+		tableId: string,
+		playerId: string,
+		invite: string | null = null
+	): Promise<TableRunner> {
+		const runner = await this.lobbyRunner(tableId, playerId, invite);
 		if (runner.tournament === null) throw new HttpError(404, GONE);
 		return runner;
+	}
+
+	/** Active club-scoped cash tables and SNG/MTT tournaments visible to club members (P14.3). */
+	listClubGames(
+		clubId: string,
+		playerId: string,
+		blocks: ReadonlySet<string> = new Set()
+	): { tables: p.TableSummary[]; tournaments: p.TableSummary[] } {
+		const tables: p.TableSummary[] = [];
+		const tournaments: p.TableSummary[] = [];
+		for (const runner of this.openTables()) {
+			if (runner.clubId !== clubId || runner.practice !== null) continue;
+			if (runner.tournament !== null) {
+				if (runner.tournament.mtt !== undefined) continue;
+				if (
+					runner.tournament.status === 'registering' ||
+					runner.tournament.status === 'running' ||
+					runner.isMember(playerId)
+				) {
+					tournaments.push(tableSummary(runner, playerId, blocks));
+				}
+			} else {
+				tables.push(tableSummary(runner, playerId, blocks));
+			}
+		}
+		tournaments.push(...this.mtts.listForClub(clubId, playerId, blocks));
+		return { tables, tournaments };
 	}
 
 	/**
@@ -1233,22 +1332,37 @@ export class Tables {
 	}
 
 	/**
-	 * Seat the guest heads-up against a bot with practice chips, or return the
-	 * table they have. `bot` chooses the opponent (P5.7a): RiverMind Easy at a
-	 * new table when null, and at a table already running, a change of bot.
+	 * Seat the guest against bots with practice chips (2, 6, or 9 seats; 20/40/100/200 BB; P6.0b, P15.3),
+	 * or return the practice table they already have.
 	 */
-	startPractice(player: PlayerRecord, bot: string | null = null): Promise<p.PracticeResponse> {
+	startPractice(
+		player: PlayerRecord,
+		bot: string | null = null,
+		options: { seats?: number | null; stackBb?: number | null } = {}
+	): Promise<p.PracticeResponse> {
 		if (player.suspendedAt) return Promise.reject(new HttpError(403, ACCOUNT_SUSPENDED));
-		if (bot !== null && !(Object.hasOwn(this.bots, bot) && this.site.botPlays(bot, 2))) {
-			const kinds = Object.keys(this.bots).filter((kind) => this.site.botPlays(kind, 2));
+		const askedSeats = options.seats ?? null;
+		const askedStackBb = options.stackBb ?? null;
+		if (askedSeats !== null && !(PRACTICE_SEAT_COUNTS as readonly number[]).includes(askedSeats)) {
+			throw new HttpError(400, `seats must be one of ${PRACTICE_SEAT_COUNTS.join(', ')}`);
+		}
+		if (
+			askedStackBb !== null &&
+			!(PRACTICE_STACK_BBS as readonly number[]).includes(askedStackBb)
+		) {
+			throw new HttpError(400, `stack_bb must be one of ${PRACTICE_STACK_BBS.join(', ')}`);
+		}
+		const targetSeats = askedSeats ?? 2;
+		if (bot !== null && !(Object.hasOwn(this.bots, bot) && this.site.botPlays(bot, targetSeats))) {
+			const kinds = Object.keys(this.bots).filter((kind) => this.site.botPlays(kind, targetSeats));
 			throw new HttpError(400, `bot must be one of ${pythonList(kinds.sort())} or null`);
 		}
 		// One start at a time per guest, so two quick clicks make one table.
 		const playerId = player.playerId;
 		const before = this.practiceStarts.get(playerId) ?? Promise.resolve();
 		const mine = before.then(
-			() => this.startPracticeNow(player, bot),
-			() => this.startPracticeNow(player, bot)
+			() => this.startPracticeNow(player, bot, askedSeats, askedStackBb),
+			() => this.startPracticeNow(player, bot, askedSeats, askedStackBb)
 		);
 		this.practiceStarts.set(playerId, mine);
 		const forget = () => {
@@ -1260,13 +1374,30 @@ export class Tables {
 
 	private async startPracticeNow(
 		player: PlayerRecord,
-		asked: string | null
+		asked: string | null,
+		askedSeats: number | null,
+		askedStackBb: number | null
 	): Promise<p.PracticeResponse> {
 		const playerId = player.playerId;
 		const existing = this.practiceRunner(playerId);
-		if (existing !== null) {
+		const [smallBlind, bigBlind] = PRACTICE_BLINDS;
+		const requestedStack =
+			askedStackBb !== null ? askedStackBb * bigBlind : this.site.practiceStack;
+
+		const formatChanged =
+			existing !== null &&
+			((askedSeats !== null && existing.table.config.seatCount !== askedSeats) ||
+				(askedStackBb !== null && existing.table.config.maxBuyIn !== requestedStack));
+
+		if (existing !== null && !formatChanged) {
 			let waiting: string | null = existing.pendingBot;
 			if (asked !== null) {
+				if (!this.site.botPlays(asked, existing.table.config.seatCount)) {
+					const kinds = Object.keys(this.bots).filter((k) =>
+						this.site.botPlays(k, existing.table.config.seatCount)
+					);
+					throw new HttpError(400, `bot must be one of ${pythonList(kinds.sort())} or null`);
+				}
 				try {
 					waiting = await existing.switchBot(asked);
 				} catch (error) {
@@ -1285,24 +1416,33 @@ export class Tables {
 			if (waiting !== null) response.next_bot = waiting;
 			return response;
 		}
+		if (existing !== null && formatChanged) {
+			await this.close(existing.tableId, 'Switching practice table format.');
+			this.practice.delete(playerId);
+		}
+		const seatCount = askedSeats ?? 2;
 		const bot =
-			asked ?? (Object.hasOwn(this.bots, PRACTICE_BOT) ? PRACTICE_BOT : Object.keys(this.bots)[0]);
+			asked ??
+			(Object.hasOwn(this.bots, PRACTICE_BOT) && this.site.botPlays(PRACTICE_BOT, seatCount)
+				? PRACTICE_BOT
+				: (Object.keys(this.bots).find((k) => this.site.botPlays(k, seatCount)) ??
+					Object.keys(this.bots)[0]));
 		this.makeRoom(true);
-		const [smallBlind, bigBlind] = PRACTICE_BLINDS;
-		const stack = this.site.practiceStack;
+		const stack = requestedStack;
 		const config = tableConfig({
-			seatCount: 2,
+			seatCount,
 			smallBlind,
 			bigBlind,
 			minBuyIn: stack,
 			maxBuyIn: stack
 		});
+		const countSuffix = seatCount > 2 ? ` (${seatCount}-seat)` : '';
 		const runner = this.manager.create(config, {
-			name: `Practice vs ${BOT_LABELS[bot] ?? bot}`,
+			name: `Practice vs ${BOT_LABELS[bot] ?? bot}${countSuffix}`,
 			lobby: { fill: null, private: true, invite: null, practice: playerId }
 		});
 		try {
-			await runner.seatBot(1, bot);
+			for (let s = 1; s < seatCount; s++) await runner.seatBot(s, bot);
 			await runner.sit(0, playerId, player.handle, stack);
 		} catch (error) {
 			this.scheduleClose(runner.tableId, 'The table could not be set up.');
@@ -1319,12 +1459,18 @@ export class Tables {
 	}
 
 	/**
-	 * Live practice-only strategy coaching (P10.6). Strictly refused on any wallet
+	 * Live practice-only strategy coaching (P10.6, P15.3). Strictly refused on any wallet
 	 * or multi-human table (D-2). Uses only the viewer's `SeatView`, never opponent
-	 * hole cards or the remaining deck.
+	 * hole cards or the remaining deck. Runs live HU river search when Hard searches and
+	 * optional exact postflop `feltprep-engine` solving when loaded.
 	 */
-	coachPractice(playerId: string, tableId: string, actionIndex: number | null): p.CoachAdvice {
-		const runner = this.lobbyRunner(tableId, playerId);
+	async coachPractice(
+		playerId: string,
+		tableId: string,
+		actionIndex: number | null,
+		options: { solve?: boolean; solver?: NativeCoachSolver | null } = {}
+	): Promise<DeepCoachAdvice> {
+		const runner = await this.lobbyRunner(tableId, playerId);
 		if (runner.practice !== playerId) {
 			throw new HttpError(403, 'Coach mode is available at practice tables only.');
 		}
@@ -1339,43 +1485,58 @@ export class Tables {
 			if (spot === null) {
 				throw new HttpError(400, 'That action is not one of your decisions in this hand.');
 			}
-			return analyzeDecision(spot.view, hard, {
+			return analyzeDecisionDeep(spot.view, hard, {
 				actionIndex,
 				chosen: {
 					action: spot.chosen.kind,
 					amount: spot.chosen.kind === 'bet' || spot.chosen.kind === 'raise' ? spot.chosen.to : null
-				}
+				},
+				solve: options.solve !== false,
+				liveSearch: true,
+				solver: options.solver
 			});
 		}
 		if (!runner.table.handInProgress || hand.toAct !== seat) {
 			throw new HttpError(409, 'Wait for your turn to ask for a hint.');
 		}
-		return analyzeDecision(seatView(hand, seat), hard);
+		return analyzeDecisionDeep(seatView(hand, seat), hard, {
+			solve: options.solve !== false,
+			liveSearch: true,
+			solver: options.solver
+		});
 	}
 
 	/**
-	 * Start a set-up practice hand from a finished heads-up decision ("Play it again
-	 * from here", P8.6) or a focused basic-strategy drill (P10.6). Never touches the
-	 * wallet, and always deals opponent cards and undealt board cards afresh.
+	 * Start a set-up practice hand from a finished 2..9-seat decision ("Play it again
+	 * from here", P8.6, P15.3) or any of the 10 focused strategy drills (P10.6, P15.3).
+	 * Never touches the wallet, and always deals opponent cards and undealt board cards afresh.
 	 */
 	async startPracticeSetup(
 		player: PlayerRecord,
-		request: p.PracticeSetupRequest
+		request: {
+			kind: 'replay' | 'drill';
+			bot: string | null;
+			hand_id: string | null;
+			action_index: number | null;
+			drill: string | null;
+			seats?: number | null;
+			stack_bb?: number | null;
+		}
 	): Promise<p.PracticeResponse> {
 		if (player.suspendedAt) throw new HttpError(403, ACCOUNT_SUSPENDED);
-		const defaultBot =
-			Object.hasOwn(this.bots, HARD) && this.site.botPlays(HARD, 2)
-				? HARD
-				: Object.hasOwn(this.bots, PRACTICE_BOT)
-					? PRACTICE_BOT
-					: Object.keys(this.bots)[0];
-		const bot = request.bot ?? defaultBot;
-		if (!Object.hasOwn(this.bots, bot) || !this.site.botPlays(bot, 2)) {
-			const kinds = Object.keys(this.bots).filter((kind) => this.site.botPlays(kind, 2));
-			throw new HttpError(400, `bot must be one of ${pythonList(kinds.sort())} or null`);
+		const askedSeats = request.seats ?? null;
+		const askedStackBb = request.stack_bb ?? null;
+		if (askedSeats !== null && !(PRACTICE_SEAT_COUNTS as readonly number[]).includes(askedSeats)) {
+			throw new HttpError(400, `seats must be one of ${PRACTICE_SEAT_COUNTS.join(', ')}`);
+		}
+		if (
+			askedStackBb !== null &&
+			!(PRACTICE_STACK_BBS as readonly number[]).includes(askedStackBb)
+		) {
+			throw new HttpError(400, `stack_bb must be one of ${PRACTICE_STACK_BBS.join(', ')}`);
 		}
 
-		let spec: SetupHandSpec;
+		let spec: MultiSetupHandSpec;
 		const dealer = this.options.dealer();
 		if (request.kind === 'replay') {
 			if (!request.hand_id || request.action_index === null || request.action_index === undefined) {
@@ -1387,7 +1548,7 @@ export class Tables {
 				throw new HttpError(404, 'No hand of yours has that number.');
 			}
 			try {
-				spec = buildReplaySetup(
+				spec = buildMultiReplaySetup(
 					played.handId,
 					played.record,
 					viewerSeat,
@@ -1398,10 +1559,28 @@ export class Tables {
 				throw new HttpError(400, error instanceof Error ? error.message : String(error));
 			}
 		} else {
-			if (!request.drill) {
-				throw new HttpError(400, 'drill is required for a drill practice hand.');
+			if (!request.drill || !isDrillId(request.drill)) {
+				throw new HttpError(400, 'A valid drill id is required for a drill practice hand.');
 			}
-			spec = buildDrillSetup(request.drill, dealer);
+			const drillSeats = resolveDrillSeats(request.drill, askedSeats);
+			spec = buildMultiDrillSetup(request.drill, dealer, {
+				seats: drillSeats,
+				stackBb: askedStackBb
+			});
+		}
+
+		const seatCount = spec.startingStacks.length;
+		const defaultBot =
+			Object.hasOwn(this.bots, HARD) && this.site.botPlays(HARD, seatCount)
+				? HARD
+				: Object.hasOwn(this.bots, PRACTICE_BOT) && this.site.botPlays(PRACTICE_BOT, seatCount)
+					? PRACTICE_BOT
+					: (Object.keys(this.bots).find((k) => this.site.botPlays(k, seatCount)) ??
+						Object.keys(this.bots)[0]);
+		const bot = request.bot ?? defaultBot;
+		if (!Object.hasOwn(this.bots, bot) || !this.site.botPlays(bot, seatCount)) {
+			const kinds = Object.keys(this.bots).filter((kind) => this.site.botPlays(kind, seatCount));
+			throw new HttpError(400, `bot must be one of ${pythonList(kinds.sort())} or null`);
 		}
 
 		const playerId = player.playerId;
@@ -1421,7 +1600,7 @@ export class Tables {
 	private async startPracticeSetupNow(
 		player: PlayerRecord,
 		bot: string,
-		spec: SetupHandSpec
+		spec: MultiSetupHandSpec
 	): Promise<p.PracticeResponse> {
 		const playerId = player.playerId;
 		const existing = this.practiceRunner(playerId);
@@ -1431,10 +1610,11 @@ export class Tables {
 		}
 		this.makeRoom(true);
 		const { smallBlind, bigBlind, ante } = spec.config;
-		const minStack = Math.min(spec.startingStacks[0], spec.startingStacks[1]);
-		const maxStack = Math.max(spec.startingStacks[0], spec.startingStacks[1], 100 * bigBlind);
+		const seatCount = spec.startingStacks.length;
+		const minStack = Math.min(...spec.startingStacks);
+		const maxStack = Math.max(...spec.startingStacks, 100 * bigBlind);
 		const config = tableConfig({
-			seatCount: 2,
+			seatCount,
 			smallBlind,
 			bigBlind,
 			ante,
@@ -1457,7 +1637,9 @@ export class Tables {
 		});
 		runner.queueSetup(spec);
 		try {
-			await runner.seatBot(1, bot, spec.startingStacks[1]);
+			for (let s = 1; s < seatCount; s++) {
+				await runner.seatBot(s, bot, spec.startingStacks[s]);
+			}
 			await runner.sit(0, playerId, player.handle, spec.startingStacks[0]);
 		} catch (error) {
 			this.scheduleClose(runner.tableId, 'The set-up table could not be started.');
@@ -1481,11 +1663,11 @@ export class Tables {
 	}
 
 	/** Whether `playerId` may follow a private table as an entrant or spectator of its tournament. */
-	private canWatchTournament(
+	private async canWatchTournament(
 		runner: TableRunner,
 		playerId: string,
 		invite: string | null = null
-	): boolean {
+	): Promise<boolean> {
 		if (runner.tournament === null) return false;
 		if (runner.tournament.mtt !== undefined) {
 			return this.mtts.canWatchTable(runner, playerId, invite);
@@ -1493,16 +1675,26 @@ export class Tables {
 		return runner.tournament.entrants.some((e) => e.player_id === playerId);
 	}
 
-	/** A table the player may see: public, one they are at, or private with its invite code. */
-	lobbyRunner(tableId: string, playerId: string, invite: string | null = null): TableRunner {
+	/** Whether `playerId` may access a club-scoped private table without an invite code (P14.3). */
+	private async canAccessClub(runner: TableRunner, playerId: string): Promise<boolean> {
+		return runner.clubId !== null ? this.site.clubs.isMember(runner.clubId, playerId) : false;
+	}
+
+	/** A table the player may see: public, one they are at, club member, or private with its invite code. */
+	async lobbyRunner(
+		tableId: string,
+		playerId: string,
+		invite: string | null = null
+	): Promise<TableRunner> {
 		const runner = this.manager.get(tableId);
 		if (runner === null || this.closing.has(tableId)) throw new HttpError(404, GONE);
 		if (
 			runner.private &&
 			!runner.isMember(playerId) &&
-			!this.canWatchTournament(runner, playerId, invite) &&
 			!inviteMatches(runner, invite) &&
-			!this.friendInviteFits(invite, runner.tableId, playerId)
+			!this.friendInviteFits(invite, runner.tableId, playerId) &&
+			!(await this.canWatchTournament(runner, playerId, invite)) &&
+			!(await this.canAccessClub(runner, playerId))
 		) {
 			throw new HttpError(404, GONE);
 		}
@@ -1511,8 +1703,12 @@ export class Tables {
 	}
 
 	/** A table the player may take a seat or wait at: not a practice table, which seats only its guest. */
-	seatingRunner(tableId: string, playerId: string, invite: string | null = null): TableRunner {
-		const runner = this.lobbyRunner(tableId, playerId, invite);
+	async seatingRunner(
+		tableId: string,
+		playerId: string,
+		invite: string | null = null
+	): Promise<TableRunner> {
+		const runner = await this.lobbyRunner(tableId, playerId, invite);
 		if (runner.practice !== null) throw new HttpError(400, PRACTICE_REFUSED);
 		if (runner.tournament !== null) throw new HttpError(400, TOURNAMENT_SEATING);
 		return runner;
@@ -2041,7 +2237,8 @@ export class Tables {
 			runner.private &&
 			!connection.tables.has(tableId) &&
 			!runner.isMember(playerId) &&
-			!this.canWatchTournament(runner, playerId)
+			!(await this.canWatchTournament(runner, playerId)) &&
+			!(await this.canAccessClub(runner, playerId))
 		) {
 			// Only its people may follow a private table; to others it does not exist.
 			throw new RequestError('unknown_table', GONE);

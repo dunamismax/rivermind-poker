@@ -41,7 +41,12 @@
 
 import { randomBytes, randomInt } from 'node:crypto';
 import type * as p from '../../protocol-v2.ts';
-import { buildDrillSetup, type SetupHandSpec } from '../bots/drills.ts';
+import {
+	buildMultiDrillSetup,
+	isDrillId,
+	type DrillId,
+	type MultiSetupHandSpec
+} from '../api/drills.ts';
 import { LIFELIKE } from '../bots/lifelike.ts';
 import { PythonRandom } from '../bots/mt.ts';
 import { TablePersonaRoster } from '../bots/personas.ts';
@@ -91,6 +96,8 @@ export interface TournamentResult {
 	buyIn: number;
 	/** Seconds since the epoch. */
 	finishedAt: number;
+	/** Optional Home-Game Club this tournament belonged to (P14.3). */
+	clubId?: string | null;
 }
 
 export const BOT_LABELS: Readonly<Record<string, string>> = {
@@ -242,6 +249,8 @@ export interface LobbyState {
 	setup?: p.PracticeSetup;
 	/** A tournament table's tournament (P11.6). */
 	tournament?: TournamentState;
+	/** Optional Home-Game Club owning this private table (P14.3). */
+	club_id?: string;
 }
 
 export interface RunnerSettings {
@@ -256,6 +265,8 @@ export interface RunnerSettings {
 	setup?: p.PracticeSetup | null;
 	/** A tournament table's tournament (P11.6). */
 	tournament?: TournamentState | null;
+	/** Optional Home-Game Club owning this private table (P14.3). */
+	clubId?: string | null;
 }
 
 export class TableRunner {
@@ -269,6 +280,8 @@ export class TableRunner {
 	readonly invite: string | null;
 	/** The guest a practice table belongs to (P6.0b), or null for a wallet-backed table. */
 	readonly practice: string | null;
+	/** Optional Home-Game Club owning this private table (P14.3). */
+	readonly clubId: string | null;
 	readonly bots: Readonly<Record<string, BotPolicy>>;
 	readonly options: RunnerOptions;
 	readonly rng: Dealer;
@@ -303,9 +316,9 @@ export class TableRunner {
 	/** Set-up / drill metadata shown in `TableView.setup` when active (P8.6, P10.6). */
 	setup: p.PracticeSetup | null;
 	/** Repeatable drill category for a drill practice table, or null. */
-	readonly drill: p.DrillKind | null;
+	readonly drill: DrillId | null;
 	/** One-shot set-up hand queued to be dealt next on this practice table. */
-	private pendingSetup: SetupHandSpec | null = null;
+	private pendingSetup: MultiSetupHandSpec | null = null;
 	/**
 	 * At a tournament table (P11.6), its tournament, saved with the lobby settings. Its
 	 * chips never come from or go to a wallet; entries and prizes do, through
@@ -341,6 +354,7 @@ export class TableRunner {
 		this.private = settings.private ?? false;
 		this.invite = settings.invite ?? null;
 		this.practice = settings.practice ?? null;
+		this.clubId = settings.clubId ?? null;
 		this.bots = { ...bots };
 		this.options = options;
 		this.rng = options.dealer();
@@ -348,7 +362,8 @@ export class TableRunner {
 		this.lastActive = options.clock.now();
 		this.humanAt = settings.humanAt ?? this.lastActive;
 		this.setup = settings.setup ?? null;
-		this.drill = settings.setup?.kind === 'drill' ? (settings.setup.drill ?? null) : null;
+		const rawDrill = settings.setup?.kind === 'drill' ? settings.setup.drill : null;
+		this.drill = isDrillId(rawDrill) ? rawDrill : null;
 		this.tournament = settings.tournament ?? null;
 		if (this.tournament !== null && this.tournament.status === 'running') table.tournament = true;
 		this.session = TableSessionTracker.forTable(table.config.seatCount);
@@ -359,8 +374,8 @@ export class TableRunner {
 		}
 	}
 
-	/** Queue a set-up hand to be dealt as the next hand on this practice table (P8.6, P10.6). */
-	queueSetup(spec: SetupHandSpec): void {
+	/** Queue a set-up hand to be dealt as the next hand on this practice table (P8.6, P10.6, P15.3). */
+	queueSetup(spec: MultiSetupHandSpec): void {
 		this.pendingSetup = spec;
 		this.setup = spec.setup;
 	}
@@ -401,6 +416,7 @@ export class TableRunner {
 		state.human_at = this.humanAt;
 		if (this.setup !== null) state.setup = this.setup;
 		if (this.tournament !== null) state.tournament = this.tournament;
+		if (this.clubId !== null) state.club_id = this.clubId;
 		return state;
 	}
 
@@ -465,7 +481,8 @@ export class TableRunner {
 				prize: place.prize,
 				entrants: state.entrants.length,
 				buyIn: state.buy_in,
-				finishedAt: now
+				finishedAt: now,
+				clubId: this.clubId
 			});
 		}
 		this.options.log.info(
@@ -666,21 +683,24 @@ export class TableRunner {
 		return this.nextBot;
 	}
 
-	/** Seat the bot a practice table is waiting for, once the bot it replaces is out of the hand. */
+	/** Seat the bot(s) a practice table is waiting for, once no bot it replaces is in a hand. */
 	private settleBot(): void {
 		const kind = this.nextBot;
 		if (kind === null) return;
-		const seat = this.botSeat();
-		const old = seat === null ? null : this.table.seats[seat];
-		if (seat === null || old === null) {
+		const botSeats = this.table.players().filter(([, p]) => p.bot !== null);
+		if (!botSeats.length) {
 			this.nextBot = null;
 			return;
 		}
-		if (this.table.inHand(seat)) return;
+		if (botSeats.some(([seat]) => this.table.inHand(seat))) return;
 		this.nextBot = null;
-		this.table.leave(old.playerId);
-		this.sitBot(seat, kind);
-		this.name = `Practice vs ${BOT_LABELS[kind] ?? kind}`;
+		for (const [seat, old] of botSeats) {
+			this.table.leave(old.playerId);
+			this.sitBot(seat, kind);
+		}
+		const countSuffix =
+			this.table.config.seatCount > 2 ? ` (${this.table.config.seatCount}-seat)` : '';
+		this.name = `Practice vs ${BOT_LABELS[kind] ?? kind}${countSuffix}`;
 	}
 
 	/** The policy that plays `kind` at this table. */
@@ -932,7 +952,11 @@ export class TableRunner {
 					this.setup = spec.setup;
 					table.startSetupHand(spec, salts);
 				} else if (this.drill !== null) {
-					const spec = buildDrillSetup(this.drill, this.rng);
+					const stackBb = Math.round(table.config.maxBuyIn / Math.max(1, table.config.bigBlind));
+					const spec = buildMultiDrillSetup(this.drill, this.rng, {
+						seats: table.config.seatCount,
+						stackBb
+					});
 					this.setup = spec.setup;
 					table.startSetupHand(spec, salts);
 				} else {
@@ -1144,7 +1168,8 @@ export class TableManager {
 					: undefined,
 			setup:
 				lobby.setup && typeof lobby.setup === 'object' ? (lobby.setup as p.PracticeSetup) : null,
-			tournament: lobby.tournament === undefined ? null : tournamentFromJson(lobby.tournament)
+			tournament: lobby.tournament === undefined ? null : tournamentFromJson(lobby.tournament),
+			clubId: text(lobby.club_id)
 		});
 		runner.adoptBots();
 		this.tables.set(tableId, runner);
