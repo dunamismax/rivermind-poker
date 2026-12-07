@@ -25,6 +25,8 @@
 	<string>RiverMind never uses the camera. Table voice is audio only; the voice library it is built on can also do video, which the app never turns on.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Table voice is opt-in and end-to-end encrypted. The microphone is used only while you are in voice.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

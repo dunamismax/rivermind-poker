@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		8333908D677490AAD9A332FA /* RiverMindKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0225D3EA3EC270FD52740D61 /* RiverMindKit */; };
+		B163A0000000000000000008 /* RiverMindKit in Frameworks */ = {isa = PBXBuildFile; productRef = B163A0000000000000000007 /* RiverMindKit */; };
+		B163A000000000000000000E /* RiverMindLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B163A0000000000000000001 /* RiverMindLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,12 +20,34 @@
 			remoteGlobalIDString = 5E882797FAA4C98AC1239C7E;
 			remoteInfo = RiverMind;
 		};
+		B163A000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4B96D655C9447D7BC078FC9C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B163A0000000000000000003;
+			remoteInfo = RiverMindLiveActivity;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B163A000000000000000000F /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B163A000000000000000000E /* RiverMindLiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		24F5F907BB10707943E708A1 /* RiverMindKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RiverMindKit; path = RiverMindKit; sourceTree = SOURCE_ROOT; };
 		65D23449854673CC7B8100CB /* RiverMind.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = RiverMind.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6B49B0CD4E853C173333EBC2 /* RiverMindUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RiverMindUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B163A0000000000000000001 /* RiverMindLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RiverMindLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -45,9 +69,26 @@
 			path = RiverMind;
 			sourceTree = "<group>";
 		};
+		B163A0000000000000000002 /* RiverMindLiveActivity */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = RiverMindLiveActivity;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		B163A0000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B163A0000000000000000008 /* RiverMindKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C79881AD316BDB7DC626000E /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -64,6 +105,7 @@
 			children = (
 				65D23449854673CC7B8100CB /* RiverMind.app */,
 				6B49B0CD4E853C173333EBC2 /* RiverMindUITests.xctest */,
+				B163A0000000000000000001 /* RiverMindLiveActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -81,6 +123,7 @@
 			children = (
 				F6DB8329CAE67C9747E17214 /* Packages */,
 				4EC3CAD6A88F4E2DD00C158E /* RiverMind */,
+				B163A0000000000000000002 /* RiverMindLiveActivity */,
 				2B8F9CC75E1CDE30BC68BDDF /* RiverMindUITests */,
 				DF12B94B131075C62B709E35 /* Products */,
 			);
@@ -96,10 +139,12 @@
 				2F02C9F3EDCE9E8B24575996 /* Sources */,
 				9ABCCD80D0DB7DFD6EC89CC3 /* Resources */,
 				C79881AD316BDB7DC626000E /* Frameworks */,
+				B163A000000000000000000F /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B163A000000000000000000D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				4EC3CAD6A88F4E2DD00C158E /* RiverMind */,
@@ -135,6 +180,29 @@
 			productReference = 6B49B0CD4E853C173333EBC2 /* RiverMindUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		B163A0000000000000000003 /* RiverMindLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B163A0000000000000000009 /* Build configuration list for PBXNativeTarget "RiverMindLiveActivity" */;
+			buildPhases = (
+				B163A0000000000000000004 /* Sources */,
+				B163A0000000000000000005 /* Resources */,
+				B163A0000000000000000006 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B163A0000000000000000002 /* RiverMindLiveActivity */,
+			);
+			name = RiverMindLiveActivity;
+			packageProductDependencies = (
+				B163A0000000000000000007 /* RiverMindKit */,
+			);
+			productName = RiverMindLiveActivity;
+			productReference = B163A0000000000000000001 /* RiverMindLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -152,6 +220,10 @@
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 						TestTargetID = 5E882797FAA4C98AC1239C7E;
+					};
+					B163A0000000000000000003 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
 					};
 				};
 			};
@@ -174,6 +246,7 @@
 			projectRoot = "";
 			targets = (
 				5E882797FAA4C98AC1239C7E /* RiverMind */,
+				B163A0000000000000000003 /* RiverMindLiveActivity */,
 				7EA9D3A75D6CC34E2EDBABBD /* RiverMindUITests */,
 			);
 		};
@@ -181,6 +254,13 @@
 
 /* Begin PBXResourcesBuildPhase section */
 		9ABCCD80D0DB7DFD6EC89CC3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B163A0000000000000000005 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -204,6 +284,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B163A0000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F5CE353C170099B8929BAD8D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -218,6 +305,11 @@
 			isa = PBXTargetDependency;
 			target = 5E882797FAA4C98AC1239C7E /* RiverMind */;
 			targetProxy = A41ACFC12FE1C5D34CE76700 /* PBXContainerItemProxy */;
+		};
+		B163A000000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B163A0000000000000000003 /* RiverMindLiveActivity */;
+			targetProxy = B163A000000000000000000C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -245,6 +337,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.rivermindpoker.app;
 				PRODUCT_NAME = RiverMind;
+				PROVISIONING_PROFILE_SPECIFIER = "$(RIVERMIND_APP_PROFILE)";
 				SDKROOT = iphoneos;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -444,7 +537,58 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.rivermindpoker.app;
 				PRODUCT_NAME = RiverMind;
+				PROVISIONING_PROFILE_SPECIFIER = "$(RIVERMIND_APP_PROFILE)";
 				SDKROOT = iphoneos;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B163A000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/LiveActivity-Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "RiverMind Live";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.rivermindpoker.app.live-activity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(RIVERMIND_LIVE_ACTIVITY_PROFILE)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B163A000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/LiveActivity-Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "RiverMind Live";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.rivermindpoker.app.live-activity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(RIVERMIND_LIVE_ACTIVITY_PROFILE)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -459,6 +603,15 @@
 			buildConfigurations = (
 				80122EFB1EA32686847C49E3 /* Debug */,
 				4FB6A202451AE77F8ADA1274 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B163A0000000000000000009 /* Build configuration list for PBXNativeTarget "RiverMindLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B163A000000000000000000A /* Debug */,
+				B163A000000000000000000B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -503,6 +656,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1C0FFEE7E57B0A7D0000001 /* XCLocalSwiftPackageReference "voice/swift" */;
 			productName = RiverMindVoice;
+		};
+		B163A0000000000000000007 /* RiverMindKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 68B08E9DDB4E6613D99CECC5 /* XCLocalSwiftPackageReference "RiverMindKit" */;
+			productName = RiverMindKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

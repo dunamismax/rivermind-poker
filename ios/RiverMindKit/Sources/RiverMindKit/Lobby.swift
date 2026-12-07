@@ -162,7 +162,8 @@ public final class LobbyModel {
         let asked = filters
         do {
             let listed = try await client.tables(
-                seats: asked.seats, bigBlind: asked.bigBlind, open: asked.openOnly ? true : nil)
+                seats: asked.seats, bigBlind: asked.bigBlind, open: asked.openOnly ? true : nil,
+                maxBuyInBB: asked.maxBuyInBB, ante: asked.ante)
             if asked == filters { tables = listed.tables }
         } catch is CancellationError {
             return
@@ -385,39 +386,106 @@ public struct TableFilters: Sendable, Hashable {
     public var bigBlind: Int?
     /// Only tables with a seat a person can take.
     public var openOnly = false
+    /// Optional buy-in depth filter (`100` for standard, `200` for deep cash; nil = Any, P13.3).
+    public var maxBuyInBB: Int?
+    /// Optional cash ante filter (`true` = ante tables, `false` = no ante, nil = Any, P13.3).
+    public var ante: Bool?
 
-    public init(seats: Int? = nil, bigBlind: Int? = nil, openOnly: Bool = false) {
+    public init(
+        seats: Int? = nil, bigBlind: Int? = nil, openOnly: Bool = false, maxBuyInBB: Int? = nil, ante: Bool? = nil
+    ) {
         self.seats = seats
         self.bigBlind = bigBlind
         self.openOnly = openOnly
+        self.maxBuyInBB = maxBuyInBB
+        self.ante = ante
     }
 }
 
 /// The new-table form (`NlLobby.svelte`): its defaults, and the rules that keep its
-/// choices to what the server offers and the wallet covers.
+/// choices to what the server offers and the wallet covers (extended in P13.3 & P14.1).
 public struct NewTableForm: Sendable, Hashable {
     /// The kind `bots` takes for a table that waits for people.
     public static let noBots = "none"
+    /// Selectable stack-depth ceilings (BB) on public cash tables (P13.3).
+    public static let publicDepthOptions = [100, 200]
+    /// Selectable stack-depth ceilings (BB) on private tables (P14.1).
+    public static let privateDepthOptions = [40, 70, 100, 150, 200]
+    /// Action clock durations (seconds) selectable on private home-game tables (P14.1).
+    public static let actionClockOptions = [15, 20, 30, 45, 60]
+    /// Time bank reserves (seconds) selectable on private home-game tables (P14.1).
+    public static let timeBankOptions = [0, 30, 60]
+    /// Maximum character length for custom private table names (P14.1).
+    public static let maxTableNameLength = 48
 
     public var seats = 6
     /// A bot kind, or `noBots` to leave the other seats for people.
     public var bots = "heuristic"
     public var isPrivate = false
     public var bigBlind = 100
-    /// The buy-in in big blinds, one of `LobbyWords.buyIns`.
+    /// The buy-in in big blinds, within `40...maxBuyInBB`.
     public var buyInBlinds = 100
+    /// Maximum buy-in depth in big blinds (`100` or `200` on public; `40...200` on private, P13.3/P14.1).
+    public var maxBuyInBB = 100
+    /// Optional per-hand ante in chips (`0...effectiveBigBlind`, P13.3/P14.1).
+    public var ante = 0
+
+    // MARK: Private home-game options (strictly ignored on public tables, D-41 / P14.1)
+
+    /// Optional custom table name for private tables (≤48 chars, profanity-filtered server-side).
+    public var customName = ""
+    /// Whether to use custom private small/big blinds instead of standard stakes tiers.
+    public var useCustomBlinds = false
+    public var customSmallBlind = 50
+    public var customBigBlind = 100
+    /// Action clock in seconds (`15 / 20 / 30 / 45 / 60`).
+    public var actionSeconds = 20
+    /// Time bank reserve in seconds (`0 / 30 / 60`).
+    public var timeBankSeconds = 30
+    /// Whether to specify a per-seat bot mix (`seatBots`) instead of one uniform bot kind.
+    public var useSeatMix = false
+    /// Per-seat bot kinds for private tables (index 0 is always `nil` for the host; `nil` = open human seat).
+    public var seatBots: [String?] = []
+    /// Opt-in unanimous Run It Twice house rule (private tables only, D-41).
+    public var allowRunItTwice = false
+    /// Opt-in post-fold Rabbit Hunting house rule (private tables only, D-41).
+    public var allowRabbitHunt = false
 
     public init() {}
 
-    /// The buy-ins the wallet covers at the chosen blinds.
+    /// The active big blind used for buy-in & ante calculations.
+    public var effectiveBigBlind: Int {
+        if isPrivate && useCustomBlinds {
+            return max(2, min(10_000, customBigBlind))
+        }
+        return bigBlind
+    }
+
+    /// Standard ante chip presets for a given big blind (`0`, ~10%, 20%, 25%, 50%, 100% of BB).
+    public static func antePresets(bigBlind: Int) -> [Int] {
+        let bb = max(2, bigBlind)
+        let raw = [0, bb / 10, bb / 5, bb / 4, bb / 2, bb]
+        var seen: Set<Int> = []
+        return raw.filter { $0 >= 0 && $0 <= bb && seen.insert($0).inserted }.sorted()
+    }
+
+    /// Buy-in options (in big blinds) for the current stack-depth ceiling.
+    public var buyInChoices: [Int] {
+        let base = maxBuyInBB > 100 ? [40, 70, 100, 150, 200] : LobbyWords.buyIns
+        let filtered = base.filter { $0 <= maxBuyInBB }
+        return filtered.isEmpty ? [40] : filtered
+    }
+
+    /// The buy-ins the wallet covers at the chosen blinds and stack depth.
     public func affordable(balance: Int?) -> [Int] {
-        LobbyWords.affordableBuyIns(bigBlind: bigBlind, balance: balance)
+        let bb = effectiveBigBlind
+        return buyInChoices.filter { balance == nil || $0 * bb <= balance! }
     }
 
     /// The form with its choices kept to what is offered, as the page's effects keep them:
     /// seats and blinds the server offers, a bot that plays the chosen size (RiverMind
-    /// Easy when the chosen one does not), and the largest buy-in the wallet covers when
-    /// the chosen one is more than it holds.
+    /// Easy when the chosen one does not), valid stack depth/ante/clock bounds, and the
+    /// largest buy-in the wallet covers when the chosen one is more than it holds.
     public func normalized(config: ConfigResponse, balance: Int?) -> NewTableForm {
         var form = self
         if !config.seatCounts.contains(form.seats), let fallback = config.seatCounts.last(where: { $0 <= 6 })
@@ -430,9 +498,41 @@ public struct NewTableForm: Sendable, Hashable {
         {
             form.bigBlind = first.bigBlind
         }
+        if form.isPrivate {
+            form.maxBuyInBB = max(40, min(200, form.maxBuyInBB))
+            form.customBigBlind = max(2, min(10_000, form.customBigBlind))
+            form.customSmallBlind = max(1, min(form.customBigBlind, form.customSmallBlind))
+            if !Self.actionClockOptions.contains(form.actionSeconds) { form.actionSeconds = 20 }
+            if !Self.timeBankOptions.contains(form.timeBankSeconds) { form.timeBankSeconds = 30 }
+            if form.customName.count > Self.maxTableNameLength {
+                form.customName = String(form.customName.prefix(Self.maxTableNameLength))
+            }
+        } else {
+            if !Self.publicDepthOptions.contains(form.maxBuyInBB) { form.maxBuyInBB = 100 }
+        }
+        form.ante = max(0, min(form.effectiveBigBlind, form.ante))
         let offered = LobbyWords.bots(config.bots, for: form.seats)
+        let fallbackBot = offered.first { $0.kind == "heuristic" }?.kind ?? offered.first?.kind ?? Self.noBots
         if form.bots != Self.noBots, !offered.contains(where: { $0.kind == form.bots }) {
-            form.bots = offered.first { $0.kind == "heuristic" }?.kind ?? offered.first?.kind ?? Self.noBots
+            form.bots = fallbackBot
+        }
+        // Keep per-seat bot mix sized to `seats` with seat 0 reserved for the host.
+        if form.useSeatMix {
+            var resized = Array(repeating: String?.none, count: form.seats)
+            for idx in 1..<form.seats {
+                let chosen: String?
+                if idx < form.seatBots.count {
+                    chosen = form.seatBots[idx]
+                } else {
+                    chosen = form.bots == Self.noBots ? nil : form.bots
+                }
+                if let chosen, !offered.contains(where: { $0.kind == chosen }) {
+                    resized[idx] = fallbackBot == Self.noBots ? nil : fallbackBot
+                } else {
+                    resized[idx] = chosen
+                }
+            }
+            form.seatBots = resized
         }
         let affordable = form.affordable(balance: balance)
         if let most = affordable.last, !affordable.contains(form.buyInBlinds) { form.buyInBlinds = most }
@@ -440,11 +540,51 @@ public struct NewTableForm: Sendable, Hashable {
     }
 
     /// `POST /api/tables`'s body. No bots is an explicit null: a missing `bots` would be
-    /// the server's default bot.
+    /// the server's default bot. Private-only house rules & custom settings are strictly
+    /// omitted on public tables (D-41).
     public var request: NewTableRequest {
-        NewTableRequest(
-            seats: seats, bots: bots == Self.noBots ? nil : bots, bigBlind: bigBlind,
-            buyIn: buyInBlinds * bigBlind, isPrivate: isPrivate, nulls: bots == Self.noBots ? [.bots] : [])
+        let bb = effectiveBigBlind
+        let trimmedName = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName: String? = isPrivate && !trimmedName.isEmpty ? trimmedName : nil
+        let resolvedSmallBlind: Int? = isPrivate && useCustomBlinds ? max(1, min(bb, customSmallBlind)) : nil
+        let resolvedAnte: Int? = ante > 0 ? min(ante, bb) : nil
+        let resolvedMaxBB: Int? = maxBuyInBB != 100 ? maxBuyInBB : nil
+        let resolvedAction: Int? = isPrivate && actionSeconds != 20 ? actionSeconds : nil
+        let resolvedBank: Int? = isPrivate && timeBankSeconds != 30 ? timeBankSeconds : nil
+        let resolvedSeatBots: [String?]? = isPrivate && useSeatMix ? normalizedSeatMix : nil
+        let resolvedRIT: Bool? = isPrivate && allowRunItTwice ? true : nil
+        let resolvedRabbit: Bool? = isPrivate && allowRabbitHunt ? true : nil
+
+        let usesNullBots = resolvedSeatBots == nil && bots == Self.noBots
+        return NewTableRequest(
+            seats: seats,
+            bots: resolvedSeatBots != nil ? nil : (bots == Self.noBots ? nil : bots),
+            bigBlind: bb,
+            buyIn: buyInBlinds * bb,
+            isPrivate: isPrivate,
+            name: resolvedName,
+            smallBlind: resolvedSmallBlind,
+            ante: resolvedAnte,
+            maxBuyInBB: resolvedMaxBB,
+            actionSeconds: resolvedAction,
+            timeBankSeconds: resolvedBank,
+            seatBots: resolvedSeatBots,
+            allowRunItTwice: resolvedRIT,
+            allowRabbitHunt: resolvedRabbit,
+            nulls: usesNullBots ? [.bots] : []
+        )
+    }
+
+    private var normalizedSeatMix: [String?] {
+        var result = Array(repeating: String?.none, count: max(2, seats))
+        for idx in 1..<result.count {
+            if idx < seatBots.count {
+                result[idx] = seatBots[idx]
+            } else {
+                result[idx] = bots == Self.noBots ? nil : bots
+            }
+        }
+        return result
     }
 }
 

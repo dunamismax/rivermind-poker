@@ -62,6 +62,10 @@ struct TableContent: View {
     @State private var showingLog = false
     @State private var showingSettings = false
     @State private var showingCoach = false
+    /// Live host controls sheet on private tables (P14.1).
+    @State private var showingHostControls = false
+    /// Opt-in ActivityKit Live Activity lifecycle manager (P16.3).
+    @State private var liveActivity = TableLiveActivityManager()
     /// The tournament lobby, clock, standings & railbird sheet (P11.6, P16.1, P16.2).
     @State private var showingTournament = false
     /// Live `GET /api/tournaments/:id` state backing the HUD strip and PKO seat badges.
@@ -204,7 +208,11 @@ struct TableContent: View {
         }
         .sheet(isPresented: $rebuying) {
             RebuySheet(table: table)
-                .presentationDetents([.height(260)])
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showingHostControls) {
+            HostControlsSheet(lobby: lobby, table: table)
+                .presentationDetents([.medium, .large])
         }
         // A private table the guest just made opens with its link to share (P6.7a), as the
         // page's does; the bar's “Invite” shares it again later.
@@ -219,6 +227,7 @@ struct TableContent: View {
             showingLog = false
             showingSettings = false
             showingCoach = false
+            showingHostControls = false
             showingTournament = false
             settingsAfterLog = false
             menuSeat = nil
@@ -299,6 +308,7 @@ struct TableContent: View {
             if voice.state?.inVoice == true || voice.state?.phase == "joining" {
                 voice.send(.leave)
             }
+            liveActivity.endAll()
         }
         // Voice only where it can be offered, never at a practice table (Q-10). The settings
         // make a voice of their own when the table has none.
@@ -332,6 +342,7 @@ struct TableContent: View {
             model.ahead.follow(view)
             model.smartAhead.follow(view)
             model.followCoach(view)
+            syncLiveActivity()
             if let view, let info = view.tournament, lobby.invite == nil {
                 let tid = tournamentDetail?.resolvedTournamentID ?? view.tableID
                 if let finishKey = TournamentProWords.shouldAutoOpenFinish(
@@ -368,6 +379,18 @@ struct TableContent: View {
             if let seat = menuSeat, table.view?.seats[safe: seat]??.kind != .human { menuSeat = nil }
             _ = refs
         }
+        .onChange(of: preferences.liveActivities) { _, _ in syncLiveActivity() }
+        .onChange(of: preferences.displayInBB) { _, _ in syncLiveActivity() }
+        .onChange(of: tournamentDetail?.detail) { _, _ in syncLiveActivity() }
+    }
+
+    private func syncLiveActivity() {
+        liveActivity.sync(
+            view: table.view,
+            clockOffset: table.clockOffset,
+            tournamentDetail: tournamentDetail?.detail,
+            displayInBB: preferences.displayInBB,
+            enabled: preferences.liveActivities)
     }
 
     /// Tells voice when the network moves, so it starts ICE again at once (P8.2).
@@ -401,7 +424,26 @@ struct TableContent: View {
                 }
             }
             .overlay(alignment: .top) {
-                NoticeBanner(notice: table.notice)
+                VStack(spacing: 4) {
+                    NoticeBanner(notice: table.notice)
+                    if view.paused == true {
+                        PausedByHostBanner(
+                            isHost: HomeGameWords.isPrivateHost(view),
+                            connected: table.connected
+                        ) {
+                            table.hostPause(false)
+                        }
+                    }
+                    if let vote = view.hand?.runItTwiceVote {
+                        RunItTwicePromptCard(
+                            vote: vote,
+                            clockOffset: table.clockOffset,
+                            connected: table.connected
+                        ) { accept in
+                            table.runItTwiceVote(accept: accept)
+                        }
+                    }
+                }
             }
         } else {
             ProgressView("Joining the table")
@@ -441,6 +483,7 @@ struct TableContent: View {
                 lobby: lobby, model: model, table: table, view: model.runout.shown(view), rebuying: $rebuying, voice: voice,
                 showingVoice: $showingVoice,
                 showingTournament: $showingTournament,
+                showingHostControls: $showingHostControls,
                 tournamentDetail: tournamentDetail?.detail,
                 resolvedTournamentID: tournamentDetail?.resolvedTournamentID
             )
@@ -728,7 +771,7 @@ struct TableBar: View {
                     Text(
                         ChipFormat.blinds(
                             small: view.settings.smallBlind, big: view.settings.bigBlind,
-                            inBB: preferences.displayInBB)
+                            ante: view.settings.ante, inBB: preferences.displayInBB)
                     )
                         .font(.system(size: Metrics.textS))
                         .foregroundStyle(Palette.paperShade.text)
@@ -962,6 +1005,8 @@ struct TableZone: View {
     @Binding var showingVoice: Bool
     /// The sheet with a tournament's lobby, clock, standings & railbird switcher (P11.6, P16.1, P16.2).
     @Binding var showingTournament: Bool
+    /// The private home-game host controls sheet (P14.1).
+    @Binding var showingHostControls: Bool
     var tournamentDetail: TournamentDetailResponse? = nil
     var resolvedTournamentID: String? = nil
     @Environment(Preferences.self) private var preferences
@@ -989,7 +1034,7 @@ struct TableZone: View {
                     SeatTools(
                         model: model, table: table, view: view, rebuying: $rebuying, voice: voice,
                         showingVoice: $showingVoice, invitingFriends: $invitingFriends,
-                        showingTournament: $showingTournament
+                        showingTournament: $showingTournament, showingHostControls: $showingHostControls
                     )
                     .frame(height: ButtonPalette.smallHeight)
                     .sheet(isPresented: $invitingFriends) {
@@ -1091,20 +1136,34 @@ struct DockLine: View {
                             .disabled(!table.connected)
                             .accessibilityIdentifier("table.muckCards")
                     }
+                    rabbitHuntButton
                     reviewButton
                 }
             }
             .frame(maxWidth: .infinity)
         } else {
             HStack(spacing: 8) {
-                Text(TableWords.dockLine(view))
+                let baseLine = TableWords.dockLine(view)
+                let shownLine = baseLine.isEmpty && view.you.sitOutNextBB == true ? "Sitting out next BB" : baseLine
+                Text(shownLine)
                     .font(.system(size: Metrics.textS))
                     .foregroundStyle(Palette.mist.text)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("table.dock")
+                rabbitHuntButton
                 reviewButton
             }
             .frame(maxWidth: .infinity, minHeight: 20)
+        }
+    }
+
+    /// Opt-in post-fold Rabbit Hunt button on private tables (P14.1, D-41).
+    @ViewBuilder private var rabbitHuntButton: some View {
+        if view.you.canRabbitHunt == true, view.hand?.rabbitHunt == nil {
+            Button("Rabbit hunt") { table.rabbitHunt() }
+                .buttonStyle(.kit(.gold, small: true))
+                .disabled(!table.connected)
+                .accessibilityIdentifier("table.rabbitHunt")
         }
     }
 
@@ -1149,6 +1208,8 @@ struct SeatTools: View {
     @Binding var showingVoice: Bool
     @Binding var invitingFriends: Bool
     @Binding var showingTournament: Bool
+    @Binding var showingHostControls: Bool
+    @Environment(Preferences.self) private var preferences
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -1172,6 +1233,23 @@ struct SeatTools: View {
                     .buttonStyle(.kit(small: true))
                     .accessibilityLabel("Sit out next hand")
                     .accessibilityIdentifier("table.sitOut")
+            }
+            if HomeGameWords.canSitOutNextBB(view) {
+                let queued = view.you.sitOutNextBB == true
+                Button(queued ? "Next BB ✓" : "Sit out next BB") {
+                    table.sitOutNextBB(!queued)
+                }
+                .buttonStyle(.kit(chosen: queued, small: true))
+                .disabled(!table.connected)
+                .accessibilityLabel(queued ? "Sit out next big blind, active" : "Sit out next big blind")
+                .accessibilityAddTraits(queued ? .isSelected : [])
+                .accessibilityIdentifier("table.sitOutNextBB")
+            }
+            if HomeGameWords.isPrivateHost(view) {
+                Button("Host") { showingHostControls = true }
+                    .buttonStyle(.kit(view.paused == true ? .amber : .slate, small: true))
+                    .accessibilityLabel("Host controls")
+                    .accessibilityIdentifier("table.hostControls")
             }
             if view.practice == true && model.opponents.count > 1 {
                 Menu {
@@ -1212,18 +1290,29 @@ struct SeatTools: View {
             .buttonStyle(.kit(small: true))
             .disabled(!table.connected)
             .accessibilityIdentifier("table.react")
-            if TableWords.rebuyRoom(view) > 0, TableWords.me(view)?.leaving == false, view.practice != true,
-                view.tournament == nil
-            {
-                Button("Rebuy") { rebuying = true }
-                    .buttonStyle(.kit(small: true))
-                    .accessibilityIdentifier("table.rebuy")
+            if TableWords.me(view)?.leaving == false, HomeGameWords.isCashTable(view) {
+                let room = TableWords.rebuyRoom(view)
+                let autoActive = view.you.autoRebuy != nil && view.you.autoRebuy?.mode != .off
+                Button(room > 0 ? "Rebuy" : (autoActive ? "Auto-top-up ✓" : "Auto-top-up")) {
+                    rebuying = true
+                }
+                .buttonStyle(.kit(chosen: autoActive, small: true))
+                .accessibilityLabel(room > 0 ? "Rebuy and auto-top-up" : "Auto-top-up")
+                .accessibilityIdentifier("table.rebuy")
             }
             if let pending = TableWords.pendingRebuyText(view) {
                 Text(pending)
                     .font(.system(size: Metrics.textXS))
                     .foregroundStyle(Palette.greenLight.color)
                     .accessibilityIdentifier("table.pendingRebuy")
+            } else if let autoLabel = HomeGameWords.autoRebuySummary(
+                view.you.autoRebuy, maxBuyIn: view.settings.maxBuyIn, bigBlind: view.settings.bigBlind,
+                inBB: preferences.displayInBB)
+            {
+                Text(autoLabel)
+                    .font(.system(size: Metrics.textXS))
+                    .foregroundStyle(Palette.goldLight.color)
+                    .accessibilityIdentifier("table.autoRebuySummary")
             } else if let arriving = model.arriving {
                 Text("\(arriving.label) sits down after this hand")
                     .font(.system(size: Metrics.textXS))
@@ -1247,14 +1336,22 @@ struct JoinPanel: View {
             let now = context.date.timeIntervalSince1970 - table.clockOffset
             let holdLeft = view.you.hold?.until.map { max(0, Int(($0 - now).rounded(.up))) }
             let balance = table.balance ?? lobby.balance
-            let short = balance.map { $0 < view.settings.minBuyIn } ?? false
-            VStack(spacing: 8) {
+            let effectiveMin = HomeGameWords.effectiveMinBuyIn(view)
+            let short = balance.map { $0 < effectiveMin } ?? false
+            VStack(spacing: 6) {
                 Text(TableWords.joinLine(view, holdLeft: holdLeft, short: short))
                     .font(.system(size: Metrics.textS))
                     .foregroundStyle(Palette.mist.text)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("table.you")
-                buttons(short: short, balance: balance)
+                if let ratHole = HomeGameWords.ratHoleNotice(view) {
+                    Text(ratHole)
+                        .font(.system(size: Metrics.textXS, weight: .medium))
+                        .foregroundStyle(Palette.goldLight.color)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("table.ratHoleNotice")
+                }
+                buttons(short: short, balance: balance, effectiveMin: effectiveMin)
             }
             .padding(10)
             .frame(maxWidth: .infinity)
@@ -1263,7 +1360,7 @@ struct JoinPanel: View {
         }
     }
 
-    @ViewBuilder private func buttons(short: Bool, balance: Int?) -> some View {
+    @ViewBuilder private func buttons(short: Bool, balance: Int?, effectiveMin: Int) -> some View {
         if let hold = view.you.hold, hold.ready {
             HStack(spacing: 8) {
                 TextField("Buy-in", value: $buyIn, format: .number)
@@ -1281,12 +1378,12 @@ struct JoinPanel: View {
                     .buttonStyle(.kit(small: true))
                     .disabled(model.busy)
             }
-            Text(TableWords.buyInHint(view))
+            Text(HomeGameWords.effectiveBuyInHint(view))
                 .font(.system(size: Metrics.textXS))
                 .foregroundStyle(Palette.haze.text)
                 .onAppear {
                     let most = min(view.settings.maxBuyIn, balance ?? .max)
-                    buyIn = max(view.settings.minBuyIn, most)
+                    buyIn = max(effectiveMin, most)
                 }
         } else if view.you.hold != nil {
             Button("Give up the seat") { Task { await model.giveUpHold() } }

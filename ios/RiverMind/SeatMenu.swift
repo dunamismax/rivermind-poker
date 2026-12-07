@@ -345,43 +345,130 @@ struct HandLogSheet: View {
     }
 }
 
-/// Adding chips to the stack, up to the table's maximum; it lands after the hand under way.
+/// Adding chips to the stack and configuring automatic between-hand cash-table top-up (P13.3).
 struct RebuySheet: View {
     let table: TableConnection
     @State private var amount = 0
+    @State private var autoMode = AutoRebuyMode.off
+    @State private var autoTarget = 0
+    @State private var autoThreshold = 0
+    @State private var savedAutoNotice: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(Preferences.self) private var preferences
 
     var body: some View {
-        let room = table.view.map(TableWords.rebuyRoom) ?? 0
+        let view = table.view
+        let room = view.map(TableWords.rebuyRoom) ?? 0
+        let settings = view?.settings
+        let bb = max(1, settings?.bigBlind ?? 100)
+        let minBuy = settings?.minBuyIn ?? (bb * 40)
+        let maxBuy = settings?.maxBuyIn ?? (bb * 100)
+        let step = max(bb, bb * 5)
         NavigationStack {
-            VStack(spacing: 14) {
-                Text("Add up to \(ConfigResponse.chips(max(0, room))) play chips from your wallet.")
-                    .kitFont(Metrics.textS)
-                    .foregroundStyle(Palette.mist.text)
-                HStack(spacing: 10) {
-                    TextField("Amount", value: $amount, format: .number.grouping(.never))
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .textFieldStyle(KitFieldStyle())
-                        .frame(width: 130)
-                        .accessibilityLabel("Rebuy amount")
-                        .accessibilityIdentifier("rebuy.amount")
-                    Button("Rebuy") {
-                        if table.rebuy(min(max(1, amount), room)) { dismiss() }
+            Form {
+                Section {
+                    if room > 0 {
+                        Text("Add up to \(ConfigResponse.chips(room)) play chips from your wallet.")
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.mist.text)
+                        HStack(spacing: 10) {
+                            TextField("Amount", value: $amount, format: .number.grouping(.never))
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .textFieldStyle(KitFieldStyle())
+                                .frame(width: 130)
+                                .accessibilityLabel("Rebuy amount")
+                                .accessibilityIdentifier("rebuy.amount")
+                            Spacer()
+                            Button("Rebuy") {
+                                if table.rebuy(min(max(1, amount), room)) { dismiss() }
+                            }
+                            .buttonStyle(.kit(.amber, small: true))
+                            .disabled(amount <= 0 || !table.connected)
+                            .accessibilityIdentifier("rebuy.confirm")
+                        }
+                    } else {
+                        Text("Your stack is already at the table maximum (\(ConfigResponse.chips(maxBuy)) chips).")
+                            .kitFont(Metrics.textS)
+                            .foregroundStyle(Palette.mist.text)
                     }
-                    .buttonStyle(.kit(.amber))
-                    .disabled(room <= 0 || amount <= 0 || !table.connected)
-                    .accessibilityIdentifier("rebuy.confirm")
+                } header: {
+                    Text("Manual rebuy")
+                }
+
+                if let view, HomeGameWords.isCashTable(view) {
+                    Section {
+                        Picker("Auto-top-up", selection: $autoMode) {
+                            Text("Off").tag(AutoRebuyMode.off)
+                            Text("Below").tag(AutoRebuyMode.belowThreshold)
+                            Text("Full stack").tag(AutoRebuyMode.fullStack)
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("rebuy.autoMode")
+
+                        if autoMode == .belowThreshold {
+                            Stepper(
+                                "When below \(ChipFormat.amount(autoThreshold, bigBlind: bb, inBB: preferences.displayInBB))",
+                                value: $autoThreshold,
+                                in: minBuy...maxBuy,
+                                step: step
+                            )
+                            .accessibilityIdentifier("rebuy.autoThreshold")
+                        }
+                        if autoMode == .belowThreshold || autoMode == .fullStack {
+                            let targetFloor = autoMode == .belowThreshold ? max(minBuy, autoThreshold) : minBuy
+                            Stepper(
+                                "Top up to \(ChipFormat.amount(max(targetFloor, autoTarget), bigBlind: bb, inBB: preferences.displayInBB))",
+                                value: Binding(
+                                    get: { max(targetFloor, min(maxBuy, autoTarget)) },
+                                    set: { autoTarget = max(targetFloor, min(maxBuy, $0)) }
+                                ),
+                                in: targetFloor...maxBuy,
+                                step: step
+                            )
+                            .accessibilityIdentifier("rebuy.autoTarget")
+                        }
+
+                        Button("Save auto-top-up") {
+                            let targetVal: Int? = autoMode == .off ? nil : max(minBuy, min(maxBuy, autoTarget))
+                            let threshVal: Int? = autoMode == .belowThreshold ? max(minBuy, min(maxBuy, autoThreshold)) : nil
+                            if table.setAutoRebuy(mode: autoMode, target: targetVal, threshold: threshVal) {
+                                savedAutoNotice = autoMode == .off
+                                    ? "Auto-top-up turned off."
+                                    : "Auto-top-up saved (\(HomeGameWords.autoRebuyTitle(autoMode)))."
+                            }
+                        }
+                        .buttonStyle(.kit(.gold, wide: true))
+                        .disabled(!table.connected)
+                        .accessibilityIdentifier("rebuy.autoSave")
+
+                        if let savedAutoNotice {
+                            Text(savedAutoNotice)
+                                .kitFont(Metrics.textXS)
+                                .foregroundStyle(Palette.greenLight.color)
+                                .accessibilityIdentifier("rebuy.autoStatus")
+                        }
+                    } header: {
+                        Text("Auto-top-up (cash)")
+                    } footer: {
+                        Text("Automatically tops up between hands from your play-chip wallet. Never spends more than your wallet balance.")
+                    }
                 }
             }
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .navigationTitle("Rebuy")
+            .scrollContentBackground(.hidden)
+            .navigationTitle(room > 0 ? "Rebuy & Auto-top-up" : "Auto-top-up")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
-            .onAppear { amount = max(0, room) }
+            .onAppear {
+                amount = max(0, room)
+                let cfg = table.view?.you.autoRebuy
+                autoMode = cfg?.mode ?? .off
+                autoTarget = max(minBuy, min(maxBuy, cfg?.target ?? maxBuy))
+                autoThreshold = max(minBuy, min(maxBuy, cfg?.threshold ?? minBuy))
+                savedAutoNotice = nil
+            }
         }
         .kitPage()
     }

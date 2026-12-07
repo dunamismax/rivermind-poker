@@ -818,6 +818,18 @@ struct Filters: View {
             ForEach(config.stakes, id: \.bigBlind) { Text(ConfigResponse.blinds($0)).tag(Int?.some($0.bigBlind)) }
         }
         .accessibilityIdentifier("lobby.filter.blinds")
+        Picker("Stack depth", selection: $model.filters.maxBuyInBB) {
+            Text("Any").tag(Int?.none)
+            Text("40–100 BB").tag(Int?.some(100))
+            Text("40–200 BB (Deep)").tag(Int?.some(200))
+        }
+        .accessibilityIdentifier("lobby.filter.depth")
+        Picker("Ante", selection: $model.filters.ante) {
+            Text("Any").tag(Bool?.none)
+            Text("With ante").tag(Bool?.some(true))
+            Text("No ante").tag(Bool?.some(false))
+        }
+        .accessibilityIdentifier("lobby.filter.ante")
         Toggle("Has a seat", isOn: $model.filters.openOnly)
             .accessibilityIdentifier("lobby.filter.open")
     }
@@ -836,6 +848,12 @@ struct TableRow: View {
             HStack(spacing: 6) {
                 Text(listed.name).foregroundStyle(Palette.paper.color).lineLimit(1)
                 if listed.isPrivate { Tag(text: "Private", colour: Palette.gold, ink: Palette.ink) }
+                if let depth = HomeGameWords.depthBadge(listed) {
+                    Tag(text: depth, colour: Palette.blueDeep, ink: Palette.blueLight)
+                }
+                if let ante = HomeGameWords.anteBadge(listed) {
+                    Tag(text: ante, colour: Palette.amberDeep, ink: Palette.goldLight)
+                }
                 if listed.blocked { Tag(text: "Blocked player", colour: Palette.redDark, ink: Palette.white) }
             }
             Text(LobbyWords.tableDetail(listed))

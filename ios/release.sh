@@ -34,6 +34,7 @@ logs="$out/logs"
 
 team=${RIVERMIND_TEAM:-D9QMP3LP8H}
 profile="RiverMind Poker App Store Push"
+live_activity_profile="RiverMind Poker Live Activity App Store"
 identity="Apple Distribution"
 
 # The same version checks as ios/test.sh: the build the app names to the server is its
@@ -56,14 +57,19 @@ security find-identity -v -p codesigning | grep -q "Apple Distribution: .*($team
 	exit 1
 }
 profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
-found=
-for candidate in "$profiles_dir"/*.mobileprovision; do
-	[ -f "$candidate" ] || continue
-	if security cms -D -i "$candidate" 2>/dev/null | plutil -extract Name raw -o - - 2>/dev/null | grep -qx "$profile"; then
-		found=$candidate
-	fi
-done
-[ -n "$found" ] || { echo "No provisioning profile named “$profile” in $profiles_dir" >&2; exit 1; }
+require_profile() {
+	local wanted=$1
+	local found=
+	for candidate in "$profiles_dir"/*.mobileprovision; do
+		[ -f "$candidate" ] || continue
+		if security cms -D -i "$candidate" 2>/dev/null | plutil -extract Name raw -o - - 2>/dev/null | grep -qx "$wanted"; then
+			found=$candidate
+		fi
+	done
+	[ -n "$found" ] || { echo "No provisioning profile named “$wanted” in $profiles_dir" >&2; exit 1; }
+}
+require_profile "$profile"
+require_profile "$live_activity_profile"
 if [ "$what" = upload ] && { [ -z "${RIVERMIND_ASC_KEY_ID:-}" ] || [ -z "${RIVERMIND_ASC_ISSUER:-}" ]; }; then
 	echo "The upload needs RIVERMIND_ASC_KEY_ID and RIVERMIND_ASC_ISSUER (CONTRIBUTING.md)" >&2
 	exit 1
@@ -99,7 +105,8 @@ xcodebuild archive \
 	DEVELOPMENT_TEAM="$team" \
 	CODE_SIGN_STYLE=Manual \
 	CODE_SIGN_IDENTITY="$identity" \
-	PROVISIONING_PROFILE_SPECIFIER="$profile" \
+	RIVERMIND_APP_PROFILE="$profile" \
+	RIVERMIND_LIVE_ACTIVITY_PROFILE="$live_activity_profile" \
 	>"$logs/archive.log" 2>&1 || { check_accounts archive; tail -40 "$logs/archive.log" >&2; exit 1; }
 check_accounts archive
 
@@ -124,6 +131,8 @@ write_options() {
 	<dict>
 		<key>com.rivermindpoker.app</key>
 		<string>$profile</string>
+		<key>com.rivermindpoker.app.live-activity</key>
+		<string>$live_activity_profile</string>
 	</dict>
 	<key>uploadSymbols</key>
 	<true/>
@@ -175,6 +184,11 @@ version=$(read_plist CFBundleShortVersionString)
 [ -f "$app/third-party-notices.txt" ] || fail "the third-party notices are missing"
 cmp -s "$app/third-party-notices.txt" "$root/licenses/native-voice.txt" || fail "the app's notices are not licenses/native-voice.txt"
 [ "$(read_plist UIBackgroundModes)" != "" ] || fail "no background mode for voice"
+[ "$(read_plist NSSupportsLiveActivities)" = true ] || fail "NSSupportsLiveActivities is not true"
+ext="$app/PlugIns/RiverMindLiveActivity.appex"
+[ -d "$ext" ] || fail "RiverMindLiveActivity.appex is missing"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$ext/Info.plist" 2>/dev/null || true)" = com.rivermindpoker.app.live-activity ] || fail "Live Activity extension bundle id mismatch"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$ext/Info.plist" 2>/dev/null || true)" = "$build" ] || fail "Live Activity extension CFBundleVersion mismatch"
 if strings "$app/RiverMind" | grep -q 'RIVERMIND_VOICE_TONE'; then fail "a debug-only switch is in the binary"; fi
 codesign --verify --deep --strict "$app" || fail "the signature does not verify"
 authority=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=\(Apple Distribution.*\)/\1/p' | head -1)

@@ -106,12 +106,16 @@ public struct APIClient: Sendable {
         try await send("POST", "/api/wallet/reload", body: ReloadRequest(kind: kind))
     }
 
-    /// `GET /api/tables`: the open tables, with the lobby's filters.
-    public func tables(seats: Int? = nil, bigBlind: Int? = nil, open: Bool? = nil) async throws -> TableListResponse {
+    /// `GET /api/tables`: the open tables, with the lobby's filters (P13.3 adds `max_buy_in_bb` & `ante`).
+    public func tables(
+        seats: Int? = nil, bigBlind: Int? = nil, open: Bool? = nil, maxBuyInBB: Int? = nil, ante: Bool? = nil
+    ) async throws -> TableListResponse {
         var query: [URLQueryItem] = []
         if let seats { query.append(URLQueryItem(name: "seats", value: String(seats))) }
         if let bigBlind { query.append(URLQueryItem(name: "big_blind", value: String(bigBlind))) }
         if let open { query.append(URLQueryItem(name: "open", value: open ? "true" : "false")) }
+        if let maxBuyInBB { query.append(URLQueryItem(name: "max_buy_in_bb", value: String(maxBuyInBB))) }
+        if let ante { query.append(URLQueryItem(name: "ante", value: ante ? "true" : "false")) }
         return try await send("GET", "/api/tables", query: query)
     }
 

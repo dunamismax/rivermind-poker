@@ -165,30 +165,84 @@ struct TableArena: View {
                 }
             }
             .frame(height: 24)
-            HStack(spacing: 4) {
-                ForEach(0..<5, id: \.self) { index in
-                    if let card = hand?.board[safe: index] {
-                        CardView(card, k: k)
-                            .winningCard(in: winning, card: card, k: k)
-                            .transition(motion == nil ? .identity : .scale(scale: 0.8).combined(with: .opacity))
-                    } else {
-                        CardView(.slot, k: k)
+            let secondBoard = hand?.secondBoard ?? []
+            let hasSecondBoard = !secondBoard.isEmpty
+            let rabbit = hand?.rabbitHunt
+            let boardK = hasSecondBoard ? k * 0.78 : k
+            VStack(spacing: hasSecondBoard ? 4 : 0) {
+                HStack(spacing: 4) {
+                    if hasSecondBoard {
+                        Text("R1")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Palette.goldLight.color)
+                    }
+                    let dealtCount = hand?.board.count ?? 0
+                    ForEach(0..<5, id: \.self) { index in
+                        if let card = hand?.board[safe: index] {
+                            CardView(card, k: boardK)
+                                .winningCard(in: winning, card: card, k: boardK)
+                                .transition(motion == nil ? .identity : .scale(scale: 0.8).combined(with: .opacity))
+                        } else if let rabbit, index >= dealtCount, index - dealtCount < rabbit.cards.count {
+                            let rCard = rabbit.cards[index - dealtCount]
+                            CardView(rCard, k: boardK)
+                                .opacity(0.82)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6 * boardK, style: .continuous)
+                                        .strokeBorder(Palette.gold.color, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                                }
+                                .transition(motion == nil ? .identity : .scale(scale: 0.8).combined(with: .opacity))
+                        } else {
+                            CardView(.slot, k: boardK)
+                        }
                     }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(boardLabel)
+                .accessibilityIdentifier("table.board")
+
+                if hasSecondBoard {
+                    HStack(spacing: 4) {
+                        Text("R2")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Palette.blueLight.color)
+                        ForEach(0..<5, id: \.self) { index in
+                            if let card = secondBoard[safe: index] {
+                                CardView(card, k: boardK)
+                                    .transition(motion == nil ? .identity : .scale(scale: 0.8).combined(with: .opacity))
+                            } else {
+                                CardView(.slot, k: boardK)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Second board: " + secondBoard.map(Wording.cardName).joined(separator: ", "))
+                    .accessibilityIdentifier("table.secondBoard")
+                }
+
+                if let rabbit, !rabbit.cards.isEmpty {
+                    Text("\(HomeGameWords.rabbitHuntLabel(rabbit)): \(rabbit.cards.map(Wording.shortCard).joined(separator: " "))")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.goldLight.color)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Palette.ink.color.opacity(0.85), in: .capsule)
+                        .overlay(Capsule().strokeBorder(Palette.gold.color.opacity(0.5), lineWidth: 0.75))
+                        .padding(.top, 2)
+                        .accessibilityIdentifier("table.rabbitReveal")
+                }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(boardLabel)
-            .accessibilityIdentifier("table.board")
             VStack(spacing: 2) {
                 if let result {
-                    ForEach(
-                        Array(
-                            Bet.potLines(result, bigBlind: view.settings.bigBlind, inBB: preferences.displayInBB) {
-                                TableWords.nameOf(view, $0)
-                            }.enumerated()
-                        ),
-                        id: \.offset
-                    ) {
+                    let lines: [String] = if let runs = result.runs, runs.count >= 2 {
+                        HomeGameWords.runItTwiceResultLines(runs, bigBlind: view.settings.bigBlind, inBB: preferences.displayInBB) {
+                            TableWords.nameOf(view, $0)
+                        }
+                    } else {
+                        Bet.potLines(result, bigBlind: view.settings.bigBlind, inBB: preferences.displayInBB) {
+                            TableWords.nameOf(view, $0)
+                        }
+                    }
+                    ForEach(Array(lines.enumerated()), id: \.offset) {
                         Text($0.element)
                     }
                 }
@@ -549,9 +603,11 @@ struct PodView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             HStack(spacing: 3) {
+                if info.host == true { SmallTag(text: "Host", colour: Palette.amberDeep, ink: Palette.goldLight) }
                 if info.kind == .bot { SmallTag(text: "Bot", colour: Palette.violetDeep, ink: Palette.violetLight) }
                 let status = Faces.status(info)
                 if !status.isEmpty { SmallTag(text: status, colour: Palette.ink, ink: Palette.paperShade) }
+                else if info.sitOutNextBB == true { SmallTag(text: "Next BB", colour: Palette.ink, ink: Palette.goldLight) }
                 if !relation.isEmpty { SmallTag(text: relation, colour: Palette.redDeep, ink: Palette.redLight) }
             }
             .frame(height: 13)
@@ -810,6 +866,8 @@ struct MySeatView: View {
                             .accessibilityIdentifier("table.myStack")
                         let status = Faces.status(info)
                         if !status.isEmpty { SmallTag(text: status, colour: Palette.ink, ink: Palette.paperShade) }
+                        else if info.sitOutNextBB == true { SmallTag(text: "Next BB", colour: Palette.ink, ink: Palette.goldLight) }
+                        if info.host == true { SmallTag(text: "Host", colour: Palette.amberDeep, ink: Palette.goldLight) }
                     }
                 }
                 Spacer(minLength: 0)

@@ -111,11 +111,19 @@ import Observation
         didSet { defaults.set(autoJumpTurn, forKey: Keys.autoJumpTurn) }
     }
 
+    /// Opt-in ActivityKit Live Activities & Dynamic Island for active tables/tournaments (P16.3).
+    /// Defaults to `false`; private hole cards are never placed on the Lock Screen.
+    public var liveActivities: Bool {
+        didSet { defaults.set(liveActivities, forKey: Keys.liveActivities) }
+    }
+
     nonisolated public static let defaultPreflopPresets: [Double] = [2.0, 2.5, 3.0, 4.0]
     nonisolated public static let defaultPostflopPresets: [Double] = [0.33, 0.5, 0.75, 1.0, 1.25]
 
     nonisolated public static let autoMuckHint =
         "Hide losing hands automatically at showdown (you can still choose Show cards before the next hand). Winning hands and all-in showdowns are always shown."
+    nonisolated public static let liveActivitiesHint =
+        "Show your turn timer, blinds, pot, and tournament rank on the Lock Screen and Dynamic Island while away from the app. Private hole cards are never shown."
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -154,6 +162,7 @@ import Observation
             postflopPresets = Self.defaultPostflopPresets
         }
         autoJumpTurn = defaults.object(forKey: Keys.autoJumpTurn) as? Bool ?? false
+        liveActivities = defaults.object(forKey: Keys.liveActivities) as? Bool ?? false
     }
 
     public func resetBetPresets() {
@@ -210,6 +219,7 @@ import Observation
         static let preflopPresets = "rivermind.preflopPresets"
         static let postflopPresets = "rivermind.postflopPresets"
         static let autoJumpTurn = "rivermind.autoJumpTurn"
+        static let liveActivities = "rivermind.liveActivities"
     }
 }
 

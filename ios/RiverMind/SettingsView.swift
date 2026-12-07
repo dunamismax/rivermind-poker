@@ -202,6 +202,7 @@ struct SettingsView: View {
                 }
                 voiceSection
                 bettingSection
+                liveActivitiesSection
                 if let push, push.offered { notificationsSection(push) }
             }
             .scrollContentBackground(.hidden)
@@ -307,6 +308,17 @@ struct SettingsView: View {
             Text("Betting & display")
         } footer: {
             Text("Switch stacks, pots and action buttons between chips and big blinds, customize preflop and postflop bet buttons, or guard all-in taps.")
+        }
+    }
+
+    @ViewBuilder private var liveActivitiesSection: some View {
+        Section {
+            Toggle("Live Activities & Dynamic Island", isOn: $preferences.liveActivities)
+                .accessibilityIdentifier("settings.liveActivities")
+        } header: {
+            Text("Live Activities")
+        } footer: {
+            Text(Preferences.liveActivitiesHint)
         }
     }
 

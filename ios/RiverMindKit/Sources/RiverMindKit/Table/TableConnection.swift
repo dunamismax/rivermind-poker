@@ -335,6 +335,13 @@ public final class TableConnection {
         return send(.sitOut(SitOutMessage(tableID: tableID)), isAction: false)
     }
 
+    /// Toggles sitting out right before posting the next big blind on cash tables (P13.1).
+    @discardableResult
+    public func sitOutNextBB(_ enabled: Bool) -> Bool {
+        guard let tableID else { return false }
+        return send(.sitOutNextBB(SitOutNextBbMessage(tableID: tableID, enabled: enabled)), isAction: false)
+    }
+
     @discardableResult
     public func sitIn() -> Bool {
         guard let tableID else { return false }
@@ -345,6 +352,52 @@ public final class TableConnection {
     public func rebuy(_ amount: Int) -> Bool {
         guard let tableID else { return false }
         return send(.rebuy(RebuyMessage(tableID: tableID, amount: amount)), isAction: false)
+    }
+
+    /// Configures automatic between-hand cash-table top-up from the play-chip wallet (P13.3).
+    @discardableResult
+    public func setAutoRebuy(mode: AutoRebuyMode, target: Int? = nil, threshold: Int? = nil) -> Bool {
+        guard let tableID else { return false }
+        return send(
+            .setAutoRebuy(
+                SetAutoRebuyMessage(tableID: tableID, mode: mode, target: target, threshold: threshold)
+            ),
+            isAction: false)
+    }
+
+    /// Private table host command: pause or resume dealing between hands (P14.1).
+    @discardableResult
+    public func hostPause(_ paused: Bool) -> Bool {
+        guard let tableID else { return false }
+        return send(.hostPause(HostPauseMessage(tableID: tableID, paused: paused)), isAction: false)
+    }
+
+    /// Private table host command: add, swap, or remove (`bot == nil`) a bot in a seat (P14.1).
+    @discardableResult
+    public func hostBot(seat: Int, bot: String?) -> Bool {
+        guard let tableID else { return false }
+        return send(.hostBot(HostBotMessage(tableID: tableID, seat: seat, bot: bot)), isAction: false)
+    }
+
+    /// Private table host command: remove a seated player cleanly (P14.1).
+    @discardableResult
+    public func hostKick(seat: Int) -> Bool {
+        guard let tableID else { return false }
+        return send(.hostKick(HostKickMessage(tableID: tableID, seat: seat)), isAction: false)
+    }
+
+    /// Votes to accept or decline Run It Twice during a pre-river all-in on a private table (P14.1).
+    @discardableResult
+    public func runItTwiceVote(accept: Bool) -> Bool {
+        guard let tableID else { return false }
+        return send(.runItTwiceVote(RunItTwiceVoteMessage(tableID: tableID, accept: accept)), isAction: false)
+    }
+
+    /// Reveals the next board street after an uncontested pre-river fold on a private table (P14.1).
+    @discardableResult
+    public func rabbitHunt() -> Bool {
+        guard let tableID else { return false }
+        return send(.rabbitHunt(RabbitHuntMessage(tableID: tableID)), isAction: false)
     }
 
     /// A fresh practice stack, for a guest out of chips at a practice table.
@@ -629,6 +682,14 @@ public final class TableConnection {
         guard hold.ready else { return }
         autoSit = nil
         let most = view.settings.maxBuyIn
-        sit(seat: hold.seat, buyIn: auto.buyIn ?? min(most, balance ?? most))
+        let defaultAmount = min(most, balance ?? most)
+        let amount: Int
+        if let requested = auto.buyIn {
+            let floor = view.you.minBuyInForYou ?? view.settings.minBuyIn
+            amount = min(most, max(floor, requested))
+        } else {
+            amount = defaultAmount
+        }
+        sit(seat: hold.seat, buyIn: amount)
     }
 }

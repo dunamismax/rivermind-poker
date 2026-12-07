@@ -40,6 +40,12 @@ struct RiverMindApp: App {
                 .onChange(of: preferences.autoJumpTurn, initial: true) { _, on in
                     multiTable.autoJumpToTurn = on
                 }
+                .onChange(of: preferences.liveActivities) { _, on in
+                    if !on { TableLiveActivityManager.endAllActive() }
+                }
+                .onChange(of: multiTable.activeTableID) { _, activeID in
+                    if activeID == nil { TableLiveActivityManager.endAllActive() }
+                }
                 .onChange(of: lobby.balance, initial: true) { _, balance in
                     multiTable.syncBalance(balance)
                 }
