@@ -262,16 +262,23 @@ build)
     pnpm install --frozen-lockfile
     pnpm run check
     pnpm run lint
+    # The Rust addon (`rivermind.node`, P9.3a / P17.1), built from crates/ with
+    # sawyer's rustup (Rust from crates/rust-toolchain.toml, crates from Cargo.lock)
+    # into $work before Vitest (TS bot fallbacks are retired, so `pnpm run test`
+    # requires `rivermind.node`) and copied into build/native/ after `pnpm run build`
+    # (which empties build/).
+    native_stage="$work/rivermind.node"
+    /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:$HOME/.cargo/bin:/usr/bin:/bin" \
+        pnpm run native "$native_stage"
     if [[ $suites == run ]]; then
-        pnpm run test
+        (export RIVERMIND_NATIVE="$native_stage"; pnpm run test)
         # engine:parity and bots:parity read the Rust core's references (P9.3c): CI's web job runs them.
     else
         echo "Vitest and the parity checks: passed in CI for $commit, not run again"
     fi
     pnpm run build
-    # The addon that maps the champions' bundles (P9.3a), built from crates/ with
-    # sawyer's rustup (Rust from crates/rust-toolchain.toml, crates from Cargo.lock).
-    /usr/local/bin/node-26 env PATH="/opt/node-26/bin:/opt/pnpm:$HOME/.cargo/bin:/usr/bin:/bin" pnpm run native
+    install -d -m 0755 build/native
+    cp "$native_stage" build/native/rivermind.node
     for built in start.js migrate.js moderation.js handler.js client voice/voice.js voice/mediasoup-worker native/rivermind.node; do
         [[ -e build/$built ]] || die "the build has no $built"
     done

@@ -39,3 +39,15 @@ test('rivermind-poker-web.service keeps update.sh invariants and updated comment
 	assert.ok(!unit.includes('(3 s, 0.6 s, 200)'), 'stale pre-P6A.16 pacing comment remains');
 	assert.ok(!unit.includes('about 1.35 GB'), 'stale pre-D-40 bundle size comment remains');
 });
+
+test('update.sh builds rivermind.node before pnpm run test and stages it after pnpm run build', () => {
+	const script = readFileSync(resolve(ROOT, 'deploy/update.sh'), 'utf8');
+	const nativeIdx = script.indexOf('pnpm run native "$native_stage"');
+	const testIdx = script.indexOf('RIVERMIND_NATIVE="$native_stage"; pnpm run test');
+	const buildIdx = script.indexOf('\n    pnpm run build\n');
+	const copyIdx = script.indexOf('cp "$native_stage" build/native/rivermind.node');
+	assert.ok(nativeIdx > 0, 'update.sh must build native addon into $native_stage');
+	assert.ok(testIdx > nativeIdx, 'pnpm run test must run after pnpm run native with RIVERMIND_NATIVE');
+	assert.ok(buildIdx > testIdx, 'pnpm run build must run after pnpm run test');
+	assert.ok(copyIdx > buildIdx, 'rivermind.node must be copied into build/native/ after pnpm run build');
+});
