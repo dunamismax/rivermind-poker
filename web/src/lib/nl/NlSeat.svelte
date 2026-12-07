@@ -213,7 +213,6 @@
 			frame,
 			me ? 'phone:py-0' : 'phone:block phone:pt-1 phone:pb-0 phone:text-center',
 			!me && button && DEALER_ROOM[side],
-			dim && 'opacity-55',
 			acting && 'animate-nudge',
 			voice?.speaking && 'speaking outline-2 outline-offset-2 outline-green-light animate-speak'
 		]}
@@ -222,6 +221,7 @@
 			class={[
 				'sprite avatar lap:size-12',
 				seatAvatarClass(info, me ? preferences.avatar : null),
+				dim && 'opacity-55',
 				!me && 'phone:hidden'
 			]}
 			aria-hidden="true"
@@ -241,7 +241,10 @@
 			{#if onselect}
 				<button
 					type="button"
-					class="name pick block w-full cursor-pointer truncate text-left text-shadow-ink hover:text-gold-light hover:underline focus-visible:text-gold-light focus-visible:underline"
+					class={[
+						'name pick block w-full cursor-pointer truncate text-left text-shadow-ink hover:text-gold-light hover:underline focus-visible:text-gold-light focus-visible:underline',
+						dim && 'text-haze'
+					]}
 					title={noteHint ? `${info.name} · ${noteHint}` : info.name}
 					aria-haspopup="dialog"
 					aria-label="{info.name}: mute, block or report"
@@ -259,7 +262,10 @@
 						></span>{/if}{info.name}
 				</button>
 			{:else}
-				<div class={['name truncate text-shadow-ink', me && 'text-gold']} title={info.name}>
+				<div
+					class={['name truncate text-shadow-ink', dim ? 'text-haze' : me && 'text-gold']}
+					title={info.name}
+				>
 					{#if parts}{#each parts as part, i (i)}{#if part.pod}{part.text}{:else}<span
 									class={part.house ? 'hidden' : 'phone:hidden'}
 								>
@@ -269,7 +275,8 @@
 			{/if}
 			<div
 				class={[
-					'stack flex items-center gap-3 text-gold-light text-shadow-ink',
+					'stack flex items-center gap-3 text-shadow-ink',
+					dim ? 'text-haze' : 'text-gold-light',
 					!me && 'phone:justify-center phone:gap-2'
 				]}
 			>

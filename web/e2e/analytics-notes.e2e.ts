@@ -133,11 +133,29 @@ test('guest saves private color tag and note with zero seat shift, visible in re
 	const bobName = await nameOf(bob);
 
 	// Play until Bob has finished a hand at this table so Hand Replay includes Bob, then sit out.
+	// Throttle, deduplicate and latch the poll so two concurrent playUntil loops never trip
+	// /api/hands rate limits (429 Too Many Requests) on slower CI engines.
+	let bobDone = false;
+	let lastPoll = 0;
+	let inflight: Promise<boolean> | null = null;
 	const bobFinishedHand = async () => {
-		const res = await bob.request.get('/api/hands');
-		if (!res.ok()) return false;
-		const data = (await res.json()) as { hands: { table_id: string }[] };
-		return data.hands.some((h) => h.table_id === tableId);
+		if (bobDone) return true;
+		if (inflight) return inflight;
+		const now = Date.now();
+		if (now - lastPoll < 500) return false;
+		lastPoll = now;
+		inflight = bob.request
+			.get('/api/hands')
+			.then(async (res) => {
+				if (!res.ok()) return false;
+				const data = (await res.json()) as { hands: { table_id: string }[] };
+				if (data.hands.some((h) => h.table_id === tableId)) bobDone = true;
+				return bobDone;
+			})
+			.finally(() => {
+				inflight = null;
+			});
+		return inflight;
 	};
 	await Promise.all([
 		playUntil(page, bobFinishedHand, 60_000),
