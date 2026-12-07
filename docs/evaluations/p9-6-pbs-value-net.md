@@ -155,3 +155,71 @@ nice -n 19 $T/pbs-value generate $B --out valid-s1-head-it1000.pbs --deals 300 -
 ```
 
 The other networks differ only in `--hidden`, `--weighting`, `--huber` and their data files (the table). The networks, samples and reports are kept in `artifacts/pbs/` (and `artifacts/pbs/p96b/`), not committed; the JSON's `run11` entry has their hashes and every `eval` report.
+
+## 9. Converged 500-iteration river targets & first flop-leaf PBS value net on `hu-m2-s0-3500m` (2026-12-07, Wave 6)
+
+Items (2) and (3) of §8 (`P9.6` / `P17.3`): (a) generating 500-iteration river CFR+ ground-truth and training targets to measure both the 200-iteration net and fresh 500-iteration nets against converged river values, and (b) generating the first flop-leaf PBS targets (`pbs-value generate --street flop` using `TurnSolve::new_with_value_net` over 4 sampled turn cards per flop), training compact flop PBS value nets (`rivermind-pbs-flop-value-1`), and measuring both in real-time search (`search-match --turn --value-net` and `blueprint evaluate --level flop-search --value-net`).
+
+### Data (`hu-m2-s0-3500m`, 50/100/200 bb, `--perturb 1`, 4 threads, `nice -n 19`)
+
+| Set | Street | Seed | Deals | Solve settings | Samples | Wall time | SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `hu-m2-valid-s1-it500.pbs` (held out) | River | 1 | 1,000 | 500 CFR+ iters | 646 | 131.3 s | `2926cec1…422df35b` |
+| `hu-m2-r500-train-s10.pbs` (train) | River | 10 | 4,000 | 500 CFR+ iters | 2,308 | 577.7 s | `fc680233…dd55cec6` |
+| `hu-m2-flop-valid-s31.pbs` (held out) | Flop | 31 | 150 | 4 turn cards × 60 iters (`net4s` leaves) | 124 | 135.1 s | `3283ade4…9cb5e5b3` |
+| `hu-m2-flop-train-s30.pbs` (train) | Flop | 30 | 500 | 4 turn cards × 60 iters (`net4s` leaves) | 390 | 293.4 s | `bd93e7a9…86d5f953` |
+
+### Held-out value accuracy (`pbs-value eval`)
+
+**River PBSs — measured on 500-iteration ground truth (`hu-m2-valid-s1-it500.pbs`, 646 samples):**
+
+| Network | Training data | Train / valid loss | Per-hand MAE (pots) | Sample mean (pots) | Game-value MAE (pots) | Query (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Check-down baseline | — | — | `0.1525` | `0.1458` | `0.0650` | — |
+| §8 `256×4`, share, h05 (`f038791a…`) | 75,902 (200-iter `s0`) | `0.00068` / `0.00082` | **`0.0411`** | **`0.0388`** | **`0.0102`** | `0.90` |
+| `256×3`, share, h05 (`299df384…`) | 2,308 (500-iter `s10`) | `0.00079` / `0.00267` | `0.0634` | `0.0693` | `0.0255` | `0.35` |
+| `128×2`, share, h05, wd `2e-4` (`bbfc6c98…`) | 2,308 (500-iter `s10`) | `0.00225` / `0.00313` | `0.0773` | `0.0788` | `0.0259` | `0.25` |
+| Target-bin floor (500-iter) | — | — | `0.0109` | — | — | — |
+
+Key findings on river targets:
+1. Against converged 500-iteration ground truth, §8's 75,902-sample `256×4` net drops from `0.0432` → **`0.0411` per-hand MAE** (`0.0388` sample mean) and cuts game-value MAE nearly in half (`0.0187` → **`0.0102` pots**), confirming it averaged out most of the 200-iteration target noise.
+2. Per sample, 500-iteration targets are substantially cleaner: 2,308 pure 500-iteration samples beat §3's 8,674 200-iteration samples (`0.0634` vs `0.077`), and on turn-carried held-out PBSs (`hu-m2-turn-valid-s21.pbs`, 1,801 samples) `256×3` reaches `0.0506` per-hand / `0.0255` game-value MAE. However, 2,308 samples alone is still strongly data-bound (3.4× train/valid loss gap); scaling 500-iteration river generation to ≥30k–50k samples is needed to beat the 75k-sample 200-iteration net.
+
+**Flop PBSs — measured on held-out flop PBSs (`hu-m2-flop-valid-s31.pbs`, 124 samples):**
+
+| Network | Parameters | Train / valid loss | Per-hand MAE (pots) | Sample mean (pots) | Game-value MAE (pots) | Query (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Check-down baseline | — | — | `0.2462` | `0.2469` | `0.0999` | — |
+| **`128×2`, share, h05, wd `2e-4` (`38332419…`)** | **33,600** | `0.0053` / `0.0068` | **`0.2169`** | **`0.2079`** | **`0.0690`** | `4.74` |
+| `256×2`, share, h05, wd `2e-4` (`d3925a66…`) | 99,904 | `0.0028` / `0.0076` | `0.2319` | `0.2125` | `0.0718` | `4.31` |
+| Flop target-bin floor | — | — | `0.1304` | — | — | — |
+
+The first flop PBS value net (`128×2`) cuts game-value MAE by **30.9%** (`0.0999` → `0.0690` pots) and beats check-down on per-hand MAE (`0.2169` vs `0.2462`), while exposing a key architectural limit: the flop target-bin floor itself is `0.1304` pots (12× higher than river's `0.0109`), because 32 static equity bins collapse made hands and high-equity flush/straight draws into the same bin. Future `P9.6`/`P17.3` flop net iterations should add draw/potential features (or potential-aware EMD bucket histograms) alongside larger flop sample sets before attempting a full multi-street promotion gate.
+
+### In search: paired turn-search and flop-search pilots (`hu-m2-s0-3500m`, 100 bb, seed 0)
+
+| Match | Deals | Result (bb/100) | 95% interval | Latency / notes |
+| --- | --- | --- | --- | --- |
+| `search-match --turn --control turn --control-carry both --value-net hu-m2-net-r500-256x3-share-h05.json` | 400 | Paired **`+58.70`** (vs BP `+58.82`) | `−6.00 to +123.40` (vs BP `−12.87 to +130.51`) | 367 turn searches: p50 `717.7 ms`, p95 `910.0 ms`, max `1,371.1 ms`; 280 river: p95 `649.2 ms`; 0 fallbacks / 0 timeouts |
+| `blueprint evaluate --level flop-search --value-net hu-m2-flop-net-128x2-wd.json` vs `hu-m2-s0-3500m` blueprint | 40 | **`+121.25`** | `+27.44 to +215.06` | BTN `+115.20`, BB `+127.30`, 100.0% trained |
+| `blueprint evaluate --level flop-search --value-net hu-m2-flop-net-128x2-wd.json` vs `flop-search` (continuations) | 40 | **`+267.02`** | `−15.10 to +549.15` | BTN `+472.38`, BB `+61.67`, 100.0% trained |
+
+Both pilots are positive and verify the end-to-end 500-iteration river + flop PBS training, evaluation, and `--value-net` CLI pipeline (`search-match` + `blueprint evaluate --level flop-search --value-net`), while remaining small-sample pilots (not yet gated for live serving).
+
+### Reproduce §9
+
+```sh
+B=artifacts/models/hu-m2-s0-3500m/bundle
+T=crates/target/release
+nice -n 19 $T/pbs-value generate $B --out artifacts/pbs/hu-m2-valid-s1-it500.pbs --deals 1000 --seed 1 --threads 4 --iterations 500 --perturb 1
+nice -n 19 $T/pbs-value generate $B --out artifacts/pbs/hu-m2-r500-train-s10.pbs --deals 4000 --seed 10 --threads 4 --iterations 500 --perturb 1
+nice -n 19 $T/pbs-value train artifacts/pbs/hu-m2-r500-train-s10.pbs --valid artifacts/pbs/hu-m2-valid-s1-it500.pbs --out artifacts/pbs/hu-m2-net-r500-256x3-share-h05.json --hidden 256,256,256 --epochs 120 --weighting share --huber 0.05
+$T/pbs-value eval artifacts/pbs/hu-m2-net-256x4-share-h05.json artifacts/pbs/hu-m2-valid-s1-it500.pbs
+$T/pbs-value eval artifacts/pbs/hu-m2-net-r500-256x3-share-h05.json artifacts/pbs/hu-m2-valid-s1-it500.pbs
+nice -n 19 $T/pbs-value generate $B --street flop --out artifacts/pbs/hu-m2-flop-valid-s31.pbs --deals 150 --seed 31 --threads 4 --turn-cards 4 --turn-iterations 60 --turn-net artifacts/pbs/hu-m2-net-256x4-share-h05.json --perturb 1
+nice -n 19 $T/pbs-value generate $B --street flop --out artifacts/pbs/hu-m2-flop-train-s30.pbs --deals 500 --seed 30 --threads 4 --turn-cards 4 --turn-iterations 60 --turn-net artifacts/pbs/hu-m2-net-256x4-share-h05.json --perturb 1
+nice -n 19 $T/pbs-value train artifacts/pbs/hu-m2-flop-train-s30.pbs --valid artifacts/pbs/hu-m2-flop-valid-s31.pbs --out artifacts/pbs/hu-m2-flop-net-128x2-wd.json --hidden 128,128 --epochs 120 --weighting share --huber 0.05 --weight-decay 0.0002
+$T/pbs-value eval artifacts/pbs/hu-m2-flop-net-128x2-wd.json artifacts/pbs/hu-m2-flop-valid-s31.pbs
+nice -n 19 $T/search-match $B --deals 400 --seed 0 --threads 4 --turn --control turn --control-carry both --value-net artifacts/pbs/hu-m2-net-r500-256x3-share-h05.json
+nice -n 19 $T/blueprint evaluate $B --name hu-m2-flop-net-vs-bp-40 --out artifacts/pbs --deals 40 --seed 0 --threads 4 --against bundle:$B@100 --against flop-search:$B@100 --level flop-search --value-net artifacts/pbs/hu-m2-flop-net-128x2-wd.json
+```
