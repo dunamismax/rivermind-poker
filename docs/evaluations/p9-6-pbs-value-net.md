@@ -311,3 +311,41 @@ nice -n 19 $T/search-match $B --deals 1000 --seed 0 --threads 8 --turn --control
 nice -n 19 $T/blueprint lbr $B --level turn-search --value-net $RNET --name hu-m2-turn-search-r500-15k-lbr-1000 --out artifacts/pbs --deals 1000 --seed 0 --threads 8
 nice -n 19 $T/blueprint evaluate $B --level flop-search --value-net $FNET --name hu-m2-flop-v2-vs-bp-100 --out artifacts/pbs --deals 100 --seed 0 --threads 8 --against bundle:$B@100 --against flop-search:$B@100
 ```
+
+---
+
+## 11. Higher-power `turn-search --value-net` evaluation on `hu-m2-s0-3500m` (2026-12-07, Wave 8)
+
+Higher-power evaluation of §10's converged 15,354-sample 500-iteration river PBS value network (`artifacts/pbs/hu-m2-net-r500-15k-256x4-wd.json`, `231,488` parameters, SHA-256 `8ba38775e8948dbe4cbd87499bd8ac7823767437a42cae3399262d1be4dff2e6`, `0.0340` pots held-out per-hand MAE) wired into heads-up `turn-search` (`100` turn DCFR iters, `3` rivers/iter, `carry both`, `400` river CFR+ iters) on the live heads-up champion `hu-m2-s0-3500m` (`100 bb`, `seed 0`, `8` threads, `nice -n 19`, host load average `3.2–4.3`).
+
+### Results
+
+| Evaluation | Deals (Hands) | Plain bb/100 (95% CI) | AIVAT / Paired bb/100 (95% CI) | Latency & notes |
+| --- | ---: | ---: | ---: | --- |
+| **`blueprint lbr --level turn-search --value-net`** | **4,000 (8,000)** | **`+35.86`** (`−5.83 to +77.56`) | — (BTN `+11.06`, BB `+60.66`) | **`−71.25 bb/100` (−66.5%) below `hu-m2` blueprint LBR (`+107.11`, `+88.00..+126.21`, non-overlapping 95% CIs!)** and `−33.15` (−48.0%) below live river-search LBR (`+69.01`, `+50.66..+87.37`); `10.7%` showdowns, `100.0%` trained, `1,335.8 s` |
+| **`search-match --turn --control river --value-net`** vs `hu-m2-s0-3500m` blueprint *(paired vs live river search)* | **4,000 (8,000)** | **`+7.51`** (`−14.52 to +29.55`; BTN `+12.80`, BB `+2.23`) | Paired vs river search: **`−1.13`** (`−21.62 to +19.36`) | `4,038` turn searches: mean `1,071.5 ms`, p50 `949.2 ms`, **p95 `1,930.8 ms`**, max `5,243.6 ms`; `2,873` river searches (`2,873` carried): mean `555.0 ms`, p50 `535.6 ms`, p95 `1,135.6 ms`, max `3,991.0 ms`; `0` fallbacks / `0` timeouts; `958.3 s` |
+| `blueprint evaluate --aivat --level turn-search --value-net` vs **`heuristic` (Easy)** | 1,000 (2,000) | `+63.35` (`−9.40 to +136.11`) | **AIVAT `+77.73`** (`+15.41 to +140.05`, `73.4%` var) | BTN `+77.81`, BB `+48.90`, `100.0%` trained (vs live river search 50k AIVAT `+80.91`) |
+| `blueprint evaluate --aivat --level turn-search --value-net` vs **`calling_station`** | 1,000 (2,000) | `+143.14` (`+71.55 to +214.73`) | **AIVAT `+174.53`** (`+109.99 to +239.07`, `81.3%` var) | BTN `+135.33`, BB `+150.95`, `100.0%` trained (below live river search 50k AIVAT `+247.31` — see honest note below) |
+| `blueprint evaluate --aivat --level turn-search --value-net` vs **`hu-m2-s0-3500m` blueprint** | 1,000 (2,000) | `+30.39` (`−12.71 to +73.49`) | **AIVAT `+29.67`** (`−6.45 to +65.78`, `70.2%` var) | Exact match with §10's 1,000-deal `search-match` vs blueprint (`+30.39`); `691.0 s` across all 3 matchups |
+
+**LBR convergence across the 4,000-deal stream (seed 0):** `1,000` deals `+28.27 (−49.96..+106.49)` → `2,000` deals `+3.75 (−57.19..+64.69)` → `3,000` deals `+21.01 (−28.20..+70.22)` → **`4,000` deals `+35.86 (−5.83..+77.56)`**.
+
+### Honest reading (D-7)
+
+1. **Decisive exploitability drop:** At 4,000 deals (8,000 hands), `turn-search --value-net` cuts LBR exploitability by **`−71.25 bb/100` (−66.5%)** below the `hu-m2-s0-3500m` blueprint (`+35.86`, upper bound `+77.56` strictly below the blueprint's lower bound `+88.00`) and cuts the point estimate nearly in half relative to live river search (`+69.01`, `−33.15 bb/100`), confirming that the Wave 7 `+28.27` pilot was a real structural exploitability reduction rather than a 1,000-deal fluke.
+2. **Not yet a statistically proven head-to-head upgrade over live river search:** Over 4,000 paired deals, `turn-search --value-net` plays live river search to a statistical draw (`−1.13 bb/100`, `−21.62 to +19.36`) and sits at `+7.51` (`−14.52 to +29.55`) vs the blueprint alone (still wide at 4,000 deals without AIVAT). Furthermore, its 1,000-deal AIVAT win rate against `calling_station` (`+174.53`, `+109.99 to +239.07`) trails live river search's 50k AIVAT (`+247.31`, `+236.41 to +258.20`) — likely reflecting `search-turn`'s narrower 2-size turn abstraction (`1/2`, `1×` pot) leaving value bets on the table against a pure station, which warrants testing `--turn-sizes search-turn-wide` and higher deal counts before promotion.
+3. **Latency & next gate steps:** On this Mac at 8 threads, turn search hit `p50 = 949.2 ms` / `p95 = 1,930.8 ms` (`max = 5,243.6 ms`, `0` timeouts with no time limit). Full `P9.6`/`P17.3` promotion still requires: (a) a 10k–20k AIVAT duplicate gate + 10k–20k LBR + Slumbot/GTO Wizard 200 bb runs (including a `search-turn-wide` / Calling Station check), (b) scaling Flop PBS v2 training data from `1,388` toward `>=15k` stratified samples, and (c) verifying `p95 <= 2.0 s` on `ubuntu-vm` before wiring into `serve.rs` and `rivermind-node`.
+
+All raw JSON outputs (`hu-m2-match-r500-15k-vs-river-4000.json` SHA-256 `86832f4a…`, `hu-m2-turn-search-r500-15k-lbr-4000.json` SHA-256 `84f41520…`, `hu-m2-turn-search-r500-15k-eval-1000.json` SHA-256 `e9252e72…`) are archived in [`p9-6-pbs-value-net.json`](p9-6-pbs-value-net.json) under `wave8_section11` and synthesized in [`docs/rivermind-ai-technical-report.md`](../rivermind-ai-technical-report.md).
+
+### Reproduce §11
+
+```sh
+B=artifacts/models/hu-m2-s0-3500m/bundle
+T=crates/target/release
+RNET=artifacts/pbs/hu-m2-net-r500-15k-256x4-wd.json
+
+nice -n 19 $T/search-match $B --deals 4000 --seed 0 --threads 8 --turn --control river --value-net $RNET --out artifacts/pbs/hu-m2-match-r500-15k-vs-river-4000.json
+nice -n 19 $T/blueprint lbr $B --name hu-m2-turn-search-r500-15k-lbr-4000 --out artifacts/pbs --deals 4000 --seed 0 --stack 100 --samples 1000 --size 1/2 --size 1 --level turn-search --value-net $RNET --threads 8
+nice -n 19 $T/blueprint evaluate $B --name hu-m2-turn-search-r500-15k-eval-1000 --out artifacts/pbs --deals 1000 --seed 0 --against heuristic@100 --against calling_station@100 --against bundle:$B@100 --level turn-search --value-net $RNET --aivat --threads 8
+```
