@@ -3,8 +3,8 @@
 // moves itself; none of them waits for real time, except the two that check
 // the system clock.
 import { describe, expect, it } from 'vitest';
-import { PythonRandom } from '../bots/mt.ts';
-import { CallingStationPolicy } from '../bots/policies.ts';
+import { CallingStationPolicy } from '../bots/champions.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { Action, legalActions, STREET_LABELS } from '../engine/state.ts';
 import { ManualClock, Signal, SystemClock } from './clock.ts';
 import { TableManager } from './runner.ts';

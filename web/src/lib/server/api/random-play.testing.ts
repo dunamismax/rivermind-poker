@@ -9,7 +9,7 @@
 // people won from the bots.
 import { expect } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { legalActions, options } from '../engine/state.ts';
 import type { Listener, TableRunner } from '../table/runner.ts';
 import { TableError } from '../table/table.ts';

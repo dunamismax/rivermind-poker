@@ -33,14 +33,38 @@ jobs:
         run: node .github/ci-changes.mjs "${BASE:-none}" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
       - run: node --test .github/ci-changes.test.mjs deploy/ci-status.test.mjs ios/appstore.test.mjs
 
+  # Build the Linux Rust addon (rivermind.node) and bots-reference once (P17.1,
+  # D-32(4)) so both `web` and all 6 parallel `e2e` browser jobs download it in
+  # a second instead of compiling Rust 7 times.
+  native-linux:
+    needs: changes
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build rivermind.node and bots-reference
+        working-directory: crates
+        run: |
+          cargo build --locked --release -p rivermind-node
+          cargo build --locked --release --bin bots-reference
+          mkdir -p "$RUNNER_TEMP/native"
+          cp target/release/librivermind_node.so "$RUNNER_TEMP/native/rivermind.node"
+          cp target/release/bots-reference "$RUNNER_TEMP/native/bots-reference"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rivermind-native-linux
+          path: ${{ runner.temp }}/native/
+          retention-days: 1
+
   # The SvelteKit app and the TypeScript table server, the quick job a deploy
   # relies on (P6A.17): types, lint, unit and database tests, the parity checks
-  # against the Rust engine's and bots' references (P9.3c), and the
+  # against the Rust engine's and bots' references (P9.3c, P17.1), and the
   # production build, which is what deploy/update.sh would otherwise run again
   # on the host (all but engine:parity, which needs Rust). Its browsers, voice
   # and the app are the jobs after it.
   web:
-    needs: changes
+    needs: [changes, native-linux]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -80,31 +104,31 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm lint
-      # The Rust addon that maps serving-bundle files (P9.3a), built with cargo
-      # as the deploy builds it, so Vitest and bots:parity load every bundle
-      # through it, as the live server does.
-      - run: pnpm native "$RUNNER_TEMP/native/rivermind.node"
+      # The Rust addon (rivermind.node) and bots-reference built once by native-linux (P17.1).
+      - uses: actions/download-artifact@v8
+        with:
+          name: rivermind-native-linux
+          path: ${{ runner.temp }}/native
+      - run: chmod +x "$RUNNER_TEMP/native/bots-reference"
       - run: pnpm test
         env:
           RIVERMIND_NATIVE: ${{ runner.temp }}/native/rivermind.node
+          RIVERMIND_BOTS_REFERENCE: ${{ runner.temp }}/native/bots-reference
       # The TypeScript engine against the Rust reference (P9.3c): 5,000 fuzzed
       # hands (625 at each of 2 to 9 seats) byte for byte, and evaluator samples.
       - run: pnpm engine:parity
-      # The TypeScript bots against the Rust reference (P9.3c): 2,000 hands of
-      # the simple bots on fuzz deals, then 2,000 decisions of each blueprint and
-      # of Medium, and bucket lookups, on synthetic heads-up, six-seat and
-      # nine-seat models (the real trees, random strategies and tables), and 300
-      # decisions of the searching heads-up bot through the addon (P5.8).
+      # The Node-to-Rust bot wrappers against bots-reference (P9.3c, P17.1).
       - run: pnpm bots:parity
         env:
           RIVERMIND_NATIVE: ${{ runner.temp }}/native/rivermind.node
+          RIVERMIND_BOTS_REFERENCE: ${{ runner.temp }}/native/bots-reference
       - run: pnpm build
 
   # Playwright against the built Node server serving the tables itself, as the
   # live site does: one job per project, side by side, each with its own build
   # (seconds) and, for the P5.9 journey, its own PostgreSQL.
   e2e:
-    needs: changes
+    needs: [changes, native-linux]
     if: needs.changes.outputs.e2e == 'true'
     name: e2e (${{ matrix.project }})
     runs-on: ubuntu-latest
@@ -145,12 +169,19 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: rivermind-native-linux
+          path: ${{ runner.temp }}/native
+      - run: chmod +x "$RUNNER_TEMP/native/bots-reference"
       - run: pnpm exec playwright install --with-deps "${PROJECT%-phone}"
         env:
           PROJECT: ${{ matrix.project }}
       - run: pnpm e2e --project "$PROJECT"
         env:
           PROJECT: ${{ matrix.project }}
+          RIVERMIND_NATIVE: ${{ runner.temp }}/native/rivermind.node
+          RIVERMIND_BOTS_REFERENCE: ${{ runner.temp }}/native/bots-reference
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -251,6 +282,8 @@ jobs:
         working-directory: web
       - run: pnpm build
         working-directory: web
+      - run: pnpm native
+        working-directory: web
       - name: Start PostgreSQL 18
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -301,6 +334,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: web
       - run: pnpm build
+        working-directory: web
+      - run: pnpm native
         working-directory: web
       - run: ios/test.sh app
       - if: failure()

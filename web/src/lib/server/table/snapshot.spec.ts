@@ -4,7 +4,7 @@
 // they would have there.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { FormatError, handRecord, type JsonObject } from '../engine/history.ts';
 import { Action, legalActions, options, type ActionKind } from '../engine/state.ts';
 import { FORMAT, tableFromDict, tableToDict } from './snapshot.ts';

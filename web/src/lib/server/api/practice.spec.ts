@@ -7,7 +7,7 @@
 // abandoned one closes when the server needs room.
 import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { CallingStationPolicy, HeuristicPolicy } from '../bots/policies.ts';
+import { CallingStationPolicy, HeuristicPolicy } from '../bots/champions.ts';
 import { PRACTICE_STACK, Site } from './site.ts';
 import { PRACTICE_FULL, PRACTICE_IDLE_SECONDS, TABLES_FULL } from './tables.ts';
 import {

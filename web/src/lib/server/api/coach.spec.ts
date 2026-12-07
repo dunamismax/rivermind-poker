@@ -12,21 +12,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { ChampionPolicy, HARD, loadChampion } from '../bots/champions.ts';
-import { defaultBots } from '../bots/policies.ts';
+import { ChampionPolicy, defaultBots, HARD, loadChampion } from '../bots/champions.ts';
 import { writeChampion } from '../bots/testing.ts';
-import { compileTree } from '../bots/tree.ts';
 import { describeChampion } from './runtime.ts';
 import { DEFAULT_LIMITS } from './safety.ts';
 import { Player, TestServer, type TableMessage } from './tables.testing.ts';
 
-const trees = [compileTree(50), compileTree(100)];
 let modelsDir: string;
 let hardPolicy: ChampionPolicy;
 
 beforeAll(() => {
 	modelsDir = mkdtempSync(join(tmpdir(), 'rivermind-api-coach-'));
-	const { champion } = writeChampion(modelsDir, trees, { name: 'hu-coach-test' });
+	const { champion } = writeChampion(modelsDir, {
+		name: 'hu-coach-test',
+		abstraction: 'hu-m1',
+		depths: [50, 100],
+		seed: 0
+	});
 	const bundle = loadChampion(modelsDir, champion);
 	hardPolicy = new ChampionPolicy(champion, bundle);
 });

@@ -65,6 +65,13 @@ if [ -z "${RIVERMIND_SERVER:-}" ]; then
 		echo "web/build is missing: run pnpm build in web/ first" >&2
 		exit 1
 	fi
+	if [ -z "${RIVERMIND_NATIVE:-}" ] &&
+		[ ! -f "$root/web/build/native/rivermind.node" ] &&
+		[ ! -f "$root/crates/target/release/librivermind_node.dylib" ] &&
+		[ ! -f "$root/crates/target/debug/librivermind_node.dylib" ]; then
+		echo "rivermind.node is missing: run pnpm native in web/ first" >&2
+		exit 1
+	fi
 	if curl -s -o /dev/null "http://127.0.0.1:$port/"; then
 		echo "something already answers on 127.0.0.1:$port; set RIVERMIND_TEST_PORT" >&2
 		exit 1

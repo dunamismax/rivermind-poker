@@ -9,7 +9,7 @@
 import { and, eq } from 'drizzle-orm';
 import { DECK_SIZE } from '../../engine/cards.ts';
 import type * as p from '../../protocol-v2.ts';
-import { chenScore } from '../bots/policies.ts';
+import { chenScore } from '../bots/rng.ts';
 import type { Database } from '../db/index.ts';
 import { drillProgress } from '../db/schema.ts';
 import { historyFromDict } from '../engine/history.ts';

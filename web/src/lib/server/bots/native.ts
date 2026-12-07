@@ -1,19 +1,18 @@
-// The Rust addon (P9.3a, `crates/rivermind-node`): serving-bundle files mapped,
-// and (P5.8) the Rust core's searching heads-up bot.
+// The Rust addon (P9.3a, P17.1, `crates/rivermind-node`): unified bot serving
+// (`ServedBot`), strategy coaching (`ServedCoach`), real-time HU & multiway
+// search, `RiverMind Lifelike`, `feltprep-engine` postflop solving, and
+// memory-mapped bundle files.
 //
-// With RIVERMIND_NATIVE naming the built addon (`pnpm native` writes
-// build/native/rivermind.node), `loadBundle` maps every bundle file
-// copy-on-write instead of reading it into memory of the server's own: the
-// pages are the page cache's, shared by the live server, a release candidate
-// and the next restart, and the bots read the same bytes through the same
-// typed arrays. Without it (tests, `pnpm dev`) files are read as before. When
-// it is set the addon must load: a server that was told to map never quietly
-// reads instead.
-//
-// The same addon carries the searching bot (`search.ts`): `searchOpen` makes
-// one table's bot, `searchAct` decides on a thread of the addon's own and
-// settles a promise with its answer, and `searchNewHand` starts a hand. The
-// requests and answers are JSON (`crates/rivermind-core/src/serve.rs`).
+// `resolveNativePath` looks up `RIVERMIND_NATIVE` first (failing loudly if an
+// explicit non-empty path cannot load, and returning null if explicitly set to
+// `""`). When `RIVERMIND_NATIVE` is unset, it auto-discovers the compiled Rust
+// addon in standard local paths (`web/build/native/rivermind.node`,
+// `../crates/target/release/librivermind_node.{dylib,so}`,
+// `../crates/target/debug/librivermind_node.{dylib,so}`) so Vitest, Playwright,
+// `pnpm visual`, `ios/test.sh`, and `node build/start.js` find it automatically.
+
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 export type MapFile = (path: string) => ArrayBuffer;
 
@@ -309,6 +308,69 @@ export interface NativeAddon
 
 let loaded: { path: string; addon: Partial<NativeAddon> } | null = null;
 
+function nativeLibraryName(): string | null {
+	if (process.platform === 'darwin') return 'librivermind_node.dylib';
+	if (process.platform === 'linux') return 'librivermind_node.so';
+	return null;
+}
+
+/**
+ * Resolve the path to `rivermind.node`:
+ * 1. If `RIVERMIND_NATIVE` is present in `env`: non-empty returns that exact
+ *    path (and `load()` fails loudly if invalid); empty string `""` explicitly
+ *    disables native lookup and returns `null`.
+ * 2. Otherwise, auto-discovers standard local build outputs:
+ *    - `web/build/native/rivermind.node` (or `<build>/native/rivermind.node`)
+ *    - `crates/target/release/librivermind_node.{dylib,so}`
+ *    - `crates/target/debug/librivermind_node.{dylib,so}`
+ */
+export function resolveNativePath(env: NodeJS.ProcessEnv = process.env): string | null {
+	if (env.RIVERMIND_NATIVE !== undefined) {
+		const explicit = env.RIVERMIND_NATIVE;
+		return explicit ? explicit : null;
+	}
+	const roots: string[] = [];
+	const seenRoots = new Set<string>();
+	const addAncestors = (start: string) => {
+		let cur = resolve(start);
+		for (let i = 0; i < 6; i++) {
+			if (!seenRoots.has(cur)) {
+				seenRoots.add(cur);
+				roots.push(cur);
+			}
+			const parent = dirname(cur);
+			if (parent === cur) break;
+			cur = parent;
+		}
+	};
+	addAncestors(process.cwd());
+	if (typeof import.meta.dirname === 'string') {
+		addAncestors(import.meta.dirname);
+	}
+
+	const candidates: string[] = [];
+	const lib = nativeLibraryName();
+	// 1. Prefer packaged build/native/rivermind.node first.
+	for (const root of roots) {
+		candidates.push(join(root, 'native', 'rivermind.node'));
+		candidates.push(join(root, 'build', 'native', 'rivermind.node'));
+		candidates.push(join(root, 'web', 'build', 'native', 'rivermind.node'));
+	}
+	// 2. Fall back to Cargo release, then debug target outputs.
+	if (lib !== null) {
+		for (const profile of ['release', 'debug'] as const) {
+			for (const root of roots) {
+				candidates.push(join(root, 'crates', 'target', profile, lib));
+				candidates.push(join(root, 'target', profile, lib));
+			}
+		}
+	}
+	for (const candidate of candidates) {
+		if (existsSync(candidate)) return candidate;
+	}
+	return null;
+}
+
 function load(path: string): Partial<NativeAddon> {
 	if (loaded?.path === path) return loaded.addon;
 	const module = { exports: {} as Partial<NativeAddon> };
@@ -326,16 +388,16 @@ function load(path: string): Partial<NativeAddon> {
 	return module.exports;
 }
 
-/** The addon's `map`, or null when RIVERMIND_NATIVE is unset. */
+/** The addon's `map`, or null when no addon is available. */
 export function nativeMap(env: NodeJS.ProcessEnv = process.env): MapFile | null {
-	const path = env.RIVERMIND_NATIVE;
+	const path = resolveNativePath(env);
 	if (!path) return null;
 	return load(path).map as MapFile;
 }
 
-/** The addon's searching bot, or null when RIVERMIND_NATIVE is unset. */
+/** The addon's searching bot, or null when no addon is available. */
 export function nativeSearch(env: NodeJS.ProcessEnv = process.env): NativeSearch | null {
-	const path = env.RIVERMIND_NATIVE;
+	const path = resolveNativePath(env);
 	if (!path) return null;
 	const addon = load(path);
 	for (const name of ['searchOpen', 'searchDescribe', 'searchNewHand', 'searchAct'] as const) {
@@ -346,9 +408,9 @@ export function nativeSearch(env: NodeJS.ProcessEnv = process.env): NativeSearch
 	return addon as NativeSearch;
 }
 
-/** The addon's `RiverMind Lifelike` (`piKL`) bot, or null when RIVERMIND_NATIVE is unset. */
+/** The addon's `RiverMind Lifelike` (`piKL`) bot, or null when no addon is available. */
 export function nativeLifelike(env: NodeJS.ProcessEnv = process.env): NativeLifelike | null {
-	const path = env.RIVERMIND_NATIVE;
+	const path = resolveNativePath(env);
 	if (!path) return null;
 	const addon = load(path);
 	for (const name of [
@@ -364,11 +426,11 @@ export function nativeLifelike(env: NodeJS.ProcessEnv = process.env): NativeLife
 	return addon as NativeLifelike;
 }
 
-/** The addon's multiway searching bot (P9.14), or null when RIVERMIND_NATIVE is unset. */
+/** The addon's multiway searching bot (P9.14), or null when no addon is available. */
 export function nativeMultiwaySearch(
 	env: NodeJS.ProcessEnv = process.env
 ): NativeMultiwaySearch | null {
-	const path = env.RIVERMIND_NATIVE;
+	const path = resolveNativePath(env);
 	if (!path) return null;
 	const addon = load(path);
 	for (const name of [
@@ -388,10 +450,10 @@ export function nativeMultiwaySearch(
 
 /**
  * The addon's unified `ServedBot` (P17.1 / P17.2, supporting `TournamentContext` ICM),
- * or null when RIVERMIND_NATIVE is unset or an older addon build lacks these exports.
+ * or null when no addon is available or an older addon build lacks these exports.
  */
 export function nativeBot(env: NodeJS.ProcessEnv = process.env): NativeBot | null {
-	const path = env.RIVERMIND_NATIVE;
+	const path = resolveNativePath(env);
 	if (!path) return null;
 	let addon: Partial<NativeAddon>;
 	try {
@@ -405,12 +467,21 @@ export function nativeBot(env: NodeJS.ProcessEnv = process.env): NativeBot | nul
 	return addon as NativeBot;
 }
 
+/** Require unified Rust `ServedBot`, throwing a clear build hint when `rivermind.node` is absent. */
+export function requireNativeBot(env: NodeJS.ProcessEnv = process.env): NativeBot {
+	const addon = nativeBot(env);
+	if (addon !== null) return addon;
+	throw new Error(
+		'RiverMind bots require the Rust addon (rivermind.node). Run `pnpm native` in web/ or set RIVERMIND_NATIVE.'
+	);
+}
+
 /**
  * The addon's unified `ServedCoach` (P17.1), backed by the shared `Arc<ServingBundle>`
- * pool, or null when RIVERMIND_NATIVE is unset or an older addon build lacks these exports.
+ * pool, or null when no addon is available or an older addon build lacks these exports.
  */
 export function nativeCoach(env: NodeJS.ProcessEnv = process.env): NativeCoach | null {
-	const path = env.RIVERMIND_NATIVE;
+	const path = resolveNativePath(env);
 	if (!path) return null;
 	let addon: Partial<NativeAddon>;
 	try {
@@ -429,12 +500,21 @@ export function nativeCoach(env: NodeJS.ProcessEnv = process.env): NativeCoach |
 	return addon as NativeCoach;
 }
 
+/** Require unified Rust `ServedCoach`, throwing a clear build hint when `rivermind.node` is absent. */
+export function requireNativeCoach(env: NodeJS.ProcessEnv = process.env): NativeCoach {
+	const addon = nativeCoach(env);
+	if (addon !== null) return addon;
+	throw new Error(
+		'RiverMind Coach requires the Rust addon (rivermind.node). Run `pnpm native` in web/ or set RIVERMIND_NATIVE.'
+	);
+}
+
 /**
  * The addon's `feltprep-engine` postflop solver & hand-history parser (P15.3),
- * or null when RIVERMIND_NATIVE is unset or an older addon build lacks these exports.
+ * or null when no addon is available or an older addon build lacks these exports.
  */
 export function nativeCoachSolver(env: NodeJS.ProcessEnv = process.env): NativeCoachSolver | null {
-	const path = env.RIVERMIND_NATIVE;
+	const path = resolveNativePath(env);
 	if (!path) return null;
 	let addon: Partial<NativeAddon>;
 	try {

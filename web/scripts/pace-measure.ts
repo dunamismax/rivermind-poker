@@ -1,7 +1,7 @@
 // Measures the natural pace (P6A.16): how long a table of bots takes per hand and per
 // orbit at 2, 6 and 9 seats, before (flat 0.6 s and 3 s) and after (pace.ts), by
 // summing the waits a seeded table asks for. Run with `node scripts/pace-measure.ts`.
-import { defaultBots } from '../src/lib/server/bots/policies.ts';
+import { defaultBots } from '../src/lib/server/bots/champions.ts';
 import { ManualClock } from '../src/lib/server/table/clock.ts';
 import { NATURAL_BOT_PACE, NATURAL_HAND_PAUSE } from '../src/lib/server/table/pace.ts';
 import { runnerOptions, TableManager } from '../src/lib/server/table/runner.ts';

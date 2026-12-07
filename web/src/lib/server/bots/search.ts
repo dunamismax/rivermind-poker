@@ -18,8 +18,7 @@
 
 import { Action, type ActionKind } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
-import type { Stats } from './blueprint.ts';
-import type { PythonRandom } from './mt.ts';
+import type { PythonRandom, Stats } from './rng.ts';
 import {
 	nativeMultiwaySearch,
 	nativeSearch,

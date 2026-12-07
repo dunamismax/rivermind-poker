@@ -1,14 +1,12 @@
-// The TypeScript side of the bots' differential tests (P4B.6): replays the
-// lines the Rust core's `bots-reference` writes (P9.3c) and reports the first
-// difference. scripts/bots-parity.ts drives it.
+// Differential replay harness for the Node-to-Rust (`rivermind-node`) bot
+// wrappers (P4B.6, P17.1, D-32(4)): replays lines from Rust's `bots-reference`
+// through the live TypeScript wrappers (`NativeSimpleBotPolicy`,
+// `NativeTournamentBot`, `SearchPolicy`) and compares hand records, action
+// probabilities, medium choices, and stats.
 
 import { dumps, handRecord, historyFromDict, type Json } from '../engine/history.ts';
 import { apply, isOver, startHand, type Action, type HandState } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';
-import type { Stats } from './blueprint.ts';
-import { STREETS, type CardTables } from './bundle.ts';
-import type { CoherentMediumPolicy } from './levels.ts';
-import { PythonRandom } from './mt.ts';
 import {
 	CallingStationPolicy,
 	HeuristicPolicy,
@@ -16,38 +14,38 @@ import {
 	MinBetPolicy,
 	RandomPolicy,
 	ShovePolicy,
-	type BotRandom,
-	type Policy
-} from './policies.ts';
-import { createHash } from 'node:crypto';
+	type NativeTournamentBot
+} from './champions.ts';
+import { requireNativeBot, type NativeBot } from './native.ts';
+import { PythonRandom, type BotRandom, type Policy, type Stats } from './rng.ts';
 
 const MAX_ACTIONS = 4_000;
 
-export function simpleBots(): Record<string, Policy> {
+export function simpleBots(addon: NativeBot = requireNativeBot()): Record<string, Policy> {
 	return {
-		random: new RandomPolicy(),
-		calling_station: new CallingStationPolicy(),
-		heuristic: new HeuristicPolicy(),
-		heuristic_v1: new HeuristicV1Policy(),
-		min_bettor: new MinBetPolicy(),
-		shover: new ShovePolicy()
+		random: new RandomPolicy(addon),
+		calling_station: new CallingStationPolicy(addon),
+		heuristic: new HeuristicPolicy(addon),
+		heuristic_v1: new HeuristicV1Policy(addon),
+		min_bettor: new MinBetPolicy(addon),
+		shover: new ShovePolicy(addon)
 	};
 }
 
 /** Play a hand to the end, each seat's bot drawing from the one `rng`. */
-export function play(
+export async function play(
 	state: HandState,
 	seats: readonly string[],
 	bots: Record<string, Policy>,
 	rng: BotRandom,
 	onAct?: (policy: Policy) => void
-): HandState {
+): Promise<HandState> {
 	let steps = 0;
 	while (!isOver(state)) {
 		const seat = state.toAct as number;
 		const policy = bots[seats[seat]];
 		if (!policy) throw new Error(`no bot named ${seats[seat]}`);
-		const action = policy.act(seatView(state, seat), rng);
+		const action = await policy.act(seatView(state, seat), rng);
 		onAct?.(policy);
 		state = apply(state, action);
 		if (++steps > MAX_ACTIONS) throw new Error('the hand did not end');
@@ -63,30 +61,65 @@ interface LineMeta {
 }
 
 export interface LineResult {
-	/** The record the TypeScript bots produced. */
+	/** The record the served bots produced. */
 	readonly record: string;
 	readonly probabilities: (number[] | null)[];
 	readonly stats: Stats;
 }
 
-/** A blueprint policy of either table size, as the replay reads it. */
-export interface TrainedPolicy extends Policy {
+/** A trained or searching bot wrapper as the replay reads it. */
+export interface AsyncTrainedPolicy {
 	readonly stats: Stats;
 	lastProbabilities: number[] | null;
+	lastStrong?: boolean | null;
 	newHand(): void;
+	act(view: ReturnType<typeof seatView>, rng: PythonRandom): Promise<Action>;
 }
 
-/** Play the deal of one reference line with the TypeScript bots. */
-export function replayLine(
+/** Wrap a `NativeTournamentBot` as an `AsyncTrainedPolicy` + `Policy`. */
+export function asTrainedPolicy(
+	name: string,
+	bot: NativeTournamentBot
+): AsyncTrainedPolicy & Policy {
+	return {
+		name,
+		get stats() {
+			return bot.stats;
+		},
+		get lastProbabilities() {
+			return bot.lastProbabilities;
+		},
+		set lastProbabilities(v: number[] | null) {
+			bot.lastProbabilities = v;
+		},
+		get lastStrong() {
+			return bot.lastStrong;
+		},
+		newHand() {
+			bot.newHand();
+		},
+		async act(view, rng = new PythonRandom(0n)) {
+			const action = await bot.act(view, rng, null);
+			if (action === null) throw new Error(`native bot ${name} is unavailable`);
+			return action;
+		}
+	};
+}
+
+const sortedStats = (stats: Stats): Stats =>
+	Object.fromEntries(Object.entries(stats).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Play the deal of one reference line with the served bots. */
+export async function replayLine(
 	meta: LineMeta,
 	record: Json,
 	bots: Record<string, Policy>,
-	blueprint?: TrainedPolicy
-): LineResult {
+	blueprint?: AsyncTrainedPolicy & Policy
+): Promise<LineResult> {
 	const history = historyFromDict(record);
 	const probabilities: (number[] | null)[] = [];
 	blueprint?.newHand();
-	const final = play(
+	const final = await play(
 		startHand(history.config, history.startingStacks, history.button, { deck: history.deck }),
 		meta.bots,
 		bots,
@@ -95,47 +128,41 @@ export function replayLine(
 			if (policy === blueprint) probabilities.push(blueprint.lastProbabilities);
 		}
 	);
-	const stats = blueprint
-		? Object.fromEntries(Object.entries(blueprint.stats).sort(([a], [b]) => (a < b ? -1 : 1)))
-		: {};
-	return { record: dumps(handRecord(final)), probabilities, stats };
+	return {
+		record: dumps(handRecord(final)),
+		probabilities,
+		stats: blueprint ? sortedStats(blueprint.stats) : {}
+	};
 }
-
-const sortedStats = (stats: Stats): Stats =>
-	Object.fromEntries(Object.entries(stats).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 export interface MediumLineResult extends LineResult {
 	/** Which bot RiverMind Medium chose at each of its decisions. */
 	readonly strong: (boolean | null)[];
 }
 
-/**
- * Play the deal of one `bots-reference medium` line: RiverMind Medium (`mixed`,
- * whose strong bot is `champion`) against the line's other bot, which may be
- * `blueprint`, a second copy of the champion, or Medium itself.
- */
-export function replayMediumLine(
+/** Play the deal of one `bots-reference medium` line through Rust `ServedBot`. */
+export async function replayMediumLine(
 	meta: LineMeta,
 	record: Json,
 	bots: Record<string, Policy>,
-	mixed: CoherentMediumPolicy,
-	champion: TrainedPolicy,
-	blueprint: TrainedPolicy
-): MediumLineResult {
+	mixed: AsyncTrainedPolicy & Policy,
+	blueprint: AsyncTrainedPolicy & Policy
+): Promise<MediumLineResult> {
 	const history = historyFromDict(record);
 	const probabilities: (number[] | null)[] = [];
 	const strong: (boolean | null)[] = [];
 	mixed.newHand();
 	blueprint.newHand();
-	const final = play(
+	const final = await play(
 		startHand(history.config, history.startingStacks, history.button, { deck: history.deck }),
 		meta.bots,
 		bots,
 		new PythonRandom(BigInt(meta.seed)),
 		(policy) => {
 			if (policy !== mixed) return;
-			strong.push(mixed.lastStrong);
-			probabilities.push(mixed.lastStrong ? champion.lastProbabilities : null);
+			const isStrong = mixed.lastStrong ?? null;
+			strong.push(isStrong);
+			probabilities.push(isStrong ? mixed.lastProbabilities : null);
 		}
 	);
 	return {
@@ -146,25 +173,13 @@ export function replayMediumLine(
 	};
 }
 
-/** A searching bot as the replay reads it (`search.ts`, played by the Rust addon). */
-export interface AsyncTrainedPolicy {
-	readonly stats: Stats;
-	lastProbabilities: number[] | null;
-	newHand(): void;
-	act(view: ReturnType<typeof seatView>, rng: PythonRandom): Promise<Action>;
-}
-
-/**
- * Play the deal of one `bots-reference search` line (P5.8): the searching
- * bot, `search`, against the line's other bot, the blueprint (`blueprint`) or
- * a simple one, every seat drawing from the line's one generator.
- */
+/** Play the deal of one `bots-reference search` line (P5.8) through `SearchPolicy`. */
 export async function replaySearchLine(
 	meta: LineMeta,
 	record: Json,
 	bots: Record<string, Policy>,
 	search: AsyncTrainedPolicy,
-	blueprint: TrainedPolicy
+	blueprint: AsyncTrainedPolicy & Policy
 ): Promise<LineResult> {
 	const history = historyFromDict(record);
 	const probabilities: (number[] | null)[] = [];
@@ -186,7 +201,7 @@ export async function replaySearchLine(
 		} else {
 			const policy = name === 'blueprint' ? blueprint : bots[name];
 			if (!policy) throw new Error(`no bot named ${name}`);
-			action = policy.act(view, rng);
+			action = await policy.act(view, rng);
 		}
 		state = apply(state, action);
 		if (++steps > MAX_ACTIONS) throw new Error('the hand did not end');
@@ -212,49 +227,4 @@ export function largestDifference(
 		for (let j = 0; j < x.length; j++) most = Math.max(most, Math.abs(x[j] - y[j]));
 	}
 	return most;
-}
-
-// Card buckets
-
-/** Boards drawn as the bots' reference draws them (`bundle.rs`) (SplitMix32). */
-export function* sampleBoards(size: number, count: number, seed: number): Generator<number[]> {
-	let state = seed >>> 0;
-	const next = () => {
-		state = (state + 0x9e3779b9) >>> 0;
-		let z = state;
-		z = Math.imul(z ^ (z >>> 16), 0x21f0aaad);
-		z = Math.imul(z ^ (z >>> 15), 0x735a2d97);
-		return (z ^ (z >>> 15)) >>> 0;
-	};
-	for (let i = 0; i < count; i++) {
-		const board: number[] = [];
-		while (board.length < size) {
-			const c = next() % 52;
-			if (!board.includes(c)) board.push(c);
-		}
-		yield board;
-	}
-}
-
-/** The bucket digests of `differential.bucket_report`, through `CardTables.bucket`. */
-export function bucketReport(tables: CardTables, count: number, seed: number) {
-	const pairs: [number, number][] = [];
-	for (let b = 1; b < 52; b++) for (let a = 0; a < b; a++) pairs.push([a, b]);
-	const report: Record<string, { boards: number; sha256: string }> = {};
-	const pre = new Uint16Array(1326);
-	pairs.forEach(([a, b], i) => (pre[i] = tables.bucket([a, b])));
-	report.preflop = { boards: 1, sha256: createHash('sha256').update(pre).digest('hex') };
-	STREETS.forEach((street, k) => {
-		const size = 3 + k;
-		const hash = createHash('sha256');
-		const values = new Uint16Array(1326);
-		for (const board of sampleBoards(size, count, seed + size)) {
-			pairs.forEach(([a, b], i) => {
-				values[i] = board.includes(a) || board.includes(b) ? 0xffff : tables.bucket([a, b], board);
-			});
-			hash.update(values);
-		}
-		report[street] = { boards: count, sha256: hash.digest('hex') };
-	});
-	return report;
 }

@@ -10,29 +10,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { SIX_MAX_S1 } from '../bots/abstraction.ts';
 import {
 	bundlePath,
+	ChampionPolicy,
+	defaultBots,
 	HARD,
 	loadChampion,
 	loadNineChampion,
 	MEDIUM,
+	NativeHardTablePolicy,
 	REGISTRY_KIND,
-	TablePolicy,
-	type Champion,
-	type ChampionPolicy
+	type Champion
 } from '../bots/champions.ts';
-import { PythonRandom } from '../bots/mt.ts';
-import { defaultBots } from '../bots/policies.ts';
-import { randomStrategy, strategySize, writeChampion, writeNineChampion } from '../bots/testing.ts';
-import { compileGraph, compileTree } from '../bots/tree.ts';
+import { PythonRandom } from '../bots/rng.ts';
+import { writeChampion, writeNineChampion } from '../bots/testing.ts';
 import { handConfig, startHand } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';
 import { createRuntime, describeChampion, loadTrained, type Runtime } from './runtime.ts';
 import { Player, quietLog, TestServer, type TableMessage } from './tables.testing.ts';
 
-const trees = [compileTree(50), compileTree(100)];
-const graphs = [compileGraph(50, SIX_MAX_S1)];
 /** Three champions, each with a recorded Medium. */
 let models: string;
 /** The same, the nine-seat one without a Medium. */
@@ -43,9 +39,17 @@ let nine: Champion;
 
 beforeAll(() => {
 	models = mkdtempSync(join(tmpdir(), 'rivermind-nine-'));
-	({ champion: heads } = writeChampion(models, trees, { medium: true }));
-	({ champion: six } = writeChampion(models, graphs, {
+	({ champion: heads } = writeChampion(models, {
+		abstraction: 'hu-m1',
+		depths: [50, 100],
+		seed: 0,
+		medium: true
+	}));
+	({ champion: six } = writeChampion(models, {
 		name: 'test-six',
+		abstraction: '6max-s1',
+		depths: [50],
+		seed: 0,
 		medium: true,
 		others: [heads]
 	}));
@@ -84,29 +88,31 @@ function view(seated: readonly number[], deal = 0) {
 }
 
 describe('the policy at a table', () => {
-	it('gives a hand of seven to nine to the nine-seat model, and smaller hands to the others', () => {
+	it('gives a hand of seven to nine to the nine-seat model, and smaller hands to the others', async () => {
 		const sixBundle = loadChampion(models, six);
-		const policy = new TablePolicy(
-			HARD,
+		const hard = new ChampionPolicy(
+			heads,
 			loadChampion(models, heads),
-			sixBundle,
-			loadNineChampion(models, nine, { champion: six, bundle: sixBundle })
+			{ champion: six, bundle: sixBundle },
+			{
+				champion: nine,
+				bundle: loadNineChampion(models, nine, { champion: six, bundle: sixBundle })
+			}
 		);
+		const policy = hard.forTable();
 		const rng = new PythonRandom(3);
-		policy.act(view([0, 3]), rng);
-		policy.act(view([0, 1, 2, 3, 4, 5]), rng);
+		await policy.act(view([0, 3]), rng);
+		await policy.act(view([0, 1, 2, 3, 4, 5]), rng);
 		for (const seated of [
 			[0, 1, 2, 3, 4, 5, 6],
 			[0, 2, 3, 4, 5, 6, 7, 8],
 			[0, 1, 2, 3, 4, 5, 6, 7, 8]
 		]) {
-			policy.act(view(seated), rng);
+			await policy.act(view(seated), rng);
 		}
-		expect(policy.heads.stats.decisions).toBe(1);
-		expect(policy.multi!.stats.decisions).toBe(1);
-		expect(policy.nine!.stats.decisions).toBe(3);
+		expect(policy.stats.decisions).toBe(5);
 		// The first to act at seven or more is an early seat, which the early table plays.
-		expect(policy.nine!.stats.early).toBe(3);
+		expect(policy.stats.early).toBe(3);
 		expect([2, 3, 6, 7, 9].map((n) => policy.plays(n))).toEqual([true, true, true, true, true]);
 		expect(policy.plays(10)).toBe(false);
 	});
@@ -192,13 +198,15 @@ describe('the runtime', () => {
 });
 
 describe('a newer six-seat champion (D-38)', () => {
-	it('keeps the nine-seat model on the six-seat bundle it was trained on', () => {
+	it('keeps the nine-seat model on the six-seat bundle it was trained on', async () => {
 		const newer = mkdtempSync(join(tmpdir(), 'rivermind-nine-'));
 		try {
 			cpSync(models, newer, { recursive: true });
-			const { champion: next } = writeChampion(newer, graphs, {
+			const { champion: next } = writeChampion(newer, {
 				name: 'test-six-next',
-				strategy: randomStrategy(strategySize(graphs), 99),
+				abstraction: '6max-s1',
+				depths: [50],
+				seed: 99,
 				medium: true,
 				others: [heads]
 			});
@@ -213,12 +221,12 @@ describe('a newer six-seat champion (D-38)', () => {
 			expect(hard.multi!.champion.name).toBe('test-six-next');
 			// The early table plays over test-six's bundle, which it was trained on, not the champion's.
 			expect(hard.nine!.base!.path).toBe(bundlePath(newer, six));
-			const policy = hard.forTable() as TablePolicy;
+			const policy = hard.forTable();
 			const rng = new PythonRandom(3);
-			policy.act(view([0, 1, 2, 3, 4, 5, 6, 7, 8]), rng);
-			policy.act(view([0, 1, 2, 3, 4, 5]), rng);
-			expect(policy.nine!.stats.decisions).toBe(1);
-			expect(policy.multi!.stats.decisions).toBe(1);
+			await policy.act(view([0, 1, 2, 3, 4, 5, 6, 7, 8]), rng);
+			await policy.act(view([0, 1, 2, 3, 4, 5]), rng);
+			expect(policy.stats.decisions).toBe(2);
+			expect(policy.stats.early).toBe(1);
 		} finally {
 			rmSync(newer, { recursive: true, force: true });
 		}
@@ -262,10 +270,12 @@ describe('Hard at a nine-seat table', () => {
 		expect(joined.seats.filter((s) => s?.name.startsWith('RiverMind Hard')).length).toBe(8);
 		const handNo = (message: TableMessage): number => message.view.hand?.hand_no ?? 0;
 		await a.playUntil(tableId, (m) => handNo(m) > 4);
-		const runner = server.runner(tableId) as unknown as { policies: Map<string, TablePolicy> };
+		const runner = server.runner(tableId) as unknown as {
+			policies: Map<string, NativeHardTablePolicy>;
+		};
 		const table = runner.policies.get(HARD)!;
-		expect(table.nine!.stats.decisions).toBeGreaterThan(10);
-		expect(table.nine!.stats.early).toBeGreaterThan(0);
-		expect(table.multi!.stats.decisions ?? 0).toBe(0);
+		expect(table).toBeInstanceOf(NativeHardTablePolicy);
+		expect(table.stats.decisions).toBeGreaterThan(10);
+		expect(table.stats.early).toBeGreaterThan(0);
 	});
 });

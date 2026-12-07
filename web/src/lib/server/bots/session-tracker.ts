@@ -25,7 +25,7 @@ import {
 	type HoleCards
 } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
-import { chenScore } from './policies.ts';
+import { chenScore } from './rng.ts';
 
 /** Seat-count format aligned with `SeatFormat` in `crates/rivermind-core/src/phh.rs`. */
 export type SessionFormat = 'hu' | '6max' | '9max';

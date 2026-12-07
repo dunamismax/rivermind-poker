@@ -13,7 +13,7 @@ import type * as p from '../../protocol-v2.ts';
 import { ManualClock } from '../table/clock.ts';
 import { digest, firstDifference } from '../table/parity.ts';
 import type { SiteOptions } from './site.ts';
-import { defaultBots, HeuristicV1Policy } from '../bots/policies.ts';
+import { defaultBots, HeuristicV1Policy } from '../bots/champions.ts';
 import { TestServer, type Message, type Socket, type TableMessage } from './tables.testing.ts';
 import type { TableStorage } from '../table/store.ts';
 

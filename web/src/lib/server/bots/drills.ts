@@ -26,7 +26,7 @@ import {
 	type HandState,
 	type HoleCards
 } from '../engine/state.ts';
-import { chenScore } from './policies.ts';
+import { chenScore } from './rng.ts';
 
 /** Everything a practice `Table` needs to deal a set-up hand at a decision point. */
 export interface SetupHandSpec {

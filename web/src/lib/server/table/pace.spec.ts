@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boardBeforeRunout, RUNOUT_BEAT, runoutSteps } from '../../engine/runout.ts';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { Action, apply } from '../engine/state.ts';
 import { checkDown, deal, play } from '../engine/testing.ts';
 import {

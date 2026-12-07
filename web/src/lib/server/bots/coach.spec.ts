@@ -12,15 +12,17 @@ import { ChampionPolicy, loadChampion } from './champions.ts';
 import { analyzeDecision, analyzeHandRecord, preflopHandCode } from './coach.ts';
 import { buildDrillSetup, buildReplaySetup, materializeSetupHand } from './drills.ts';
 import { writeChampion } from './testing.ts';
-import { compileTree } from './tree.ts';
 
-const trees = [compileTree(50), compileTree(100)];
 let modelsDir: string;
 let hardPolicy: ChampionPolicy;
 
 beforeAll(() => {
 	modelsDir = mkdtempSync(join(tmpdir(), 'rivermind-coach-'));
-	const { champion } = writeChampion(modelsDir, trees, { name: 'hu-test' });
+	const { champion } = writeChampion(modelsDir, {
+		name: 'hu-test',
+		abstraction: 'hu-m1',
+		depths: [50, 100]
+	});
 	const bundle = loadChampion(modelsDir, champion);
 	hardPolicy = new ChampionPolicy(champion, bundle);
 });
@@ -40,7 +42,7 @@ function makeDeck(fixed: Map<number, number>): number[] {
 }
 
 describe('Strategy coach analyzer (P8.6, P10.6)', () => {
-	it('formats preflop hand codes and extracts RiverMind Hard action mix with D-7 report link', () => {
+	it('formats preflop hand codes and extracts RiverMind Hard action mix with D-7 report link', async () => {
 		expect(preflopHandCode([card('As'), card('Ks')])).toBe('AKs');
 		expect(preflopHandCode([card('Kh'), card('Ad')])).toBe('AKo');
 		expect(preflopHandCode([card('Qc'), card('Qd')])).toBe('QQ');
@@ -49,7 +51,7 @@ describe('Strategy coach analyzer (P8.6, P10.6)', () => {
 			rng: seededRandom(42)
 		});
 		const view = seatView(state, 0);
-		const advice = analyzeDecision(view, hardPolicy);
+		const advice = await analyzeDecision(view, hardPolicy);
 		expect(advice.street).toBe('pre-flop');
 		expect(advice.position).toBe('Button (SB)');
 		expect(advice.effective_bb).toBe(100);
@@ -65,7 +67,7 @@ describe('Strategy coach analyzer (P8.6, P10.6)', () => {
 		expect(sum).toBeLessThanOrEqual(1.02);
 	});
 
-	it('never leaks or depends on opponent hidden hole cards or undealt deck cards', () => {
+	it('never leaks or depends on opponent hidden hole cards or undealt deck cards', async () => {
 		const config = handConfig(50, 100);
 		// Seat 0 = Button (SB) holds As Ks; flop = Qs Js 2c; turn = 7d; river = 3h.
 		// Deal order HU starts left of button (button=0 => order=[1, 0]):
@@ -100,8 +102,8 @@ describe('Strategy coach analyzer (P8.6, P10.6)', () => {
 
 		const recA = playLine(deckA);
 		const recB = playLine(deckB);
-		const coachA = analyzeHandRecord(recA, 0, hardPolicy);
-		const coachB = analyzeHandRecord(recB, 0, hardPolicy);
+		const coachA = await analyzeHandRecord(recA, 0, hardPolicy);
+		const coachB = await analyzeHandRecord(recB, 0, hardPolicy);
 
 		expect(coachA.canReplayFromHere).toBe(true);
 		expect(coachA.decisions.length).toBe(4);
@@ -113,12 +115,12 @@ describe('Strategy coach analyzer (P8.6, P10.6)', () => {
 		expect(serialized).not.toContain('Ah');
 	});
 
-	it('flags spots outside trained stack depths and off-tree bet sizes as approximate', () => {
+	it('flags spots outside trained stack depths and off-tree bet sizes as approximate', async () => {
 		// 250 bb deep stacks (far above hu-m1's [50, 100] bb) + off-tree raise to 333
 		let state = startHand(handConfig(50, 100), [25_000, 25_000], 0, { rng: seededRandom(9) });
 		state = apply(state, Action.raiseTo(333));
 		const view = seatView(state, 1);
-		const advice = analyzeDecision(view, hardPolicy);
+		const advice = await analyzeDecision(view, hardPolicy);
 		expect(advice.effective_bb).toBe(250);
 		expect(advice.bot).not.toBeNull();
 		expect(advice.bot!.approximate).toBe(true);
@@ -126,17 +128,17 @@ describe('Strategy coach analyzer (P8.6, P10.6)', () => {
 		expect(advice.bot!.notes.some((n) => n.includes('trained sizes'))).toBe(true);
 	});
 
-	it('teaches limper iso-raise sizing, IP/OOP 3-bet sizing, pot odds, draws, and river nuts', () => {
+	it('teaches limper iso-raise sizing, IP/OOP 3-bet sizing, pot odds, draws, and river nuts', async () => {
 		// 1. Limper isolation (+1 BB per limper)
 		let limped = startHand(handConfig(50, 100), [10_000, 10_000], 0, { rng: seededRandom(1) });
 		limped = apply(limped, Action.call()); // button limps
-		const bbAdvice = analyzeDecision(seatView(limped, 1), null);
+		const bbAdvice = await analyzeDecision(seatView(limped, 1), null);
 		expect(bbAdvice.principles.join(' ')).toContain('+ 1 BB per limper');
 
 		// 2. Facing an open OOP -> 3.5x-4x 3-bet sizing
 		let opened = startHand(handConfig(50, 100), [10_000, 10_000], 0, { rng: seededRandom(2) });
 		opened = apply(opened, Action.raiseTo(250));
-		const oopAdvice = analyzeDecision(seatView(opened, 1), null);
+		const oopAdvice = await analyzeDecision(seatView(opened, 1), null);
 		expect(oopAdvice.principles.join(' ')).toContain('3.5×–4×');
 		expect(oopAdvice.pot_odds_pct).toBeCloseTo((150 / 500) * 100, 1);
 
@@ -160,7 +162,7 @@ describe('Strategy coach analyzer (P8.6, P10.6)', () => {
 		river = apply(river, Action.check());
 		river = apply(river, Action.check());
 		river = apply(river, Action.bet(500));
-		const riverAdvice = analyzeDecision(seatView(river, 0), null, {
+		const riverAdvice = await analyzeDecision(seatView(river, 0), null, {
 			chosen: { action: 'fold', amount: null }
 		});
 		expect(riverAdvice.principles.join(' ').toLowerCase()).toContain('nuts');

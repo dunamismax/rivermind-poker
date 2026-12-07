@@ -8,19 +8,18 @@
 // (the real trees, random strategies and card tables), built with cargo as
 // `pnpm bots:parity` builds it, or the binary RIVERMIND_BOTS_REFERENCE names.
 
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Action, apply, handConfig, isOver, RIVER, startHand } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';
-import { BlueprintPolicy } from './blueprint.ts';
-import { loadBundle } from './bundle.ts';
-import { PythonRandom } from './mt.ts';
+import { NativeTournamentBot } from './champions.ts';
 import { nativeMultiwaySearch, nativeSearch } from './native.ts';
+import { PythonRandom } from './rng.ts';
 import { MultiwaySearchPolicy, SearchPolicy } from './search.ts';
 import { TableSessionTracker } from './session-tracker.ts';
+import { writeSyntheticBundle } from './testing.ts';
 import { deal, play } from '../engine/testing.ts';
 import { ManualClock } from '../table/clock.ts';
 import { TableRunner, runnerOptions } from '../table/runner.ts';
@@ -41,28 +40,18 @@ describe('the generator state the searching bot draws from', () => {
 	});
 });
 
-describe.runIf(process.env.RIVERMIND_NATIVE)('the searching bot in the Rust addon', () => {
+describe('the searching bot in the Rust addon', () => {
 	let dir: string;
 	let made: { path: string };
 
 	beforeAll(() => {
 		dir = mkdtempSync(join(tmpdir(), 'rivermind-search-'));
-		made = { path: join(dir, 'bundle') };
-		let binary = process.env.RIVERMIND_BOTS_REFERENCE;
-		if (!binary) {
-			const crates = resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'crates');
-			const build = spawnSync(
-				'cargo',
-				['build', '--locked', '--release', '--quiet', '--bin', 'bots-reference'],
-				{ cwd: crates, stdio: ['ignore', 'inherit', 'inherit'] }
-			);
-			if (build.error || build.status !== 0)
-				throw new Error(`cargo could not build bots-reference`);
-			binary = join(crates, 'target', 'release', 'bots-reference');
-		}
-		const wrote = spawnSync(binary, ['synthetic', made.path, '--seed', '0'], { stdio: 'inherit' });
-		if (wrote.status !== 0) throw new Error('bots-reference could not write a synthetic bundle');
-	}, 600_000);
+		made = writeSyntheticBundle(join(dir, 'bundle'), {
+			abstraction: 'hu-m1',
+			depths: [50, 100],
+			seed: 0
+		});
+	}, 120_000);
 	afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 	/** A hand checked and called down to the river's first decision. */
@@ -76,7 +65,7 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('the searching bot in the Rust addo
 
 	it('plays whole hands against the blueprint, searching the river', async () => {
 		const search = new SearchPolicy(made.path, { iterations: 50 });
-		const blueprint = new BlueprintPolicy(loadBundle(made.path));
+		const blueprint = new NativeTournamentBot({ kind: 'hard', heads: made.path });
 		expect(search.describe()).toMatchObject({ iterations: 50, river_sizes: 'search-river' });
 		const rng = new PythonRandom(7n);
 		const deals = new PythonRandom(8n);
@@ -92,7 +81,7 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('the searching bot in the Rust addo
 			while (!isOver(state)) {
 				const seat = state.toAct as number;
 				const view = seatView(state, seat);
-				const action = seat === 0 ? await search.act(view, rng) : blueprint.act(view, rng);
+				const action = seat === 0 ? await search.act(view, rng) : (await blueprint.act(view, rng))!;
 				state = apply(state, action);
 			}
 		}
@@ -148,7 +137,7 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('the searching bot in the Rust addo
 		await expect(search.act(view, rng)).resolves.toHaveProperty('kind');
 		expect(() => new SearchPolicy(made.path, { carry: 'nobody' as 'own' })).toThrow(/carry/);
 		expect(() => new SearchPolicy(join(dir, 'missing'))).toThrow();
-		expect(nativeSearch({})).toBeNull();
+		expect(nativeSearch({ RIVERMIND_NATIVE: '' })).toBeNull();
 	});
 
 	it('isolates P9.15 session adaptation strictly per table and resets cleanly on seat change', async () => {
@@ -203,20 +192,12 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('the searching bot in the Rust addo
 	});
 
 	it('wires P9.14 multiwaySearch* bindings through rivermind-node with P9.15 session isolation', async () => {
-		expect(nativeMultiwaySearch({})).toBeNull();
-		const sixPath = join(dir, 'six-bundle');
-		let binary = process.env.RIVERMIND_BOTS_REFERENCE;
-		if (!binary) {
-			const crates = resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'crates');
-			binary = join(crates, 'target', 'release', 'bots-reference');
-		}
-		const wroteSix = spawnSync(
-			binary,
-			['synthetic', sixPath, '--seed', '0', '--abstraction', '6max-s1', '--depths', '50'],
-			{ stdio: 'inherit' }
-		);
-		if (wroteSix.status !== 0)
-			throw new Error('bots-reference could not write synthetic 6max bundle');
+		expect(nativeMultiwaySearch({ RIVERMIND_NATIVE: '' })).toBeNull();
+		const sixPath = writeSyntheticBundle(join(dir, 'six-bundle'), {
+			abstraction: '6max-s1',
+			depths: [50],
+			seed: 0
+		}).path;
 
 		const shared = new MultiwaySearchPolicy({
 			bundle: sixPath,

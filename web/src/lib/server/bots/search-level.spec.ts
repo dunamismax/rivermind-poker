@@ -7,8 +7,7 @@
 // only the settings conversion is checked. The bundle is `bots-reference
 // synthetic`'s, as in search.spec.ts.
 
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -19,13 +18,13 @@ import { describeChampion, describeSearch, loadTrained } from '../api/runtime.ts
 import { ManualClock } from '../table/clock.ts';
 import { TableRunner, runnerOptions } from '../table/runner.ts';
 import { Table, tableConfig } from '../table/table.ts';
-import { loadBundle } from './bundle.ts';
 import {
 	bundlePath,
 	championFor,
 	ChampionPolicy,
 	HARD,
 	isMultiwaySearchLevel,
+	loadChampion,
 	MULTIWAY_SEARCH_TIME_LIMIT_MS,
 	multiwaySearchSettingsOf,
 	NativeHardTablePolicy,
@@ -34,17 +33,17 @@ import {
 	REGISTRY,
 	REGISTRY_KIND,
 	SEARCH_TIME_LIMIT_MS,
-	SearchingTablePolicy,
 	searchSettingsOf,
-	TablePolicy,
 	type Champion,
 	type ChampionMultiwaySearch,
 	type ChampionSearch,
 	type RecordedMultiwaySearchSettings,
 	type RecordedSearchSettings
 } from './champions.ts';
-import { PythonRandom } from './mt.ts';
+import { resolveNativePath } from './native.ts';
+import { PythonRandom } from './rng.ts';
 import { MultiwaySearchPolicy, SearchPolicy, type SearchSettings } from './search.ts';
+import { writeSyntheticBundle } from './testing.ts';
 
 const river: RecordedSearchSettings = {
 	iterations: 400,
@@ -129,7 +128,7 @@ describe('the recorded settings as the addon takes them', () => {
 	});
 });
 
-describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through the addon', () => {
+describe('RiverMind Hard searching through the addon', () => {
 	let models: string;
 	let path: string;
 	let champion: Champion;
@@ -202,22 +201,7 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 	beforeAll(() => {
 		models = mkdtempSync(join(tmpdir(), 'rivermind-search-level-'));
 		path = join(models, 'synthetic', 'bundle');
-		mkdirSync(join(models, 'synthetic'));
-		let binary = process.env.RIVERMIND_BOTS_REFERENCE;
-		if (!binary) {
-			const crates = resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'crates');
-			const build = spawnSync(
-				'cargo',
-				['build', '--locked', '--release', '--quiet', '--bin', 'bots-reference'],
-				{ cwd: crates, stdio: ['ignore', 'inherit', 'inherit'] }
-			);
-			if (build.error || build.status !== 0)
-				throw new Error('cargo could not build bots-reference');
-			binary = join(crates, 'target', 'release', 'bots-reference');
-		}
-		const wrote = spawnSync(binary, ['synthetic', path, '--seed', '0'], { stdio: 'inherit' });
-		if (wrote.status !== 0) throw new Error('bots-reference could not write a synthetic bundle');
-		const manifest = loadBundle(path).manifest;
+		const syn = writeSyntheticBundle(path, { abstraction: 'hu-m1', depths: [50, 100], seed: 0 });
 		champion = {
 			format: 'heads-up',
 			seats: 2,
@@ -227,17 +211,17 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 			promoted: '2026-11-21',
 			replaced: null,
 			checkpoint: {
-				manifest_sha256: manifest.checkpoint.manifest_sha256 as string,
-				files: { 'strategy.npy': manifest.checkpoint.strategy_sha256 as string }
+				manifest_sha256: syn.checkpoint.manifest_sha256,
+				files: { 'strategy.npy': syn.checkpoint.strategy_sha256 }
 			},
 			bundle: {
 				levels: 255,
-				table_set: manifest.cards.table_set,
-				files: Object.fromEntries(Object.entries(manifest.files).map(([n, f]) => [n, f.sha256]))
+				table_set: syn.tableSet,
+				files: syn.files
 			},
 			evaluations: []
 		};
-	}, 600_000);
+	}, 180_000);
 	afterAll(() => rmSync(models, { recursive: true, force: true }));
 
 	it('opens a bot only with the recorded settings', () => {
@@ -313,12 +297,10 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 		const settings = makeBot({ iterations: 30 }).describe();
 		delete settings.time_limit_ms;
 		const search = openSearch(path, level(settings as unknown as RecordedSearchSettings));
-		const hard = new ChampionPolicy(champion, loadBundle(path), null, null, search);
-		const [one, two] = [hard.forTable(), hard.forTable()] as SearchingTablePolicy[];
-		expect(one).toBeInstanceOf(SearchingTablePolicy);
-		expect(one.table).toBeInstanceOf(TablePolicy);
-		expect(one.search).not.toBe(two.search);
-		expect(one.search).not.toBe(search);
+		const hard = new ChampionPolicy(champion, loadChampion(models, champion), null, null, search);
+		const [one, two] = [hard.forTable(), hard.forTable()];
+		expect(one).toBeInstanceOf(NativeHardTablePolicy);
+		expect(one).not.toBe(two);
 		const rng = new PythonRandom(3n);
 		const deals = new PythonRandom(4n);
 		for (let hand = 0; hand < 20; hand++) {
@@ -343,9 +325,9 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 			startHand(handConfig(50, 100), [10_000, 10_000], 0, { rng: new PythonRandom(1) }),
 			0
 		);
-		expect(() =>
+		await expect(
 			one.act(view, { random: () => 0.5, below: () => 0, randint: () => 0, choice: (xs) => xs[0] })
-		).toThrow(/PythonRandom/);
+		).rejects.toThrow(/PythonRandom/);
 	}, 120_000);
 
 	it('is what the server plays as Hard once the registry records it, unless turned off', () => {
@@ -402,25 +384,16 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 	});
 
 	it('wires P9.14 9-max MultiwaySearchPolicy, keeps 3-6 seats on blueprint (D-39), respects RIVERMIND_SEARCH=off, and falls back draw-for-draw on timeout', async () => {
-		let binary = process.env.RIVERMIND_BOTS_REFERENCE;
-		if (!binary) {
-			const crates = resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'crates');
-			binary = join(crates, 'target', 'release', 'bots-reference');
-		}
 		const sixPath = join(models, 'syn-six', 'bundle');
 		const ninePath = join(models, 'syn-nine', 'bundle');
-		mkdirSync(join(models, 'syn-six'), { recursive: true });
-		mkdirSync(join(models, 'syn-nine'), { recursive: true });
-		for (const args of [
-			['synthetic', sixPath, '--abstraction', '6max-s2', '--depths', '50', '--seed', '0'],
-			['synthetic', ninePath, '--abstraction', '9max-s2', '--depths', '50', '--seed', '0']
-		]) {
-			const res = spawnSync(binary, args, { stdio: 'inherit' });
-			if (res.status !== 0) throw new Error(`bots-reference ${args.join(' ')} failed`);
-		}
-
-		const sixManifest = loadBundle(sixPath).manifest;
-		const nineManifest = loadBundle(ninePath).manifest;
+		const sixSyn = writeSyntheticBundle(sixPath, { abstraction: '6max-s2', depths: [50], seed: 0 });
+		const nineSyn = writeSyntheticBundle(ninePath, {
+			abstraction: '9max-s2',
+			depths: [50],
+			seed: 0
+		});
+		const sixManifest = sixSyn.manifest;
+		const nineManifest = nineSyn.manifest;
 		const sampleMw = new MultiwaySearchPolicy({
 			nine: ninePath,
 			settings: {
@@ -518,7 +491,7 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 			},
 			bundle: {
 				levels: 255,
-				table_set: sixManifest.cards.table_set,
+				table_set: sixManifest.cards!.table_set,
 				files: Object.fromEntries(Object.entries(sixManifest.files).map(([n, f]) => [n, f.sha256]))
 			},
 			evaluations: [],
@@ -539,7 +512,7 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Hard searching through t
 			},
 			bundle: {
 				levels: 255,
-				table_set: nineManifest.cards.table_set,
+				table_set: nineManifest.cards!.table_set,
 				files: Object.fromEntries(Object.entries(nineManifest.files).map(([n, f]) => [n, f.sha256]))
 			},
 			evaluations: [],
@@ -650,7 +623,7 @@ describe('P9.14 real 9max-s2-s0-12000m model serving', () => {
 		existsSync(bundlePath(modelsRoot, realHu)) &&
 		existsSync(bundlePath(modelsRoot, realSix)) &&
 		existsSync(bundlePath(modelsRoot, realNine));
-	const hasNative = Boolean(process.env.RIVERMIND_NATIVE);
+	const hasNative = resolveNativePath() !== null;
 
 	it.skipIf(!hasNative || !hasModels)(
 		'loads real 9max-s2-s0-12000m multiway-search via loadTrained, keeps 6max-s2 blueprint-only (D-39), and falls back draw-for-draw on timeout',

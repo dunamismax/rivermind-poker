@@ -2,7 +2,7 @@
 // test/server/test_seating.py (P4B.5b). Each case drives a `Table` directly
 // with a clock the test moves, so holds run out exactly when the rule says.
 import { describe, expect, it } from 'vitest';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { tableFromDict, tableToDict } from './snapshot.ts';
 import { RESERVE_SECONDS, Table, tableConfig, TableError, type TableErrorCode } from './table.ts';
 

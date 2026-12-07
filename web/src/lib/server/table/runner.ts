@@ -47,11 +47,11 @@ import {
 	type DrillId,
 	type MultiSetupHandSpec
 } from '../api/drills.ts';
+import { defaultBots } from '../bots/champions.ts';
 import { LIFELIKE } from '../bots/lifelike.ts';
-import { PythonRandom } from '../bots/mt.ts';
 import type { TournamentContext } from '../bots/native.ts';
 import { TablePersonaRoster } from '../bots/personas.ts';
-import { defaultBots, type BotRandom } from '../bots/policies.ts';
+import { PythonRandom, type BotRandom } from '../bots/rng.ts';
 import { TableSessionTracker, type ReadonlyTableSession } from '../bots/session-tracker.ts';
 import type { Random } from '../engine/random.ts';
 import type { Action } from '../engine/state.ts';

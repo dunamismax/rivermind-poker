@@ -84,14 +84,11 @@ import {
 	isEarlyNineRef,
 	isMultiwaySearchLevel,
 	LIFELIKE,
-	loadChampion,
-	loadNineBase,
-	loadNineChampion,
 	MEDIUM,
 	MediumPolicy,
 	MULTIWAY_LEAST,
 	MULTIWAY_SEARCH_TIME_LIMIT_MS,
-	NativeMediumPolicy,
+	NINE_SEATS,
 	openMultiwaySearch,
 	openSearch,
 	readRegistry,
@@ -108,7 +105,6 @@ import {
 	type LoadedChampion,
 	type LoadedNine
 } from '../bots/champions.ts';
-import type { Bundle } from '../bots/bundle.ts';
 import {
 	nativeBot,
 	nativeCoach,
@@ -116,9 +112,7 @@ import {
 	nativeMultiwaySearch,
 	nativeSearch
 } from '../bots/native.ts';
-import { SEATS as NINE_SEATS } from '../bots/nine.ts';
 import type { MultiwaySearchPolicy, SearchPolicy } from '../bots/search.ts';
-import { defaultBots } from '../bots/policies.ts';
 import type * as p from '../../protocol-v2.ts';
 import { createDatabase, createPool } from '../db/index.ts';
 import {
@@ -583,6 +577,10 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 	if (!models) return found;
 	const botAddon = nativeBot(env);
 	const coachAddon = nativeCoach(env);
+	if (botAddon === null) {
+		log.error(`Could not load the Rust addon (rivermind.node); ${BOT_LABELS[HARD]} is not offered`);
+		return found;
+	}
 	// Keep verified Rust ServedBot handles alive through startup so Rust's Weak/Arc<ServingBundle>
 	// pool maps and parses each bundle's trees.json strictly once across Hard, Medium, Lifelike, and Coach.
 	const verifiedHandles: unknown[] = [];
@@ -596,13 +594,9 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 			return found;
 		}
 		const started = performance.now();
-		if (botAddon !== null) {
-			const ref = verifyChampionManifest(models, champion);
-			verifiedHandles.push(botAddon.botOpen(JSON.stringify({ kind: 'hard', heads: ref.path })));
-			heads = { champion, bundle: ref };
-		} else {
-			heads = { champion, bundle: loadChampion(models, champion) };
-		}
+		const ref = verifyChampionManifest(models, champion);
+		verifiedHandles.push(botAddon.botOpen(JSON.stringify({ kind: 'hard', heads: ref.path })));
+		heads = { champion, bundle: ref };
 		logLoaded(heads, log, started);
 	} catch (error) {
 		log.error(
@@ -618,13 +612,9 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 		if (champion === null) continue;
 		try {
 			const started = performance.now();
-			if (botAddon !== null) {
-				const ref = verifyChampionManifest(models, champion);
-				verifiedHandles.push(botAddon.botOpen(JSON.stringify({ kind: 'hard', multi: ref.path })));
-				multi = { champion, bundle: ref };
-			} else {
-				multi = { champion, bundle: loadChampion(models, champion) };
-			}
+			const ref = verifyChampionManifest(models, champion);
+			verifiedHandles.push(botAddon.botOpen(JSON.stringify({ kind: 'hard', multi: ref.path })));
+			multi = { champion, bundle: ref };
 			logLoaded(multi, log, started);
 		} catch (error) {
 			failed.push(champion.name);
@@ -646,35 +636,18 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 			// the six-seat bundle it was trained on, kept beside the champions, until native
 			// `9max-s2` replaces it; every file of that bundle is checked against its manifest.
 			const onChampion = nineChampion.builds_on === multi.champion.name;
-			if (botAddon !== null) {
-				const base = onChampion ? multi.bundle : verifyNineBaseManifest(models, nineChampion);
-				const earlyRef = verifyNineManifest(
-					models,
-					nineChampion,
-					onChampion ? multi.champion.name : nineChampion.builds_on
-				);
-				verifiedHandles.push(
-					botAddon.botOpen(
-						JSON.stringify({ kind: 'hard', nine: earlyRef.path, nineBase: base.path })
-					)
-				);
-				nine = onChampion
-					? { champion: nineChampion, bundle: earlyRef }
-					: { champion: nineChampion, bundle: earlyRef, base };
-			} else {
-				const multiBundle = multi.bundle as Bundle;
-				const base = onChampion ? multiBundle : loadNineBase(models, nineChampion);
-				const earlyBundle = loadNineChampion(
-					models,
-					nineChampion,
-					onChampion
-						? { champion: multi.champion, bundle: multiBundle }
-						: { champion: { name: nineChampion.builds_on }, bundle: base }
-				);
-				nine = onChampion
-					? { champion: nineChampion, bundle: earlyBundle }
-					: { champion: nineChampion, bundle: earlyBundle, base };
-			}
+			const base = onChampion ? multi.bundle : verifyNineBaseManifest(models, nineChampion);
+			const earlyRef = verifyNineManifest(
+				models,
+				nineChampion,
+				onChampion ? multi.champion.name : nineChampion.builds_on
+			);
+			verifiedHandles.push(
+				botAddon.botOpen(JSON.stringify({ kind: 'hard', nine: earlyRef.path, nineBase: base.path }))
+			);
+			nine = onChampion
+				? { champion: nineChampion, bundle: earlyRef }
+				: { champion: nineChampion, bundle: earlyRef, base };
 			const seconds = ((performance.now() - started) / 1000).toFixed(1);
 			log.info(
 				`${BOT_LABELS[HARD]} plays ${nineChampion.name}: early table ${nine.bundle.path} checked against the registry in ${seconds} s ` +
@@ -692,21 +665,10 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 		// Native 9-seat blueprint (P9.13 `9max-s2`, format 2 graph without `early.u8`).
 		try {
 			const started = performance.now();
-			if (botAddon !== null) {
-				const ref = verifyChampionManifest(models, nineChampion);
-				verifiedHandles.push(botAddon.botOpen(JSON.stringify({ kind: 'hard', nine: ref.path })));
-				nine = { champion: nineChampion, bundle: ref };
-				logLoaded({ champion: nineChampion, bundle: ref }, log, started);
-			} else {
-				const bundle = loadChampion(models, nineChampion);
-				if (!bundle.graphs.length || bundle.seats !== NINE_SEATS) {
-					throw new Error(
-						`native nine-seat champion ${nineChampion.name} must be a format 2 nine-seat bundle`
-					);
-				}
-				nine = { champion: nineChampion, bundle };
-				logLoaded({ champion: nineChampion, bundle }, log, started);
-			}
+			const ref = verifyChampionManifest(models, nineChampion);
+			verifiedHandles.push(botAddon.botOpen(JSON.stringify({ kind: 'hard', nine: ref.path })));
+			nine = { champion: nineChampion, bundle: ref };
+			logLoaded({ champion: nineChampion, bundle: ref }, log, started);
 		} catch (error) {
 			failed.push(nineChampion.name);
 			log.error(
@@ -727,12 +689,9 @@ export function loadTrained(env: Env = process.env, log: Log = consoleLog): Trai
 			(!isEarlyNineRef(nine.bundle) || mediumMulti !== null)
 				? nine
 				: null;
-		const policy =
-			botAddon !== null
-				? new NativeMediumPolicy(one, heads.bundle, mediumMulti, mediumNine, botAddon)
-				: new MediumPolicy(one, heads.bundle as Bundle, mediumMulti, mediumNine, {
-						nativeBot: null
-					});
+		const policy = new MediumPolicy(one, heads.bundle, mediumMulti, mediumNine, {
+			nativeBot: botAddon
+		});
 		found.bots[MEDIUM] = policy;
 		found.trained[MEDIUM] = trainedBot(
 			policy.seats,
@@ -820,14 +779,13 @@ function loadLifelike(
 		log.info(`${BOT_LABELS[LIFELIKE]} is not offered: RIVERMIND_LIFELIKE is off`);
 		return null;
 	}
-	if (!env.RIVERMIND_NATIVE) {
-		log.info(`${BOT_LABELS[LIFELIKE]} is not offered: RIVERMIND_NATIVE is unset`);
-		return null;
-	}
 	try {
 		const started = performance.now();
 		const addon = nativeLifelike(env);
-		if (addon === null) return null;
+		if (addon === null) {
+			log.info(`${BOT_LABELS[LIFELIKE]} is not offered: rivermind.node is unavailable`);
+			return null;
+		}
 		const policy = new TournamentLifelikePolicy(
 			{
 				heads: bundlePath(models, heads.champion),
@@ -1063,7 +1021,7 @@ export function createRuntime(env: Env = process.env): Runtime {
 			})
 		: null;
 	const botAddon = nativeBot(env);
-	const simpleBots = botAddon !== null ? defaultNativeBots(botAddon) : defaultBots();
+	const simpleBots = botAddon !== null ? defaultNativeBots(botAddon) : defaultNativeBots();
 	const tables = new Tables(site, {
 		bots: { ...simpleBots, ...trainedBots },
 		runner,

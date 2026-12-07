@@ -8,27 +8,25 @@
 //
 // The champions are small bundles written by the test: the hu-m1 trees, and
 // the 6max-s1 graph at 50 big blinds alone, each with a registry extract.
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { SIX_MAX_S1 } from '../bots/abstraction.ts';
 import {
 	bundlePath,
 	ChampionPolicy,
+	defaultBots,
 	HARD,
 	loadChampion,
 	MEDIUM,
 	MediumPolicy,
-	TablePolicy,
+	NativeHardTablePolicy,
+	NativeMediumTablePolicy,
 	type Champion
 } from '../bots/champions.ts';
-import type { CoherentMediumPolicy } from '../bots/levels.ts';
-import { PythonRandom } from '../bots/mt.ts';
-import { defaultBots } from '../bots/policies.ts';
-import { randomStrategy, strategySize, writeChampion } from '../bots/testing.ts';
-import { compileGraph, compileTree } from '../bots/tree.ts';
+import { PythonRandom } from '../bots/rng.ts';
+import { writeChampion } from '../bots/testing.ts';
 import { handConfig, startHand } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';
 import {
@@ -40,8 +38,6 @@ import {
 } from './runtime.ts';
 import { Player, quietLog, TestServer, type TableMessage } from './tables.testing.ts';
 
-const trees = [compileTree(50), compileTree(100)];
-const graphs = [compileGraph(50, SIX_MAX_S1)];
 /** Both champions, each with a recorded Medium. */
 let models: string;
 /** Both champions, the six-seat one without a Medium. */
@@ -51,15 +47,29 @@ let six: Champion;
 
 beforeAll(() => {
 	models = mkdtempSync(join(tmpdir(), 'rivermind-six-'));
-	({ champion: heads } = writeChampion(models, trees, { medium: true }));
-	({ champion: six } = writeChampion(models, graphs, {
+	({ champion: heads } = writeChampion(models, {
+		abstraction: 'hu-m1',
+		depths: [50, 100],
+		seed: 0,
+		medium: true
+	}));
+	({ champion: six } = writeChampion(models, {
 		name: 'test-six',
+		abstraction: '6max-s1',
+		depths: [50],
+		seed: 0,
 		medium: true,
 		others: [heads]
 	}));
 	plainSix = mkdtempSync(join(tmpdir(), 'rivermind-six-'));
-	writeChampion(plainSix, trees, { medium: true });
-	writeChampion(plainSix, graphs, { name: 'test-six', others: [heads] });
+	writeChampion(plainSix, { abstraction: 'hu-m1', depths: [50, 100], seed: 0, medium: true });
+	writeChampion(plainSix, {
+		name: 'test-six',
+		abstraction: '6max-s1',
+		depths: [50],
+		seed: 0,
+		others: [heads]
+	});
 }, 60_000);
 afterAll(() => {
 	rmSync(models, { recursive: true, force: true });
@@ -95,33 +105,35 @@ function view(seated: readonly number[], deal = 0) {
 }
 
 describe('the policy at a table', () => {
-	it('gives a hand of two to the heads-up champion and three to six to the six-seat one', () => {
-		const policy = new TablePolicy(HARD, loadChampion(models, heads), loadChampion(models, six));
+	it('gives a hand of two to the heads-up champion and three to six to the six-seat one', async () => {
+		const hard = new ChampionPolicy(heads, loadChampion(models, heads), {
+			champion: six,
+			bundle: loadChampion(models, six)
+		});
+		const policy = hard.forTable();
 		const rng = new PythonRandom(3);
-		policy.act(view([0, 3]), rng);
-		expect(policy.heads.stats.decisions).toBe(1);
-		expect(policy.multi!.stats.decisions ?? 0).toBe(0);
+		await policy.act(view([0, 3]), rng);
+		expect(policy.stats.decisions).toBe(1);
 		for (const seated of [
 			[0, 1, 2],
 			[1, 2, 4, 5],
 			[0, 1, 2, 3, 4],
 			[0, 1, 2, 3, 4, 5]
 		]) {
-			policy.act(view(seated), rng);
+			await policy.act(view(seated), rng);
 		}
-		expect(policy.heads.stats.decisions).toBe(1);
-		expect(policy.multi!.stats.decisions).toBe(4);
 		expect(policy.stats.decisions).toBe(5);
 		expect([2, 3, 4, 5, 6].map((n) => policy.plays(n))).toEqual([true, true, true, true, true]);
 		expect([1, 7].map((n) => policy.plays(n))).toEqual([false, false]);
 	});
 
-	it('refuses three or more without a six-seat champion', () => {
-		const policy = new TablePolicy(HARD, loadChampion(models, heads));
-		expect(() => policy.act(view([0, 1, 2]), new PythonRandom(1))).toThrow(
+	it('refuses three or more without a six-seat champion', async () => {
+		const hard = new ChampionPolicy(heads, loadChampion(models, heads));
+		const policy = hard.forTable();
+		await expect(policy.act(view([0, 1, 2]), new PythonRandom(1))).rejects.toThrow(
 			/hard has no model for 3 players/
 		);
-		expect(new ChampionPolicy(heads, loadChampion(models, heads)).seats).toEqual([2]);
+		expect(hard.seats).toEqual([2]);
 	});
 });
 
@@ -194,10 +206,10 @@ describe('the runtime', () => {
 		const damaged = mkdtempSync(join(tmpdir(), 'rivermind-six-'));
 		scratch.push(damaged);
 		cpSync(models, damaged, { recursive: true });
-		writeFileSync(
-			join(bundlePath(damaged, six), 'strategy.u8'),
-			randomStrategy(strategySize(graphs), 9)
-		);
+		const stratPath = join(bundlePath(damaged, six), 'strategy.u8');
+		const bytes = readFileSync(stratPath);
+		bytes[0] ^= 0xff;
+		writeFileSync(stratPath, bytes);
 		const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { runtime } = start(env(damaged));
 		expect(failed.mock.calls.flat().join('\n')).toMatch(
@@ -206,7 +218,8 @@ describe('the runtime', () => {
 		const bots = (await config(runtime)).bots;
 		expect(bots.filter((b) => b.champion).map((b) => [b.kind, b.seats, 'champions' in b])).toEqual([
 			['medium', [2], false],
-			['hard', [2], false]
+			['hard', [2], false],
+			['lifelike', [2], false]
 		]);
 		expect(await runtime.candidateChecks.champions()).toBe(false);
 		// Loaded alone, the heads-up champion is still served.
@@ -249,10 +262,12 @@ describe('Hard and Medium at a six-seat table', () => {
 		]);
 		await a.playUntil(tableId, (m) => handNo(m) > 4);
 		// The table's own policy decided, and with six dealt in it was the six-seat champion.
-		const runner = server.runner(tableId) as unknown as { policies: Map<string, TablePolicy> };
+		const runner = server.runner(tableId) as unknown as {
+			policies: Map<string, NativeHardTablePolicy>;
+		};
 		const table = runner.policies.get(HARD)!;
-		expect(table.multi!.stats.decisions).toBeGreaterThan(10);
-		expect(table.heads.stats.decisions ?? 0).toBe(0);
+		expect(table).toBeInstanceOf(NativeHardTablePolicy);
+		expect(table.stats.decisions).toBeGreaterThan(10);
 		const bob = await Player.create(server);
 		const four = await bob.newTable(4, 'medium');
 		await server.settle();
@@ -260,16 +275,14 @@ describe('Hard and Medium at a six-seat table', () => {
 		await b.join(four);
 		await b.playUntil(four, (m) => handNo(m) > 4);
 		const mixed = (
-			server.runner(four) as unknown as { policies: Map<string, CoherentMediumPolicy> }
+			server.runner(four) as unknown as { policies: Map<string, NativeMediumTablePolicy> }
 		).policies.get(MEDIUM)!;
-		const strong = mixed.strong as TablePolicy;
-		// Coherent Medium queries the six-seat champion with four dealt in, never the heads-up one.
+		expect(mixed).toBeInstanceOf(NativeMediumTablePolicy);
+		// Coherent Medium queries the six-seat champion with four dealt in.
 		expect(
 			(mixed.stats.decisions_blueprint ?? 0) +
 				(mixed.stats.decisions_regular ?? 0) +
 				(mixed.stats.decisions_shove_defense ?? 0)
 		).toBeGreaterThan(4);
-		expect(strong.heads.stats.decisions ?? 0).toBe(0);
-		if (mixed.stats.decisions_blueprint) expect(strong.multi!.stats.decisions).toBeGreaterThan(0);
 	});
 });

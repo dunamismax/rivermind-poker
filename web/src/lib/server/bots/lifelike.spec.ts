@@ -8,10 +8,9 @@
 //   cardroom persona names with honest `Bot` labels (D-7), persona persistence
 //   across snapshot restore, and Shannon entropy export into `pace.ts`.
 
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
 import { describeLifelike, LIFELIKE_REPORT, loadTrained } from '../api/runtime.ts';
@@ -21,19 +20,18 @@ import { seatView } from '../engine/view.ts';
 import { botWaitFor, NATURAL_BOT_PACE } from '../table/pace.ts';
 import { tableFromDict, tableToDict } from '../table/snapshot.ts';
 import { runnerOptions, TableManager } from '../table/runner.ts';
-import { loadBundle } from './bundle.ts';
 import {
+	defaultBots,
 	LIFELIKE,
 	LifelikePolicy,
 	RECOMMENDED_TAU,
-	REGISTRY_KIND,
 	type Champion
 } from './champions.ts';
 import { serializeSessionSnapshot, TableLifelikePolicy } from './lifelike.ts';
-import { PythonRandom } from './mt.ts';
 import { ARCHETYPES, MAX_POD_NAME_LENGTH } from './personas.ts';
-import { defaultBots } from './policies.ts';
+import { PythonRandom } from './rng.ts';
 import { TableSessionTracker } from './session-tracker.ts';
+import { writeChampion, writeNineChampion } from './testing.ts';
 
 describe('serializeSessionSnapshot', () => {
 	it('serializes in-memory session reads including current-hand preflop shoves', () => {
@@ -53,119 +51,32 @@ describe('serializeSessionSnapshot', () => {
 	});
 });
 
-describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Lifelike through rivermind-node', () => {
+describe('RiverMind Lifelike through rivermind-node', () => {
 	let models: string;
 	let extract: string;
 	const servers: TestServer[] = [];
 
-	function manifestFiles(bundleDir: string): Record<string, string> {
-		const manifest = loadBundle(bundleDir).manifest;
-		return Object.fromEntries(Object.entries(manifest.files).map(([n, f]) => [n, f.sha256]));
-	}
-
 	beforeAll(() => {
 		models = mkdtempSync(join(tmpdir(), 'rivermind-lifelike-'));
-		const huDir = join(models, 'syn-hu', 'bundle');
-		const sixDir = join(models, 'syn-six', 'bundle');
-		const nineDir = join(models, 'syn-nine', 'bundle');
-		mkdirSync(join(models, 'syn-hu'), { recursive: true });
-		mkdirSync(join(models, 'syn-six'), { recursive: true });
-		mkdirSync(join(models, 'syn-nine'), { recursive: true });
-
-		let binary = process.env.RIVERMIND_BOTS_REFERENCE;
-		if (!binary) {
-			const crates = resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'crates');
-			const build = spawnSync(
-				'cargo',
-				['build', '--locked', '--release', '--quiet', '--bin', 'bots-reference'],
-				{ cwd: crates, stdio: ['ignore', 'inherit', 'inherit'] }
-			);
-			if (build.error || build.status !== 0) {
-				throw new Error('cargo could not build bots-reference');
-			}
-			binary = join(crates, 'target', 'release', 'bots-reference');
-		}
-		for (const args of [
-			['synthetic', huDir, '--seed', '0'],
-			['synthetic', sixDir, '--abstraction', '6max-s1', '--depths', '50', '--seed', '0'],
-			['synthetic-nine', nineDir, sixDir, '--seed', '0']
-		]) {
-			const res = spawnSync(binary, args, { stdio: 'inherit' });
-			if (res.status !== 0) throw new Error(`bots-reference ${args.join(' ')} failed`);
-		}
-
-		const huManifest = loadBundle(huDir).manifest;
-		const sixManifest = loadBundle(sixDir).manifest;
-		const nineManifest = JSON.parse(
-			spawnSync('cat', [join(nineDir, 'manifest.json')], { encoding: 'utf8' }).stdout
-		) as {
-			checkpoint: { manifest_sha256: string; strategy_sha256: string };
-			files: Record<string, { sha256: string }>;
-		};
-
-		const huChamp: Champion = {
-			format: 'heads-up',
-			seats: 2,
+		const { champion: huChamp } = writeChampion(models, {
 			name: 'syn-hu',
 			abstraction: 'hu-m1',
-			iterations: 1_000,
-			promoted: '2026-12-03',
-			replaced: null,
-			checkpoint: {
-				manifest_sha256: huManifest.checkpoint.manifest_sha256 as string,
-				files: { 'strategy.npy': huManifest.checkpoint.strategy_sha256 as string }
-			},
-			bundle: {
-				levels: 255,
-				table_set: huManifest.cards.table_set,
-				files: manifestFiles(huDir)
-			},
-			evaluations: []
-		};
-		const sixChamp: Champion = {
-			format: '6-max',
-			seats: 6,
+			depths: [50, 100],
+			seed: 0
+		});
+		const { champion: sixChamp } = writeChampion(models, {
 			name: 'syn-six',
 			abstraction: '6max-s1',
-			iterations: 1_000,
-			promoted: '2026-12-03',
-			replaced: null,
-			checkpoint: {
-				manifest_sha256: sixManifest.checkpoint.manifest_sha256 as string,
-				files: { 'strategy.npy': sixManifest.checkpoint.strategy_sha256 as string }
-			},
-			bundle: {
-				levels: 255,
-				table_set: sixManifest.cards.table_set,
-				files: manifestFiles(sixDir)
-			},
-			evaluations: []
-		};
-		const nineChamp: Champion = {
-			format: '9-max',
-			seats: 9,
+			depths: [50],
+			seed: 0,
+			others: [huChamp]
+		});
+		writeNineChampion(models, sixChamp, {
 			name: 'syn-nine',
-			abstraction: '9max-o1',
-			iterations: 1_000,
-			promoted: '2026-12-03',
-			replaced: null,
-			builds_on: 'syn-six',
-			checkpoint: {
-				manifest_sha256: nineManifest.checkpoint.manifest_sha256,
-				files: { 'strategy.npy': nineManifest.checkpoint.strategy_sha256 }
-			},
-			bundle: {
-				levels: 255,
-				table_set: sixManifest.cards.table_set,
-				files: Object.fromEntries(Object.entries(nineManifest.files).map(([n, f]) => [n, f.sha256]))
-			},
-			evaluations: []
-		};
+			seed: 0,
+			others: [huChamp, sixChamp]
+		});
 		extract = join(models, 'champions.json');
-		writeFileSync(
-			extract,
-			JSON.stringify({ format: 1, kind: REGISTRY_KIND, champions: [huChamp, sixChamp, nineChamp] })
-		);
 	}, 180_000);
 
 	afterEach(async () => {
@@ -198,7 +109,7 @@ describe.runIf(process.env.RIVERMIND_NATIVE)('RiverMind Lifelike through rivermi
 		expect(off.bots[LIFELIKE]).toBeUndefined();
 
 		const noNative = loadTrained(
-			{ RIVERMIND_MODELS: models, RIVERMIND_CHAMPIONS: extract },
+			{ RIVERMIND_MODELS: models, RIVERMIND_CHAMPIONS: extract, RIVERMIND_NATIVE: '' },
 			quietLog()
 		);
 		expect(noNative.bots[LIFELIKE]).toBeUndefined();

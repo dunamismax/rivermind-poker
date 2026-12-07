@@ -12,8 +12,7 @@
 import { Action, type ActionKind } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
 import type { BotThinkContext } from '../table/pace.ts';
-import type { Stats } from './blueprint.ts';
-import { PythonRandom } from './mt.ts';
+import { PythonRandom, type BotRandom, type Stats } from './rng.ts';
 import {
 	nativeBot,
 	nativeLifelike,
@@ -25,7 +24,6 @@ import {
 	type TournamentContext
 } from './native.ts';
 import type { TablePersonaRoster } from './personas.ts';
-import type { BotRandom } from './policies.ts';
 import {
 	serializeSessionSnapshot,
 	type NativeSessionSnapshot,

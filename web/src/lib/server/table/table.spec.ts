@@ -5,7 +5,7 @@
 // hand the Python test plays.
 import { describe, expect, it } from 'vitest';
 import { cardStr } from '../../engine/cards.ts';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { Action, legalActions, options, potTotal, STREET_LABELS } from '../engine/state.ts';
 import {
 	describeLegal,

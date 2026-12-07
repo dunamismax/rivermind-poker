@@ -1,7 +1,7 @@
 // The seeded dealer, for tests and measurements only (D-8). No production module may
 // import a `*.testing.ts` file, so a live table can only deal from `cryptoDealer`
 // (P7.9, fairness/guard.spec.ts).
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import type { Dealer } from './runner.ts';
 
 /**

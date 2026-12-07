@@ -6,24 +6,23 @@
  * P16.2 (scheduled MTTs, push alerts, late registration, re-entry/add-on, structure presets,
  * and Progressive Knockout play-money bounties).
  */
-import { spawnSync } from 'node:child_process';
 import { createDecipheriv, createECDH, createHmac, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { loadBundle } from '../bots/bundle.ts';
 import {
+	bundlePath,
 	ChampionPolicy,
+	loadChampion,
 	MediumPolicy,
-	TournamentLifelikePolicy,
-	type Champion,
-	type TablePolicy
+	TournamentLifelikePolicy
 } from '../bots/champions.ts';
-import { PythonRandom } from '../bots/mt.ts';
 import { nativeBot, nativeLifelike, type TournamentContext } from '../bots/native.ts';
 import { TablePersonaRoster } from '../bots/personas.ts';
+import { PythonRandom } from '../bots/rng.ts';
+import { writeChampion } from '../bots/testing.ts';
 import { Action, handConfig, startHand } from '../engine/state.ts';
 import { handRecord, replayRecord } from '../engine/history.ts';
 import { seatView } from '../engine/view.ts';
@@ -114,14 +113,6 @@ afterEach(async () => {
 	while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
-const NATIVE_ADDON_PATH =
-	process.env.RIVERMIND_NATIVE ||
-	resolve(process.cwd(), '../crates/target/release/librivermind_node.dylib');
-const BOTS_REF_PATH = resolve(
-	import.meta.dirname,
-	'../../../../../crates/target/release/bots-reference'
-);
-
 async function until(done: () => boolean, what: string, seconds = 10): Promise<void> {
 	const deadline = Date.now() + seconds * 1000;
 	while (Date.now() < deadline) {
@@ -137,95 +128,70 @@ describe('P17.2 · live TournamentContext wiring & drills', () => {
 		expect(DRILL_BY_ID.icm_short_stack.summary).toContain('Malmuth-Harville ICM');
 	});
 
-	it.skipIf(!existsSync(NATIVE_ADDON_PATH) || !existsSync(BOTS_REF_PATH))(
-		'wires TournamentContext from TableRunner into Hard, Medium and Lifelike via real Rust ServedBot while keeping cash games byte-identical',
-		async () => {
-			const env = { ...process.env, RIVERMIND_NATIVE: NATIVE_ADDON_PATH };
-			const botAddon = nativeBot(env);
-			const lifelikeAddon = nativeLifelike(env);
-			expect(botAddon).not.toBeNull();
-			expect(lifelikeAddon).not.toBeNull();
+	it('wires TournamentContext from TableRunner into Hard, Medium and Lifelike via real Rust ServedBot while keeping cash games byte-identical', async () => {
+		const botAddon = nativeBot();
+		const lifelikeAddon = nativeLifelike();
+		expect(botAddon).not.toBeNull();
+		expect(lifelikeAddon).not.toBeNull();
 
-			const dir = mkdtempSync(join(tmpdir(), 'rivermind-p172-'));
-			tempDirs.push(dir);
-			const bundleDir = join(dir, 'syn-hu', 'bundle');
-			mkdirSync(join(dir, 'syn-hu'), { recursive: true });
-			const gen = spawnSync(BOTS_REF_PATH, ['synthetic', bundleDir, '--seed', '0'], {
-				stdio: 'pipe'
-			});
-			expect(gen.status).toBe(0);
+		const dir = mkdtempSync(join(tmpdir(), 'rivermind-p172-'));
+		tempDirs.push(dir);
+		const { champion: champ } = writeChampion(dir, {
+			name: 'syn-hu',
+			abstraction: 'hu-m1',
+			depths: [50, 100],
+			seed: 0
+		});
+		const bundle = loadChampion(dir, champ);
+		const bundleDir = bundlePath(dir, champ);
 
-			const bundle = loadBundle(bundleDir);
-			const champ: Champion = {
-				format: 'heads-up',
-				seats: 2,
-				name: 'syn-hu',
-				abstraction: 'hu-m1',
-				iterations: 1_000,
-				promoted: '2026-12-07',
-				replaced: null,
-				checkpoint: {
-					manifest_sha256: bundle.manifest.checkpoint.manifest_sha256 as string,
-					files: { 'strategy.npy': bundle.manifest.checkpoint.strategy_sha256 as string }
-				},
-				bundle: {
-					levels: 255,
-					table_set: bundle.manifest.cards.table_set,
-					files: Object.fromEntries(
-						Object.entries(bundle.manifest.files).map(([n, f]) => [n, f.sha256])
-					)
-				},
-				evaluations: []
-			};
+		const hard = new ChampionPolicy(champ, bundle, null, null, null, { nativeBot: botAddon });
+		const medium = new MediumPolicy(champ, bundle, null, null, { nativeBot: botAddon });
+		const lifelike = new TournamentLifelikePolicy(
+			{ heads: bundleDir },
+			{ addon: lifelikeAddon!, nativeBot: botAddon }
+		);
 
-			const hard = new ChampionPolicy(champ, bundle, null, null, null, { nativeBot: botAddon });
-			const medium = new MediumPolicy(champ, bundle, null, null, { nativeBot: botAddon });
-			const lifelike = new TournamentLifelikePolicy(
-				{ heads: bundleDir },
-				{ addon: lifelikeAddon!, nativeBot: botAddon }
-			);
+		// Build a 10 BB ante heads-up spot where the <=25 bb ICM/short-stack solver activates.
+		const hand = startHand(handConfig(50, 100, 15), [1000, 1000], 1, { rng: seededDealer(11) });
+		const view = seatView(hand, hand.toAct!);
+		const ctx: TournamentContext = {
+			payouts: [6500, 3500],
+			table_stacks: [1000, 1000, 4500],
+			average_stack: 2167,
+			ante: 15
+		};
 
-			// Build a 10 BB ante heads-up spot where the <=25 bb ICM/short-stack solver activates.
-			const hand = startHand(handConfig(50, 100, 15), [1000, 1000], 1, { rng: seededDealer(11) });
-			const view = seatView(hand, hand.toAct!);
-			const ctx: TournamentContext = {
-				payouts: [6500, 3500],
-				table_stacks: [1000, 1000, 4500],
-				average_stack: 2167,
-				ante: 15
-			};
+		// Cash path stays 100% deterministic & byte-identical to blueprint.
+		const hardCashA = hard.forTable();
+		const hardCashB = hard.forTable();
+		const actA = await hardCashA.act(view, new PythonRandom(42));
+		const actB = await hardCashB.act(view, new PythonRandom(42));
+		expect(actA).toEqual(actB);
+		expect(hardCashA.lastIcm).toBeNull();
 
-			// Cash path stays 100% deterministic & byte-identical to blueprint.
-			const hardCashA = hard.forTable() as TablePolicy;
-			const hardCashB = hard.forTable() as TablePolicy;
-			const actA = hardCashA.act(view, new PythonRandom(42));
-			const actB = hardCashB.act(view, new PythonRandom(42));
-			expect(actA).toEqual(actB);
-			expect(hardCashA.lastIcm).toBeNull();
+		// Tournament path invokes Rust ServedBot ICM solver for Hard, Medium, and Lifelike.
+		const hardTourney = hard.forTable();
+		const hardAct = await hardTourney.actTournament(view, new PythonRandom(42), ctx);
+		expect(['fold', 'call', 'raise']).toContain(hardAct.kind);
+		expect(hardTourney.lastIcm).not.toBeNull();
+		expect(hardTourney.lastIcm?.applied).toBe(true);
 
-			// Tournament path invokes Rust ServedBot ICM solver for Hard, Medium, and Lifelike.
-			const hardTourney = hard.forTable() as TablePolicy;
-			const hardAct = await hardTourney.actTournament(view, new PythonRandom(42), ctx);
-			expect(['fold', 'call', 'raise']).toContain(hardAct.kind);
-			expect(hardTourney.lastIcm).not.toBeNull();
-			expect(hardTourney.lastIcm?.applied).toBe(true);
+		const medTourney = medium.forTable();
+		const medAct = await medTourney.actTournament(view, new PythonRandom(42), ctx);
+		expect(['fold', 'call', 'raise']).toContain(medAct.kind);
+		expect(medTourney.lastIcm).not.toBeNull();
+		expect(medTourney.lastIcm?.applied).toBe(true);
 
-			const medTourney = medium.forTable();
-			const medAct = await medTourney.actTournament(view, new PythonRandom(42), ctx);
-			expect(['fold', 'call', 'raise']).toContain(medAct.kind);
-			expect(medTourney.lastIcm).not.toBeNull();
-			expect(medTourney.lastIcm?.applied).toBe(true);
-
-			const roster = TablePersonaRoster.forTable(2, 'p172-lifelike');
-			roster.assignSeat(0);
-			roster.assignSeat(1);
-			const llTourney = lifelike.forTable(undefined, roster);
-			const llAct = await llTourney.actTournament(view, new PythonRandom(42), ctx);
-			expect(['fold', 'call', 'raise']).toContain(llAct.kind);
-			expect(llTourney.lastIcm).not.toBeNull();
-			expect(llTourney.lastIcm?.applied).toBe(true);
-		}
-	);
+		const roster = TablePersonaRoster.forTable(2, 'p172-lifelike');
+		roster.assignSeat(0);
+		roster.assignSeat(1);
+		const llTourney = lifelike.forTable(undefined, roster);
+		const llAct = await llTourney.actTournament(view, new PythonRandom(42), ctx);
+		expect(['fold', 'call', 'raise']).toContain(llAct.kind);
+		expect(llTourney.lastIcm).not.toBeNull();
+		expect(llTourney.lastIcm?.applied).toBe(true);
+	});
 
 	it('passes live TournamentContext from TableRunner in SNGs and omits it in cash games', async () => {
 		const seenContexts: (TournamentContext | null | undefined)[] = [];

@@ -1,48 +1,77 @@
-// The bots in TypeScript (P4B.6), ported from Python's bots, whose reference
-// is the Rust core's since P9.3c: the random, calling-station and RiverMind
-// Easy bots, and the trained blueprint read from a serving bundle
-// (`blueprint export`). Bots draw from a `PythonRandom`, seeded per table from
-// the operating system's randomness, so a seeded bot plays as its Rust
-// counterpart does; scripts/bots-parity.ts checks that they agree.
+// Unified Rust-backed bots and coaching wrappers (P17.1, D-32(4)):
+//
+// All bots (simple, Medium, Hard 2/6/9-seat blueprints + HU/multiway search +
+// ICM, and RiverMind Lifelike) and blueprint/postflop Coach run in Rust through
+// `rivermind-node` (`crates/rivermind-core/src/serve.rs`, `coach.rs`).
 
 export {
-	HU_M1,
-	HU_M2,
-	NINE_MAX_S2,
-	SIX_MAX_S1,
-	SIX_MAX_S2,
-	abstractActions,
-	abstractActionsIn,
-	abstractionNamed,
-	actionContext,
-	isLegacyRules,
-	sizingRules,
-	streetLevel,
-	type AbstractAction,
-	type Abstraction,
-	type ActionContext,
-	type SizingRules
-} from './abstraction.ts';
-export { BlueprintPolicy, depthClass, pseudoHarmonic, type Stats } from './blueprint.ts';
-export {
-	BundleError,
-	CardTables,
-	loadBundle,
-	type Bundle,
-	type Graph,
-	type LoadOptions,
-	type Tree
-} from './bundle.ts';
-export {
-	CoherentMediumPolicy,
-	MEDIUM_BP_WEIGHT,
+	BUNDLE_KIND,
+	COHERENT_MEDIUM_EVALUATED,
+	CallingStationPolicy,
+	ChampionPolicy,
+	HARD,
+	HeuristicPolicy,
+	HeuristicV1Policy,
+	LIFELIKE,
+	LifelikePolicy,
+	MEDIUM,
 	MEDIUM_SHARE,
-	MixedPolicy,
-	medium,
-	mediumV1
-} from './levels.ts';
-export { MultiwayBlueprintPolicy } from './multiway.ts';
-export { PythonRandom } from './mt.ts';
+	MULTIWAY_LEAST,
+	MULTIWAY_SEARCH_TIME_LIMIT_MS,
+	MediumPolicy,
+	MinBetPolicy,
+	NINE_BUNDLE_KIND,
+	NINE_SEATS,
+	NativeHardTablePolicy,
+	NativeMediumPolicy,
+	NativeMediumTablePolicy,
+	NativeSimpleBotPolicy,
+	NativeTournamentBot,
+	RECOMMENDED_TAU,
+	REGISTRY,
+	REGISTRY_KIND,
+	RandomPolicy,
+	SEARCH_TIME_LIMIT_MS,
+	ShovePolicy,
+	TournamentLifelikePolicy,
+	TournamentLifelikeTablePolicy,
+	bundlePath,
+	championFor,
+	defaultBots,
+	defaultNativeBots,
+	isEarlyNineRef,
+	isMultiwaySearchLevel,
+	isNativeOnlyBundle,
+	loadChampion,
+	loadNineBase,
+	loadNineChampion,
+	multiwaySearchSettingsOf,
+	openMultiwaySearch,
+	openSearch,
+	readRegistry,
+	searchSettingsOf,
+	seatsFor,
+	verifyChampionManifest,
+	verifyNineBaseManifest,
+	verifyNineManifest,
+	type Champion,
+	type ChampionBundleRef,
+	type ChampionEvaluation,
+	type ChampionLevel,
+	type ChampionMultiwaySearch,
+	type ChampionRegistry,
+	type ChampionResult,
+	type ChampionSearch,
+	type LifelikeBundles,
+	type LoadedChampion,
+	type LoadedNine,
+	type NativeSimpleBotKind,
+	type NativeTournamentConfig,
+	type NineBundleRef,
+	type RecordedMultiwaySearchSettings,
+	type RecordedSearchSettings,
+	type VerifiedBundleRef
+} from './champions.ts';
 export {
 	ARCHETYPES,
 	ARCHETYPE_BY_ID,
@@ -57,16 +86,20 @@ export {
 	type SeatPersona
 } from './personas.ts';
 export {
-	CallingStationPolicy,
-	defaultBots,
-	HeuristicPolicy,
-	HeuristicV1Policy,
-	MinBetPolicy,
-	RandomPolicy,
-	ShovePolicy,
+	BundleError,
+	PythonRandom,
+	chenScore,
 	type BotRandom,
-	type Policy
-} from './policies.ts';
+	type Policy,
+	type Stats
+} from './rng.ts';
+export {
+	MultiwaySearchPolicy,
+	SearchPolicy,
+	type MultiwaySearchBundles,
+	type MultiwaySearchSettings,
+	type SearchSettings
+} from './search.ts';
 export {
 	DEFAULT_TRACKER_CONFIG,
 	FORMAT_PRIORS,

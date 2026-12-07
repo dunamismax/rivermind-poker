@@ -7,7 +7,7 @@
 // up to its balance.
 import { afterEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import type { LedgerKind } from '../db/schema.ts';
 import { legalActions, options } from '../engine/state.ts';
 import type { TableEvent } from '../table/table.ts';

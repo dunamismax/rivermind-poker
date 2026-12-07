@@ -16,7 +16,7 @@
 // Raising `OLDEST_APP_BUILD` retires the recordings of the builds below it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultBots, HeuristicV1Policy } from '../bots/policies.ts';
+import { defaultBots, HeuristicV1Policy } from '../bots/champions.ts';
 import { OLDEST_APP_BUILD } from './site.ts';
 import { TestServer, type Message, type Socket, type TableMessage } from './tables.testing.ts';
 

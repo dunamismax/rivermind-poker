@@ -4,7 +4,7 @@
 // `parity.spec.ts` replays the recorded set, now a fixed fixture.
 
 import { createHash } from 'node:crypto';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { handRecord, type Json } from '../engine/history.ts';
 import { Action, type ActionKind } from '../engine/state.ts';
 import { tableFromDict, tableToDict } from './snapshot.ts';

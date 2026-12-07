@@ -2,14 +2,14 @@
 // automatic hands, bots that never hold up another table, and requests that
 // are applied, saved and published as one unit.
 import { describe, expect, it } from 'vitest';
-import { PythonRandom } from '../bots/mt.ts';
 import {
 	CallingStationPolicy,
 	defaultBots,
 	HeuristicPolicy,
 	RandomPolicy,
 	ShovePolicy
-} from '../bots/policies.ts';
+} from '../bots/champions.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import type { ReadonlyTableSession } from '../bots/session-tracker.ts';
 import { Action, potTotal } from '../engine/state.ts';
 import { ManualClock } from './clock.ts';

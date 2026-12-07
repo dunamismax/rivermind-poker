@@ -40,7 +40,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { Voice } from './voice.ts';
 import type * as p from '../../protocol-v2.ts';
-import { ChampionPolicy, HARD } from '../bots/champions.ts';
+import { ChampionPolicy, defaultBots, HARD } from '../bots/champions.ts';
 import { analyzeDecisionDeep, decisionBeforeAction, type DeepCoachAdvice } from '../bots/coach.ts';
 import type { NativeCoachSolver } from '../bots/native.ts';
 import {
@@ -52,7 +52,6 @@ import {
 	resolveDrillSeats,
 	type MultiSetupHandSpec
 } from './drills.ts';
-import { defaultBots } from '../bots/policies.ts';
 import { FormatError } from '../engine/history.ts';
 import { Action } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';

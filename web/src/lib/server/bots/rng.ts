@@ -1,11 +1,15 @@
-// Python's `random.Random` in TypeScript (P4B.6): the MT19937 generator with
-// CPython's seeding and the methods the bots use, so a bot seeded the same way
-// draws the same numbers in both languages.
+// Shared deterministic MT19937 generator (`PythonRandom`), minimal policy
+// interfaces, `BundleError`, and `chenScore` kept after retiring the 9
+// duplicated TypeScript bot modules under D-32(4) (P17.1).
 //
-// Bots draw from their own generator. A live table seeds it from the
-// operating system's randomness (D-8), as `serve-nl` seeds `random.Random`
-// from `secrets.SystemRandom().getrandbits(64)`; tests and the parity check
-// pass a fixed seed. This is not a cryptographic generator and never deals.
+// `PythonRandom` is not a bot: it carries the 625-word state passed to and
+// returned from Rust `rivermind-node` (`ServedBot`, `SearchPolicy`,
+// `LifelikePolicy`, `MultiwaySearchPolicy`) and replays the fixed table/API
+// parity fixtures (`table/parity.json`, `api/table-contract.json`). Live
+// tables still deal strictly from OS cryptographic randomness (`cryptoDealer`, D-8).
+
+import type { Action, HoleCards } from '../engine/state.ts';
+import type { SeatView } from '../engine/view.ts';
 
 const N = 624;
 const M = 397;
@@ -78,9 +82,7 @@ export class PythonRandom {
 
 	/**
 	 * The generator's whole state: the 624 words, then the position in them, as
-	 * the Rust core's `PythonRandom::state` writes it. The searching bot in the
-	 * Rust addon (P5.8, `search.ts`) draws from a table's generator by taking
-	 * its state and handing it back.
+	 * the Rust core's `PythonRandom::state` writes it.
 	 */
 	getState(): number[] {
 		return [...this.mt, this.index];
@@ -140,7 +142,6 @@ export class PythonRandom {
 		if (!Number.isInteger(k) || k < 0 || k > 53) throw new RangeError('k must be 0 to 53');
 		if (k === 0) return 0;
 		if (k <= 32) return this.uint32() >>> (32 - k);
-		// Words fill from the least significant end; the last keeps its top bits.
 		const low = this.uint32();
 		const high = this.uint32() >>> (64 - k);
 		return high * 4294967296 + low;
@@ -171,4 +172,44 @@ export class PythonRandom {
 
 function bitLength(n: number): number {
 	return n < 2 ** 32 ? 32 - Math.clz32(n) : 32 + (32 - Math.clz32(Math.floor(n / 2 ** 32)));
+}
+
+/** The random generator a bot draws from (live tables seed a `PythonRandom` from OS entropy). */
+export interface BotRandom {
+	random(): number;
+	choice<T>(items: readonly T[]): T;
+	below(n: number): number;
+	randint(a: number, b: number): number;
+}
+
+/** A decision policy for one table seat. */
+export interface Policy {
+	readonly name: string;
+	act(view: SeatView, rng?: BotRandom): Action | Promise<Action>;
+}
+
+/** Per-policy decision statistics returned by Rust `ServedBot` / search wrappers. */
+export type Stats = Record<string, number>;
+
+/** Thrown when a serving bundle or registry extract fails integrity checks (D-7). */
+export class BundleError extends Error {
+	constructor(message: string, options?: ErrorOptions) {
+		super(message, options);
+		this.name = 'BundleError';
+	}
+}
+
+const rankOf = (card: number) => card >> 2;
+const suitOf = (card: number) => card & 3;
+
+/** Bill Chen's pre-flop hand score, from -1 (7-2 offsuit) to 20 (aces). */
+export function chenScore(hole: HoleCards): number {
+	const [high, low] = [rankOf(hole[0]), rankOf(hole[1])].sort((a, b) => b - a);
+	let value = ({ 12: 10, 11: 8, 10: 7, 9: 6 } as Record<number, number>)[high] ?? (high + 2) / 2;
+	if (high === low) return Math.max(5, Math.ceil(value * 2));
+	if (suitOf(hole[0]) === suitOf(hole[1])) value += 2;
+	const gap = high - low - 1;
+	value -= gap < 4 ? [0, 1, 2, 4][gap] : 5;
+	if (gap <= 1 && high < 10) value += 1;
+	return Math.ceil(value);
 }

@@ -1,28 +1,20 @@
-// Decision time of the TypeScript bots (P4B.6, P5.7a, P5.7): loads serving
-// bundles and plays hands of each one's blueprint against RiverMind Easy, the
-// calling station, the random bot and itself: heads-up for a heads-up bundle,
-// and for a multiway (format 2) bundle at a table of its size with three or
-// more dealt in. It reports each blueprint's decision time (p50, p95, p99,
-// max) and load time, and the process's memory with every bundle loaded at
-// once, as the server holds them. The table's short thinking delay is not
-// part of this; it is added on top. With --nine, a nine-seat model on the
-// multiway bundle (P5.6, option 1) is timed too, at a table of nine with seven
-// to nine dealt in.
+// Decision time of the unified Rust (`rivermind-node`) bots (P4B.6, P5.7, P17.1):
+// loads serving bundles through `ServedBot` and plays hands against RiverMind Easy,
+// the calling station, the random bot and itself across 2, 6, and 9 seats, reporting
+// decision latency (p50, p95, p99, max), load time, and process memory.
 //
 //   node scripts/bots-bench.ts --bundle <dir> [--bundle <dir> …] [--nine <dir>] [--decisions 20000] [--seed 0]
 
-import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BlueprintPolicy } from '../src/lib/server/bots/blueprint.ts';
-import { loadBundle, type Bundle } from '../src/lib/server/bots/bundle.ts';
-import { PythonRandom } from '../src/lib/server/bots/mt.ts';
-import { MultiwayBlueprintPolicy } from '../src/lib/server/bots/multiway.ts';
-import { loadNineBundle, NineSeatPolicy } from '../src/lib/server/bots/nine.ts';
-import { simpleBots } from '../src/lib/server/bots/parity.ts';
-import type { Policy } from '../src/lib/server/bots/policies.ts';
+import { NativeTournamentBot } from '../src/lib/server/bots/champions.ts';
+import { requireNativeBot } from '../src/lib/server/bots/native.ts';
+import { asTrainedPolicy, simpleBots } from '../src/lib/server/bots/parity.ts';
+import { PythonRandom, type Policy } from '../src/lib/server/bots/rng.ts';
+import { shuffle } from '../src/lib/server/engine/random.ts';
 import { apply, handConfig, isOver, startHand } from '../src/lib/server/engine/state.ts';
 import { seatView } from '../src/lib/server/engine/view.ts';
-import { shuffle } from '../src/lib/server/engine/random.ts';
 
 const argv = process.argv.slice(2);
 const { values } = parseArgs({
@@ -41,34 +33,62 @@ if (!values.bundle?.length) {
 	process.exit(2);
 }
 
-const loaded: { path: string; bundle: Bundle; seconds: number }[] = [];
-for (const path of values.bundle) {
-	const loadStarted = performance.now();
-	const bundle = loadBundle(resolve(path));
-	loaded.push({ path, bundle, seconds: (performance.now() - loadStarted) / 1000 });
+interface ManifestSummary {
+	abstraction: string;
+	seats?: number;
+	checkpoint: { path?: string };
 }
+
+function readManifest(dir: string): ManifestSummary {
+	return JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as ManifestSummary;
+}
+
+function seatsFor(manifest: ManifestSummary): number {
+	if (manifest.seats) return manifest.seats;
+	if (manifest.abstraction.startsWith('hu-')) return 2;
+	if (manifest.abstraction.startsWith('6max-')) return 6;
+	if (manifest.abstraction.startsWith('9max-')) return 9;
+	return 6;
+}
+
+const addon = requireNativeBot();
+const loaded = values.bundle.map((path) => {
+	const full = resolve(path);
+	const manifest = readManifest(full);
+	const seats = seatsFor(manifest);
+	const slot = seats === 2 ? 'heads' : seats === 6 ? 'multi' : 'nine';
+	const started = performance.now();
+	const bot = new NativeTournamentBot({ kind: 'hard', [slot]: full }, { addon });
+	bot.describe();
+	return {
+		path: full,
+		manifest,
+		seats,
+		bot,
+		seconds: (performance.now() - started) / 1000
+	};
+});
+
 const target = Number(values.decisions);
 const opponents = ['heuristic', 'calling_station', 'random', 'blueprint'];
 const rng = new PythonRandom(BigInt(values.seed));
 const mb = (bytes: number) => Math.round(bytes / 2 ** 20);
 
-type Benched = Policy & { stats: Record<string, number>; newHand(): void };
-
-function bench(
-	{ path, bundle, seconds }: (typeof loaded)[number],
-	nine: NineSeatPolicy | null = null
+async function bench(
+	label: string,
+	abstraction: string,
+	checkpoint: string,
+	table: number,
+	fewest: number,
+	seconds: number,
+	rawBot: NativeTournamentBot
 ) {
-	const multiway = bundle.graphs.length > 0;
-	const blueprint: Benched =
-		nine ?? (multiway ? new MultiwayBlueprintPolicy(bundle) : new BlueprintPolicy(bundle));
-	const table = nine ? 9 : multiway ? bundle.seats : 2;
-	const fewest = nine ? 7 : 3;
-	const bots: Record<string, Policy> = { ...simpleBots(), blueprint };
+	const blueprint = asTrainedPolicy('blueprint', rawBot);
+	const bots: Record<string, Policy> = { ...simpleBots(addon), blueprint };
 	const times: number[] = [];
 	let hands = 0;
 	while (times.length < target) {
-		const dealt = multiway ? rng.randint(fewest, table) : 2;
-		// The measured blueprint sits in one seat; the others are each opponent in turn, the blueprint among them.
+		const dealt = table > 2 ? rng.randint(fewest, table) : 2;
 		const seats = Array.from({ length: table }, (_, s) =>
 			s < dealt ? opponents[(hands + s) % opponents.length] : 'heuristic'
 		);
@@ -86,7 +106,7 @@ function bench(
 			const policy = bots[seats[seat]];
 			const view = seatView(state, seat);
 			const started = performance.now();
-			const action = policy.act(view, rng);
+			const action = await policy.act(view, rng);
 			if (policy === blueprint) times.push(performance.now() - started);
 			state = apply(state, action);
 		}
@@ -96,9 +116,9 @@ function bench(
 	const at = (q: number) =>
 		Math.round(times[Math.min(times.length - 1, Math.floor(q * times.length))] * 1000) / 1000;
 	return {
-		bundle: nine ? `${values.nine} on ${path}` : path,
-		abstraction: nine ? '9max-o1' : bundle.manifest.abstraction,
-		checkpoint: bundle.manifest.checkpoint.path ?? 'synthetic',
+		bundle: label,
+		abstraction,
+		checkpoint,
 		load_seconds: Math.round(seconds * 10) / 10,
 		hands,
 		decisions: times.length,
@@ -107,17 +127,40 @@ function bench(
 	};
 }
 
-const results = loaded.map((l) => bench(l));
+const results = [];
+for (const item of loaded) {
+	results.push(
+		await bench(
+			item.path,
+			item.manifest.abstraction,
+			item.manifest.checkpoint.path ?? 'synthetic',
+			item.seats,
+			item.seats === 2 ? 2 : 3,
+			item.seconds,
+			item.bot
+		)
+	);
+}
 if (values.nine !== undefined) {
-	const six = loaded.find((l) => l.bundle.graphs.length > 0);
+	const six = loaded.find((l) => l.seats === 6);
 	if (six === undefined)
 		throw new Error('--nine needs the six-seat bundle it builds on as a --bundle');
+	const ninePath = resolve(values.nine);
 	const started = performance.now();
-	const early = loadNineBundle(resolve(values.nine), six.bundle);
+	const nineBot = new NativeTournamentBot(
+		{ kind: 'hard', nine: ninePath, nineBase: six.path },
+		{ addon }
+	);
+	nineBot.describe();
 	results.push(
-		bench(
-			{ ...six, seconds: (performance.now() - started) / 1000 },
-			new NineSeatPolicy(six.bundle, early)
+		await bench(
+			`${ninePath} on ${six.path}`,
+			'9max-o1',
+			six.manifest.checkpoint.path ?? 'synthetic',
+			9,
+			7,
+			(performance.now() - started) / 1000,
+			nineBot
 		)
 	);
 }

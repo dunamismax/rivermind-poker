@@ -1,160 +1,210 @@
-// Test helpers: write a small serving bundle (P4B.6) from TypeScript, with the
-// hu-m1 trees or a multiway abstraction's graphs (format 2, P5.7), one bucket
-// a street unless told otherwise, and a strategy the test sets info set by
-// info set.
+// Test helpers: write small synthetic serving bundles via Rust's `bots-reference`
+// (D-32(4), P17.1) for Vitest and Playwright, with optional process-local caching
+// so parallel workers share the immutable synthetic templates without rebuilding.
 
-import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
-	FORMAT,
-	GRAPH_FORMAT,
-	KIND,
-	STREETS,
-	tableSetDigest,
-	type GraphDocument,
-	type Tree
-} from './bundle.ts';
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import type { Champion, ChampionRegistry } from './champions.ts';
 
 // As champions.ts has it; not imported, so this file loads without the built-in registry.
 const REGISTRY_KIND = 'rivermind-site-champions';
 
-const BOARDS = { flop: 22_100, turn: 270_725, river: 2_598_960 } as const;
+export interface BundleManifestDoc {
+	format: number;
+	kind: string;
+	abstraction: string;
+	seats?: number;
+	checkpoint: {
+		manifest_sha256: string;
+		strategy_sha256: string;
+		path?: string;
+		iteration?: number;
+	};
+	cards?: { table_set: string };
+	files: Record<string, { sha256: string; bytes: number }>;
+}
 
 export interface TestBundle {
 	readonly path: string;
 	readonly tableSet: string;
-	readonly base: number[][];
 	/** Each file's SHA-256, as the bundle's manifest has it. */
 	readonly files: Record<string, string>;
 	/** The checkpoint hashes the manifest names. */
 	readonly checkpoint: { manifest_sha256: string; strategy_sha256: string };
+	readonly manifest: BundleManifestDoc;
 }
 
-/** The SHA-256s a test bundle says its checkpoint had. */
-export const TEST_CHECKPOINT = {
-	manifest_sha256: 'c'.repeat(64),
-	strategy_sha256: 'd'.repeat(64)
-} as const;
+let cachedBinary: string | null = null;
 
-/** Write a bundle into `dir`; every card lookup lands in bucket 0 of a 1-class table unless `buckets` says more. */
-export function writeBundle(
-	dir: string,
-	trees: readonly (Tree | GraphDocument)[],
-	{
-		buckets = [1, 1, 1, 1] as [number, number, number, number],
-		strategy
-	}: { buckets?: [number, number, number, number]; strategy?: Uint8Array } = {}
-): TestBundle {
-	mkdirSync(dir, { recursive: true });
-	const base: number[][] = [];
-	let size = 0;
-	for (const tree of trees) {
-		const row: number[] = [];
-		for (let s = 0; s < 4; s++) {
-			row.push(size);
-			size += tree.width[s] * buckets[s];
+/** Locate or build Rust's `bots-reference` binary for synthetic test bundle creation. */
+export function botsReferenceBinary(): string {
+	const named = process.env.RIVERMIND_BOTS_REFERENCE;
+	if (named) return named;
+	if (cachedBinary && existsSync(cachedBinary)) return cachedBinary;
+	const crates = resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'crates');
+	const built = join(crates, 'target', 'release', 'bots-reference');
+	if (existsSync(built)) {
+		cachedBinary = built;
+		return built;
+	}
+	const homeCargo = join(homedir(), '.cargo', 'bin', 'cargo');
+	const cargo = process.env.CARGO ?? (existsSync(homeCargo) ? homeCargo : 'cargo');
+	const res = spawnSync(
+		cargo,
+		['build', '--locked', '--release', '--quiet', '--bin', 'bots-reference'],
+		{
+			cwd: crates,
+			stdio: ['ignore', 'inherit', 'inherit'],
+			env: { ...process.env, PATH: `${dirname(homeCargo)}:${process.env.PATH ?? ''}` }
 		}
-		base.push(row);
+	);
+	if (res.error || res.status !== 0) {
+		throw new Error(
+			`cargo could not build bots-reference in ${crates}: ${res.error ?? res.status}`
+		);
 	}
-	const files: Record<string, Uint8Array | string> = {
-		'strategy.u8': strategy ?? new Uint8Array(size),
-		'trees.json': JSON.stringify(trees),
-		'preflop.u16': new Uint8Array(new Uint16Array(1326).buffer)
-	};
-	const arrays: Record<string, { dtype: string; shape: number[] }> = {
-		'preflop.u16': { dtype: '<u2', shape: [1326] }
-	};
-	for (const street of STREETS) {
-		files[`${street}_board_class.i32`] = new Uint8Array(new Int32Array(BOARDS[street]).buffer);
-		files[`${street}_board_perm.u8`] = new Uint8Array(BOARDS[street]);
-		files[`${street}.u16`] = new Uint8Array(new Uint16Array(1326).buffer);
-		arrays[`${street}_board_class.i32`] = { dtype: '<i4', shape: [BOARDS[street]] };
-		arrays[`${street}_board_perm.u8`] = { dtype: 'u1', shape: [BOARDS[street]] };
-		arrays[`${street}.u16`] = { dtype: '<u2', shape: [1, 1326] };
-	}
-	const entries: Record<string, { sha256: string; bytes: number }> = {};
-	for (const [name, data] of Object.entries(files)) {
-		writeFileSync(join(dir, name), data);
-		const bytes = typeof data === 'string' ? Buffer.from(data) : data;
-		entries[name] = {
-			sha256: createHash('sha256').update(bytes).digest('hex'),
-			bytes: bytes.length
-		};
-	}
-	const sha256 = { 'test.npy': 'test' };
-	const tableSet = tableSetDigest(sha256);
-	const manifest = {
-		format: 'token_sets' in trees[0] ? GRAPH_FORMAT : FORMAT,
-		kind: KIND,
-		abstraction: trees[0].abstraction,
-		checkpoint: { synthetic: true, ...TEST_CHECKPOINT },
-		cards: { synthetic: true, table_set: tableSet, sha256 },
-		game: {
-			buckets,
-			size,
-			base,
-			trees: trees.map((t) => ({ depth: t.depth, sha256: t.sha256 }))
+	cachedBinary = built;
+	return built;
+}
+
+function readManifest(dir: string): BundleManifestDoc {
+	return JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as BundleManifestDoc;
+}
+
+function bundleFromDir(dir: string, tableSetOverride?: string): TestBundle {
+	const manifest = readManifest(dir);
+	const files = Object.fromEntries(
+		Object.entries(manifest.files).map(([name, entry]) => [name, entry.sha256])
+	);
+	return {
+		path: dir,
+		tableSet: tableSetOverride ?? manifest.cards?.table_set ?? '',
+		files,
+		checkpoint: {
+			manifest_sha256: manifest.checkpoint.manifest_sha256,
+			strategy_sha256: manifest.checkpoint.strategy_sha256
 		},
-		strategy: { file: 'strategy.u8', levels: 255 },
-		arrays,
-		files: entries
+		manifest
 	};
-	writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
-	const hashes = Object.fromEntries(Object.entries(entries).map(([name, e]) => [name, e.sha256]));
-	return { path: dir, tableSet, base, files: hashes, checkpoint: { ...TEST_CHECKPOINT } };
 }
 
-/** A strategy of `size` slots with seeded random weights, so a test bundle's bot bets, raises and folds. */
-export function randomStrategy(size: number, seed = 1): Uint8Array {
-	const out = new Uint8Array(size);
-	let x = seed >>> 0 || 1;
-	for (let i = 0; i < size; i++) {
-		// xorshift32
-		x ^= x << 13;
-		x >>>= 0;
-		x ^= x >>> 17;
-		x ^= x << 5;
-		x >>>= 0;
-		out[i] = x & 0xff;
+function cacheDir(): string {
+	return join(tmpdir(), 'rivermind-synthetic-bundle-cache-v1');
+}
+
+function ensureCachedSynthetic(
+	abstraction: string,
+	depths: readonly number[],
+	seed: number
+): string {
+	const key = `${abstraction}-${depths.join('_')}-s${seed}`;
+	const target = join(cacheDir(), key);
+	if (existsSync(join(target, 'manifest.json'))) return target;
+	mkdirSync(cacheDir(), { recursive: true });
+	const staging = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+	const binary = botsReferenceBinary();
+	const args = [
+		'synthetic',
+		staging,
+		'--abstraction',
+		abstraction,
+		'--depths',
+		depths.join(','),
+		'--seed',
+		String(seed)
+	];
+	const res = spawnSync(binary, args, { stdio: 'inherit' });
+	if (res.status !== 0) {
+		rmSync(staging, { recursive: true, force: true });
+		throw new Error(`bots-reference ${args.join(' ')} failed with status ${res.status}`);
 	}
-	return out;
+	try {
+		renameSync(staging, target);
+	} catch {
+		// Another worker populated `target` first.
+		rmSync(staging, { recursive: true, force: true });
+	}
+	return target;
 }
 
-/** The slots a bundle of `trees` needs with `buckets` a street. */
-export function strategySize(
-	trees: readonly (Tree | GraphDocument)[],
-	buckets: [number, number, number, number] = [1, 1, 1, 1]
-): number {
-	let size = 0;
-	for (const tree of trees) for (let s = 0; s < 4; s++) size += tree.width[s] * buckets[s];
-	return size;
+/** Generate a synthetic format 1 or 2 serving bundle into `dir` using Rust's `bots-reference`. */
+export function writeSyntheticBundle(
+	dir: string,
+	{
+		abstraction = 'hu-m1',
+		depths = abstraction.startsWith('hu-') ? [50, 100] : [50],
+		seed = 0
+	}: { abstraction?: string; depths?: readonly number[]; seed?: number } = {}
+): TestBundle {
+	const cached = ensureCachedSynthetic(abstraction, depths, seed);
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(dirname(dir), { recursive: true });
+	cpSync(cached, dir, { recursive: true });
+	return bundleFromDir(dir);
+}
+
+/** Generate a synthetic legacy `9max-o1` early-seat bundle on top of `sixDir` via Rust `bots-reference`. */
+export function writeSyntheticNineBundle(
+	dir: string,
+	sixDir: string,
+	{ seed = 0 }: { seed?: number } = {}
+): TestBundle {
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(dirname(dir), { recursive: true });
+	const binary = botsReferenceBinary();
+	const args = ['synthetic-nine', dir, sixDir, '--seed', String(seed)];
+	const res = spawnSync(binary, args, { stdio: 'inherit' });
+	if (res.status !== 0) {
+		throw new Error(`bots-reference ${args.join(' ')} failed with status ${res.status}`);
+	}
+	const sixManifest = readManifest(sixDir);
+	return bundleFromDir(dir, sixManifest.cards?.table_set ?? '');
+}
+
+function seatsForAbstraction(abstraction: string): number {
+	if (abstraction.startsWith('hu-')) return 2;
+	if (abstraction.startsWith('6max-')) return 6;
+	if (abstraction.startsWith('9max-')) return 9;
+	throw new Error(`unknown abstraction ${abstraction}`);
 }
 
 /**
- * A models directory holding one champion called `name`, as `rivermind-poker
- * blueprint promote` keeps one (`<models>/<name>/bundle`), and the registry
- * extract a server checks it against. The champion is heads-up for the hu-m1
- * trees and six-seat for `6max-s1` graphs (P5.7). With `medium`, the extract
- * also records an evaluation of its RiverMind Medium (P5.7); `others` are
- * champions already written to `models`, listed in the extract before it.
+ * Write a synthetic champion under `<models>/<name>/bundle` and update `<models>/champions.json`.
  */
 export function writeChampion(
 	models: string,
-	trees: readonly (Tree | GraphDocument)[],
 	{
 		name = 'test-champion',
-		strategy,
+		abstraction = 'hu-m1',
+		depths = abstraction.startsWith('hu-') ? [50, 100] : [50],
+		seed = 0,
 		medium = false,
 		others = []
-	}: { name?: string; strategy?: Uint8Array; medium?: boolean; others?: readonly Champion[] } = {}
+	}: {
+		name?: string;
+		abstraction?: string;
+		depths?: readonly number[];
+		seed?: number;
+		medium?: boolean;
+		others?: readonly Champion[];
+	} = {}
 ): { champion: Champion; registry: ChampionRegistry; bundle: TestBundle } {
-	const multiway = 'token_sets' in trees[0];
-	const seats = multiway ? (trees[0] as GraphDocument).seats : 2;
+	const seats = seatsForAbstraction(abstraction);
 	const format = seats === 2 ? 'heads-up' : seats === 6 ? '6-max' : '9-max';
-	const bundle = writeBundle(join(models, name, 'bundle'), trees, {
-		strategy: strategy ?? randomStrategy(strategySize(trees))
+	const bundle = writeSyntheticBundle(join(models, name, 'bundle'), {
+		abstraction,
+		depths,
+		seed
 	});
 	const result = (opponent: string, bb: number, lo: number, hi: number) => ({
 		opponent,
@@ -169,7 +219,7 @@ export function writeChampion(
 		format,
 		seats,
 		name,
-		abstraction: trees[0].abstraction,
+		abstraction,
 		iterations: 1_000,
 		promoted: '2026-11-21',
 		replaced: 'older-champion',
@@ -227,16 +277,9 @@ export function writeChampion(
 	return { champion, registry, bundle };
 }
 
-/** The checkpoint a test nine-seat bundle names, as a real one names the checkpoint it was exported from. */
-export const TEST_NINE_CHECKPOINT = {
-	manifest_sha256: 'a'.repeat(64),
-	strategy_sha256: 'b'.repeat(64)
-} as const;
-
 /**
- * A nine-seat champion called `name` on the six-seat champion `six` (P5.6,
- * option 1): an early table of seeded random weights in
- * `<models>/<name>/bundle`, and the registry extract with `others` before it.
+ * Write a synthetic legacy `9max-o1` nine-seat champion on top of `six` under
+ * `<models>/<name>/bundle` and update `<models>/champions.json`.
  */
 export function writeNineChampion(
 	models: string,
@@ -247,27 +290,10 @@ export function writeNineChampion(
 		others = [],
 		seed = 7
 	}: { name?: string; medium?: boolean; others?: readonly Champion[]; seed?: number } = {}
-): { champion: Champion; registry: ChampionRegistry } {
+): { champion: Champion; registry: ChampionRegistry; bundle: TestBundle } {
 	const dir = join(models, name, 'bundle');
-	mkdirSync(dir, { recursive: true });
-	const early = randomStrategy(54 * 169 * 4, seed);
-	writeFileSync(join(dir, 'early.u8'), early);
-	const sha256 = createHash('sha256').update(early).digest('hex');
-	const manifest = {
-		format: 1,
-		kind: 'rivermind-nine-bundle',
-		abstraction: '9max-o1',
-		seats: 9,
-		builds_on: {
-			bundle: `${six.name}/bundle`,
-			files: six.bundle.files,
-			table_set: six.bundle.table_set
-		},
-		strategy: { levels: 255, shape: [54, 169, 4] },
-		checkpoint: { iteration: 1_000, ...TEST_NINE_CHECKPOINT },
-		files: { 'early.u8': { sha256, bytes: early.length } }
-	};
-	writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+	const sixDir = join(models, six.name, 'bundle');
+	const bundle = writeSyntheticNineBundle(dir, sixDir, { seed });
 	const result = (opponent: string, bb: number, lo: number, hi: number) => ({
 		opponent,
 		name: null,
@@ -287,10 +313,10 @@ export function writeNineChampion(
 		replaced: null,
 		builds_on: six.name,
 		checkpoint: {
-			manifest_sha256: TEST_NINE_CHECKPOINT.manifest_sha256,
-			files: { 'regrets.npy': 'e'.repeat(64), 'strategy.npy': TEST_NINE_CHECKPOINT.strategy_sha256 }
+			manifest_sha256: bundle.checkpoint.manifest_sha256,
+			files: { 'regrets.npy': 'e'.repeat(64), 'strategy.npy': bundle.checkpoint.strategy_sha256 }
 		},
-		bundle: { levels: 255, table_set: six.bundle.table_set, files: { 'early.u8': sha256 } },
+		bundle: { levels: 255, table_set: six.bundle.table_set, files: bundle.files },
 		evaluations: [
 			{
 				candidate: 'bundle',
@@ -333,5 +359,5 @@ export function writeNineChampion(
 		champions: [...others, champion]
 	};
 	writeFileSync(join(models, 'champions.json'), JSON.stringify(registry, null, 2));
-	return { champion, registry };
+	return { champion, registry, bundle };
 }

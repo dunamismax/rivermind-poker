@@ -8,39 +8,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { BlueprintPolicy } from '../bots/blueprint.ts';
 import {
 	ChampionPolicy,
+	defaultBots,
 	HARD,
 	loadChampion,
 	MEDIUM,
 	MediumPolicy,
-	TablePolicy,
+	NativeMediumTablePolicy,
 	type Champion
 } from '../bots/champions.ts';
-import {
-	CoherentMediumPolicy,
-	medium,
-	MEDIUM_BP_WEIGHT,
-	MEDIUM_SHARE,
-	mediumV1,
-	MixedPolicy
-} from '../bots/levels.ts';
-import { PythonRandom } from '../bots/mt.ts';
-import {
-	CallingStationPolicy,
-	defaultBots,
-	HeuristicPolicy,
-	type Policy
-} from '../bots/policies.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { writeChampion } from '../bots/testing.ts';
-import { compileTree } from '../bots/tree.ts';
-import { Action, apply, handConfig, isOver, startHand, type HandState } from '../engine/state.ts';
-import { seatView, type SeatView } from '../engine/view.ts';
+import { apply, handConfig, isOver, startHand, type HandState } from '../engine/state.ts';
+import { seatView } from '../engine/view.ts';
 import { createRuntime, describeChampion, describeMedium, type Runtime } from './runtime.ts';
 import { Player, TestServer, type ServerOptions, type TableMessage } from './tables.testing.ts';
 
-const trees = [compileTree(50), compileTree(100)];
 let models: string;
 let plainModels: string;
 let champion: Champion;
@@ -49,8 +33,17 @@ let plain: Champion;
 beforeAll(() => {
 	models = mkdtempSync(join(tmpdir(), 'rivermind-medium-'));
 	plainModels = mkdtempSync(join(tmpdir(), 'rivermind-medium-'));
-	({ champion } = writeChampion(models, trees, { medium: true }));
-	({ champion: plain } = writeChampion(plainModels, trees));
+	({ champion } = writeChampion(models, {
+		abstraction: 'hu-m1',
+		depths: [50, 100],
+		seed: 0,
+		medium: true
+	}));
+	({ champion: plain } = writeChampion(plainModels, {
+		abstraction: 'hu-m1',
+		depths: [50, 100],
+		seed: 0
+	}));
 });
 afterAll(() => {
 	rmSync(models, { recursive: true, force: true });
@@ -65,88 +58,24 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 });
 
-class Recorder implements Policy {
-	readonly name: string;
-	asked = 0;
-	constructor(name: string) {
-		this.name = name;
-	}
-	act(view: SeatView): Action {
-		this.asked++;
-		return view.legal!.canCheck ? Action.check() : Action.call();
-	}
-}
-
 function deal(n: number): HandState {
 	return startHand(handConfig(50, 100), [10_000, 10_000], n % 2, { rng: new PythonRandom(n) });
 }
 
-describe('the mix', () => {
-	it('plays each hand as one bot from its first decision to its last', () => {
-		const strong = new Recorder('strong');
-		const weak = new Recorder('weak');
-		const mixed = new MixedPolicy(strong, weak, 0.5);
-		const other = new CallingStationPolicy();
-		const rng = new PythonRandom(7);
-		for (let n = 0; n < 200; n++) {
-			let state = deal(n);
-			const before = [strong.asked, weak.asked];
-			const mine = n % 2;
-			while (!isOver(state)) {
-				const seat = state.toAct!;
-				state = apply(state, (seat === mine ? mixed : other).act(seatView(state, seat), rng));
-			}
-			const grew = [strong.asked > before[0], weak.asked > before[1]];
-			expect(grew[0] !== grew[1]).toBe(true);
-			expect(mixed.lastStrong).toBe(grew[0]);
-		}
-		expect((mixed.hands.strong ?? 0) + (mixed.hands.weak ?? 0)).toBe(200);
-		expect(mixed.hands.strong).toBeGreaterThan(70);
-		expect(mixed.hands.strong).toBeLessThan(130);
-	});
-
-	it('draws one number at its first decision in a hand and none after', () => {
-		let state = deal(0);
-		const mixed = new MixedPolicy(new Recorder('strong'), new Recorder('weak'), 0.5);
-		const rng = new PythonRandom(11);
-		const expected = new PythonRandom(11).random() < 0.5;
-		state = apply(state, mixed.act(seatView(state, 0), rng));
-		expect(mixed.lastStrong).toBe(expected);
-		const next = new PythonRandom(11);
-		next.random();
-		state = apply(apply(state, Action.check()), Action.check());
-		mixed.act(seatView(state, 0), rng);
-		expect(rng.random()).toBe(next.random());
-	});
-
-	it('coherent Medium builds on the champion blueprint, while legacy MixedPolicy stays available', () => {
-		const m = medium(new CallingStationPolicy());
-		expect(m).toBeInstanceOf(CoherentMediumPolicy);
-		expect(m.name).toBe(MEDIUM);
-		expect(m.bpWeight).toBe(MEDIUM_BP_WEIGHT);
-		const legacy = mediumV1(new CallingStationPolicy());
-		expect(legacy.name).toBe(MEDIUM);
-		expect(legacy.share).toBe(MEDIUM_SHARE);
-		expect(MEDIUM_SHARE).toBe(0.5);
-		expect(legacy.weak).toBeInstanceOf(HeuristicPolicy);
-		expect(() => new MixedPolicy(new CallingStationPolicy(), undefined, 2)).toThrow(RangeError);
-	});
-});
-
 describe('serving Medium', () => {
-	it('gives each table its own memory, the champion’s included', () => {
+	it('gives each table its own memory, the champion’s included', async () => {
 		const bundle = loadChampion(models, champion);
 		const policy = new MediumPolicy(champion, bundle);
 		const [one, two] = [policy.forTable(), policy.forTable()];
 		expect(one).not.toBe(two);
-		expect(one).toBeInstanceOf(CoherentMediumPolicy);
-		expect(one.strong).toBeInstanceOf(TablePolicy);
-		expect((one.strong as TablePolicy).heads).toBeInstanceOf(BlueprintPolicy);
-		expect(one.strong).not.toBe(two.strong);
+		expect(one).toBeInstanceOf(NativeMediumTablePolicy);
 		const rng = new PythonRandom(3);
 		for (let n = 0; n < 20; n++) {
 			let state = deal(n);
-			while (!isOver(state)) state = apply(state, one.act(seatView(state, state.toAct!), rng));
+			one.newHand();
+			while (!isOver(state)) {
+				state = apply(state, await one.act(seatView(state, state.toAct!), rng));
+			}
 		}
 		expect(
 			(one.stats.decisions_blueprint ?? 0) +
@@ -230,7 +159,8 @@ describe('the runtime', () => {
 			'calling_station',
 			'heuristic',
 			'medium',
-			'hard'
+			'hard',
+			'lifelike'
 		]);
 		expect(bots[3]).toEqual({
 			kind: 'medium',
@@ -252,7 +182,8 @@ describe('the runtime', () => {
 			'random',
 			'calling_station',
 			'heuristic',
-			'hard'
+			'hard',
+			'lifelike'
 		]);
 	});
 });
@@ -313,7 +244,7 @@ describe('RiverMind Medium at the tables', () => {
 		await a.playUntil(started.table_id, (m) => handNo(m) > 3);
 		const runner = server.runner(started.table_id);
 		const decided = (
-			runner as unknown as { policies: Map<string, CoherentMediumPolicy> }
+			runner as unknown as { policies: Map<string, NativeMediumTablePolicy> }
 		).policies.get(MEDIUM)!;
 		expect(
 			(decided.stats.decisions_blueprint ?? 0) +

@@ -8,28 +8,26 @@
 // The champions here are small bundles written by the test, with a registry
 // extract to match. The last test loads the registered champion itself when
 // its bundle is on this machine.
-import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
-import { BlueprintPolicy } from '../bots/blueprint.ts';
-import { BundleError } from '../bots/bundle.ts';
 import {
 	bundlePath,
 	championFor,
 	ChampionPolicy,
+	defaultBots,
 	HARD,
 	loadChampion,
+	NativeHardTablePolicy,
 	readRegistry,
 	REGISTRY,
-	TablePolicy,
 	type Champion
 } from '../bots/champions.ts';
-import { PythonRandom } from '../bots/mt.ts';
-import { defaultBots } from '../bots/policies.ts';
-import { randomStrategy, strategySize, writeChampion } from '../bots/testing.ts';
-import { compileTree } from '../bots/tree.ts';
+import { BundleError, PythonRandom } from '../bots/rng.ts';
+import { writeChampion } from '../bots/testing.ts';
 import { handConfig, startHand } from '../engine/state.ts';
 import { seatView } from '../engine/view.ts';
 import { runnerOptions, TableManager } from '../table/runner.ts';
@@ -44,13 +42,12 @@ import {
 	type TableMessage
 } from './tables.testing.ts';
 
-const trees = [compileTree(50), compileTree(100)];
 let models: string;
 let champion: Champion;
 
 beforeAll(() => {
 	models = mkdtempSync(join(tmpdir(), 'rivermind-champion-'));
-	({ champion } = writeChampion(models, trees));
+	({ champion } = writeChampion(models, { abstraction: 'hu-m1', depths: [50, 100], seed: 0 }));
 });
 afterAll(() => rmSync(models, { recursive: true, force: true }));
 
@@ -99,14 +96,11 @@ describe('loading a champion', () => {
 		});
 		const action = await policy.act(seatView(state, state.toAct!), new PythonRandom(6));
 		expect(['fold', 'call', 'raise']).toContain(action.kind);
-		// Each table gets a policy with its own memory of hands, over the same arrays.
-		const [one, two] = [policy.forTable(), policy.forTable()] as TablePolicy[];
-		expect(one).toBeInstanceOf(TablePolicy);
-		expect(one.heads).toBeInstanceOf(BlueprintPolicy);
-		expect(one.multi).toBeNull();
+		// Each table gets a policy with its own memory of hands, backed by Rust's shared Arc pool.
+		const [one, two] = [policy.forTable(), policy.forTable()];
+		expect(one).toBeInstanceOf(NativeHardTablePolicy);
 		expect(one).not.toBe(two);
-		expect(one.heads.bundle).toBe(bundle);
-		one.act(seatView(state, state.toAct!), new PythonRandom(6));
+		await one.act(seatView(state, state.toAct!), new PythonRandom(6));
 		expect(one.stats.decisions).toBe(1);
 		expect(two.stats.decisions ?? 0).toBe(0);
 	});
@@ -114,12 +108,21 @@ describe('loading a champion', () => {
 	it('refuses a bundle that is not the registered one', () => {
 		const other = mkdtempSync(join(tmpdir(), 'rivermind-champion-'));
 		scratch.push(other);
-		// The same name, another strategy: a sound bundle, and not the one that was evaluated.
-		writeChampion(other, trees, {
-			strategy: randomStrategy(strategySize(trees), 2)
-		});
+		// The same name and card tables, another strategy: a sound bundle, and not the one that was evaluated.
+		cpSync(models, other, { recursive: true });
+		const otherDir = bundlePath(other, champion);
+		const otherStrategy = readFileSync(join(otherDir, 'strategy.u8'));
+		otherStrategy[0] ^= 0xff;
+		writeFileSync(join(otherDir, 'strategy.u8'), otherStrategy);
+		const otherManifest = JSON.parse(readFileSync(join(otherDir, 'manifest.json'), 'utf8')) as {
+			files: Record<string, { sha256: string; bytes: number }>;
+		};
+		otherManifest.files['strategy.u8'].sha256 = createHash('sha256')
+			.update(otherStrategy)
+			.digest('hex');
+		writeFileSync(join(otherDir, 'manifest.json'), JSON.stringify(otherManifest, null, 2));
 		expect(() => loadChampion(other, champion)).toThrow(
-			/not the bundle registered for test-champion: strategy.u8 differ/
+			/not the bundle registered for test-champion: strategy\.u8 differ/
 		);
 		expect(() =>
 			loadChampion(models, {
@@ -132,13 +135,15 @@ describe('loading a champion', () => {
 				...champion,
 				bundle: { ...champion.bundle, table_set: 'f'.repeat(64) }
 			})
-		).toThrow(/expected card table set/);
+		).toThrow(/uses card table set/);
 		// A file changed on disk after the bundle was written.
 		const damaged = mkdtempSync(join(tmpdir(), 'rivermind-champion-'));
 		scratch.push(damaged);
 		cpSync(models, damaged, { recursive: true });
 		const strategy = join(bundlePath(damaged, champion), 'strategy.u8');
-		writeFileSync(strategy, randomStrategy(strategySize(trees), 3));
+		const bytes = readFileSync(strategy);
+		bytes[0] ^= 0xff;
+		writeFileSync(strategy, bytes);
 		expect(() => loadChampion(damaged, champion)).toThrow(BundleError);
 		expect(() => loadChampion(join(models, 'missing'), champion)).toThrow(BundleError);
 	});
@@ -205,7 +210,13 @@ describe('the runtime', () => {
 			)
 		);
 		const { bots } = await config(runtime);
-		expect(bots.map((b) => b.kind)).toEqual(['random', 'calling_station', 'heuristic', 'hard']);
+		expect(bots.map((b) => b.kind)).toEqual([
+			'random',
+			'calling_station',
+			'heuristic',
+			'hard',
+			'lifelike'
+		]);
 		expect(bots.slice(0, 3).every((b) => !('seats' in b) && !('champion' in b))).toBe(true);
 		expect(bots[3]).toEqual({
 			kind: 'hard',
@@ -432,7 +443,7 @@ describe('the registry this build was made with', () => {
 	const real = championFor(REGISTRY, 2);
 	it.skipIf(real === null || !existsSync(bundlePath(kept, real)))(
 		'is the bundle kept on this machine',
-		() => {
+		async () => {
 			const bundle = loadChampion(kept, real!);
 			const policy = new ChampionPolicy(real!, bundle).forTable();
 			const rng = new PythonRandom(1);
@@ -440,7 +451,7 @@ describe('the registry this build was made with', () => {
 				const state = startHand(handConfig(50, 100), [10_000, 10_000], deal % 2, {
 					rng: new PythonRandom(deal)
 				});
-				policy.act(seatView(state, state.toAct!), rng);
+				await policy.act(seatView(state, state.toAct!), rng);
 			}
 			expect(policy.stats.decisions).toBe(50);
 			expect(policy.stats.trained).toBe(50);

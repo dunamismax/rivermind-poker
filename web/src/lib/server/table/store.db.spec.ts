@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type * as p from '../../protocol-v2.ts';
 import { Player, TestServer, waitFor, type ServerOptions } from '../api/tables.testing.ts';
-import { PythonRandom } from '../bots/mt.ts';
+import { PythonRandom } from '../bots/rng.ts';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { createDatabase, createPool, schema, type Database } from '../db/index.ts';
 import { migrate } from '../db/migrate.ts';

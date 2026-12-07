@@ -64,18 +64,20 @@ const RULES = {
 	// references (P9.3c). The deploy's CI check is tested in the `changes` job.
 	web: [
 		'.',
-		'^crates/(?!Cargo\\.(toml|lock)$|rust-toolchain\\.toml$|rivermind-core/(Cargo\\.toml$' +
+		'^crates/(?!Cargo\\.(toml|lock)$|rust-toolchain\\.toml$|rivermind-node/|rivermind-core/(Cargo\\.toml$' +
 			'|src/(cards|evaluator|history|pots|seating|state|view|parity|fuzz|pyrandom|lib|reference|simple|policy' +
-			'|multiway|levels|bundle|abstraction|export|game|tree|iso|nprandom|nine|train)\\.rs$' +
+			'|multiway|multiway_search|levels|bundle|abstraction|export|game|tree|iso|nprandom|nine|train' +
+			'|serve|coach|icm|pikl|search|session)\\.rs$' +
 			'|src/bin/(engine|bots)-reference\\.rs$))' +
 			'|^ios/(?!RiverMindKit/Fixtures/|RiverMindKit/Sources/RiverMindKit/(Look|Protocol)/' +
 			'|RiverMind/Assets\\.xcassets/)' +
 			'|^deploy/ci-status(\\.test)?\\.mjs$'
 	],
-	// Playwright against the built site: the site, but not unit tests, the voice
-	// checks and prototype, or the scripts that are not part of the build.
+	// Playwright against the built site: the site and the Rust N-API addon, but
+	// not unit tests, the voice checks and prototype, or the scripts that are
+	// not part of the build.
 	e2e: [
-		'^web/',
+		'^web/|^crates/rivermind-node/',
 		'\\.spec\\.ts$|\\.md$|^web/voice/(check|prototype)/|^web/playwright\\.voice[^/]*$' +
 			'|^web/e2e/[^/]*\\.(live|crossplay)\\.ts$|' +
 			TOOLS

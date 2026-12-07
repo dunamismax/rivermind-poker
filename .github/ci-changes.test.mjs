@@ -49,10 +49,13 @@ const CASES = [
 	['crates/rivermind-core/src/bin/engine-reference.rs', ['web', 'rust']],
 	['crates/rivermind-core/src/mccfr.rs', ['rust']],
 	['crates/rivermind-core/src/rules.rs', ['rust']],
-	// Its bots write bots:parity's reference (P9.3c).
+	// Its bots and unified serving write bots:parity's reference and power rivermind-node (P9.3c, P17.1).
 	['crates/rivermind-core/src/multiway.rs', ['web', 'rust']],
 	['crates/rivermind-core/src/bin/bots-reference.rs', ['web', 'rust']],
-	['crates/rivermind-core/src/search.rs', ['rust']],
+	['crates/rivermind-core/src/search.rs', ['web', 'rust']],
+	['crates/rivermind-core/src/serve.rs', ['web', 'rust']],
+	['crates/rivermind-core/src/coach.rs', ['web', 'rust']],
+	['crates/rivermind-node/src/lib.rs', ['web', 'e2e', 'rust']],
 	['crates/rivermind-benchmark/src/lib.rs', ['rust']],
 	['crates/rivermind-benchmark/Cargo.toml', ['rust']],
 	['crates/Cargo.lock', ['web', 'rust']],
