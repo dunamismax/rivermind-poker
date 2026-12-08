@@ -35,9 +35,11 @@ use crate::icm::{
 use crate::levels::{CoherentMedium, MEDIUM_BP_WEIGHT, MEDIUM_SHARE, Mixed};
 use crate::multiway::{EarlyTable, MultiwayPolicy, NINE_BUNDLE_KIND, load_table};
 use crate::multiway_search::{MultiwaySearchPolicy, MultiwaySearchSettings, describe_settings as describe_mw_settings};
+use crate::pbs::ValueNet;
 use crate::pikl::{LifelikePolicy, PiklConfig, RECOMMENDED_TAU, TableSessionSnapshot};
 use crate::policy::BlueprintPolicy;
 use crate::pyrandom::PythonRandom;
+use crate::registry::sha256_file;
 use crate::search::{Carry, Safety, SearchPolicy, SearchSettings, describe_settings};
 use crate::simple::{Bot, CallingStation, Heuristic, HeuristicV1, MinBettor, RandomBot, Shover};
 use crate::state::{ActionKind, ActionRecord, HandConfig, LegalActions, Post, PostKind, Street};
@@ -283,11 +285,16 @@ pub fn view_document(view: &SeatView) -> Value {
     })
 }
 
-/// The settings a served bot searches with, from JSON (every field optional,
-/// in the TypeScript caller's camelCase): `iterations`, `timeLimitMs`, `turn`,
-/// `turnIterations`, `riversPerIteration`, `carry`, `turnThreads`,
-/// `turnSizes`. What is left out is `SearchSettings::default()`'s.
-pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
+/// Parsed heads-up search configuration, including optional PBS value network paths
+/// and expected SHA-256 digests (`P9.6`, `P17.3`).
+#[derive(Clone, Debug)]
+struct SearchConfig {
+    settings: SearchSettings,
+    value_net: Option<(PathBuf, Option<String>)>,
+    flop_value_net: Option<(PathBuf, Option<String>)>,
+}
+
+fn search_config_from(text: &str) -> Result<SearchConfig, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     struct Document {
@@ -305,6 +312,10 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
         runouts_per_iteration: Option<usize>,
         flop_runout_pool: Option<usize>,
         flop_sizes: Option<String>,
+        value_net: Option<String>,
+        value_net_sha256: Option<String>,
+        flop_value_net: Option<String>,
+        flop_value_net_sha256: Option<String>,
     }
     let d: Document = serde_json::from_str(text).map_err(|e| format!("search settings: {e}"))?;
     let mut s = SearchSettings::default();
@@ -345,7 +356,121 @@ pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
     if let Some(name) = d.flop_sizes {
         s.flop_sizes = flop_sizes_named(&name).ok_or_else(|| format!("no flop sizes {name:?}"))?.name;
     }
-    Ok(s)
+    let value_net = match (d.value_net, d.value_net_sha256) {
+        (Some(path), sha) => Some((PathBuf::from(path), sha)),
+        (None, Some(_)) => return Err("search settings: valueNetSha256 requires valueNet".into()),
+        (None, None) => None,
+    };
+    let flop_value_net = match (d.flop_value_net, d.flop_value_net_sha256) {
+        (Some(path), sha) => Some((PathBuf::from(path), sha)),
+        (None, Some(_)) => return Err("search settings: flopValueNetSha256 requires flopValueNet".into()),
+        (None, None) => None,
+    };
+    Ok(SearchConfig { settings: s, value_net, flop_value_net })
+}
+
+/// The settings a served bot searches with, from JSON (every field optional,
+/// in the TypeScript caller's camelCase): `iterations`, `timeLimitMs`, `turn`,
+/// `turnIterations`, `riversPerIteration`, `carry`, `turnThreads`,
+/// `turnSizes`, `valueNet`, `valueNetSha256`, `flopValueNet`,
+/// `flopValueNetSha256`. What is left out is `SearchSettings::default()`'s.
+pub fn settings_from(text: &str) -> Result<SearchSettings, String> {
+    search_config_from(text).map(|cfg| cfg.settings)
+}
+
+/// Reference-counted PBS value networks opened for serving, shared across
+/// every table's bot while live and reclaimed automatically once all handles
+/// drop (`P9.6`, `P17.3`).
+static VALUE_NETS: Mutex<Vec<(PathBuf, String, Weak<ValueNet>)>> = Mutex::new(Vec::new());
+
+fn shared_value_net_inner(
+    path: &Path,
+    expected_sha256: Option<&str>,
+    flop: bool,
+) -> Result<(Arc<ValueNet>, String), String> {
+    let path = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let actual_sha256 = sha256_file(&path)?;
+    if let Some(want) = expected_sha256 {
+        let want_norm = want.trim().to_ascii_lowercase();
+        if actual_sha256 != want_norm {
+            return Err(format!("{} SHA-256 mismatch: expected {want_norm}, found {actual_sha256}", path.display()));
+        }
+    }
+    let mut nets = VALUE_NETS.lock().unwrap_or_else(|e| e.into_inner());
+    nets.retain(|(_, _, weak)| weak.strong_count() > 0);
+    if let Some((_, sha, weak)) = nets.iter().find(|(p, s, _)| *p == path && *s == actual_sha256)
+        && let Some(net) = weak.upgrade()
+    {
+        let kind_ok = if flop { net.is_flop() } else { !net.is_flop() };
+        if kind_ok {
+            return Ok((net, sha.clone()));
+        }
+    }
+    let net = if flop { ValueNet::load_flop(&path)? } else { ValueNet::load(&path)? };
+    let net = Arc::new(net);
+    nets.push((path, actual_sha256.clone(), Arc::downgrade(&net)));
+    Ok((net, actual_sha256))
+}
+
+/// Load, SHA-256-verify (when `expected_sha256` is given), and share a river
+/// PBS value network across tables (`P9.6`, `P17.3`).
+pub fn shared_value_net(path: &Path, expected_sha256: Option<&str>) -> Result<(Arc<ValueNet>, String), String> {
+    shared_value_net_inner(path, expected_sha256, false)
+}
+
+/// Load, SHA-256-verify (when `expected_sha256` is given), and share a flop
+/// PBS value network across tables (`P9.6`, `P17.3`).
+pub fn shared_flop_value_net(path: &Path, expected_sha256: Option<&str>) -> Result<(Arc<ValueNet>, String), String> {
+    shared_value_net_inner(path, expected_sha256, true)
+}
+
+fn open_search_policy(
+    bundle: Arc<ServingBundle>,
+    settings_json: &str,
+) -> Result<(SearchPolicy<'static>, Option<String>, Option<String>), String> {
+    let cfg = search_config_from(settings_json)?;
+    let mut policy = SearchPolicy::new(bundle, cfg.settings).map_err(|e| e.to_string())?;
+    let value_net_sha256 = match cfg.value_net {
+        Some((path, expected)) => {
+            let (net, sha) = shared_value_net(&path, expected.as_deref())?;
+            policy.value_net = Some(net);
+            Some(sha)
+        }
+        None => None,
+    };
+    let flop_value_net_sha256 = match cfg.flop_value_net {
+        Some((path, expected)) => {
+            let (net, sha) = shared_flop_value_net(&path, expected.as_deref())?;
+            policy.flop_value_net = Some(net);
+            Some(sha)
+        }
+        None => None,
+    };
+    Ok((policy, value_net_sha256, flop_value_net_sha256))
+}
+
+fn describe_served_search(
+    policy: &SearchPolicy<'_>,
+    value_net_sha256: Option<&str>,
+    flop_value_net_sha256: Option<&str>,
+) -> Value {
+    let mut out = describe_settings(&policy.settings);
+    out["time_limit_ms"] = json!(policy.settings.time_limit.map(|t| t.as_millis() as u64));
+    if let (Some(net), Some(sha)) = (policy.value_net.as_ref(), value_net_sha256) {
+        out["value_net"] = json!({
+            "format": net.format,
+            "parameters": net.parameters(),
+            "sha256": sha,
+        });
+    }
+    if let (Some(net), Some(sha)) = (policy.flop_value_net.as_ref(), flop_value_net_sha256) {
+        out["flop_value_net"] = json!({
+            "format": net.format,
+            "parameters": net.parameters(),
+            "sha256": sha,
+        });
+    }
+    out
 }
 
 /// Reference-counted bundles opened for serving, shared across every table's
@@ -853,20 +978,19 @@ impl ServedMultiwaySearch {
 /// One table's searching bot, with the hand's memory its blueprint keeps.
 pub struct ServedSearch {
     policy: SearchPolicy<'static>,
+    value_net_sha256: Option<String>,
+    flop_value_net_sha256: Option<String>,
 }
 
 impl ServedSearch {
     pub fn open(bundle: &Path, settings: &str) -> Result<ServedSearch, String> {
-        let settings = settings_from(settings)?;
-        let policy = SearchPolicy::new(shared_bundle(bundle)?, settings).map_err(|e| e.to_string())?;
-        Ok(ServedSearch { policy })
+        let (policy, value_net_sha256, flop_value_net_sha256) = open_search_policy(shared_bundle(bundle)?, settings)?;
+        Ok(ServedSearch { policy, value_net_sha256, flop_value_net_sha256 })
     }
 
-    /// The settings, as a report records them, with the time limit.
+    /// The settings, as a report records them, with the time limit and optional value-net digest.
     pub fn describe(&self) -> Value {
-        let mut out = describe_settings(&self.policy.settings);
-        out["time_limit_ms"] = json!(self.policy.settings.time_limit.map(|t| t.as_millis() as u64));
-        out
+        describe_served_search(&self.policy, self.value_net_sha256.as_deref(), self.flop_value_net_sha256.as_deref())
     }
 
     pub fn new_hand(&mut self) {
@@ -911,48 +1035,52 @@ impl ServedSearch {
 /// Heads-up engine for unified `ServedBot` Hard: blueprint alone or with real-time search.
 enum HardHeads {
     Blueprint(BlueprintPolicy<'static>),
-    Search(Box<SearchPolicy<'static>>),
+    Search {
+        policy: Box<SearchPolicy<'static>>,
+        value_net_sha256: Option<String>,
+        flop_value_net_sha256: Option<String>,
+    },
 }
 
 impl HardHeads {
     fn new_hand(&mut self) {
         match self {
             HardHeads::Blueprint(p) => p.new_hand(),
-            HardHeads::Search(p) => p.new_hand(),
+            HardHeads::Search { policy, .. } => policy.new_hand(),
         }
     }
 
     fn set_session(&mut self, session: Option<TableSessionSnapshot>) {
-        if let HardHeads::Search(p) = self {
-            p.set_session(session);
+        if let HardHeads::Search { policy, .. } = self {
+            policy.set_session(session);
         }
     }
 
     fn searches(&self, view: &SeatView) -> bool {
         match self {
             HardHeads::Blueprint(_) => false,
-            HardHeads::Search(p) => p.searches(view),
+            HardHeads::Search { policy, .. } => policy.searches(view),
         }
     }
 
     fn act(&mut self, view: &SeatView, rng: &mut PythonRandom) -> Result<crate::state::Action, String> {
         match self {
             HardHeads::Blueprint(p) => p.act(view, rng).map_err(|e| e.to_string()),
-            HardHeads::Search(p) => p.act(view, rng).map_err(|e| e.to_string()),
+            HardHeads::Search { policy, .. } => policy.act(view, rng).map_err(|e| e.to_string()),
         }
     }
 
     fn last_probabilities(&self) -> Option<Vec<f64>> {
         match self {
             HardHeads::Blueprint(p) => Bot::last_probabilities(p),
-            HardHeads::Search(p) => Bot::last_probabilities(p.as_ref()),
+            HardHeads::Search { policy, .. } => Bot::last_probabilities(policy.as_ref()),
         }
     }
 
     fn stats(&self) -> BTreeMap<String, u64> {
         match self {
             HardHeads::Blueprint(p) => Bot::stats(p).unwrap_or_default(),
-            HardHeads::Search(p) => Bot::stats(p.as_ref()).unwrap_or_default(),
+            HardHeads::Search { policy, .. } => Bot::stats(policy.as_ref()).unwrap_or_default(),
         }
     }
 }
@@ -1217,8 +1345,12 @@ impl ServedBot {
                 })
             }
             "hard" => {
-                let hu_search = match cfg.search_settings.as_ref() {
-                    Some(v) if !v.is_null() => Some(settings_from(&v.to_string())?),
+                let hu_search_json = match cfg.search_settings.as_ref() {
+                    Some(v) if !v.is_null() => {
+                        let text = v.to_string();
+                        let _ = search_config_from(&text)?;
+                        Some(text)
+                    }
                     _ => None,
                 };
                 let mw_search = match cfg.multiway_search_settings.as_ref() {
@@ -1230,9 +1362,11 @@ impl ServedBot {
                     None => None,
                     Some(path) => {
                         let b = shared_bundle(Path::new(path))?;
-                        Some(match hu_search {
-                            Some(settings) => {
-                                HardHeads::Search(Box::new(SearchPolicy::new(b, settings).map_err(|e| e.to_string())?))
+                        Some(match hu_search_json.as_deref() {
+                            Some(settings_text) => {
+                                let (policy, value_net_sha256, flop_value_net_sha256) =
+                                    open_search_policy(b, settings_text)?;
+                                HardHeads::Search { policy: Box::new(policy), value_net_sha256, flop_value_net_sha256 }
                             }
                             None => HardHeads::Blueprint(BlueprintPolicy::new(b).map_err(|e| e.to_string())?),
                         })
@@ -1326,11 +1460,9 @@ impl ServedBot {
             BotBackend::Hard { heads, multi, nine, multi_seats, nine_seats } => {
                 let seats = format_seats(heads.is_some(), multi.is_some(), nine.is_some(), *multi_seats, *nine_seats);
                 let search = match heads {
-                    Some(HardHeads::Search(p)) => {
-                        let mut out = describe_settings(&p.settings);
-                        out["time_limit_ms"] = json!(p.settings.time_limit.map(|t| t.as_millis() as u64));
-                        Some(out)
-                    }
+                    Some(HardHeads::Search { policy, value_net_sha256, flop_value_net_sha256 }) => Some(
+                        describe_served_search(policy, value_net_sha256.as_deref(), flop_value_net_sha256.as_deref()),
+                    ),
                     _ => None,
                 };
                 let multiway_search = match multi.as_ref().or(nine.as_ref()) {
@@ -2444,6 +2576,205 @@ mod tests {
             .to_string();
             assert!(bot_tourn.act_json(&bad).is_err());
         }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn shared_value_nets_deduplicate_reclaim_and_reject_tampering() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-vnet-arc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let net_path = base.join("value-net.json");
+        let flop_path = base.join("flop-value-net.json");
+        let river_net = ValueNet::new(&[16], 7);
+        river_net.save(&net_path).unwrap();
+        let flop_net = ValueNet::new_flop(&[16], 9);
+        flop_net.save(&flop_path).unwrap();
+        let digest = sha256_file(&net_path).unwrap();
+        let flop_digest = sha256_file(&flop_path).unwrap();
+
+        // Shared Arc deduplication while live.
+        let (first, sha1) = shared_value_net(&net_path, Some(&digest)).unwrap();
+        let (second, sha2) = shared_value_net(&net_path, None).unwrap();
+        assert_eq!(sha1, digest);
+        assert_eq!(sha2, digest);
+        assert!(Arc::ptr_eq(&first, &second), "live value net must be shared by Arc");
+        let weak = Arc::downgrade(&first);
+
+        // Tampered digest is rejected immediately.
+        let bad_digest = "0".repeat(64);
+        let err = shared_value_net(&net_path, Some(&bad_digest)).unwrap_err();
+        assert!(err.contains("SHA-256 mismatch"), "{err}");
+
+        // Wrong network kind is rejected.
+        assert!(shared_value_net(&flop_path, Some(&flop_digest)).is_err());
+        assert!(shared_flop_value_net(&net_path, Some(&digest)).is_err());
+        let (flop_arc, fsha) = shared_flop_value_net(&flop_path, Some(&flop_digest)).unwrap();
+        assert_eq!(fsha, flop_digest);
+        drop(flop_arc);
+
+        // Automatic reclamation on drop.
+        drop(first);
+        drop(second);
+        assert_eq!(weak.strong_count(), 0, "value net must drop once every handle is released");
+        assert!(weak.upgrade().is_none());
+
+        // On-disk tampering after initial load is detected even against original digest.
+        let mut altered = std::fs::read_to_string(&net_path).unwrap();
+        altered.push(' ');
+        std::fs::write(&net_path, altered).unwrap();
+        assert!(shared_value_net(&net_path, Some(&digest)).unwrap_err().contains("SHA-256 mismatch"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn served_search_and_bot_with_value_net_match_direct_and_timeout_draw_for_draw() {
+        let base = std::env::temp_dir().join(format!("rivermind-serve-vnet-play-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let path = synthetic();
+        let net_path = base.join("value-net.json");
+        let net = ValueNet::new(&[16], 13);
+        let expected_params = net.parameters();
+        net.save(&net_path).unwrap();
+        let digest = sha256_file(&net_path).unwrap();
+
+        // Missing valueNet when valueNetSha256 is set, or wrong digest, must be refused.
+        assert!(ServedSearch::open(&path, &json!({"valueNetSha256": digest}).to_string()).is_err());
+        assert!(
+            ServedSearch::open(
+                &path,
+                &json!({"turn": true, "valueNet": net_path.to_str().unwrap(), "valueNetSha256": "0".repeat(64)})
+                    .to_string()
+            )
+            .is_err()
+        );
+
+        let settings_val = json!({
+            "iterations": 20,
+            "turn": true,
+            "turnIterations": 6,
+            "riversPerIteration": 2,
+            "carry": "both",
+            "turnSizes": "search-turn",
+            "valueNet": net_path.to_str().unwrap(),
+            "valueNetSha256": digest,
+        });
+        let settings_str = settings_val.to_string();
+
+        let mut served_search = ServedSearch::open(&path, &settings_str).unwrap();
+        let mut served_bot = ServedBot::open(
+            &json!({
+                "kind": "hard",
+                "heads": path.to_str().unwrap(),
+                "searchSettings": settings_val,
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Describe includes value_net metadata when attached, and omits it on river-only search.
+        let desc = served_search.describe();
+        assert_eq!(desc["value_net"]["format"], json!(crate::pbs::NET_FORMAT));
+        assert_eq!(desc["value_net"]["parameters"], json!(expected_params));
+        assert_eq!(desc["value_net"]["sha256"], json!(digest));
+        let bot_desc = served_bot.describe();
+        assert_eq!(bot_desc["search"]["value_net"], desc["value_net"]);
+        let river_only = ServedSearch::open(&path, r#"{"iterations": 20}"#).unwrap();
+        assert!(river_only.describe().get("value_net").is_none());
+
+        // Bit-exact parity against direct SearchPolicy with value_net attached.
+        let mut direct =
+            SearchPolicy::new(shared_bundle(&path).unwrap(), settings_from(&settings_str).unwrap()).unwrap();
+        direct.value_net = Some(shared_value_net(&net_path, Some(&digest)).unwrap().0);
+
+        let config = HandConfig::new(50, 100, 0).unwrap();
+        let mut deals = PythonRandom::new(23);
+        let mut turn_searched = 0u64;
+        for hand in 0..30 {
+            let deck = crate::fuzz::shuffled_deck(&mut deals);
+            let stacks = [Some(10_000), Some(10_000)];
+            let mut state = start_hand(config, &stacks, hand % 2, &deck).unwrap();
+            let mut rng_direct = PythonRandom::new(100 + hand as u64);
+            let mut words_s = rng_direct.state();
+            let mut words_b = rng_direct.state();
+            served_search.new_hand();
+            served_bot.new_hand();
+            direct.new_hand();
+            while !state.is_over() {
+                let seat = state.to_act.unwrap();
+                let view = seat_view(&state, seat);
+                let req_s = json!({"view": view_document(&view), "rng": words_s}).to_string();
+                let req_b = json!({"view": view_document(&view), "rng": words_b}).to_string();
+                let ans_s: Value = serde_json::from_str(&served_search.act_json(&req_s).unwrap()).unwrap();
+                let ans_b: Value = serde_json::from_str(&served_bot.act_json(&req_b).unwrap()).unwrap();
+                let action = direct.act(&view, &mut rng_direct).unwrap();
+                assert_eq!(ans_s["action"]["kind"], action.kind.name());
+                assert_eq!(ans_s["action"]["amount"], json!(action.amount));
+                assert_eq!(ans_b["action"], ans_s["action"]);
+                words_s = serde_json::from_value(ans_s["rng"].clone()).unwrap();
+                words_b = serde_json::from_value(ans_b["rng"].clone()).unwrap();
+                assert_eq!(words_s, rng_direct.state());
+                assert_eq!(words_b, rng_direct.state());
+                assert_eq!(ans_s["probabilities"], json!(Bot::last_probabilities(&direct)));
+                assert_eq!(ans_b["probabilities"], ans_s["probabilities"]);
+                state = apply(&state, action).unwrap();
+            }
+            turn_searched = Bot::stats(&direct).unwrap().get("turn_searched").copied().unwrap_or(0);
+        }
+        assert!(turn_searched > 0, "expected turn searches with value net");
+
+        // Draw-for-draw blueprint fallback on 0 ms timeout (exact action AND RNG words).
+        let mut tight_val = settings_val.clone();
+        tight_val["timeLimitMs"] = json!(0);
+        let mut tight_search = ServedSearch::open(&path, &tight_val.to_string()).unwrap();
+        let mut tight_bot = ServedBot::open(
+            &json!({
+                "kind": "hard",
+                "heads": path.to_str().unwrap(),
+                "searchSettings": tight_val,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut bp = BlueprintPolicy::new(shared_bundle(&path).unwrap()).unwrap();
+        let mut deals2 = PythonRandom::new(41);
+        let mut timed_out_s = 0u64;
+        let mut timed_out_b = 0u64;
+        for hand in 0..35 {
+            let deck = crate::fuzz::shuffled_deck(&mut deals2);
+            let mut state = start_hand(config, &[Some(10_000), Some(10_000)], hand % 2, &deck).unwrap();
+            let mut rng_bp = PythonRandom::new(500 + hand as u64);
+            let mut words_s = rng_bp.state();
+            let mut words_b = rng_bp.state();
+            tight_search.new_hand();
+            tight_bot.new_hand();
+            bp.new_hand();
+            while !state.is_over() {
+                let seat = state.to_act.unwrap();
+                let view = seat_view(&state, seat);
+                let expected = bp.act(&view, &mut rng_bp).unwrap();
+                let req_s = json!({"view": view_document(&view), "rng": words_s}).to_string();
+                let req_b = json!({"view": view_document(&view), "rng": words_b}).to_string();
+                let ans_s: Value = serde_json::from_str(&tight_search.act_json(&req_s).unwrap()).unwrap();
+                let ans_b: Value = serde_json::from_str(&tight_bot.act_json(&req_b).unwrap()).unwrap();
+                assert_eq!(ans_s["action"]["kind"], expected.kind.name());
+                assert_eq!(ans_s["action"]["amount"], json!(expected.amount));
+                assert_eq!(ans_b["action"], ans_s["action"]);
+                words_s = serde_json::from_value(ans_s["rng"].clone()).unwrap();
+                words_b = serde_json::from_value(ans_b["rng"].clone()).unwrap();
+                assert_eq!(words_s, rng_bp.state(), "ServedSearch timeout must match blueprint RNG draws");
+                assert_eq!(words_b, rng_bp.state(), "ServedBot timeout must match blueprint RNG draws");
+                timed_out_s = ans_s["stats"]["timed_out"].as_u64().unwrap_or(0);
+                timed_out_b = ans_b["stats"]["timed_out"].as_u64().unwrap_or(0);
+                assert_eq!(ans_s["stats"]["turn_searched"].as_u64().unwrap_or(0), 0);
+                assert_eq!(ans_b["stats"]["turn_searched"].as_u64().unwrap_or(0), 0);
+                state = apply(&state, expected).unwrap();
+            }
+        }
+        assert!(timed_out_s > 0 && timed_out_b > 0, "expected 0 ms timeout fallbacks");
 
         let _ = std::fs::remove_dir_all(&base);
     }

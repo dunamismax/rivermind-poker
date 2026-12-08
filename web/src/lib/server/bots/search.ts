@@ -46,6 +46,12 @@ export interface SearchSettings {
 	readonly runoutsPerIteration?: number;
 	readonly flopRunoutPool?: number;
 	readonly flopSizes?: string;
+	/** Optional river PBS value network file path and expected SHA-256 digest (P9.6, P17.3). */
+	readonly valueNet?: string;
+	readonly valueNetSha256?: string;
+	/** Optional flop PBS value network file path and expected SHA-256 digest (P9.6, P17.3). */
+	readonly flopValueNet?: string;
+	readonly flopValueNetSha256?: string;
 }
 
 interface Answer {

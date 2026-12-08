@@ -1063,3 +1063,98 @@ fn a_search_level_is_put_to_the_raised_gate() {
     assert!(served_search(&site.reg, "second").is_none());
     assert!(!site_data(&site.reg, &site.docs()).unwrap()["champions"][0].contains("levels"));
 }
+
+#[test]
+fn search_level_with_value_net_exports_to_site_and_verifies_kept_file() {
+    let mut site = Site::new();
+    let first = Run::new("first");
+    site.promote(&first, &good(), Some(&good()), None).unwrap();
+    let bp_lbr = site.lbr(first.bundle_spec(), 120.0, 5.0, &[]);
+    record_lbr(&mut site.reg, "2026-12-01", &bp_lbr).unwrap();
+
+    let home = site.root.join("models/first");
+    std::fs::create_dir_all(&home).unwrap();
+    let vn_file = home.join("value-net.json");
+    std::fs::write(&vn_file, "{\"format\":\"rivermind-pbs-river-value-1\"}\n").unwrap();
+    let vn_sha = sha256_file(&vn_file).unwrap();
+
+    let value_net = dict![
+        ("format", "rivermind-pbs-river-value-1"),
+        ("parameters", 231488),
+        ("path", "artifacts/pbs/first-net.json"),
+        ("sha256", vn_sha.as_str()),
+    ];
+    let turn_settings = dict![
+        ("iterations", 400),
+        ("floor", Py::Float(0.002)),
+        ("river_sizes", "search-river"),
+        (
+            "turn",
+            dict![
+                ("iterations", 100),
+                ("rivers_per_iteration", 3),
+                ("turn_sizes", "search-turn"),
+                ("continuations", 4),
+                ("bias", Py::Float(5.0)),
+                ("carry", "both"),
+            ]
+        ),
+    ];
+    let cand = dict![
+        ("spec", "turn-search"),
+        ("blueprint", first.bundle_spec()),
+        ("settings", turn_settings.clone()),
+        ("value_net", value_net),
+    ];
+    let against = [
+        (bot("heuristic"), (50.0, 70.0)),
+        (bot("calling_station"), (180.0, 220.0)),
+        (first.bundle_spec(), (3.0, 15.0)),
+    ];
+    let report = site.report(cand.clone(), &against, 2);
+    let lbr = site.lbr(cand.clone(), 40.0, 10.0, &[]);
+    let docs = site.docs();
+
+    // Value net mismatch between report and LBR must be refused.
+    let mut bad_cand = cand.clone();
+    bad_cand.set(
+        "value_net",
+        dict![("format", "rivermind-pbs-river-value-1"), ("parameters", 231488), ("sha256", "other")],
+    );
+    let bad_lbr = site.lbr(bad_cand, 40.0, 10.0, &[]);
+    let err = record_search_level(
+        &mut site.reg,
+        &SearchLevel { date: "2026-12-08", report: &report, lbr: Some(&bad_lbr), docs: &docs, aivat_by: None },
+    )
+    .unwrap_err();
+    assert!(err.contains("did not measure the evaluated bot"), "{err}");
+
+    let entry = record_search_level(
+        &mut site.reg,
+        &SearchLevel { date: "2026-12-08", report: &report, lbr: Some(&lbr), docs: &docs, aivat_by: None },
+    )
+    .unwrap();
+    assert_eq!(entry["outcome"].str(), "passed");
+    assert_eq!(entry["value_net"]["sha256"].str(), vn_sha);
+
+    let extract = site_data(&site.reg, &docs).unwrap();
+    let search = &extract["champions"][0]["levels"]["search"];
+    assert_eq!(search["level"].str(), "turn-search");
+    assert_eq!(search["value_net"]["file"].str(), "value-net.json");
+    assert_eq!(search["value_net"]["format"].str(), "rivermind-pbs-river-value-1");
+    assert_eq!(search["value_net"]["parameters"].as_i64(), Some(231488));
+    assert_eq!(search["value_net"]["sha256"].str(), vn_sha);
+    assert!(render(&site.reg).contains("its turn and river, PBS value net"));
+
+    // verify_kept_search passes when value-net.json matches and fails when tampered or missing.
+    let current = champion(&site.reg, "heads-up").unwrap().clone();
+    assert!(verify_kept_search(&site.reg, &current, &home).is_empty());
+    std::fs::write(&vn_file, "tampered").unwrap();
+    let problems = verify_kept_search(&site.reg, &current, &home);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("differs from the registry"));
+    std::fs::remove_file(&vn_file).unwrap();
+    let problems = verify_kept_search(&site.reg, &current, &home);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("is missing"));
+}

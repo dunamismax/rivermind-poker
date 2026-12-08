@@ -286,33 +286,41 @@
       },
       "levels": {
         "search": {
-          "level": "search",
+          "level": "turn-search",
           "settings": {
             "floor": 0.002,
             "iterations": 400,
-            "river_sizes": "search-river"
+            "river_sizes": "search-river",
+            "turn": {
+              "bias": 5.0,
+              "carry": "both",
+              "continuations": 4,
+              "iterations": 100,
+              "rivers_per_iteration": 3,
+              "turn_sizes": "search-turn"
+            }
           },
-          "recorded": "2026-12-05",
+          "recorded": "2026-12-08",
           "evaluation": {
-            "candidate": "search",
-            "report": "evaluations/hu-m2-s0-3500m-search-50k",
-            "deals": 50000,
+            "candidate": "turn-search",
+            "report": "evaluations/hu-m2-s0-3500m-turn-search-r500-32k-10k",
+            "deals": 10000,
             "seed": 0,
             "blinds": [
               50,
               100
             ],
-            "evaluated_at": "82dc755fd175cc95960aee7f1d63729c5bccb40f",
+            "evaluated_at": "005d50964d6f21a12ae5c4b3e12f5ffc4642cd76",
             "results": [
               {
                 "opponent": "heuristic",
                 "name": null,
                 "stack_bb": 100,
-                "hands": 100000,
-                "bb_per_100": 78.52,
+                "hands": 20000,
+                "bb_per_100": 83.25,
                 "ci95": [
-                  68.15,
-                  88.89
+                  60.13,
+                  106.36
                 ],
                 "gate": true
               },
@@ -320,11 +328,11 @@
                 "opponent": "calling_station",
                 "name": null,
                 "stack_bb": 100,
-                "hands": 100000,
-                "bb_per_100": 247.54,
+                "hands": 20000,
+                "bb_per_100": 220.58,
                 "ci95": [
-                  235.7,
-                  259.37
+                  195.88,
+                  245.27
                 ],
                 "gate": true
               },
@@ -332,22 +340,22 @@
                 "opponent": "blueprint",
                 "name": "hu-m2-s0-3500m",
                 "stack_bb": 100,
-                "hands": 100000,
-                "bb_per_100": 6.09,
+                "hands": 20000,
+                "bb_per_100": 15.25,
                 "ci95": [
-                  -0.13,
-                  12.3
+                  1.27,
+                  29.22
                 ],
                 "gate": true
               }
             ]
           },
           "lbr": {
-            "report": "evaluations/hu-m2-s0-3500m-search-lbr",
-            "lbr_bb_per_100": 69.01,
+            "report": "evaluations/hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k",
+            "lbr_bb_per_100": 21.13,
             "ci95": [
-              50.66,
-              87.37
+              -4.79,
+              47.05
             ],
             "blueprint_lbr_bb_per_100": 107.11,
             "blueprint_ci95": [
@@ -355,35 +363,11 @@
               126.21
             ]
           },
-          "gate": {
-            "interval": "aivat",
-            "by": "D-38",
-            "results": [
-              {
-                "opponent": "heuristic",
-                "bb_per_100": 80.91,
-                "ci95": [
-                  72.1,
-                  89.73
-                ]
-              },
-              {
-                "opponent": "calling_station",
-                "bb_per_100": 247.31,
-                "ci95": [
-                  236.41,
-                  258.2
-                ]
-              },
-              {
-                "opponent": "blueprint",
-                "bb_per_100": 7.05,
-                "ci95": [
-                  1.78,
-                  12.32
-                ]
-              }
-            ]
+          "value_net": {
+            "file": "value-net.json",
+            "format": "rivermind-pbs-river-value-1",
+            "parameters": 231488,
+            "sha256": "8819df190b6b94fc397a27c5f2e9a43daa894c14958274f2e00c91688b4ca29f"
           }
         }
       }

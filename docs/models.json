@@ -3904,6 +3904,89 @@
         "incumbent_report": "evaluations/9max-s2-s0-12000m-lbr.json"
       },
       "outcome": "passed"
+    },
+    {
+      "date": "2026-12-08",
+      "format": "heads-up",
+      "level": "turn-search",
+      "champion": "hu-m2-s0-3500m",
+      "settings": {
+        "floor": 0.002,
+        "iterations": 400,
+        "river_sizes": "search-river",
+        "turn": {
+          "bias": 5.0,
+          "carry": "both",
+          "continuations": 4,
+          "iterations": 100,
+          "rivers_per_iteration": 3,
+          "turn_sizes": "search-turn"
+        }
+      },
+      "report": "evaluations/hu-m2-s0-3500m-turn-search-r500-32k-10k.json",
+      "sha256": "4f1d4a244c7fc01e0403bfa7a0580e8b39e22e0e6df8116d877a89b23f2652bc",
+      "deals": 10000,
+      "seed": 0,
+      "results": [
+        {
+          "opponent": "heuristic",
+          "stack_bb": 100,
+          "bb_per_100": 83.25,
+          "ci95_bb_per_100": [
+            60.13,
+            106.36
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "calling_station",
+          "stack_bb": 100,
+          "bb_per_100": 220.58,
+          "ci95_bb_per_100": [
+            195.88,
+            245.27
+          ],
+          "passed": true,
+          "outcome": "passed"
+        },
+        {
+          "opponent": "hard",
+          "stack_bb": 100,
+          "bb_per_100": 15.25,
+          "ci95_bb_per_100": [
+            1.27,
+            29.22
+          ],
+          "passed": true,
+          "outcome": "passed"
+        }
+      ],
+      "lbr": {
+        "report": "evaluations/hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.json",
+        "sha256": "e3747d6cd538130d436214ba2eac71981354bfe57b5d3fbd05f2be08116ec9d6",
+        "lbr_bb_per_100": 21.13,
+        "ci95_bb_per_100": [
+          -4.79,
+          47.05
+        ],
+        "incumbent_lbr_bb_per_100": 107.11,
+        "incumbent_ci95_bb_per_100": [
+          88.0,
+          126.21
+        ],
+        "passed": true,
+        "outcome": "passed",
+        "incumbent": "hu-m2-s0-3500m",
+        "incumbent_report": "evaluations/hu-m2-s0-3500m-lbr.json"
+      },
+      "outcome": "passed",
+      "value_net": {
+        "format": "rivermind-pbs-river-value-1",
+        "parameters": 231488,
+        "path": "artifacts/pbs/hu-m2-net-r500-32k-256x4-wd2e4.json",
+        "sha256": "8819df190b6b94fc397a27c5f2e9a43daa894c14958274f2e00c91688b4ca29f"
+      }
     }
   ],
   "lbr": [

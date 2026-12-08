@@ -107,6 +107,42 @@ describe('the champion check', () => {
 		]);
 	});
 
+	it('verifies kept PBS value-net files when a passing search level records one', async () => {
+		const kept = join(root, 'kept-vnet');
+		const hu = decision('hu-vnet', 'heads-up');
+		keep(kept, hu);
+		const vnText = '{"format":"rivermind-pbs-river-value-1"}\n';
+		const vnPath = join(kept, 'hu-vnet', 'value-net.json');
+		writeFileSync(vnPath, vnText);
+		const regWithVn: Registry = {
+			kind: 'rivermind-model-registry',
+			format: 1,
+			decisions: [hu],
+			levels: [
+				{
+					champion: 'hu-vnet',
+					level: 'turn-search',
+					outcome: 'passed',
+					value_net: { sha256: sha(vnText) }
+				}
+			]
+		};
+		let res = await check(regWithVn, kept);
+		expect(res.bad).toBe(false);
+		expect(res.shown[0]['value-net.json']).toBe(sha(vnText));
+		expect(res.shown[0].problems).toEqual([]);
+
+		writeFileSync(vnPath, 'tampered');
+		res = await check(regWithVn, kept);
+		expect(res.bad).toBe(true);
+		expect(res.shown[0].problems).toEqual([`${vnPath} differs from the registry`]);
+
+		rmSync(vnPath);
+		res = await check(regWithVn, kept);
+		expect(res.bad).toBe(true);
+		expect(res.shown[0].problems).toEqual([`${vnPath} is missing`]);
+	});
+
 	it('lists without checking files when given no directory', async () => {
 		const { shown, bad } = await check(registry);
 		expect(bad).toBe(false);

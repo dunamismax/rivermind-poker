@@ -836,8 +836,9 @@ function loadSearch(env: Env, models: string, champion: Champion, log: Log): Sea
 			addon
 		});
 		const seconds = ((performance.now() - started) / 1000).toFixed(1);
+		const vnNote = level.value_net ? `, PBS value net ${level.value_net.sha256.slice(0, 8)}…` : '';
 		log.info(
-			`${BOT_LABELS[HARD]} searches heads-up hands (${level.level}, recorded ${level.recorded}): ` +
+			`${BOT_LABELS[HARD]} searches heads-up hands (${level.level}, recorded ${level.recorded}${vnNote}): ` +
 				`opened in ${seconds} s, ${SEARCH_TIME_LIMIT_MS} ms a decision`
 		);
 		return search;

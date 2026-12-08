@@ -31,10 +31,19 @@ export interface Decision {
 	evaluations: { report: string }[];
 }
 
+export interface SearchLevelEntry {
+	champion: string;
+	level: string;
+	outcome?: string;
+	value_net?: { sha256: string };
+	flop_value_net?: { sha256: string };
+}
+
 export interface Registry {
 	kind: string;
 	format: number;
 	decisions: Decision[];
+	levels?: SearchLevelEntry[];
 }
 
 export class RegistryError extends Error {}
@@ -82,8 +91,22 @@ function isFile(path: string): boolean {
 	return existsSync(path) && statSync(path).isFile();
 }
 
+/** The newest passing search level recorded for `champion`, if any. */
+export function servedSearchLevel(
+	registry: Registry,
+	champion: string
+): SearchLevelEntry | undefined {
+	return registry.levels?.findLast(
+		(e) => e.champion === champion && e.level !== 'medium' && e.outcome === 'passed'
+	);
+}
+
 /** What is wrong with the files kept for a promoted decision in `home`; empty when every hash matches. */
-export async function verifyKept(decision: Decision, home: string): Promise<string[]> {
+export async function verifyKept(
+	decision: Decision,
+	home: string,
+	searchLevel?: SearchLevelEntry
+): Promise<string[]> {
 	const problems: string[] = [];
 	const wanted: [string, Files][] = [
 		[
@@ -108,6 +131,16 @@ export async function verifyKept(decision: Decision, home: string): Promise<stri
 			problems.push(`${join(directory, 'manifest.json')} is missing`);
 		}
 	}
+	const valueNets: [string, string | undefined][] = [
+		['value-net.json', searchLevel?.value_net?.sha256],
+		['flop-value-net.json', searchLevel?.flop_value_net?.sha256]
+	];
+	for (const [filename, expected] of valueNets) {
+		if (!expected) continue;
+		const path = join(home, filename);
+		if (!isFile(path)) problems.push(`${path} is missing`);
+		else if ((await sha256(path)) !== expected) problems.push(`${path} differs from the registry`);
+	}
 	return problems;
 }
 
@@ -119,6 +152,7 @@ export async function check(
 	const shown: Record<string, unknown>[] = [];
 	let bad = false;
 	for (const [format, d] of champions(registry)) {
+		const searchLevel = servedSearchLevel(registry, d.name);
 		const entry: Record<string, unknown> = {
 			format,
 			name: d.name,
@@ -127,11 +161,12 @@ export async function check(
 			'strategy.npy': d.checkpoint.files['strategy.npy'] ?? null,
 			'strategy.u8': d.bundle.files['strategy.u8'] ?? d.bundle.files['early.u8'] ?? null,
 			table_set: d.checkpoint.cards.table_set,
-			evaluations: d.evaluations.map((e) => e.report)
+			evaluations: d.evaluations.map((e) => e.report),
+			...(searchLevel?.value_net?.sha256 ? { 'value-net.json': searchLevel.value_net.sha256 } : {})
 		};
 		if (kept !== undefined) {
 			const home = join(kept, d.name);
-			const problems = await verifyKept(d, home);
+			const problems = await verifyKept(d, home, searchLevel);
 			entry.kept = home;
 			entry.problems = problems;
 			bad ||= problems.length > 0;

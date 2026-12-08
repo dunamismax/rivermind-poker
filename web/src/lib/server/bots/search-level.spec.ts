@@ -7,6 +7,7 @@
 // only the settings conversion is checked. The bundle is `bots-reference
 // synthetic`'s, as in search.spec.ts.
 
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -91,6 +92,22 @@ describe('the recorded settings as the addon takes them', () => {
 			riversPerIteration: 3,
 			carry: 'both',
 			turnSizes: 'search-turn'
+		});
+		expect(
+			searchSettingsOf(turn, 2000, {
+				valueNet: '/models/hu/value-net.json',
+				valueNetSha256: 'a'.repeat(64)
+			})
+		).toEqual({
+			iterations: 400,
+			timeLimitMs: 2000,
+			turn: true,
+			turnIterations: 100,
+			riversPerIteration: 3,
+			carry: 'both',
+			turnSizes: 'search-turn',
+			valueNet: '/models/hu/value-net.json',
+			valueNetSha256: 'a'.repeat(64)
 		});
 	});
 
@@ -292,6 +309,146 @@ describe('RiverMind Hard searching through the addon', () => {
 			flop: { iterations: 10, runouts_per_iteration: 2, runout_pool: 12 }
 		});
 	});
+
+	it('opens turn-search with a SHA-256-verified PBS value net, rejects tampering, and falls back draw-for-draw on 0 ms timeout', async () => {
+		const vnPath = join(models, 'synthetic', 'value-net.json');
+		const syntheticNet = {
+			format: 'rivermind-pbs-river-value-1',
+			bins: 32,
+			layers: [
+				{
+					inputs: 68,
+					outputs: 64,
+					weights: new Array<number>(68 * 64).fill(0),
+					biases: new Array<number>(64).fill(0)
+				}
+			],
+			trained: null
+		};
+		const vnText = JSON.stringify(syntheticNet) + '\n';
+		writeFileSync(vnPath, vnText);
+		const vnSha = createHash('sha256').update(vnText).digest('hex');
+		const vnParams = 68 * 64 + 64;
+
+		const turnDesc = makeBot({
+			iterations: 20,
+			turn: true,
+			turnIterations: 6,
+			riversPerIteration: 2
+		}).describe();
+		delete turnDesc.time_limit_ms;
+
+		const vnLevel: ChampionSearch = {
+			...level(turnDesc as unknown as RecordedSearchSettings, 'turn-search'),
+			value_net: {
+				file: 'value-net.json',
+				format: 'rivermind-pbs-river-value-1',
+				parameters: vnParams,
+				sha256: vnSha
+			}
+		};
+
+		const opened = openSearch(path, vnLevel);
+		expect(opened.describe()).toMatchObject({
+			iterations: 20,
+			time_limit_ms: SEARCH_TIME_LIMIT_MS,
+			turn: { iterations: 6, rivers_per_iteration: 2 },
+			value_net: {
+				format: 'rivermind-pbs-river-value-1',
+				parameters: vnParams,
+				sha256: vnSha
+			}
+		});
+
+		// Tampered digest is rejected by openSearch.
+		expect(() =>
+			openSearch(path, {
+				...vnLevel,
+				value_net: { ...vnLevel.value_net!, sha256: '0'.repeat(64) }
+			})
+		).toThrow(/SHA-256 mismatch/);
+
+		// loadTrained wires value_net into ChampionPolicy / ServedBot and honors RIVERMIND_SEARCH=off.
+		const regPath = join(models, 'champions-vnet.json');
+		const regWithVn = {
+			format: 1,
+			kind: REGISTRY_KIND,
+			champions: [{ ...champion, levels: { search: vnLevel } }]
+		};
+		writeFileSync(regPath, JSON.stringify(regWithVn));
+		const env = {
+			RIVERMIND_MODELS: models,
+			RIVERMIND_CHAMPIONS: regPath,
+			RIVERMIND_NATIVE: process.env.RIVERMIND_NATIVE
+		};
+		const loaded = loadTrained(env, quiet);
+		const hard = loaded.bots[HARD] as ChampionPolicy;
+		expect(hard.search).not.toBeNull();
+		expect(hard.search?.settings.valueNet).toBe(vnPath);
+		expect(hard.search?.settings.valueNetSha256).toBe(vnSha);
+
+		const off = loadTrained({ ...env, RIVERMIND_SEARCH: 'off' }, quiet);
+		const hardOff = off.bots[HARD] as ChampionPolicy;
+		expect(hardOff.search).toBeNull();
+
+		// Play a guaranteed turn spot through ChampionPolicy.forTable() (ServedBot) and verify turn_searched > 0.
+		const tableHard = hard.forTable() as NativeHardTablePolicy;
+		const turnDeck = Array.from({ length: 52 }, (_, i) => i);
+		let turnState = startHand(handConfig(50, 100), [10_000, 10_000], 0, { deck: turnDeck });
+		turnState = apply(turnState, Action.call());
+		turnState = apply(turnState, Action.check()); // flop
+		turnState = apply(turnState, Action.check());
+		turnState = apply(turnState, Action.check()); // turn
+		const turnView = seatView(turnState, turnState.toAct as number);
+		tableHard.newHand();
+		const turnAct = await tableHard.act(turnView, new PythonRandom(19n));
+		expect(turnAct).toBeDefined();
+		expect(tableHard.lastSearched).toBe(true);
+		expect(tableHard.stats.turn_searched).toBeGreaterThan(0);
+
+		// 0 ms timeout falls back draw-for-draw to the blueprint on the exact same turn spot and across hands.
+		const zeroSearch = openSearch(path, vnLevel, { timeLimitMs: 0 });
+		const bpTable = hardOff.forTable() as NativeHardTablePolicy;
+		const rt0 = new PythonRandom(77n);
+		const rt1 = new PythonRandom(77n);
+		zeroSearch.newHand();
+		bpTable.newHand();
+		expect(await zeroSearch.act(turnView, rt0)).toEqual(await bpTable.act(turnView, rt1));
+		expect(rt0.getState()).toEqual(rt1.getState());
+		expect(zeroSearch.stats.timed_out).toBe(1);
+		expect(zeroSearch.stats.turn_searched ?? 0).toBe(0);
+
+		const deals2 = new PythonRandom(31n);
+		for (let h = 0; h < 20; h++) {
+			const deck = Array.from({ length: 52 }, (_, i) => i);
+			for (let i = deck.length - 1; i > 0; i--) {
+				const j = deals2.below(i + 1);
+				[deck[i], deck[j]] = [deck[j], deck[i]];
+			}
+			let st = startHand(handConfig(50, 100), [10_000, 10_000], h % 2, { deck });
+			const r0 = new PythonRandom(BigInt(400 + h));
+			const r1 = new PythonRandom(BigInt(400 + h));
+			zeroSearch.newHand();
+			bpTable.newHand();
+			while (!isOver(st)) {
+				const view = seatView(st, st.toAct as number);
+				const a0 = await zeroSearch.act(view, r0);
+				const a1 = await bpTable.act(view, r1);
+				expect(a0).toEqual(a1);
+				expect(r0.getState()).toEqual(r1.getState());
+				st = apply(st, a0);
+			}
+		}
+		expect(zeroSearch.stats.timed_out).toBeGreaterThan(0);
+		expect(zeroSearch.stats.turn_searched ?? 0).toBe(0);
+
+		// On-disk tampering causes loadTrained to refuse search and fall back to blueprint alone.
+		writeFileSync(vnPath, vnText + ' ');
+		const tampered = loadTrained(env, quiet);
+		expect((tampered.bots[HARD] as ChampionPolicy).search).toBeNull();
+		rmSync(vnPath, { force: true });
+		rmSync(regPath, { force: true });
+	}, 60_000);
 
 	it('searches heads-up hands at each table with a memory of its own', async () => {
 		const settings = makeBot({ iterations: 30 }).describe();
@@ -639,15 +796,30 @@ describe('P9.14 real 9max-s2-s0-12000m model serving', () => {
 			const hard = found.bots[HARD] as ChampionPolicy;
 			expect(hard.unified).toBe(true);
 			expect(hard.search).not.toBeNull();
+			expect(hard.search?.describe()).toMatchObject({
+				iterations: 400,
+				time_limit_ms: SEARCH_TIME_LIMIT_MS,
+				turn: {
+					iterations: 100,
+					rivers_per_iteration: 3,
+					carry: 'both',
+					turn_sizes: 'search-turn'
+				},
+				value_net: {
+					format: 'rivermind-pbs-river-value-1',
+					parameters: 231_488,
+					sha256: '8819df190b6b94fc397a27c5f2e9a43daa894c14958274f2e00c91688b4ca29f'
+				}
+			});
 			expect(hard.nineSearch).not.toBeNull();
 			expect(hard.nineSearch?.describe()).toMatchObject({
 				max_seats: 9,
 				abstraction: '9max-s2',
 				time_limit_ms: MULTIWAY_SEARCH_TIME_LIMIT_MS
 			});
-			// D-7 & D-39: /api/config reports HU search, 6-max blueprint alone, and 9-max multiway-search.
+			// D-7 & D-39: /api/config reports HU turn-search (PBS value net), 6-max blueprint alone, and 9-max multiway-search.
 			expect(found.trained[HARD].champions?.map((c) => [c.name, c.seats, c.report])).toEqual([
-				['hu-m2-s0-3500m', [2], 'docs/evaluations/hu-m2-s0-3500m-search-50k.md'],
+				['hu-m2-s0-3500m', [2], 'docs/evaluations/hu-m2-s0-3500m-turn-search-r500-32k-10k.md'],
 				['6max-s2-s0-6000m', [3, 4, 5, 6], 'docs/evaluations/6max-s2-s0-6000m-served.md'],
 				['9max-s2-s0-12000m', [7, 8, 9], 'docs/evaluations/9max-s2-s0-12000m-mw-search-10k.md']
 			]);

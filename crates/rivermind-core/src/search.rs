@@ -2002,6 +2002,10 @@ impl<'a> SearchPolicy<'a> {
     /// Search the flop by `deadline`, keeping a finished solve for the
     /// turn's ranges.
     fn search_flop(&mut self, view: &SeatView, rng: &mut PythonRandom, deadline: Option<Instant>) -> Searched {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            self.last_flop = None;
+            return Searched::TimedOut;
+        }
         let Ok(inputs) = self.flop_inputs(view, rng, false) else { return Searched::Failed };
         let Ok(solve) = self.flop_solve(&inputs, true, deadline) else { return Searched::Failed };
         if solve.iterations < self.settings.flop_iterations {
@@ -2023,6 +2027,10 @@ impl<'a> SearchPolicy<'a> {
     /// Search the turn by `deadline`, keeping a finished solve for the
     /// river's ranges.
     fn search_turn(&mut self, view: &SeatView, rng: &mut PythonRandom, deadline: Option<Instant>) -> Searched {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            self.last_turn = None;
+            return Searched::TimedOut;
+        }
         let Ok(inputs) = self.turn_inputs(view, rng, false) else { return Searched::Failed };
         let Ok(solve) = self.turn_solve(&inputs, true, deadline) else { return Searched::Failed };
         if solve.iterations < self.settings.turn_iterations {
@@ -2044,6 +2052,9 @@ impl<'a> SearchPolicy<'a> {
 
     /// Search the river by `deadline`.
     fn search_river(&mut self, view: &SeatView, rng: &mut PythonRandom, deadline: Option<Instant>) -> Searched {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Searched::TimedOut;
+        }
         let Ok(inputs) = self.river_inputs(view, rng, false) else { return Searched::Failed };
         let Ok(solve) = self.river_solve(&inputs, true, deadline) else { return Searched::Failed };
         if solve.iterations < self.settings.iterations {

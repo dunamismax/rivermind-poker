@@ -49,6 +49,7 @@
 		level: string;
 		recorded: string;
 		settings?: { safety?: string };
+		value_net?: { file: string; format: string; parameters: number; sha256: string };
 		evaluation: { report: string; deals: number; seed: number; results: Row[] };
 		lbr: {
 			report: string;
@@ -572,22 +573,33 @@
 					{@const search = champion.search}
 					<h4 class="mt-8 mb-3 text-paper">With real-time search</h4>
 					<p>
-						In a heads-up hand RiverMind Hard plays this model until the {search.level.startsWith(
-							'flop-search'
-						)
-							? 'flop'
-							: search.level.startsWith('turn-search')
-								? 'turn'
-								: 'river'}, then works out each decision afresh: it solves the rest of the hand for
-						every holding either player could have, given how the hand was played, and plays its own
-						share of that solution.{search.level.startsWith('flop-search')
-							? ' On the flop and turn it looks ahead to later streets through the model’s own play.'
-							: search.level.startsWith('turn-search')
-								? ' On the turn it looks ahead to the river through the model’s own play.'
-								: ''}{search.settings?.safety
-							? ' Safe subgame solving keeps off-tree play earlier in the hand from trapping it.'
-							: ''} A decision that takes longer than two seconds falls back to the model alone. This
-						way of playing was measured on its own:
+						{#if search.level.startsWith('multiway-')}
+							At tables of seven to nine RiverMind Hard also runs real-time depth-limited multiway
+							search on river subgames and unequal-stack preflop shove spots, falling back to the
+							model alone if a decision reaches its 1.5-second limit. This way of playing was
+							measured on its own:
+						{:else}
+							In a heads-up hand RiverMind Hard plays this model until the {search.level.startsWith(
+								'flop-search'
+							)
+								? 'flop'
+								: search.level.startsWith('turn-search')
+									? 'turn'
+									: 'river'}, then works out each decision afresh: it solves the rest of the hand
+							for every holding either player could have, given how the hand was played, and plays
+							its own share of that solution.{search.level.startsWith('flop-search')
+								? search.value_net
+									? ' On the flop and turn it looks ahead through learned public-belief-state value networks.'
+									: ' On the flop and turn it looks ahead to later streets through the model’s own play.'
+								: search.level.startsWith('turn-search')
+									? search.value_net
+										? ' On the turn it values river leaves through a learned public-belief-state value network trained from converged river solves, and carries its solved turn ranges into the river.'
+										: ' On the turn it looks ahead to the river through the model’s own play.'
+									: ''}{search.settings?.safety
+								? ' Safe subgame solving keeps off-tree play earlier in the hand from trapping it.'
+								: ''} A decision that takes longer than two seconds falls back to the model alone. This
+							way of playing was measured on its own:
+						{/if}
 					</p>
 					<div class="mt-5 overflow-x-auto">
 						<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
@@ -686,7 +698,12 @@
 						]}
 					</code>
 					and {champion.buildsOn ? 'the six-seat model’s card tables’' : 'its card tables’'} is
-					<code class="text-s break-all text-green-light">{champion.bundle.table_set}</code>.
+					<code class="text-s break-all text-green-light">
+						{champion.bundle.table_set}
+					</code>{#if champion.search?.value_net}, and its PBS value network’s is
+						<code class="text-s break-all text-green-light">
+							{champion.search.value_net.sha256}
+						</code>{/if}.
 					<a class="text-gold-light" href="{REPOSITORY}/models.md" rel="noreferrer external">
 						The model registry
 					</a>

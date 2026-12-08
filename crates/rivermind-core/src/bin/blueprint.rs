@@ -866,7 +866,8 @@ fn champions_command(args: &[String]) -> Result<bool, String> {
         ];
         if let Some(store) = o.get("--verify") {
             let home = Path::new(store).join(d["name"].str());
-            let problems = registry::verify_kept(d, &home);
+            let mut problems = registry::verify_kept(d, &home);
+            problems.extend(registry::verify_kept_search(&reg, d, &home));
             bad |= !problems.is_empty();
             entry.set("kept", home.display().to_string());
             entry.set("problems", Py::List(problems.into_iter().map(Py::Str).collect()));

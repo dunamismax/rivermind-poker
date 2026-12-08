@@ -1349,18 +1349,24 @@ fn medium_line(medium: &Py, played_as: &str) -> String {
 }
 
 fn search_line(entry: &Py) -> String {
-    let what = match entry["level"].str() {
-        "flop-search" => "its flop, turn and river",
-        "flop-search-resolve" => "its flop, turn and river, safe Resolve",
-        "flop-search-maxmargin" => "its flop, turn and river, safe Maxmargin",
-        "turn-search" => "its turn and river",
-        "turn-search-resolve" => "its turn and river, safe Resolve",
-        "turn-search-maxmargin" => "its turn and river, safe Maxmargin",
-        "search-resolve" => "its river, safe Resolve",
-        "search-maxmargin" => "its river, safe Maxmargin",
-        "multiway-search" => "multiway river and unequal-stack preflop subgames",
-        "multiway-turn-search" => "multiway turn, river and unequal-stack preflop subgames",
-        "multiway-flop-search" => "multiway flop, turn, river and unequal-stack preflop subgames",
+    let what = match (entry["level"].str(), entry["value_net"].truthy()) {
+        ("flop-search", true) => "its flop, turn and river, PBS value net",
+        ("flop-search", false) => "its flop, turn and river",
+        ("flop-search-resolve", true) => "its flop, turn and river, safe Resolve, PBS value net",
+        ("flop-search-resolve", false) => "its flop, turn and river, safe Resolve",
+        ("flop-search-maxmargin", true) => "its flop, turn and river, safe Maxmargin, PBS value net",
+        ("flop-search-maxmargin", false) => "its flop, turn and river, safe Maxmargin",
+        ("turn-search", true) => "its turn and river, PBS value net",
+        ("turn-search", false) => "its turn and river",
+        ("turn-search-resolve", true) => "its turn and river, safe Resolve, PBS value net",
+        ("turn-search-resolve", false) => "its turn and river, safe Resolve",
+        ("turn-search-maxmargin", true) => "its turn and river, safe Maxmargin, PBS value net",
+        ("turn-search-maxmargin", false) => "its turn and river, safe Maxmargin",
+        ("search-resolve", _) => "its river, safe Resolve",
+        ("search-maxmargin", _) => "its river, safe Maxmargin",
+        ("multiway-search", _) => "multiway river and unequal-stack preflop subgames",
+        ("multiway-turn-search", _) => "multiway turn, river and unequal-stack preflop subgames",
+        ("multiway-flop-search", _) => "multiway flop, turn, river and unequal-stack preflop subgames",
         _ => "its river",
     };
     let results: Vec<String> = entry["results"]
@@ -1777,6 +1783,30 @@ pub fn site_data(registry: &Py, docs: &Path) -> Result<Py> {
                     ]
                 ),
             ];
+            if search["value_net"].truthy() {
+                let vn = &search["value_net"];
+                level.set(
+                    "value_net",
+                    dict![
+                        ("file", "value-net.json"),
+                        ("format", vn["format"].clone()),
+                        ("parameters", vn["parameters"].clone()),
+                        ("sha256", vn["sha256"].clone()),
+                    ],
+                );
+            }
+            if search["flop_value_net"].truthy() {
+                let fvn = &search["flop_value_net"];
+                level.set(
+                    "flop_value_net",
+                    dict![
+                        ("file", "flop-value-net.json"),
+                        ("format", fvn["format"].clone()),
+                        ("parameters", fvn["parameters"].clone()),
+                        ("sha256", fvn["sha256"].clone()),
+                    ],
+                );
+            }
             if search["gate"].truthy() {
                 // The owner's decision that the gate read AIVAT's intervals (D-38), and those intervals.
                 level.set(
@@ -1955,6 +1985,27 @@ pub fn verify_kept(decision: &Py, home: &Path) -> Vec<String> {
         }
         if part == "bundle" && !directory.join("manifest.json").is_file() {
             problems.push(format!("{} is missing", directory.join("manifest.json").display()));
+        }
+    }
+    problems
+}
+
+/// Check any PBS value network files required by a champion's active served
+/// search level (`value-net.json`, `flop-value-net.json`) under `home`.
+pub fn verify_kept_search(registry: &Py, decision: &Py, home: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let Some(search) = served_search(registry, decision["name"].str()) else {
+        return problems;
+    };
+    for (field, filename) in [("value_net", "value-net.json"), ("flop_value_net", "flop-value-net.json")] {
+        if search[field].truthy() {
+            let expected = search[field]["sha256"].str();
+            let path = home.join(filename);
+            if !path.is_file() {
+                problems.push(format!("{} is missing", path.display()));
+            } else if sha256_file(&path).ok().as_deref() != Some(expected) {
+                problems.push(format!("{} differs from the registry", path.display()));
+            }
         }
     }
     problems

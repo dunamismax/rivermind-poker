@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Action, type ActionKind } from '../engine/state.ts';
 import type { SeatView } from '../engine/view.ts';
 import type { BotThinkContext } from '../table/pace.ts';
@@ -114,7 +114,15 @@ export interface ChampionLevel {
 	evaluation: ChampionEvaluation;
 }
 
-/** Real-time search on a heads-up champion's served bundle (P5.8). */
+/** Recorded PBS value network metadata attached to a search level (P9.6, P17.3). */
+export interface RecordedValueNet {
+	file: string;
+	format: string;
+	parameters: number;
+	sha256: string;
+}
+
+/** Real-time search on a heads-up champion's served bundle (P5.8, P9.6, P17.3). */
 export interface ChampionSearch {
 	level:
 		| 'search'
@@ -127,6 +135,8 @@ export interface ChampionSearch {
 		| 'flop-search-resolve'
 		| 'flop-search-maxmargin';
 	settings: RecordedSearchSettings;
+	value_net?: RecordedValueNet;
+	flop_value_net?: RecordedValueNet;
 	recorded: string;
 	evaluation: ChampionEvaluation;
 	lbr: {
@@ -169,7 +179,13 @@ export interface RecordedSearchSettings {
 
 export function searchSettingsOf(
 	recorded: RecordedSearchSettings,
-	timeLimitMs: number | null
+	timeLimitMs: number | null,
+	valueNets?: {
+		valueNet?: string;
+		valueNetSha256?: string;
+		flopValueNet?: string;
+		flopValueNetSha256?: string;
+	}
 ): SearchSettings {
 	const turn = recorded.turn;
 	const flop = recorded.flop;
@@ -195,7 +211,11 @@ export function searchSettingsOf(
 					flopRunoutPool: flop.runout_pool,
 					carry: flop.carry,
 					flopSizes: flop.flop_sizes
-				})
+				}),
+		...(valueNets?.valueNet ? { valueNet: valueNets.valueNet } : {}),
+		...(valueNets?.valueNetSha256 ? { valueNetSha256: valueNets.valueNetSha256 } : {}),
+		...(valueNets?.flopValueNet ? { flopValueNet: valueNets.flopValueNet } : {}),
+		...(valueNets?.flopValueNetSha256 ? { flopValueNetSha256: valueNets.flopValueNetSha256 } : {})
 	};
 }
 
@@ -268,20 +288,74 @@ export const MULTIWAY_SEARCH_TIME_LIMIT_MS = 1500;
 export function openSearch(
 	path: string,
 	search: ChampionSearch,
-	options: { timeLimitMs?: number | null; addon?: NativeSearch } = {}
+	options: {
+		timeLimitMs?: number | null;
+		addon?: NativeSearch;
+		valueNetPath?: string;
+		flopValueNetPath?: string;
+	} = {}
 ): SearchPolicy {
 	const timeLimitMs =
 		options.timeLimitMs === undefined ? SEARCH_TIME_LIMIT_MS : options.timeLimitMs;
-	const policy = new SearchPolicy(path, searchSettingsOf(search.settings, timeLimitMs), {
+	const valueNets: {
+		valueNet?: string;
+		valueNetSha256?: string;
+		flopValueNet?: string;
+		flopValueNetSha256?: string;
+	} = {};
+	if (search.value_net) {
+		valueNets.valueNet = options.valueNetPath ?? join(dirname(path), search.value_net.file);
+		valueNets.valueNetSha256 = search.value_net.sha256;
+	}
+	if (search.flop_value_net) {
+		valueNets.flopValueNet =
+			options.flopValueNetPath ?? join(dirname(path), search.flop_value_net.file);
+		valueNets.flopValueNetSha256 = search.flop_value_net.sha256;
+	}
+	const policy = new SearchPolicy(path, searchSettingsOf(search.settings, timeLimitMs, valueNets), {
 		name: HARD,
 		...(options.addon ? { addon: options.addon } : {})
 	});
 	const described = policy.describe();
 	delete described.time_limit_ms;
+	const describedVn = described.value_net as
+		{ format?: string; parameters?: number; sha256?: string } | undefined;
+	delete described.value_net;
+	const describedFvn = described.flop_value_net as
+		{ format?: string; parameters?: number; sha256?: string } | undefined;
+	delete described.flop_value_net;
 	if (canonical(described) !== canonical(search.settings)) {
 		throw new BundleError(
 			`the searching bot plays ${canonical(described)}, not the recorded ${canonical(search.settings)}`
 		);
+	}
+	if (search.value_net) {
+		const expected = {
+			format: search.value_net.format,
+			parameters: search.value_net.parameters,
+			sha256: search.value_net.sha256
+		};
+		if (canonical(describedVn) !== canonical(expected)) {
+			throw new BundleError(
+				`the searching bot loaded value net ${canonical(describedVn)}, not the recorded ${canonical(expected)}`
+			);
+		}
+	} else if (describedVn !== undefined) {
+		throw new BundleError('the searching bot loaded an unexpected value net');
+	}
+	if (search.flop_value_net) {
+		const expected = {
+			format: search.flop_value_net.format,
+			parameters: search.flop_value_net.parameters,
+			sha256: search.flop_value_net.sha256
+		};
+		if (canonical(describedFvn) !== canonical(expected)) {
+			throw new BundleError(
+				`the searching bot loaded flop value net ${canonical(describedFvn)}, not the recorded ${canonical(expected)}`
+			);
+		}
+	} else if (describedFvn !== undefined) {
+		throw new BundleError('the searching bot loaded an unexpected flop value net');
 	}
 	return policy;
 }
@@ -351,6 +425,11 @@ export function championFor(registry: ChampionRegistry, seats: number): Champion
 /** Where a champion's bundle is kept under a models directory, as `blueprint promote` lays it out. */
 export function bundlePath(models: string, champion: Champion): string {
 	return join(models, champion.name, 'bundle');
+}
+
+/** Where a champion's PBS value network file is kept under a models directory (`P9.6`, `P17.3`). */
+export function valueNetPath(models: string, champion: Champion, file = 'value-net.json'): string {
+	return join(models, champion.name, file);
 }
 
 function seatsForAbstraction(name: string | undefined): number | null {
