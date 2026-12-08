@@ -1,0 +1,60 @@
+{
+  "aivat": {
+    "bb_per_100": -12.28,
+    "hands": 4000,
+    "high": -5.77,
+    "low": -18.79
+  },
+  "decisions": 10093,
+  "in_the_big_blind": {
+    "bb_per_100": 0.26,
+    "hands": 2005,
+    "high": 77.88,
+    "low": -77.36
+  },
+  "on_the_button": {
+    "bb_per_100": 113.05,
+    "hands": 1995,
+    "high": 194.56,
+    "low": 31.53
+  },
+  "policy": {
+    "below_smallest": 1821,
+    "carried": 1339,
+    "decisions": 6891,
+    "hands": 4000,
+    "off_tree": 1227,
+    "reentries": 17,
+    "searched": 1339,
+    "trained": 6891,
+    "trained_share": 1.0,
+    "turn_searched": 1863
+  },
+  "run": {
+    "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+    "bundle_identity": "d63b4d78b017aebfbd5e9cec5a661b0369da201b80af439af98e2a8e6d538ddc",
+    "player": "turn and river search",
+    "search": {
+      "carry": "both",
+      "floor": 0.002,
+      "iterations": 400,
+      "rivers_per_iteration": 3,
+      "turn": true,
+      "turn_iterations": 100,
+      "value_net": {
+        "format": "rivermind-pbs-river-value-1",
+        "parameters": 231488,
+        "path": "artifacts/pbs/hu-m2-net-r500-32k-256x4-wd2e4.json",
+        "sha256": "8819df190b6b94fc397a27c5f2e9a43daa894c14958274f2e00c91688b4ca29f"
+      }
+    },
+    "seed": 0,
+    "service": "gtowizard"
+  },
+  "winnings": {
+    "bb_per_100": 56.51,
+    "hands": 4000,
+    "high": 112.81,
+    "low": 0.22
+  }
+}

@@ -349,3 +349,116 @@ nice -n 19 $T/search-match $B --deals 4000 --seed 0 --threads 8 --turn --control
 nice -n 19 $T/blueprint lbr $B --name hu-m2-turn-search-r500-15k-lbr-4000 --out artifacts/pbs --deals 4000 --seed 0 --stack 100 --samples 1000 --size 1/2 --size 1 --level turn-search --value-net $RNET --threads 8
 nice -n 19 $T/blueprint evaluate $B --name hu-m2-turn-search-r500-15k-eval-1000 --out artifacts/pbs --deals 1000 --seed 0 --against heuristic@100 --against calling_station@100 --against bundle:$B@100 --level turn-search --value-net $RNET --aivat --threads 8
 ```
+
+---
+
+## 12. 32k 500-iteration river net zero-waiver promotion gate pass, 12k Flop PBS v2 scaling & 200 bb outside benchmarks (2026-12-08, Wave 10)
+
+Completes the full offline `P9.6` / `P17.3` scaling and promotion-gate verification on the live heads-up champion `hu-m2-s0-3500m`: (a) scaling pure 500-iteration river PBS targets to **31,970** samples (`s10 + s11 + s12`) and training upgraded `256×4` / `384×3` / `384×4` nets; (b) scaling suit-stratified Flop PBS v2 targets **8.6×** over Wave 7 (`1,388 → 11,948` samples via `s34-strat` + `s35-strat`); (c) running a controlled `search-turn` vs `search-turn-wide` and net-width latency ablation (`005d509` wired `--turn-sizes` and `--flop-value-net` into `blueprint`, `search-match`, and `rivermind-benchmark`); (d) executing the **10,000-deal promotion gate** (`blueprint evaluate --aivat`, `blueprint lbr`, paired `search-match --control river`, and scratch `blueprint level` dry-run); and (e) running **4,000-hand GTO Wizard Benchmark** and **4,000-hand Slumbot** 200 bb outside evaluations plus dual-net Flop PBS v2 matches.
+
+### 12.1 Scaled datasets (`hu-m2-s0-3500m`, 50/100/200 bb, `--perturb 1`, 8 threads, `nice -n 19`)
+
+| Set | Street | Seed | Deals | Solve settings | Samples | Cumulative | Wall time | SHA-256 |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
+| `hu-m2-r500-train-s12.pbs` | River | 12 | 28,000 | 500 CFR+ iters | 16,616 | **31,970** (`s10+s11+s12`) | `1,706.2 s` | `4c0a04c4…12c60bc2a` |
+| `hu-m2-flop-train-s34-strat.pbs` | Flop | 34 | 5,000 | 4 suit-stratified turns × 60 iters (`256×4-wd2e4`) | 4,224 | **5,612** (`s30+s33+s34`) | `1,686.0 s` | `84786c8e…76ad1e69` |
+| `hu-m2-flop-train-s35-strat.pbs` | Flop | 35 | 7,500 | 4 suit-stratified turns × 60 iters (`256×4-wd2e4`) | 6,336 | **11,948** (`s30+s33+s34+s35`) | `2,374.8 s` | `b160887d…9ff94a29` |
+
+### 12.2 Held-out value accuracy (`pbs-value eval`, 120 epochs, `--weighting share --huber 0.05`)
+
+**River PBSs — 31,970 pure 500-iteration samples (`s10 + s11 + s12`):**
+
+| Network | Params | SHA-256 | Train / valid loss | `it500` per-hand / sample mean / game (pots) | `turn21` per-hand / game (pots) | Query (ms) |
+| --- | ---: | --- | --- | --- | --- | ---: |
+| §10 `256×4`, wd `1e-4` (15,354 samples) | 231,488 | `8ba38775…` | `0.00065` / `0.00117` | `0.0340` / `0.0397` / `0.0131` | `0.0376` / `0.0170` | `0.29` |
+| `256×4`, wd `1e-4` (31,970 samples) | 231,488 | `96a50980…` | `0.00065` / **`0.00094`** | `0.0323` / **`0.0354`** / `0.0111` | `0.0358` / `0.0158` | **`0.29`** |
+| **`256×4`, wd `2e-4` (`RNET_32K`, gate model)** | **231,488** | **`8819df19…`** | `0.00066` / `0.00097` | **`0.0311` / `0.0356` / `0.0108`** | **`0.0360` / `0.0158`** | **`0.29`** |
+| `384×3`, wd `1e-4` (31,970 samples) | 346,816 | `12752efc…` | `0.00068` / `0.00104` | `0.0326` / `0.0376` / `0.0113` | `0.0368` / `0.0163` | `0.34` |
+| **`384×4`, wd `1e-4` (31,970 samples)** | **494,656** | **`cf8edfd0…`** | `0.00053` / **`0.00094`** | **`0.0298`** / `0.0355` / `0.0116` | **`0.0357` / `0.0157`** | `0.39` |
+| Target-bin floor (500-iter) | — | — | — | `0.0109` | `0.0125` | — |
+
+Scaling 500-iteration data from `15,354 → 31,970` broke the `< 0.03` pots mark with `384×4` (`0.0298` per-hand MAE) while `256×4 wd=2e-4` achieved `0.0311` per-hand MAE and the lowest game-value MAE (`0.0108` pots) at `0.29 ms/query` (35% faster inference than `384×4`).
+
+**Flop PBS v2 scaling curve (`390 → 1,388 → 5,612 → 11,948` samples):**
+
+| Network | Training data | Params | SHA-256 | Train / valid loss | `s31` (4-turn): hand / samp / game | `s32` (8-turn strat): hand / samp / game | Query (ms) |
+| --- | --- | ---: | --- | --- | --- | --- | ---: |
+| Check-down baseline | — | — | — | — | `0.2462` / `0.2469` / `0.0999` | `0.2091` / `0.2155` / `0.0920` | — |
+| §9 v1 `128×2` | 390 (`s30`) | 33,600 | `38332419…` | `0.00530` / `0.00680` | `0.2169` / `0.2079` / `0.0690` | `0.1980` / `0.1872` / `0.0684` | `4.74` |
+| §10 v2 `128×2`, wd `5e-4` | 1,388 (`s30+s33`) | 51,840 | `a050f2f4…` | `0.00385` / `0.00530` | `0.1816` / `0.1770` / `0.0642` | `0.1621` / `0.1502` / `0.0620` | `3.31` |
+| v2 `192×2`, wd `5e-4` | 5,612 (`+s34`) | 89,984 | `3253c3c4…` | `0.00383` / `0.00428` | `0.1731` / `0.1653` / `0.0622` | `0.1519` / `0.1384` / **`0.0574`** | `3.37` |
+| **v2 `192×2`, wd `5e-4` (`FNET_12K`)** | **11,948 (`+s35`)** | **89,984** | **`ecc2867d…`** | `0.00382` / **`0.00412`** | `0.1887` / **`0.1631`** / `0.0610` | **`0.1434` / `0.1343` / `0.0577`** | **`3.37`** |
+| v2 `256×2`, wd `5e-4` | 11,948 (`+s35`) | 136,320 | `242ee3c4…` | `0.00376` / `0.00413` | `0.1786` / `0.1635` / `0.0620` | `0.1453` / `0.1355` / `0.0587` | `3.37` |
+| v2 `256×3`, wd `5e-4` | 11,948 (`+s35`) | 202,112 | `a79f6f8e…` | `0.00299` / `0.00423` | **`0.1690`** / `0.1641` / **`0.0598`** | `0.1510` / `0.1381` / `0.0579` | `3.38` |
+| v2 `256×3`, wd `1e-3` | 11,948 (`+s35`) | 202,112 | `d9459077…` | `0.00302` / `0.00431` | `0.1787` / `0.1654` / `0.0599` | `0.1470` / `0.1403` / `0.0600` | `3.39` |
+| v2 `384×2`, wd `1e-3` | 11,948 (`+s35`) | 253,568 | `b0df1bc9…` | `0.00351` / `0.00417` | `0.1809` / `0.1635` / `0.0615` | **`0.1429`** / `0.1363` / `0.0585` | `3.40` |
+| Flop v2 target-bin floor | — | — | — | — | `0.0987` | `0.0791` | — |
+
+On the cleaner 8-turn stratified held-out set (`s32`), scaling Flop PBS v2 from `1,388 → 11,948` samples monotonically reduces held-out per-hand MAE **`0.1621 → 0.1519 → 0.1434`** (`−11.5%` vs Wave 7, `−27.6%` vs Wave 6's `0.1980`), sample mean **`0.1502 → 0.1384 → 0.1343`**, and game-value MAE **`0.0620 → 0.0577`**, with `192×2 wd=5e-4` (`ecc2867d…`) achieving the lowest valid loss (`0.00412`) and virtually zero train/valid overfitting (`0.00382 / 0.00412`).
+
+### 12.3 Turn-sizing & net-width ablation (`hu-m2-s0-3500m`, 100 bb, seed 0, 8 threads)
+
+| Configuration | 400-deal `search-match` vs BP / paired vs river | Turn `p50 / p95 / max` (ms) | 1,000-deal AIVAT vs `calling_station` | 1,000-deal AIVAT vs BP |
+| --- | --- | --- | --- | --- |
+| **`search-turn` + `256×4-wd2e4`** | `+18.19` / `+31.19` (`−43.79..+106.17`) | **`868.4 / 1,025.8 / 1,178.4`** | `+164.30` (`+98.93..+229.66`) | **`+34.76`** (`−3.62..+73.14`) |
+| `search-turn-wide` + `256×4-wd2e4` | `+12.79` / `+25.80` (`−47.61..+99.20`) | `1,256.9 / 1,456.6 / 1,777.8` | **`+189.33`** (`+118.63..+260.03`) | `+19.43` (`−17.73..+56.59`) |
+| `search-turn` + `384×4-wd1e4` | `+32.80` / `+45.81` (`−28.38..+119.99`) | `1,660.5 / 1,931.1 / 2,250.9` | — | — |
+
+`search-turn-wide` (`1/2, 1, 3/2`) confirmed the §11 hypothesis against `calling_station` (`+25.0 bb/100` AIVAT gain), but ran `1.42×` slower and trailed `search-turn` against the blueprint at 100 turn DCFR iterations (`+19.43` vs `+34.76`). Meanwhile `384×4` pushed turn `p95` to `1,931.1 ms` on Apple silicon (leaving too little headroom for `ubuntu-vm`'s `<= 2.0 s` budget). Default **`search-turn` + `256×4-wd2e4`** (`p95 = 1,025.8 ms`) was therefore selected for the 10,000-deal promotion gate.
+
+### 12.4 10,000-deal promotion gate, outside 200 bb benchmarks & dual-net Flop PBS v2 (`005d509`)
+
+| Evaluation | Sample size | Plain bb/100 (95% CI) | AIVAT / Paired bb/100 (95% CI) | Latency, gate status & report |
+| --- | ---: | ---: | ---: | --- |
+| **`blueprint evaluate` vs `heuristic@100`** | **10,000 deals** | **`+83.25`** (`+60.13..+106.36`) | **AIVAT `+89.16`** (`+69.67..+108.65`, `71.1%` var) | **PASS** (100% trained; [report](hu-m2-s0-3500m-turn-search-r500-32k-10k.md)) |
+| **`blueprint evaluate` vs `calling_station@100`** | **10,000 deals** | **`+220.58`** (`+195.88..+245.27`) | **AIVAT `+223.87`** (`+201.52..+246.22`, `81.9%` var) | **PASS** (recovers to blueprint parity; [report](hu-m2-s0-3500m-turn-search-r500-32k-10k.md)) |
+| **`blueprint evaluate` vs `hu-m2-s0-3500m` BP@100** | **10,000 deals** | **`+15.25`** (`+1.27..+29.22`) | AIVAT `+8.73` (`−2.81..+20.28`, `68.3%` var) | **ZERO-WAIVER PLAIN PASS** (`95% CI > 0`; [report](hu-m2-s0-3500m-turn-search-r500-32k-10k.md)) |
+| **`blueprint lbr --level turn-search --value-net`** | **10,000 deals** | **`+21.13`** (`−4.79..+47.05`) | BTN `+23.98`, BB `+18.28` (`10.6%` SD) | **PASS:** **`−85.98` (−80.3%) below BP (`+107.11`)** & **non-overlapping `−47.88` (−69.4%) below live river search (`+69.01`, `+50.66..+87.37`)** ([report](hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.md)) |
+| **`search-match --turn --control river --value-net`** | **10,000 deals** | vs BP **`+15.25`** (`+1.27..+29.22`) | Paired vs river: `+2.33` (`−10.47..+15.12`) | `10,179` turns: **`p50 = 1,002.3 ms`, `p95 = 1,277.6 ms`, `max = 1,958.2 ms`**; `7,194` carried rivers: `p95 = 871.3 ms`; `0` fallbacks / `0` timeouts (`2,242.3 s`) |
+| **`GTO Wizard Benchmark` (HUNL 200 bb)** | **4,000 hands** | `+56.51` (`+0.22..+112.81`) | **AIVAT `−12.28`** (`−18.79..−5.77`) | **`+11.65 bb/100` AIVAT jump over live `hu-m2` river search (`−23.93`)** & **`+10.22`** over `v1.0.0` `hu-m1` (`−22.50`); `1,863` turns, `1,339` carried rivers ([report](hu-m2-s0-3500m-turn-search-r500-32k-gtowizard.md)) |
+| **`Slumbot` (HUNL 200 bb, anonymous)** | **4,000 hands** | **`+12.11`** (`−41.47..+65.68`) | Less-baseline `+0.04` (`−54.21..+54.28`) | Highest Slumbot plain point estimate (vs live river search `−12.37` / `−25.75` less-baseline; inconclusive at 4k; [report](hu-m2-s0-3500m-turn-search-r500-32k-slumbot.md)) |
+| **`flop-search` dual-net (`FNET_12K + RNET_32K`) vs cont `flop-search`** | 400 deals | **`+80.64`** (`+8.25..+153.03`) | **AIVAT `+82.96`** (`+26.12..+139.81`, `61.7%` var) | **Beats continuation `flop-search` (`95% CI > 0`)** at ~10× speedup (`flop p95 = 312.0 ms`, 0 timeouts) |
+| `flop-search` dual-net (`FNET_12K + RNET_32K`) vs BP & river search | 2,000 deals | vs BP `−10.00` (`−43.16..+23.15`) | Paired vs river: `−21.37` (`−57.61..+14.87`) | `2,972` flops: **`p50 = 229.5 ms`, `p95 = 303.4 ms`, `max = 832.2 ms`**; `1,885` turns (`p95 = 1,152.8 ms`); `0` timeouts — **not yet ready for live flop promotion** (honest D-7) |
+
+**10,000-deal LBR convergence stream (`seed 0`):** `1k +48.63` → `2k +6.98` → `3k +18.84` → `4k +17.71` → `5k +18.86` → `6k +13.93` → `7k +16.79` → `8k +11.74` → `9k +16.34` → **`10k +21.13 (−4.79 to +47.05)`**.
+
+**`blueprint level` dry-run verification (scratch copy of `docs/models.{json,md}` & `web/src/lib/champions.json`):** `blueprint level docs/evaluations/hu-m2-s0-3500m-turn-search-r500-32k-10k.json --lbr docs/evaluations/hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.json` returned **`"outcome": "passed"`** on default plain 95% intervals with **zero waivers and zero AIVAT override**.
+
+### 12.5 Honest verdict & live promotion path (D-7)
+
+1. **Promote `turn-search --value-net $RNET_32K` (`hu-m2-net-r500-32k-256x4-wd2e4.json`):** Passes every single check of the raised gate on 10,000 deals with zero waivers (`+83.25` Easy, `+220.58` Calling Station, `+15.25 [+1.27, +29.22]` plain vs blueprint), cuts LBR exploitability by **−69.4% below live river search (`+21.13` vs `+69.01`, non-overlapping 95% CIs)** and **−80.3% below the blueprint (`+107.11`)**, cuts 200 bb GTO Wizard Benchmark AIVAT loss nearly in half (`−23.93 → −12.28 bb/100`), posts `+12.11` on Slumbot, and stays at **`p95 = 1,277.6 ms` (`max = 1,958.2 ms`, 0 timeouts)** over 10,179 turn searches on this Mac. Only two remaining caveats are disclosed honestly: (a) AIVAT vs the blueprint at 10k deals (`+8.73`, `−2.81 to +20.28`) still spans zero even though plain (`+15.25`, `+1.27 to +29.22`) passes cleanly, and (b) paired vs live river search (`+2.33`, `−10.47 to +15.12`) is positive but still within noise at 10k deals. Remaining closeout work: wire optional `value_net` into `serve.rs`/`rivermind-node`/serving config, stage `hu-m2-net-r500-32k-256x4-wd2e4.json` (2.77 MB) alongside `hu-m2-s0-3500m` on `ubuntu-vm`, verify `ubuntu-vm` `p95 <= 2.0 s` with clean blueprint timeout fallback, run `blueprint level` on the real registry, and deploy live.
+2. **Keep `flop-search` offline R&D for now:** Scaling Flop PBS v2 to `11,948` stratified samples drove held-out error down −27.6% (`0.1980 → 0.1434`), achieved blazing latency (`p95 = 303.4 ms`), and crushed continuation-leaf `flop-search` by **`+82.96 bb/100` AIVAT (`+26.12 to +139.81`)**. However, at `0.1434` pots MAE (4.6× river's `0.0311`), dual-net `flop-search` still sits at `−10.00` (`−43.16 to +23.15`) vs the 3.5B-iteration blueprint over 2,000 deals, so live heads-up Hard should run **turn + river search** (`turn-search --value-net`) rather than flop search until flop leaf error approaches `<= 0.08` pots.
+
+All Wave 10 raw manifests, evals, ablations, 10k reports, and outside benchmark digests are archived in [`p9-6-pbs-value-net.json`](p9-6-pbs-value-net.json) under `wave10_section12`.
+
+### Reproduce §12
+
+```sh
+B=artifacts/models/hu-m2-s0-3500m/bundle
+T=crates/target/release
+RNET=artifacts/pbs/hu-m2-net-r500-32k-256x4-wd2e4.json
+FNET=artifacts/pbs/hu-m2-flop-v2-192x2-12k.json
+
+# 1. Scale 500-iter river dataset to 31,970 samples & train RNET_32K
+nice -n 19 $T/pbs-value generate $B --out artifacts/pbs/hu-m2-r500-train-s12.pbs --deals 28000 --seed 12 --threads 8 --iterations 500 --perturb 1
+nice -n 19 $T/pbs-value train artifacts/pbs/hu-m2-r500-train-s10.pbs artifacts/pbs/hu-m2-r500-train-s11.pbs artifacts/pbs/hu-m2-r500-train-s12.pbs --valid artifacts/pbs/hu-m2-valid-s1-it500.pbs --out $RNET --hidden 256,256,256,256 --epochs 120 --weighting share --huber 0.05 --weight-decay 0.0002
+$T/pbs-value eval $RNET artifacts/pbs/hu-m2-valid-s1-it500.pbs
+$T/pbs-value eval $RNET artifacts/pbs/hu-m2-turn-valid-s21.pbs
+
+# 2. Scale suit-stratified Flop PBS v2 dataset to 11,948 samples & train FNET_12K
+nice -n 19 $T/pbs-value generate $B --street flop --out artifacts/pbs/hu-m2-flop-train-s34-strat.pbs --deals 5000 --seed 34 --threads 8 --turn-cards 4 --turn-iterations 60 --turn-net $RNET --perturb 1
+nice -n 19 $T/pbs-value generate $B --street flop --out artifacts/pbs/hu-m2-flop-train-s35-strat.pbs --deals 7500 --seed 35 --threads 8 --turn-cards 4 --turn-iterations 60 --turn-net $RNET --perturb 1
+nice -n 19 $T/pbs-value train artifacts/pbs/hu-m2-flop-train-s30.pbs artifacts/pbs/hu-m2-flop-train-s33-strat.pbs artifacts/pbs/hu-m2-flop-train-s34-strat.pbs artifacts/pbs/hu-m2-flop-train-s35-strat.pbs --valid artifacts/pbs/hu-m2-flop-valid-s32-strat.pbs --out $FNET --hidden 192,192 --epochs 120 --weighting share --huber 0.05 --weight-decay 0.0005
+$T/pbs-value eval $FNET artifacts/pbs/hu-m2-flop-valid-s32-strat.pbs
+
+# 3. 10,000-deal promotion gate, paired latency match & outside 200 bb benchmarks
+nice -n 19 $T/blueprint evaluate $B --name hu-m2-s0-3500m-turn-search-r500-32k-10k --out docs/evaluations --deals 10000 --seed 0 --against heuristic@100 --against calling_station@100 --against bundle:$B@100 --level turn-search --value-net $RNET --aivat --threads 8
+nice -n 19 $T/blueprint lbr $B --name hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k --out docs/evaluations --deals 10000 --seed 0 --stack 100 --samples 1000 --size 1/2 --size 1 --level turn-search --value-net $RNET --threads 8
+nice -n 19 $T/search-match $B --deals 10000 --seed 0 --threads 8 --turn --control river --value-net $RNET --out artifacts/pbs/hu-m2-match-r500-32k-vs-river-10000.json
+nice -n 19 $T/benchmark gtowizard $B --turn --value-net $RNET --run artifacts/benchmarks/gtowizard-hu-m2-s0-3500m-turn-search-r500-32k --hands 4000 --seed 0 --threads 2
+nice -n 19 $T/benchmark slumbot $B --turn --value-net $RNET --run artifacts/benchmarks/slumbot-hu-m2-s0-3500m-turn-search-r500-32k --hands 4000 --seed 0 --threads 1
+
+# 4. Dual-net Flop PBS v2 evaluations
+nice -n 19 $T/blueprint evaluate $B --name hu-m2-flop-v2-12k-eval-400 --out artifacts/pbs --deals 400 --seed 0 --threads 8 --against bundle:$B@100 --against flop-search:$B@100 --level flop-search --value-net $RNET --flop-value-net $FNET --aivat
+nice -n 19 $T/search-match $B --deals 2000 --seed 0 --threads 8 --flop --value-net $RNET --flop-value-net $FNET --control river --out artifacts/pbs/hu-m2-flop-v2-12k-match-vs-river-2000.json
+```

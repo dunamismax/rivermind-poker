@@ -190,23 +190,29 @@ Tabular continuation leaves in heads-up turn search (`turn.rs`, `k = 4` biased b
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | River check-down baseline | — | — | `0.1525` (`it500`) | `0.0650` | — | — |
 | River §8 `256×4` (`f038791a…`) | 75,902 (200-iter) | 231,488 | `0.0411` (`it500`) / `0.0345` (`turn21`) | `0.0102` / `0.0147` | `0.0109` | `0.90 ms` |
-| **River §10 `256×4-wd` (`8ba38775…`)** | **15,354 (500-iter)** | **231,488** | **`0.0340`** (`it500`) / `0.0376` (`turn21`) | **`0.0131`** / `0.0170` | `0.0109` | **`0.29 ms`** |
+| River §10 `256×4-wd` (`8ba38775…`) | 15,354 (500-iter) | 231,488 | `0.0340` (`it500`) / `0.0376` (`turn21`) | `0.0131` / `0.0170` | `0.0109` | `0.29 ms` |
+| **River §12 `256×4-wd2e4` (`8819df19…`, gate)** | **31,970 (500-iter)** | **231,488** | **`0.0311`** (`it500`) / `0.0360` (`turn21`) | **`0.0108`** / `0.0158` | `0.0109` | **`0.29 ms`** |
+| **River §12 `384×4-wd1e4` (`cf8edfd0…`)** | **31,970 (500-iter)** | **494,656** | **`0.0298`** (`it500`) / **`0.0357`** (`turn21`) | `0.0116` / **`0.0157`** | `0.0109` | `0.39 ms` |
 | Flop check-down baseline (`s32` 8-turn) | — | — | `0.2091` | `0.0920` | — | — |
 | Flop v1 `128×2` (`38332419…`, Wave 6) | 390 (`s30`) | 33,600 | `0.1980` (`s32`) / `0.2169` (`s31`) | `0.0684` / `0.0690` | `0.1127` / `0.1304` | `4.74 ms` |
-| **Flop v2 `128×2` (`a050f2f4…`, Wave 7)** | **1,388 (`s30+s33`)** | **51,840** | **`0.1621`** (`s32`) / **`0.1816`** (`s31`) | **`0.0620`** / **`0.0642`** | **`0.0791`** / **`0.0987`** | **`3.31 ms`** (cached sub-ms) |
+| Flop v2 `128×2` (`a050f2f4…`, Wave 7) | 1,388 (`s30+s33`) | 51,840 | `0.1621` (`s32`) / `0.1816` (`s31`) | `0.0620` / `0.0642` | `0.0791` / `0.0987` | `3.31 ms` |
+| **Flop v2 `192×2` (`ecc2867d…`, Wave 10)** | **11,948 (`s30+s33+s34+s35`)** | **89,984** | **`0.1434`** (`s32`, `0.1343` samp) | **`0.0577`** | **`0.0791`** / **`0.0987`** | **`3.37 ms`** (cached sub-ms) |
 
-### 5.3 Higher-Power `turn-search --value-net` Evaluation (`hu-m2-s0-3500m`, `hu-m2-net-r500-15k-256x4-wd.json`)
+### 5.3 Zero-Waiver 10k Promotion Gate (`turn-search --value-net`) & Dual-Net `flop-search` (`hu-m2-s0-3500m`, Wave 10)
 
-Evaluating `hu-m2-net-r500-15k-256x4-wd.json` (`8ba38775…`) inside heads-up `turn-search` on `hu-m2-s0-3500m` (`100 bb`, `seed 0`, `8` threads, `nice -n 19`, [`p9-6-pbs-value-net.md` §10–§11](evaluations/p9-6-pbs-value-net.md)):
+Evaluating `hu-m2-net-r500-32k-256x4-wd2e4.json` (`8819df19…`, selected over `search-turn-wide` and `384×4` by controlled latency/EV ablation in [`p9-6-pbs-value-net.md` §12.3](evaluations/p9-6-pbs-value-net.md#123-turn-sizing--net-width-ablation-hu-m2-s0-3500m-100-bb-seed-0-8-threads)) inside heads-up `turn-search` on `hu-m2-s0-3500m` (`100 bb`, `seed 0`, `8` threads, `nice -n 19`, [`p9-6-pbs-value-net.md` §12](evaluations/p9-6-pbs-value-net.md)):
 
-| Evaluation | Deals (Hands) | Plain bb/100 (95% CI) | AIVAT / Paired bb/100 (95% CI) | Latency & Key Finding |
+| Evaluation | Deals / Hands | Plain bb/100 (95% CI) | AIVAT / Paired bb/100 (95% CI) | Latency & Key Finding |
 | --- | ---: | ---: | ---: | --- |
-| `search-match` vs continuation turn search (Wave 7) | 1,000 (2,000) | vs BP `+30.39` (`−12.71..+73.49`) | Paired vs cont: `+11.68` (`−23.09..+46.44`) | Turn `p95 = 1,052.5 ms`, 0 timeouts |
-| **`blueprint lbr --level turn-search --value-net`** (Wave 8) | **4,000 (8,000)** | **`+35.86`** (`−5.83..+77.56`) | BTN `+11.06`, BB `+60.66` | **Non-overlapping `−71.25 bb/100` (−66.5%) below `hu-m2` blueprint LBR (`+107.11`)** & `−33.15` (−48.0%) below live river-search LBR (`+69.01`) |
-| **`search-match --turn --control river --value-net`** (Wave 8) | **4,000 (8,000)** | vs BP `+7.51` (`−14.52..+29.55`) | Paired vs river search: **`−1.13`** (`−21.62..+19.36`) | `4,038` turns (`p50 = 949.2 ms`, **`p95 = 1,930.8 ms`**), `2,873` rivers (`p95 = 1,135.6 ms`), `0` fallbacks / `0` timeouts |
-| `blueprint evaluate --aivat` vs Easy / Calling / BP (Wave 8) | 1,000 (2,000) | `+63.35` / `+143.14` / `+30.39` | AIVAT **`+77.73`** (`+15.41..+140.05`) / **`+174.53`** (`+109.99..+239.07`) / `+29.67` (`−6.45..+65.78`) | Beats Easy & Calling Station (`95% CI > 0`); Calling Station AIVAT sits below live river search (`+247.31`), flagging `search-turn-wide` as a pre-promotion check |
+| **`blueprint evaluate` vs Easy / Calling / BP** (Wave 10) | **10,000 deals** | **`+83.25` / `+220.58` / `+15.25` (`+1.27..+29.22`)** | AIVAT `+89.16` / `+223.87` / `+8.73` (`−2.81..+20.28`) | **ZERO-WAIVER PLAIN GATE PASS** (`95% CI > 0` on all 3 checks; [`hu-m2-s0-3500m-turn-search-r500-32k-10k.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-10k.md)) |
+| **`blueprint lbr --level turn-search --value-net`** (Wave 10) | **10,000 deals** | **`+21.13`** (`−4.79..+47.05`) | BTN `+23.98`, BB `+18.28` | **Non-overlapping `−47.88 bb/100` (−69.4%) below live river-search LBR (`+69.01`)** & **`−85.98` (−80.3%) below BP (`+107.11`)** ([`hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.md)) |
+| **`search-match --turn --control river --value-net`** (Wave 10) | **10,000 deals** | vs BP **`+15.25`** (`+1.27..+29.22`) | Paired vs river: `+2.33` (`−10.47..+15.12`) | `10,179` turns: **`p50 = 1,002.3 ms`, `p95 = 1,277.6 ms`, `max = 1,958.2 ms`**; `7,194` carried rivers (`p95 = 871.3 ms`); `0` fallbacks / `0` timeouts |
+| **`GTO Wizard Benchmark` (200 bb)** (Wave 10) | **4,000 hands** | `+56.51` (`+0.22..+112.81`) | **AIVAT `−12.28`** (`−18.79..−5.77`) | **`+11.65 bb/100` AIVAT jump over live `hu-m2` river search (`−23.93`)** & `+10.22` over `v1.0.0` `hu-m1` ([report](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-gtowizard.md)) |
+| **`Slumbot` (200 bb, anonymous)** (Wave 10) | **4,000 hands** | **`+12.11`** (`−41.47..+65.68`) | Less-baseline `+0.04` (`−54.21..+54.28`) | Highest Slumbot plain point estimate (vs live river search `−12.37`; [report](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-slumbot.md)) |
+| `flop-search` dual-net (`12k` + `32k`) vs cont `flop-search` | 400 deals | **`+80.64`** (`+8.25..+153.03`) | **AIVAT `+82.96`** (`+26.12..+139.81`) | Beats continuation `flop-search` (`95% CI > 0`) at ~10× speedup (`flop p95 = 312.0 ms`, `0` timeouts) |
+| `flop-search` dual-net (`12k` + `32k`) vs BP / river | 2,000 deals | vs BP `−10.00` (`−43.16..+23.15`) | Paired vs river: `−21.37` (`−57.61..+14.87`) | `2,972` flops (`p50 = 229.5 ms`, **`p95 = 303.4 ms`**, `0` timeouts); remains offline R&D until flop MAE nears `<= 0.08` pots |
 
-*Honest status (D-7):* `turn-search --value-net` delivers a statistically significant `−71.25 bb/100` exploitability drop below the blueprint (`+35.86` vs `+107.11`, non-overlapping 95% CIs over 4,000 deals), but remains statistically flat against live river search over 4,000 paired deals (`−1.13`, `−21.62 to +19.36`) and trails live river search against `calling_station` (`+174.53` vs `+247.31` AIVAT over 1,000 deals). It therefore remains offline-only behind `--value-net` until higher-power AIVAT gates, `search-turn-wide` / Calling Station tuning, Flop PBS v2 data scaling, Slumbot/GTO Wizard 200 bb benchmarks, and `ubuntu-vm` `p95 <= 2.0 s` verification complete.
+*Honest status (D-7):* `turn-search --value-net` on `hu-m2-net-r500-32k-256x4-wd2e4.json` **passes every check of the raised `blueprint level` gate on default plain 95% intervals with zero waivers** (verified on scratch copies: `"outcome": "passed"`), cuts 10k-deal LBR to `+21.13` (non-overlapping −69.4% below live river search), halves 200 bb GTO Wizard AIVAT loss (`−23.93 → −12.28`), and stays well within budget (`p95 = 1,277.6 ms`, `max = 1,958.2 ms`, 0 timeouts). Live serving awaits wiring `value_net` into `serve.rs`/`rivermind-node`, verifying `ubuntu-vm` `p95 <= 2.0 s`, and running `blueprint level` on the real registry; `flop-search` remains offline R&D (`−10.00` vs blueprint at 2k deals despite beating continuation leaves by `+82.96` AIVAT).
 
 ---
 
@@ -328,8 +334,9 @@ All outside benchmarks run via [`crates/rivermind-benchmark`](../crates/rivermin
 | `hu-m1-s0-1024m` + river search (`P9.12`) | 4,000 | `−18.81` | `−25.65 to −11.97` | `+4.20` | `20.9%` / `18.6%` | [`hu-m1-s0-1024m-search-gtowizard.md`](evaluations/hu-m1-s0-1024m-search-gtowizard.md) |
 | **`hu-m2-s0-1500m` + river search** | 4,000 | **`−10.22`** | **`−16.54 to −3.91`** | `−37.45` | `20.5%` / `15.0%` | [`hu-m2-s0-1500m-search-gtowizard.md`](evaluations/hu-m2-s0-1500m-search-gtowizard.md) |
 | `hu-m2-s0-3500m` + river search *(live)* | 4,000 | **`−23.93`** | `−33.40 to −14.47` | `−38.90` | `20.7%` / `15.0%` | [`hu-m2-s0-3500m-search-gtowizard.md`](evaluations/hu-m2-s0-3500m-search-gtowizard.md) |
+| **`hu-m2-s0-3500m` + PBS-net turn search *(Wave 10 gate PASS)*** | **4,000** | **`−12.28`** | **`−18.79 to −5.77`** | **`+56.51`** | `26.4%` / `17.8%` | [`hu-m2-s0-3500m-turn-search-r500-32k-gtowizard.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-gtowizard.md) |
 
-*Honest reading (D-7):* `hu-m2-s0-1500m` + river search cut the 200 bb AIVAT loss in half (`−22.50 → −10.22`), whereas the longer-trained `hu-m2-s0-3500m` + river search scored `−23.93` (`−33.40 to −14.47`) over 4,000 hands despite beating `hu-m1` by `+16.37` at 200 bb and lowering 100 bb LBR to `+69.01`. Closing the remaining 200 bb pre-river gap against GTO Wizard AI (where `~20.7%` of opponent bets still fall below `hu-m2`'s smallest postflop sizing) requires multi-street turn/flop search (`P9.6`/`P17.3`).
+*Honest reading (D-7):* Adding PBS-net turn search (`RNET_32K`) on `hu-m2-s0-3500m` cuts the 200 bb AIVAT loss nearly in half relative to live river search (`−23.93 → −12.28 bb/100`, `+11.65 bb/100` jump) and delivers a `+10.22 bb/100` jump over `v1.0.0` `hu-m1-s0-1024m` (`−22.50`). Closing the remaining pre-turn gap (where `26.4%` of pre-turn opponent bets fall below `hu-m2`'s smallest flop/preflop sizing) awaits lower-error flop PBS value nets.
 
 ### 10.2 Slumbot — HUNL 200 bb
 
@@ -340,6 +347,7 @@ All outside benchmarks run via [`crates/rivermind-benchmark`](../crates/rivermin
 | `hu-m1-s0-1024m` + river search (`P9.12`) | 10,000 | **`+0.65`** | `−31.41 to +32.72` | `−12.71` | `−43.46 to +18.04` | [`hu-m1-s0-1024m-search-slumbot.md`](evaluations/hu-m1-s0-1024m-search-slumbot.md) |
 | `hu-m2-s0-1500m` + river search | 5,000 | `−11.91` | `−58.86 to +35.04` | `+27.73` | `−19.04 to +74.50` | [`hu-m2-s0-1500m-search-slumbot.md`](evaluations/hu-m2-s0-1500m-search-slumbot.md) |
 | `hu-m2-s0-3500m` + river search *(live)* | 5,000 | `−12.37` | `−57.58 to +32.85` | `−25.75` | `−66.04 to +14.54` | [`hu-m2-s0-3500m-search-slumbot.md`](evaluations/hu-m2-s0-3500m-search-slumbot.md) |
+| **`hu-m2-s0-3500m` + PBS-net turn search *(Wave 10)*** | **4,000** | **`+12.11`** | `−41.47 to +65.68` | **`+0.04`** | `−54.21 to +54.28` | [`hu-m2-s0-3500m-turn-search-r500-32k-slumbot.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-slumbot.md) |
 
 All Slumbot runs are statistically inconclusive within 5k–20k hands due to 200 bb un-duplicated raw variance.
 
@@ -355,7 +363,8 @@ All Slumbot runs are statistically inconclusive within 5k–20k hands due to 200
 | Heads-up | `hu-m2-s0-3500m` blueprint | 20,000 (40k) | `+107.11` | `+88.00 to +126.21` | [`hu-m2-s0-3500m-lbr.md`](evaluations/hu-m2-s0-3500m-lbr.md) |
 | Heads-up | **`hu-m2-s0-3500m` + river search *(live)*** | 20,000 (40k) | **`+69.01`** | `+50.66 to +87.37` | [`hu-m2-s0-3500m-search-lbr.md`](evaluations/hu-m2-s0-3500m-search-lbr.md) |
 | Heads-up | `hu-m2-s0-3500m` + `turn-search --value-net` *(Wave 7 pilot)* | 1,000 (2k) | `+28.27` | `−49.96 to +106.49` | [`p9-6-pbs-value-net.md` §10](evaluations/p9-6-pbs-value-net.md) |
-| Heads-up | **`hu-m2-s0-3500m` + `turn-search --value-net` *(Wave 8 offline)*** | 4,000 (8k) | **`+35.86`** | `−5.83 to +77.56` | [`p9-6-pbs-value-net.md` §11](evaluations/p9-6-pbs-value-net.md) |
+| Heads-up | `hu-m2-s0-3500m` + `turn-search --value-net` *(Wave 8, 15k net)* | 4,000 (8k) | `+35.86` | `−5.83 to +77.56` | [`p9-6-pbs-value-net.md` §11](evaluations/p9-6-pbs-value-net.md) |
+| Heads-up | **`hu-m2-s0-3500m` + `turn-search --value-net` *(Wave 10, 32k net, gate PASS)*** | **10,000 (20k)** | **`+21.13`** | **`−4.79 to +47.05`** | [`hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.md) |
 | Heads-up | `RiverMind Lifelike` (`hu-m2`, `tau = 0.50`) | 3,000 (6k) | `+62.34` | `+16.34 to +108.33` | [`pikl-lifelike-v2.md`](evaluations/pikl-lifelike-v2.md) |
 | 6-max | `6max-s1-s0-3600m` blueprint | 100,000 (600k) | `+77.14` | `+73.92 to +80.35` | [`6max-s1-s0-3600m-lbr.md`](evaluations/6max-s1-s0-3600m-lbr.md) |
 | 6-max | **`6max-s2-s0-6000m` blueprint *(live)*** | 100,000 (600k) | **`+67.16`** | `+63.99 to +70.33` | [`6max-s2-s0-6000m-lbr.md`](evaluations/6max-s2-s0-6000m-lbr.md) |
@@ -372,7 +381,7 @@ All Slumbot runs are statistically inconclusive within 5k–20k hands due to 200
 - **Playtest & v2 abstraction design:** [`betting-audit-2026-12-02.md`](evaluations/betting-audit-2026-12-02.md), [`p9-13-design-and-trials.md`](evaluations/p9-13-design-and-trials.md), [`6max-s2-s0-6000m-audit.md`](evaluations/6max-s2-s0-6000m-audit.md), [`9max-s2-s0-6000m-audit.md`](evaluations/9max-s2-s0-6000m-audit.md), [`9max-s2-s0-12000m-audit.md`](evaluations/9max-s2-s0-12000m-audit.md)
 - **Heads-up blueprints & search:** [`hu-m1-s0-1024m-served.md`](evaluations/hu-m1-s0-1024m-served.md), [`hu-m1-s0-1024m-river-search.md`](evaluations/hu-m1-s0-1024m-river-search.md), [`hu-m1-s0-1024m-turn-search.md`](evaluations/hu-m1-s0-1024m-turn-search.md), [`hu-m1-s0-1024m-turn-carry-vs-river.md`](evaluations/hu-m1-s0-1024m-turn-carry-vs-river.md), [`hu-m1-s0-1024m-search-50k.md`](evaluations/hu-m1-s0-1024m-search-50k.md), [`hu-m1-s0-1024m-search-maxmargin.md`](evaluations/hu-m1-s0-1024m-search-maxmargin.md), [`hu-m2-s0-1500m-served.md`](evaluations/hu-m2-s0-1500m-served.md), [`hu-m2-s0-3500m-served.md`](evaluations/hu-m2-s0-3500m-served.md), [`hu-m2-s0-3500m-search-50k.md`](evaluations/hu-m2-s0-3500m-search-50k.md)
 - **Multiway search (`P9.14`):** [`p9-14-multiway-search.md`](evaluations/p9-14-multiway-search.md), [`6max-s2-s0-6000m-mw-search.md`](evaluations/6max-s2-s0-6000m-mw-search.md), [`6max-s2-s0-6000m-mw-search-40k.md`](evaluations/6max-s2-s0-6000m-mw-search-40k.md), [`9max-s2-s0-12000m-mw-search.md`](evaluations/9max-s2-s0-12000m-mw-search.md), [`9max-s2-s0-12000m-mw-search-10k.md`](evaluations/9max-s2-s0-12000m-mw-search-10k.md), [`9max-s2-s0-12000m-mw-search-lbr.md`](evaluations/9max-s2-s0-12000m-mw-search-lbr.md)
-- **PBS value networks (`P9.6`/`P17.3`):** [`p9-6-pbs-value-net.md`](evaluations/p9-6-pbs-value-net.md), [`p9-6-pbs-value-net.json`](evaluations/p9-6-pbs-value-net.json)
+- **PBS value networks (`P9.6`/`P17.3`):** [`p9-6-pbs-value-net.md`](evaluations/p9-6-pbs-value-net.md), [`p9-6-pbs-value-net.json`](evaluations/p9-6-pbs-value-net.json), [`hu-m2-s0-3500m-turn-search-r500-32k-10k.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-10k.md), [`hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k.md), [`hu-m2-s0-3500m-turn-search-r500-32k-gtowizard.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-gtowizard.md), [`hu-m2-s0-3500m-turn-search-r500-32k-slumbot.md`](evaluations/hu-m2-s0-3500m-turn-search-r500-32k-slumbot.md)
 - **Safe session adaptation (`P9.15`):** [`p9-15-safe-adaptation.md`](evaluations/p9-15-safe-adaptation.md), [`p9-15-safe-adaptation.json`](evaluations/p9-15-safe-adaptation.json), [`p9-15-safe-adaptation-v2.json`](evaluations/p9-15-safe-adaptation-v2.json)
 - **Human prior, `RiverMind Lifelike` & skill ladder (`P10.1`–`P10.3`):** [`phh-human-prior.md`](evaluations/phh-human-prior.md), [`pikl-lifelike-pareto.md`](evaluations/pikl-lifelike-pareto.md), [`pikl-lifelike-v2.md`](evaluations/pikl-lifelike-v2.md), [`easy-medium-v2.md`](evaluations/easy-medium-v2.md)
 - **Tournament ICM (`P17.2`):** [`p17-2-icm-short-stack.md`](evaluations/p17-2-icm-short-stack.md), [`p17-2-icm-short-stack.json`](evaluations/p17-2-icm-short-stack.json)
@@ -384,11 +393,11 @@ All Slumbot runs are statistically inconclusive within 5k–20k hands due to 200
 Under **D-7**, RiverMind publishes its unsolved gaps beside its gains:
 
 1. **Owner overrides on inconclusive 100 bb head-to-head (`D-38`, `D-40`):** All three v2 champions (`hu-m2-s0-3500m`, `6max-s2-s0-6000m`, `9max-s2-s0-12000m`) beat Easy, Calling Station, and the LBR rule with no waivers, and closed concrete playtest defects, but their 100 bb H2H matches against the `v1.0.0` champions spanned zero (`+1.09`, `−2.58`, `−2.92`). `hu-m2-s0-3500m`'s river search passed on AIVAT (`+7.05`, `+1.78 to +12.32`) rather than plain intervals (`+6.09`, `−0.13 to +12.30`) under **D-38**. Phase 9's zero-waiver H2H exit criterion remains open until multiway search and multi-street PBS search clear it.
-2. **200 bb GTO Wizard Benchmark variance / regression:** `hu-m2-s0-3500m` + river search scored `−23.93 bb/100` AIVAT (`−33.40 to −14.47`, 4k hands) against GTO Wizard AI, worse than `hu-m2-s0-1500m`'s `−10.22` (`−16.54 to −3.91`). Pre-river off-tree bets (`20.7%` `below_smallest`) remain un-searched until `P9.6`/`P17.3` multi-street turn/flop search is promoted.
-3. **9-max non-shove BB deficit & live search hook:** While `multiway-search` passed the 10k-deal zero-waiver gate on `9max-s2-s0-12000m` (`+12.76` vs blueprint, LBR `+40.79`) and fixed preflop shove defence (`KK` `41%→100%`, `96s`/`32o` `0%`), a non-shove BB gap (`−111.91 bb/100` vs `9max-o1-e50-s0`) remains on earlier streets, and the live TypeScript wrapper hook in `web/src/lib/server/bots/` is queued for Wave 8.
+2. **200 bb GTO Wizard Benchmark pre-turn gap:** Wave 10's PBS-net turn search cut `hu-m2-s0-3500m`'s 200 bb AIVAT loss nearly in half (`−23.93 → −12.28 bb/100`), beating `v1.0.0` `hu-m1-s0-1024m` (`−22.50`) by `+10.22 bb/100`, while pre-turn off-tree bets (`26.4%` `below_smallest`) remain un-searched until flop PBS accuracy improves.
+3. **9-max non-shove BB deficit:** Live 9-max `MultiwaySearchPolicy` is now deployed on `ubuntu-vm` (`081e078`/`4018e9a`), fixing preflop shove defence (`KK` `41%→100%`, `96s`/`32o` `0%`); a non-shove BB gap (`−111.91 bb/100` vs `9max-o1-e50-s0`) remains on earlier streets.
 4. **6-max `multiway-search` & multiway variance reduction:** 6-max `multiway-search` remained inconclusive against its blueprint even over 40,000 deals (`+2.86`, `−0.66 to +6.37`, unserved under **D-39**) because AIVAT is currently implemented for heads-up only (`aivat.rs`).
-5. **Flop PBS v2 data scale & multi-street promotion gate (`P9.6`/`P17.3`):** Flop PBS v2 broke the static-bin floor (`−39.4%`) but remains data-bound at `1,388` stratified samples; full `10k+` duplicate matches, LBR, Slumbot, GTO Wizard, and `ubuntu-vm` latency checks (`p95 <= 2.0 s`) remain before wiring `turn-search`/`flop-search` into `serve.rs`.
-6. **Remaining platform & playtest milestones:** `P17.1` retirement of duplicated TypeScript bot modules (`D-32(4)`), `P10.5` structured poker-player playtest iteration loop, and `P9.10` Criterion 2 owner gate before any external publication.
+5. **PBS value-net serving & Flop PBS v2 gap (`P9.6`/`P17.3`):** `turn-search --value-net` (`RNET_32K`) passed the zero-waiver 10k promotion gate (`+15.25 [+1.27, +29.22]` plain vs blueprint, LBR `+21.13`, GTOW AIVAT `−12.28`, `p95 = 1,277.6 ms`) and awaits `serve.rs`/`rivermind-node` wiring, `ubuntu-vm` `p95 <= 2.0 s` check, and registry promotion (`blueprint level`). Scaled Flop PBS v2 (`11,948` samples, `0.1434` MAE) beats continuation `flop-search` by `+82.96` AIVAT at `p95 = 303.4 ms`, but still scores `−10.00` (`−43.16 to +23.15`) vs the blueprint over 2k deals and remains offline R&D.
+6. **Remaining platform & playtest milestones:** `P17.1` retirement of duplicated TypeScript bot modules (`D-32(4)`) is complete and live (`38a9d53`); `P10.5` structured poker-player playtest iteration loop and `P9.10` Criterion 2 owner gate before any external publication remain open.
 
 ---
 
@@ -435,13 +444,17 @@ nice -n 19 crates/target/release/blueprint lbr $B_9M --name 9max-s2-s0-12000m-mw
 crates/target/release/multiway-search-eval --stress-only --nine $B_9M --stress-tables 4,8 --stress-workers 4,8 \
   --bench-hands 60 --time-limit-ms 1500 --seed 20261207 --out docs/evaluations/p9-14-multiway-search-9max-stress.json
 
-# 6. PBS value networks & higher-power turn-search evaluation (P9.6 / P17.3)
-RNET=artifacts/pbs/hu-m2-net-r500-15k-256x4-wd.json
+# 6. PBS value networks & zero-waiver 10k turn-search promotion gate (P9.6 / P17.3, Wave 10)
+RNET=artifacts/pbs/hu-m2-net-r500-32k-256x4-wd2e4.json
+FNET=artifacts/pbs/hu-m2-flop-v2-192x2-12k.json
 crates/target/release/pbs-value eval $RNET artifacts/pbs/hu-m2-valid-s1-it500.pbs
-crates/target/release/pbs-value eval artifacts/pbs/hu-m2-flop-v2-128x2-s30s33.json artifacts/pbs/hu-m2-flop-valid-s32-strat.pbs
-nice -n 19 crates/target/release/search-match $B_HU --deals 4000 --seed 0 --threads 8 --turn --control river --value-net $RNET --out artifacts/pbs/hu-m2-match-r500-15k-vs-river-4000.json
-nice -n 19 crates/target/release/blueprint lbr $B_HU --name hu-m2-turn-search-r500-15k-lbr-4000 --out artifacts/pbs --deals 4000 --seed 0 --stack 100 --samples 1000 --size 1/2 --size 1 --level turn-search --value-net $RNET --threads 8
-nice -n 19 crates/target/release/blueprint evaluate $B_HU --name hu-m2-turn-search-r500-15k-eval-1000 --out artifacts/pbs --deals 1000 --seed 0 --against heuristic@100 --against calling_station@100 --against bundle:$B_HU@100 --level turn-search --value-net $RNET --aivat --threads 8
+crates/target/release/pbs-value eval $FNET artifacts/pbs/hu-m2-flop-valid-s32-strat.pbs
+nice -n 19 crates/target/release/blueprint evaluate $B_HU --name hu-m2-s0-3500m-turn-search-r500-32k-10k --out docs/evaluations --deals 10000 --seed 0 --against heuristic@100 --against calling_station@100 --against bundle:$B_HU@100 --level turn-search --value-net $RNET --aivat --threads 8
+nice -n 19 crates/target/release/blueprint lbr $B_HU --name hu-m2-s0-3500m-turn-search-r500-32k-lbr-10k --out docs/evaluations --deals 10000 --seed 0 --stack 100 --samples 1000 --size 1/2 --size 1 --level turn-search --value-net $RNET --threads 8
+nice -n 19 crates/target/release/search-match $B_HU --deals 10000 --seed 0 --threads 8 --turn --control river --value-net $RNET --out artifacts/pbs/hu-m2-match-r500-32k-vs-river-10000.json
+nice -n 19 crates/target/release/benchmark gtowizard $B_HU --turn --value-net $RNET --run artifacts/benchmarks/gtowizard-hu-m2-s0-3500m-turn-search-r500-32k --hands 4000 --seed 0 --threads 2
+nice -n 19 crates/target/release/benchmark slumbot $B_HU --turn --value-net $RNET --run artifacts/benchmarks/slumbot-hu-m2-s0-3500m-turn-search-r500-32k --hands 4000 --seed 0 --threads 1
+nice -n 19 crates/target/release/search-match $B_HU --deals 2000 --seed 0 --threads 8 --flop --value-net $RNET --flop-value-net $FNET --control river --out artifacts/pbs/hu-m2-flop-v2-12k-match-vs-river-2000.json
 
 # 7. Safe session adaptation (P9.15), Lifelike piKL (P10.3), Easy/Medium (P10.2), ICM (P17.2) & Unified Suite (P17.3)
 B_6M=artifacts/models/6max-s2-s0-6000m/bundle

@@ -1,0 +1,256 @@
+{
+  "candidate": {
+    "blueprint": {
+      "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+      "cards": {
+        "flop.npy": "7de79411cf737916947770b02046bc59c9b48f65436fafef9f9030bd4f0c3447",
+        "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+        "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+        "flop_centroids.npy": "b0d21c64f02fb676b2a06aa82c2fd307ff06c175f673dab218b0ef249548ddd1",
+        "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+        "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+        "river.npy": "756d746b6c09c612c7eaad9600dd8c6e04b054ed24d5cc54b58b9d4584eb34ae",
+        "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+        "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+        "river_centroids.npy": "c7d93abc0efd3bc8f40f3818aea30a379a9d0c7b80846193a3f5ffea455d3dc4",
+        "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+        "turn.npy": "b175f8fb8e545e7609376509078be1f384029c24a5c4e043f35fc575fe941e80",
+        "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+        "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+        "turn_centroids.npy": "2f4e1d8b8bc30005eceeea99b46f0339ae0588d6a6cc0821cbe75139601fd43e",
+        "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+      },
+      "exported_by": null,
+      "exported_from": {
+        "manifest_sha256": "36fe998056296c6546f2bdda8c86458b5cc512fd347b510640a099e83372add9",
+        "strategy_sha256": "554389529098387939f80de17c2d2dec106f8841a28028807e7edc2acc28654a"
+      },
+      "files": {
+        "flop.u16": "e52465ee975f8466bf96adb9e0db21a32ae22bda0d26d23bbba20c36f4e7b41f",
+        "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+        "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+        "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+        "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
+        "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+        "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+        "strategy.u8": "14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f",
+        "trees.json": "b24044d928e5c7600919ebf07d4d4202ff0fa0b4b3dc0f83d7cf5e07e98deccb",
+        "turn.u16": "60ecc72b536f4f5e838d2e7d04dd839200e19201e7a0bd201e2ec895d6ce1948",
+        "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+        "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+      },
+      "iteration": 3500032000,
+      "levels": 255,
+      "spec": "bundle",
+      "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+      "trees": [
+        "470fe7c595e6b55e09a9fa6c089c9c5dd9c9f8af39770438197fc23f3b943b0e",
+        "366f7acb565c4c547f18653c12e14bd20e5f9b0b74435b5d269942a7d721592c",
+        "dabde51ce9bf87669e8273c3cd207d2f7b17ad467df474bebc6950bc74b894a7"
+      ]
+    },
+    "settings": {
+      "floor": 0.002,
+      "iterations": 400,
+      "river_sizes": "search-river",
+      "turn": {
+        "bias": 5.0,
+        "carry": "both",
+        "continuations": 4,
+        "iterations": 100,
+        "rivers_per_iteration": 3,
+        "turn_sizes": "search-turn"
+      }
+    },
+    "sources_sha256": {
+      "crates/rivermind-core/src/pbs.rs": "50eecaf33540311637e55164319ca207443e96e4f2a388f00756ad7d66f80636",
+      "crates/rivermind-core/src/search.rs": "2c9c10791cf22bd319d9a91da1b2b288097e78378b764276e0440e1c46ef5b0b",
+      "crates/rivermind-core/src/turn.rs": "8de0fa14bd5b15f093ef87333041d1d8963009031a5dbeca9a552e7e5a276805"
+    },
+    "spec": "turn-search",
+    "value_net": {
+      "format": "rivermind-pbs-river-value-1",
+      "parameters": 231488,
+      "path": "artifacts/pbs/hu-m2-net-r500-32k-256x4-wd2e4.json",
+      "sha256": "8819df190b6b94fc397a27c5f2e9a43daa894c14958274f2e00c91688b4ca29f"
+    }
+  },
+  "command": "crates/target/release/blueprint evaluate artifacts/models/hu-m2-s0-3500m/bundle --name hu-m2-s0-3500m-turn-search-r500-32k-10k --out docs/evaluations --deals 10000 --seed 0 --against heuristic@100 --against calling_station@100 --against bundle:artifacts/models/hu-m2-s0-3500m/bundle@100 --level turn-search --value-net artifacts/pbs/hu-m2-net-r500-32k-256x4-wd2e4.json --aivat",
+  "deals_per_matchup": 10000,
+  "engine": {
+    "package": "rivermind-core 0.1.0",
+    "source_sha256": "0a48dbdd4b221199da6c14b0f26a66eafcd89a4548087d1d5390efee23c4e87f"
+  },
+  "format": 1,
+  "game": {
+    "aivat": "AIVAT (Burch et al., 2018) beside the plain result: chance corrections for the board cards, valued by both hands' check-down equity (crates/rivermind-core/src/aivat.rs)",
+    "blinds": [
+      50,
+      100
+    ],
+    "format": "duplicate: each deal played twice with the seats swapped, fresh stacks each hand",
+    "interval": "95%, normal approximation over deals, both rotations of a deal together",
+    "rules": "no-limit Texas hold'em, 52-card deck, heads-up, no ante (docs/rules.md)",
+    "seats": 2
+  },
+  "kind": "rivermind-evaluation",
+  "opponents": {
+    "bundle:artifacts/models/hu-m2-s0-3500m/bundle": {
+      "bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+      "cards": {
+        "flop.npy": "7de79411cf737916947770b02046bc59c9b48f65436fafef9f9030bd4f0c3447",
+        "flop_board_class.npy": "8c462e944e1a0cc938a5c5006a73b98704082c13b9dd8cee4d3751318f128d90",
+        "flop_board_perm.npy": "79ddeedbfe5f51451f9c4677bea6ef787388508be66956348e9f2d470c6a41e9",
+        "flop_centroids.npy": "b0d21c64f02fb676b2a06aa82c2fd307ff06c175f673dab218b0ef249548ddd1",
+        "flop_class_keys.npy": "692202294023b9add67fa711c63e31adf69e482d02b2666057c7cf24da2f27e8",
+        "preflop.npy": "a0a6e5edcc3d3a55fb6acff95b5dbe38615f9687cf56b4d5ca3a6b7f8d8304c9",
+        "river.npy": "756d746b6c09c612c7eaad9600dd8c6e04b054ed24d5cc54b58b9d4584eb34ae",
+        "river_board_class.npy": "2774e5c73e93a1d1bac4a0ee6780598a260d47b7fe0b3de57403f872ef04ca67",
+        "river_board_perm.npy": "b0a7e4fb7ba73ae9fb8ead43e2f5deca46cdc094204d90a9a37e49cd8c2d6310",
+        "river_centroids.npy": "c7d93abc0efd3bc8f40f3818aea30a379a9d0c7b80846193a3f5ffea455d3dc4",
+        "river_class_keys.npy": "3ac0b1e28c229bd72af627f57b05ccab9714907051fbcbae147637e086dec4d2",
+        "turn.npy": "b175f8fb8e545e7609376509078be1f384029c24a5c4e043f35fc575fe941e80",
+        "turn_board_class.npy": "697ed9714efb06a07aa80d50f478c42bbb9669e0af4d3057fd814f1e979d2539",
+        "turn_board_perm.npy": "8e50452ad6c830ee79d4edf3fc951384c18b271b77c80a288d30684dff44dcfb",
+        "turn_centroids.npy": "2f4e1d8b8bc30005eceeea99b46f0339ae0588d6a6cc0821cbe75139601fd43e",
+        "turn_class_keys.npy": "8d0eb5addf91ea96de22b477da5c6e6b696a002d524328b1d359337c242448d5"
+      },
+      "exported_by": null,
+      "exported_from": {
+        "manifest_sha256": "36fe998056296c6546f2bdda8c86458b5cc512fd347b510640a099e83372add9",
+        "strategy_sha256": "554389529098387939f80de17c2d2dec106f8841a28028807e7edc2acc28654a"
+      },
+      "files": {
+        "flop.u16": "e52465ee975f8466bf96adb9e0db21a32ae22bda0d26d23bbba20c36f4e7b41f",
+        "flop_board_class.i32": "67a78cbcee85c489cd3b596f0f9e8d01ad723e5f7e66280efec6fadd697f0d56",
+        "flop_board_perm.u8": "a8ef0761d9e1e9f29613414a1a39f2b9f34085e0f8577f832da38186067456cc",
+        "preflop.u16": "d5af6ddb0de195ca7bd271a0a72e382de518ea533b6388bb427852f1a6a73684",
+        "river.u16": "32ee024c21c55119210935a4ac82172f17e3513a5548edb4c6c0058a065444db",
+        "river_board_class.i32": "c3dada6d5a3cdb98aa10eb7a27cc910067199f475c40fb253de2453338abf48e",
+        "river_board_perm.u8": "8e9eb9dc0c32f7de8f5623eaf4810b9a08c8b06d0d4ea936c5e5d570d5e6b6ae",
+        "strategy.u8": "14e01724e48e2dbfdf7771a21b2dcdd24014759282b7043750fc7946435ae00f",
+        "trees.json": "b24044d928e5c7600919ebf07d4d4202ff0fa0b4b3dc0f83d7cf5e07e98deccb",
+        "turn.u16": "60ecc72b536f4f5e838d2e7d04dd839200e19201e7a0bd201e2ec895d6ce1948",
+        "turn_board_class.i32": "eada7f2a31bbca64601652f278170a0e8106df76ffc8bdd55fb5a806053f875a",
+        "turn_board_perm.u8": "a39dec6f2d532e67060b8192251eac6d26d58f6ddcdff149edb254da66dcd925"
+      },
+      "iteration": 3500032000,
+      "levels": 255,
+      "spec": "bundle",
+      "table_set": "12ee502a5630f33acac990fde0be63cdc6288310f090baca35ccf48a64f37bff",
+      "trees": [
+        "470fe7c595e6b55e09a9fa6c089c9c5dd9c9f8af39770438197fc23f3b943b0e",
+        "366f7acb565c4c547f18653c12e14bd20e5f9b0b74435b5d269942a7d721592c",
+        "dabde51ce9bf87669e8273c3cd207d2f7b17ad467df474bebc6950bc74b894a7"
+      ]
+    },
+    "calling_station": {
+      "source": "crates/rivermind-core/src/simple.rs",
+      "source_sha256": "bc8428ddc664a1412f7a6e107733a6b2cbf3eaf63154c734bed6330dc36e8304",
+      "spec": "calling_station"
+    },
+    "heuristic": {
+      "source": "crates/rivermind-core/src/simple.rs",
+      "source_sha256": "bc8428ddc664a1412f7a6e107733a6b2cbf3eaf63154c734bed6330dc36e8304",
+      "spec": "heuristic"
+    }
+  },
+  "results": [
+    {
+      "aivat_bb_per_100": 89.16,
+      "aivat_ci95_bb_per_100": [
+        69.67,
+        108.65
+      ],
+      "aivat_variance_ratio": 0.711,
+      "bb_per_100": 83.25,
+      "big_blind_bb_per_100": 73.44,
+      "button_bb_per_100": 93.06,
+      "candidate_decisions": {
+        "below_smallest": 509,
+        "carried": 9112,
+        "decisions": 31912,
+        "off_tree": 8467,
+        "reentries": 18,
+        "resized": 6,
+        "searched": 9112,
+        "trained": 31912,
+        "turn_searched": 10821
+      },
+      "ci95_bb_per_100": [
+        60.13,
+        106.36
+      ],
+      "deals": 10000,
+      "hands": 20000,
+      "opponent": "heuristic",
+      "showdown_share": 0.368,
+      "stack_bb": 100,
+      "trained_share": 1.0
+    },
+    {
+      "aivat_bb_per_100": 223.87,
+      "aivat_ci95_bb_per_100": [
+        201.52,
+        246.22
+      ],
+      "aivat_variance_ratio": 0.8193,
+      "bb_per_100": 220.58,
+      "big_blind_bb_per_100": 190.95,
+      "button_bb_per_100": 250.2,
+      "candidate_decisions": {
+        "carried": 19391,
+        "decisions": 39432,
+        "searched": 19391,
+        "trained": 39432,
+        "turn_searched": 19428
+      },
+      "ci95_bb_per_100": [
+        195.88,
+        245.27
+      ],
+      "deals": 10000,
+      "hands": 20000,
+      "opponent": "calling_station",
+      "showdown_share": 0.9717,
+      "stack_bb": 100,
+      "trained_share": 1.0
+    },
+    {
+      "aivat_bb_per_100": 8.73,
+      "aivat_ci95_bb_per_100": [
+        -2.81,
+        20.28
+      ],
+      "aivat_variance_ratio": 0.6826,
+      "bb_per_100": 15.25,
+      "big_blind_bb_per_100": 2.45,
+      "button_bb_per_100": 28.05,
+      "candidate_decisions": {
+        "below_smallest": 88,
+        "carried": 7194,
+        "decisions": 37073,
+        "off_tree": 74,
+        "searched": 7194,
+        "trained": 37073,
+        "turn_searched": 10179
+      },
+      "ci95_bb_per_100": [
+        1.27,
+        29.22
+      ],
+      "deals": 10000,
+      "hands": 20000,
+      "opponent": "bundle:artifacts/models/hu-m2-s0-3500m/bundle",
+      "showdown_share": 0.1938,
+      "stack_bb": 100,
+      "trained_share": 1.0
+    }
+  ],
+  "seed": 0,
+  "software": {
+    "commit": "005d50964d6f21a12ae5c4b3e12f5ffc4642cd76",
+    "dirty": false,
+    "program": "rivermind-core 0.1.0"
+  }
+}
