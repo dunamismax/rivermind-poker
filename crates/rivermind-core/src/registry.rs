@@ -1175,6 +1175,7 @@ pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
     if policy["spec"] != c["spec"]
         || policy["settings"] != c["settings"]
         || policy.get("value_net") != c.get("value_net")
+        || policy.get("flop_value_net") != c.get("flop_value_net")
         || policy["blueprint"].get("files") != Some(&current["bundle"]["files"])
     {
         return Err(
@@ -1215,6 +1216,9 @@ pub fn record_search_level(registry: &mut Py, s: &SearchLevel) -> Result<Py> {
     let mut entry = entry;
     if let Some(vn) = c.get("value_net") {
         entry.set("value_net", vn.clone());
+    }
+    if let Some(fvn) = c.get("flop_value_net") {
+        entry.set("flop_value_net", fvn.clone());
     }
     if let Some(by) = s.aivat_by {
         entry.set("gate", dict![("interval", "aivat"), ("by", by)]);

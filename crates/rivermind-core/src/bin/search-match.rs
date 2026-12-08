@@ -102,6 +102,8 @@ struct Options {
     verify: bool,
     /// The candidate's turn-leaf value network (P9.6), and its file.
     value_net: Option<(PathBuf, Arc<ValueNet>)>,
+    /// The candidate's flop-leaf value network (P9.6), and its file.
+    flop_value_net: Option<(PathBuf, Arc<ValueNet>)>,
 }
 
 fn options() -> Result<Options, String> {
@@ -120,6 +122,7 @@ fn options() -> Result<Options, String> {
         out: None,
         verify: true,
         value_net: None,
+        flop_value_net: None,
     };
     let mut bundle = None;
     while let Some(arg) = args.next() {
@@ -195,6 +198,11 @@ fn options() -> Result<Options, String> {
                 let net = ValueNet::load(&path)?;
                 o.value_net = Some((path, Arc::new(net)));
             }
+            "--flop-value-net" => {
+                let path = PathBuf::from(value()?);
+                let net = ValueNet::load_flop(&path)?;
+                o.flop_value_net = Some((path, Arc::new(net)));
+            }
             "--no-verify" => o.verify = false,
             _ if !arg.starts_with('-') && bundle.is_none() => bundle = Some(PathBuf::from(&arg)),
             _ => return Err(format!("unknown argument {arg}")),
@@ -242,6 +250,7 @@ fn play_deal(o: &Options, bundle: &ServingBundle, deal: u64) -> Result<Deal, Str
             (true, false) if o.candidate == "search" => {
                 let mut bot = SearchPolicy::new(bundle, o.settings).map_err(|e| e.0)?;
                 bot.value_net = o.value_net.as_ref().map(|(_, net)| net.clone());
+                bot.flop_value_net = o.flop_value_net.as_ref().map(|(_, net)| net.clone());
                 Ok(Bot::Search(Box::new(bot)))
             }
             (true, true) if o.control == "river" => {
@@ -453,6 +462,14 @@ fn run() -> Result<(), String> {
             "bias": rivermind_core::turn::BIAS,
             "carry": o.settings.carry.name(),
         });
+        if let Some((path, net)) = &o.flop_value_net {
+            settings["flop"]["leaves"] = json!({
+                "value_net": path.display().to_string(),
+                "format": net.format,
+                "parameters": net.parameters(),
+                "trained": net.trained,
+            });
+        }
     }
     let mut report = json!({
         "candidate": o.candidate,

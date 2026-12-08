@@ -46,6 +46,7 @@ use crate::search::{Safety, SearchPolicy, SearchSettings, describe_settings, eva
 use crate::simple::{Bot, SIMPLE_ALL, simple_bot};
 use crate::state::{HandConfig, apply, start_hand};
 use crate::train::{KIND as CHECKPOINT_KIND, read_manifest};
+use crate::turn::turn_sizes_named;
 use crate::view::seat_view;
 
 /// Deals per block: one block's bots are fresh, and blocks are summed in order.
@@ -110,8 +111,20 @@ pub enum Spec {
     Blueprint(PathBuf),
     Bundle(PathBuf),
     Nine(PathBuf),
-    Search { bundle: PathBuf, flop: bool, turn: bool, safety: Safety, value_net: Option<PathBuf> },
-    MultiwaySearch { model: PathBuf, turn: bool, flop: bool },
+    Search {
+        bundle: PathBuf,
+        flop: bool,
+        turn: bool,
+        safety: Safety,
+        value_net: Option<PathBuf>,
+        flop_value_net: Option<PathBuf>,
+        turn_sizes: Option<&'static str>,
+    },
+    MultiwaySearch {
+        model: PathBuf,
+        turn: bool,
+        flop: bool,
+    },
     Medium(Box<Spec>),
 }
 
@@ -129,8 +142,17 @@ fn search_spec_name(flop: bool, turn: bool, safety: Safety) -> &'static str {
     }
 }
 
-pub(crate) fn search_settings_for(flop: bool, turn: bool, safety: Safety) -> SearchSettings {
-    SearchSettings { flop, safety, ..evaluation_settings(turn) }
+pub(crate) fn search_settings_for(
+    flop: bool,
+    turn: bool,
+    safety: Safety,
+    turn_sizes: Option<&'static str>,
+) -> SearchSettings {
+    let mut settings = SearchSettings { flop, safety, ..evaluation_settings(turn) };
+    if let Some(sizes) = turn_sizes {
+        settings.turn_sizes = sizes;
+    }
+    settings
 }
 
 impl Spec {
@@ -149,6 +171,8 @@ impl Spec {
                 turn: false,
                 safety: Safety::None,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "search-resolve" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -156,6 +180,8 @@ impl Spec {
                 turn: false,
                 safety: Safety::Resolve,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "search-maxmargin" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -163,6 +189,8 @@ impl Spec {
                 turn: false,
                 safety: Safety::Maxmargin,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "turn-search" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -170,6 +198,8 @@ impl Spec {
                 turn: true,
                 safety: Safety::None,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "turn-search-resolve" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -177,6 +207,8 @@ impl Spec {
                 turn: true,
                 safety: Safety::Resolve,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "turn-search-maxmargin" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -184,6 +216,8 @@ impl Spec {
                 turn: true,
                 safety: Safety::Maxmargin,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "flop-search" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -191,6 +225,8 @@ impl Spec {
                 turn: true,
                 safety: Safety::None,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "flop-search-resolve" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -198,6 +234,8 @@ impl Spec {
                 turn: true,
                 safety: Safety::Resolve,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "flop-search-maxmargin" if !rest.is_empty() => Ok(Spec::Search {
                 bundle: PathBuf::from(rest),
@@ -205,6 +243,8 @@ impl Spec {
                 turn: true,
                 safety: Safety::Maxmargin,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }),
             "multiway-search" if !rest.is_empty() => {
                 Ok(Spec::MultiwaySearch { model: PathBuf::from(rest), turn: false, flop: false })
@@ -308,7 +348,7 @@ impl Models {
             Spec::Simple(_) => Ok(()),
             Spec::Medium(inner) => self.load(inner),
             Spec::Bundle(p) => self.bundle(p),
-            Spec::Search { bundle: p, flop, turn, value_net, .. } => {
+            Spec::Search { bundle: p, flop, turn, value_net, flop_value_net, .. } => {
                 self.bundle(p)?;
                 if let Some(vn) = value_net {
                     if !*turn && !*flop {
@@ -317,6 +357,15 @@ impl Models {
                     if !self.value_nets.contains_key(vn) {
                         let net = if *flop { ValueNet::load_any(vn)? } else { ValueNet::load(vn)? };
                         self.value_nets.insert(vn.clone(), Arc::new(net));
+                    }
+                }
+                if let Some(fvn) = flop_value_net {
+                    if !*flop {
+                        return Err("--flop-value-net requires flop-search".into());
+                    }
+                    if !self.value_nets.contains_key(fvn) {
+                        let net = ValueNet::load_flop(fvn)?;
+                        self.value_nets.insert(fvn.clone(), Arc::new(net));
                     }
                 }
                 Ok(())
@@ -399,9 +448,10 @@ impl Models {
                 let (six, early) = self.nine.get(p).ok_or(format!("{} is not loaded", p.display()))?;
                 Box::new(MultiwayPolicy::new(opened(six)?, Some(early.clone())).map_err(|e| e.0)?)
             }
-            Spec::Search { bundle, flop, turn, safety, value_net } => {
+            Spec::Search { bundle, flop, turn, safety, value_net, flop_value_net, turn_sizes } => {
                 let mut policy =
-                    SearchPolicy::new(opened(bundle)?, search_settings_for(*flop, *turn, *safety)).map_err(|e| e.0)?;
+                    SearchPolicy::new(opened(bundle)?, search_settings_for(*flop, *turn, *safety, *turn_sizes))
+                        .map_err(|e| e.0)?;
                 if let Some(vn) = value_net {
                     let net = self.value_net(vn)?;
                     if net.is_flop() {
@@ -409,6 +459,9 @@ impl Models {
                     } else {
                         policy.value_net = Some(net);
                     }
+                }
+                if let Some(fvn) = flop_value_net {
+                    policy.flop_value_net = Some(self.value_net(fvn)?);
                 }
                 Box::new(policy)
             }
@@ -484,7 +537,7 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
                 "source_sha256": sha,
             })
         }
-        Spec::Search { bundle, flop, turn, safety, value_net } => {
+        Spec::Search { bundle, flop, turn, safety, value_net, flop_value_net, turn_sizes } => {
             let mut sources: Map<String, Value> = SEARCH_SOURCES
                 .iter()
                 .map(|&(path, bytes)| (path.to_string(), json!(hex(&Sha256::digest(bytes)))))
@@ -494,7 +547,7 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
             }
             let mut doc = json!({
                 "spec": search_spec_name(*flop, *turn, *safety),
-                "settings": describe_settings(&search_settings_for(*flop, *turn, *safety)),
+                "settings": describe_settings(&search_settings_for(*flop, *turn, *safety, *turn_sizes)),
                 "blueprint": describe(&Spec::Bundle(bundle.clone()))?,
                 "sources_sha256": sources,
             });
@@ -504,6 +557,17 @@ pub fn describe(spec: &Spec) -> Result<Value, String> {
                 doc["sources_sha256"][PBS_SOURCE.0] = json!(hex(&Sha256::digest(PBS_SOURCE.1)));
                 doc["value_net"] = json!({
                     "path": vn.display().to_string(),
+                    "format": net.format,
+                    "parameters": net.parameters(),
+                    "sha256": hex(&Sha256::digest(&bytes)),
+                });
+            }
+            if let Some(fvn) = flop_value_net {
+                let net = ValueNet::load_flop(fvn)?;
+                let bytes = std::fs::read(fvn).map_err(|e| format!("{}: {e}", fvn.display()))?;
+                doc["sources_sha256"][PBS_SOURCE.0] = json!(hex(&Sha256::digest(PBS_SOURCE.1)));
+                doc["flop_value_net"] = json!({
+                    "path": fvn.display().to_string(),
                     "format": net.format,
                     "parameters": net.parameters(),
                     "sha256": hex(&Sha256::digest(&bytes)),
@@ -1283,6 +1347,26 @@ pub fn candidate_for_with_value_net(
     level: Option<&str>,
     value_net: Option<&Path>,
 ) -> Result<Spec, String> {
+    candidate_for_with_options(directory, level, value_net, None, None)
+}
+
+/// As [`candidate_for_with_value_net`], also accepting an optional flop PBS value
+/// network (`--flop-value-net`) and turn bet-size abstraction (`--turn-sizes`).
+pub fn candidate_for_with_options(
+    directory: &Path,
+    level: Option<&str>,
+    value_net: Option<&Path>,
+    flop_value_net: Option<&Path>,
+    turn_sizes: Option<&str>,
+) -> Result<Spec, String> {
+    let turn_sizes = match turn_sizes {
+        Some(name) => Some(
+            turn_sizes_named(name)
+                .ok_or_else(|| format!("--turn-sizes is search-turn or search-turn-wide, not {name}"))?
+                .name,
+        ),
+        None => None,
+    };
     let manifest = read_json(&directory.join("manifest.json"))
         .map_err(|_| format!("{} has no readable manifest.json", directory.display()))?;
     let spec = match manifest["kind"].as_str() {
@@ -1317,8 +1401,15 @@ pub fn candidate_for_with_value_net(
             };
             let flop = name.starts_with("flop-search");
             let turn = flop || name.starts_with("turn-search");
-            let searching =
-                Spec::Search { bundle: p.clone(), flop, turn, safety, value_net: value_net.map(Path::to_path_buf) };
+            let searching = Spec::Search {
+                bundle: p.clone(),
+                flop,
+                turn,
+                safety,
+                value_net: value_net.map(Path::to_path_buf),
+                flop_value_net: flop_value_net.map(Path::to_path_buf),
+                turn_sizes,
+            };
             searching.seats()?;
             Ok(searching)
         }
@@ -1366,6 +1457,30 @@ pub fn candidate_for_with_value_net(
             _ => {
                 return Err(
                     "--value-net requires --level turn-search, turn-search-resolve, turn-search-maxmargin, flop-search, flop-search-resolve or flop-search-maxmargin"
+                        .into(),
+                );
+            }
+        }
+    }
+    if let Some(fvn) = flop_value_net {
+        match &spec {
+            Spec::Search { flop: true, .. } => {
+                let _ = ValueNet::load_flop(fvn)?;
+            }
+            _ => {
+                return Err(
+                    "--flop-value-net requires --level flop-search, flop-search-resolve or flop-search-maxmargin"
+                        .into(),
+                );
+            }
+        }
+    }
+    if turn_sizes.is_some() {
+        match &spec {
+            Spec::Search { turn: true, .. } => {}
+            _ => {
+                return Err(
+                    "--turn-sizes requires --level turn-search, turn-search-resolve, turn-search-maxmargin, flop-search, flop-search-resolve or flop-search-maxmargin"
                         .into(),
                 );
             }
@@ -1510,7 +1625,9 @@ mod tests {
                 flop: false,
                 turn: true,
                 safety: Safety::None,
-                value_net: None
+                value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }
         );
         assert_eq!(
@@ -1521,6 +1638,8 @@ mod tests {
                 turn: true,
                 safety: Safety::Resolve,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }
         );
         assert_eq!(
@@ -1531,6 +1650,8 @@ mod tests {
                 turn: true,
                 safety: Safety::Maxmargin,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }
         );
         assert_eq!(
@@ -1541,6 +1662,8 @@ mod tests {
                 turn: false,
                 safety: Safety::Resolve,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }
         );
         assert_eq!(
@@ -1551,11 +1674,21 @@ mod tests {
                 turn: false,
                 safety: Safety::Maxmargin,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }
         );
         assert_eq!(
             Spec::parse("flop-search:/b").unwrap(),
-            Spec::Search { bundle: PathBuf::from("/b"), flop: true, turn: true, safety: Safety::None, value_net: None }
+            Spec::Search {
+                bundle: PathBuf::from("/b"),
+                flop: true,
+                turn: true,
+                safety: Safety::None,
+                value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
+            }
         );
         assert_eq!(
             Spec::parse("flop-search-resolve:/b").unwrap(),
@@ -1565,6 +1698,8 @@ mod tests {
                 turn: true,
                 safety: Safety::Resolve,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }
         );
         assert_eq!(
@@ -1575,6 +1710,8 @@ mod tests {
                 turn: true,
                 safety: Safety::Maxmargin,
                 value_net: None,
+                flop_value_net: None,
+                turn_sizes: None,
             }
         );
         assert_eq!(Spec::parse("search:/b").unwrap().text(), "search:/b");
@@ -1765,6 +1902,31 @@ mod tests {
         let lbr_settings = crate::lbr::LbrSettings { deals: 2, samples: 8, ..crate::lbr::LbrSettings::default() };
         let lbr_res = crate::lbr::run_lbr(&turn_spec, &models, &lbr_settings, 1, |_| {}).unwrap();
         assert_eq!(lbr_res.deals, 2);
+
+        // Accepts turn_sizes and dual river + flop value nets on flop-search.
+        assert!(candidate_for_with_options(&bundle, Some("search"), None, None, Some("search-turn-wide")).is_err());
+        assert!(candidate_for_with_options(&bundle, Some("turn-search"), None, Some(&flop_net_path), None).is_err());
+        let wide_turn = candidate_for_with_options(
+            &bundle,
+            Some("turn-search"),
+            Some(&river_net_path),
+            None,
+            Some("search-turn-wide"),
+        )
+        .unwrap();
+        assert_eq!(describe(&wide_turn).unwrap()["settings"]["turn"]["turn_sizes"], "search-turn-wide");
+        let dual_flop = candidate_for_with_options(
+            &bundle,
+            Some("flop-search"),
+            Some(&river_net_path),
+            Some(&flop_net_path),
+            Some("search-turn-wide"),
+        )
+        .unwrap();
+        let dual_desc = describe(&dual_flop).unwrap();
+        assert_eq!(dual_desc["value_net"]["format"], crate::pbs::NET_FORMAT);
+        assert_eq!(dual_desc["flop_value_net"]["format"], crate::pbs::FLOP_NET_FORMAT_V2);
+        assert_eq!(dual_desc["settings"]["turn"]["turn_sizes"], "search-turn-wide");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

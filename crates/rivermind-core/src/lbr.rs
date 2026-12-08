@@ -988,9 +988,10 @@ impl<'a> LocalBestResponse<'a> {
 fn policy_for<'m>(models: &'m Models, spec: &Spec) -> Result<Policy<'m>, String> {
     match spec {
         Spec::Blueprint(_) | Spec::Bundle(_) | Spec::Nine(_) => {}
-        Spec::Search { flop, turn, safety, value_net, .. } => {
+        Spec::Search { flop, turn, safety, value_net, flop_value_net, turn_sizes, .. } => {
             let (bundle, _) = models.opened(spec)?;
-            let mut policy = SearchPolicy::new(bundle, search_settings_for(*flop, *turn, *safety)).map_err(|e| e.0)?;
+            let mut policy =
+                SearchPolicy::new(bundle, search_settings_for(*flop, *turn, *safety, *turn_sizes)).map_err(|e| e.0)?;
             if let Some(vn) = value_net {
                 let net = models.value_net(vn)?;
                 if net.is_flop() {
@@ -998,6 +999,9 @@ fn policy_for<'m>(models: &'m Models, spec: &Spec) -> Result<Policy<'m>, String>
                 } else {
                     policy.value_net = Some(net);
                 }
+            }
+            if let Some(fvn) = flop_value_net {
+                policy.flop_value_net = Some(models.value_net(fvn)?);
             }
             policy.record_models = true;
             return Ok(Policy::Search(policy));
@@ -1994,6 +1998,8 @@ mod tests {
             turn: false,
             safety: crate::search::Safety::None,
             value_net: None,
+            flop_value_net: None,
+            turn_sizes: None,
         };
         let mut models = Models::default();
         models.load(&search).unwrap();

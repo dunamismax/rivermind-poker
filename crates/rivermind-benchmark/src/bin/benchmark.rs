@@ -38,11 +38,14 @@ use rivermind_benchmark::{
 use rivermind_core::bundle::{ServingBundle, bundle_identity};
 use rivermind_core::cards::cards_str;
 use rivermind_core::duplicate::seed_int;
+use rivermind_core::pbs::ValueNet;
 use rivermind_core::policy::{BlueprintPolicy, PolicyError};
 use rivermind_core::pyrandom::PythonRandom;
+use rivermind_core::registry::sha256_file;
 use rivermind_core::search::{Carry, Safety, SearchPolicy, SearchSettings};
 use rivermind_core::state::{Action, legal_actions};
 use rivermind_core::train::{stop_on_signals, stop_requested};
+use rivermind_core::turn::{SEARCH_TURN, turn_sizes_named};
 use rivermind_core::view::seat_view;
 use serde_json::{Value, json};
 
@@ -376,6 +379,8 @@ struct Options {
     seed: u64,
     threads: usize,
     search: Option<SearchSettings>,
+    value_net: Option<PathBuf>,
+    flop_value_net: Option<PathBuf>,
 }
 
 fn run(o: Options) -> Fallible<()> {
@@ -385,6 +390,22 @@ fn run(o: Options) -> Fallible<()> {
     fs::create_dir_all(&o.run).map_err(|e| e.to_string())?;
     let bundle = ServingBundle::open(&o.bundle, true).map_err(|e| e.to_string())?;
     let identity = bundle_identity(&o.bundle).map_err(|e| e.to_string())?;
+    let value_net: Option<(PathBuf, Arc<ValueNet>, String)> = match &o.value_net {
+        Some(path) => {
+            let net = ValueNet::load(path)?;
+            let digest = sha256_file(path)?;
+            Some((path.clone(), Arc::new(net), digest))
+        }
+        None => None,
+    };
+    let flop_value_net: Option<(PathBuf, Arc<ValueNet>, String)> = match &o.flop_value_net {
+        Some(path) => {
+            let net = ValueNet::load_flop(path)?;
+            let digest = sha256_file(path)?;
+            Some((path.clone(), Arc::new(net), digest))
+        }
+        None => None,
+    };
     let settings = json!({
         "service": o.service,
         "bundle": o.bundle.display().to_string(),
@@ -411,12 +432,31 @@ fn run(o: Options) -> Fallible<()> {
             }
             if s.turn {
                 search["carry"] = json!(s.carry.name());
+                if s.turn_sizes != SEARCH_TURN.name {
+                    search["turn_sizes"] = json!(s.turn_sizes);
+                }
             }
             if s.flop {
                 search["flop"] = json!(true);
                 search["flop_iterations"] = json!(s.flop_iterations);
                 search["runouts_per_iteration"] = json!(s.runouts_per_iteration);
                 search["flop_runout_pool"] = json!(s.flop_runout_pool);
+            }
+            if let Some((path, net, digest)) = &value_net {
+                search["value_net"] = json!({
+                    "path": path.display().to_string(),
+                    "format": net.format,
+                    "parameters": net.parameters(),
+                    "sha256": digest,
+                });
+            }
+            if let Some((path, net, digest)) = &flop_value_net {
+                search["flop_value_net"] = json!({
+                    "path": path.display().to_string(),
+                    "format": net.format,
+                    "parameters": net.parameters(),
+                    "sha256": digest,
+                });
             }
             search
         }),
@@ -461,11 +501,18 @@ fn run(o: Options) -> Fallible<()> {
             let (bundle, next, recorded, claimed, out, failed, first_error, unfinished) =
                 (&bundle, &next, &recorded, &claimed, &out, &failed, &first_error, &unfinished);
             let (key, search, o) = (key.clone(), o.search, &o);
+            let value_net_arc = value_net.as_ref().map(|(_, n, _)| n.clone());
+            let flop_value_net_arc = flop_value_net.as_ref().map(|(_, n, _)| n.clone());
             scope.spawn(move || {
                 let result = (|| -> Fallible<()> {
                     let mut bot = match search {
                         None => Bot::Blueprint(BlueprintPolicy::new(bundle).map_err(|e| e.0)?),
-                        Some(s) => Bot::Search(Box::new(SearchPolicy::new(bundle, s).map_err(|e| e.0)?)),
+                        Some(s) => {
+                            let mut policy = SearchPolicy::new(bundle, s).map_err(|e| e.0)?;
+                            policy.value_net = value_net_arc;
+                            policy.flop_value_net = flop_value_net_arc;
+                            Bot::Search(Box::new(policy))
+                        }
                     };
                     let mut service: Box<dyn Service> = match o.service.as_str() {
                         "slumbot" => Box::new(Slumbot { agent: agent(), token: None }),
@@ -535,13 +582,23 @@ fn write_summary(run: &Path) -> Fallible<()> {
 
 fn parse(args: Vec<String>) -> Fallible<Options> {
     let usage = "usage: benchmark slumbot|gtowizard <bundle> --run <dir> --hands N [--seed 0] [--threads 1] \
-                 [--search [--safety none|resolve|maxmargin] [--iterations 400] [--turn [--carry both]] [--flop]] | \
+                 [--search [--safety none|resolve|maxmargin] [--iterations 400] [--turn [--carry both] [--turn-sizes NAME] [--value-net NET.json]] [--flop [--flop-value-net NET.json]]] | \
                  benchmark summary <dir>";
     let (service, bundle) = match args.as_slice() {
         [s, b, ..] if s == "slumbot" || s == "gtowizard" => (s.clone(), PathBuf::from(b)),
         _ => return Err(usage.into()),
     };
-    let mut o = Options { service, bundle, run: PathBuf::new(), hands: 0, seed: 0, threads: 1, search: None };
+    let mut o = Options {
+        service,
+        bundle,
+        run: PathBuf::new(),
+        hands: 0,
+        seed: 0,
+        threads: 1,
+        search: None,
+        value_net: None,
+        flop_value_net: None,
+    };
     let mut search = SearchSettings::default();
     let mut searching = false;
     let mut rest = args[2..].iter();
@@ -567,6 +624,23 @@ fn parse(args: Vec<String>) -> Fallible<Options> {
                 searching = true;
                 search.turn = true;
                 search.flop = true;
+            }
+            "--turn-sizes" => {
+                let name = value()?;
+                search.turn_sizes = turn_sizes_named(&name)
+                    .ok_or(format!("--turn-sizes is search-turn or search-turn-wide, not {name}"))?
+                    .name;
+            }
+            "--value-net" => {
+                searching = true;
+                search.turn = true;
+                o.value_net = Some(PathBuf::from(value()?));
+            }
+            "--flop-value-net" => {
+                searching = true;
+                search.turn = true;
+                search.flop = true;
+                o.flop_value_net = Some(PathBuf::from(value()?));
             }
             "--turn-threads" => search.turn_threads = value()?.parse().map_err(|e| format!("--turn-threads: {e}"))?,
             "--iterations" => search.iterations = value()?.parse().map_err(|e| format!("--iterations: {e}"))?,
