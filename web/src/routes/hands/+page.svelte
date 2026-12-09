@@ -460,7 +460,7 @@
 		>
 			<div class="flex flex-wrap items-baseline justify-between gap-2">
 				<h3 class="text-m text-gold text-shadow-ink">{EPHEMERAL_IMPORT_TITLE}</h3>
-				<span class="tag bg-ink px-2 text-xs text-paper-shade">Never saved (Q-18)</span>
+				<span class="tag bg-ink px-2 text-xs text-paper-shade">Never saved</span>
 			</div>
 			<p class="text-s text-paper-shade">{EPHEMERAL_IMPORT_PRIVACY}</p>
 			<form

@@ -701,8 +701,8 @@ struct InviteSheet: View {
 
 // MARK: - The bar
 
-/// Leave, invite, the practice tag, the hand's number and street, the blinds, the hand log
-/// and the connection's lamp.
+/// Leave, another table, invite, the practice tag and the coach, the hand's number and street
+/// over the blinds, chips or big blinds, the hand log and the connection's lamp.
 struct TableBar: View {
     let lobby: LobbyModel
     let model: TableModel
@@ -753,38 +753,55 @@ struct TableBar: View {
                     .foregroundStyle(Palette.ink.color)
                     .fixedSize()
                     .accessibilityLabel("Practice: your wallet is not touched")
-                Button("Coach") { showingCoach = true }
-                    .buttonStyle(.kit(model.liveCoach ? .blue : .slate, small: true))
-                    .accessibilityLabel("Strategy coach")
-                    .accessibilityIdentifier("table.coachButton")
-            }
-            // The site's bar capitalizes each word of the street (“Pre-Flop”).
-            Text(view.map { TableWords.handLine($0).capitalized } ?? "")
-                .font(.system(size: Metrics.textS))
-                .foregroundStyle(Palette.mist.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(view?.hand.map { "Hand #\($0.handNo), \($0.street.rawValue)" } ?? "Waiting for players")
-                .accessibilityIdentifier("table.hand")
-            if let view {
-                HStack(spacing: 4) {
-                    ArtView(named: "chip-red").frame(width: 14, height: 14)
-                    Text(
-                        ChipFormat.blinds(
-                            small: view.settings.smallBlind, big: view.settings.bigBlind,
-                            ante: view.settings.ante, inBB: preferences.displayInBB)
-                    )
-                        .font(.system(size: Metrics.textS))
-                        .foregroundStyle(Palette.paperShade.text)
+                // An icon, as the way back and the hand log are: at a practice table the bar
+                // holds nine things, and with the word here a phone 402 points wide squeezed
+                // this button and the chips' one to a sliver of their first letter.
+                Button {
+                    showingCoach = true
+                } label: {
+                    Image(systemName: "graduationcap")
                 }
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(
-                    "Blinds \(view.settings.smallBlind)/\(view.settings.bigBlind), \(view.settings.seatCount) seats"
-                        + (view.practice == true ? ", practice chips" : ""))
-                .accessibilityIdentifier("table.stakes")
-                Button(preferences.displayInBB ? "BB" : "Chips") {
+                .buttonStyle(.kit(model.liveCoach ? .blue : .slate, small: true))
+                .accessibilityLabel("Strategy coach")
+                .accessibilityIdentifier("table.coachButton")
+            }
+            // The hand over the blinds, in one column: side by side they left the hand's
+            // line “#1 ·…” at a practice table.
+            VStack(spacing: 1) {
+                // The site's bar capitalizes each word of the street (“Pre-Flop”).
+                Text(view.map { TableWords.handLine($0).capitalized } ?? "")
+                    .font(.system(size: Metrics.textS))
+                    .foregroundStyle(Palette.mist.text)
+                    .lineLimit(1)
+                    // A practice table on a phone 402 points wide leaves the column 56.
+                    .minimumScaleFactor(0.6)
+                    .accessibilityLabel(view?.hand.map { "Hand #\($0.handNo), \($0.street.rawValue)" } ?? "Waiting for players")
+                    .accessibilityIdentifier("table.hand")
+                if let view {
+                    HStack(spacing: 4) {
+                        ArtView(named: "chip-red").frame(width: 12, height: 12)
+                        Text(
+                            ChipFormat.blinds(
+                                small: view.settings.smallBlind, big: view.settings.bigBlind,
+                                ante: view.settings.ante, inBB: preferences.displayInBB)
+                        )
+                            .font(.system(size: Metrics.textS))
+                            .foregroundStyle(Palette.paperShade.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(
+                        "Blinds \(view.settings.smallBlind)/\(view.settings.bigBlind), \(view.settings.seatCount) seats"
+                            + (view.practice == true ? ", practice chips" : ""))
+                    .accessibilityIdentifier("table.stakes")
+                }
+            }
+            .frame(maxWidth: .infinity)
+            if view != nil {
+                // “BB” whichever is shown, as on the site: the button's look says which, and
+                // the bar does not move when it is pressed.
+                Button("BB") {
                     preferences.displayInBB.toggle()
                 }
                 .buttonStyle(.kit(chosen: preferences.displayInBB, small: true))

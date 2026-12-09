@@ -321,7 +321,10 @@ struct HandLogSheet: View {
                 // “Review last hand” is in the log's heading, as on the site (P6.1).
                 if let view = table.view, TableWords.me(view) != nil {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Review last hand") {
+                        // “Review”, not the site's “Review last hand”: beside the gear and
+                        // Close, the whole phrase left the title “Hand…” on a phone 402 points
+                        // wide. VoiceOver still hears it all.
+                        Button("Review") {
                             let settled = view.hand.flatMap { hand in
                                 hand.result != nil && TableWords.dealtIn(view) ? hand.handNo : nil
                             }
@@ -329,6 +332,7 @@ struct HandLogSheet: View {
                             Task { await model.openReview(handNo: settled) }
                         }
                         .disabled(!TableWords.reviewable(view) || model.review.loading)
+                        .accessibilityLabel("Review last hand")
                         .accessibilityIdentifier("table.reviewLast")
                     }
                 }

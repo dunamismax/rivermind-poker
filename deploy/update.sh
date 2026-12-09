@@ -390,11 +390,12 @@ activate)
         if [[ $b =~ ^[0-9]+$ ]]; then echo "$((b >> 20)) MiB"; else echo "$b"; fi
     }
     # A unit is charged for the page cache it is first to read, and the server
-    # hashes every bundle file as it starts. After a night of backups the host
-    # has dropped the bundle pages nobody played, so the candidate reads them
-    # back and its peak grows by up to the bundles' 3 GiB (1,281 MiB on
-    # 2026-12-09, 389 MiB the day before, on the same server code). The split
-    # says which it is: "its own" is the process, "page cache" is not.
+    # hashes every bundle file as it starts. Whatever the host has dropped of
+    # the bundles' 3 GiB since they were last read, the candidate reads back,
+    # and its peak grows by that much: 1,281 MiB at both deploys of 2026-12-09
+    # (260 MiB its own, 896 MiB page cache) against 389 MiB the day before, on
+    # the same server code. The build of step 1, minutes earlier, is enough to
+    # drop them. The split says which it is: "its own" is the process.
     held() {
         local group
         group=$(systemctl show -P ControlGroup "$2.service")

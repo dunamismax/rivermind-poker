@@ -164,7 +164,7 @@ private struct ClubRow: View {
                     .foregroundStyle(Palette.paper.color)
                     .lineLimit(1)
                 Spacer()
-                Tag(text: club.role.label, colour: Palette.ink, ink: Palette.goldLight)
+                Tag(text: club.role.label, colour: Palette.deepSlate, ink: Palette.goldLight)
             }
             HStack(spacing: 10) {
                 Text("\(club.memberCount) \(club.memberCount == 1 ? "member" : "members")")
@@ -270,7 +270,7 @@ struct ClubDetailView: View {
                     .kitFont(Metrics.textM, weight: .bold)
                     .foregroundStyle(Palette.paper.color)
                 Spacer()
-                Tag(text: club.role.label, colour: Palette.ink, ink: Palette.goldLight)
+                Tag(text: club.role.label, colour: Palette.deepSlate, ink: Palette.goldLight)
             }
             LabeledContent("Members", value: "\(club.memberCount) / \(ClubsWords.maxMembers)")
             HStack {
@@ -455,7 +455,7 @@ struct ClubDetailView: View {
                                     .bold(entry.you)
                                     .lineLimit(1)
                                 if entry.role != .member {
-                                    Tag(text: entry.role.label, colour: Palette.ink, ink: Palette.paperShade)
+                                    Tag(text: entry.role.label, colour: Palette.deepSlate, ink: Palette.paperShade)
                                 }
                                 Spacer()
                                 Text(TournamentWords.signed(entry.totalNet))

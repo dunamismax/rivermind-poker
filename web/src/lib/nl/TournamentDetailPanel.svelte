@@ -210,8 +210,8 @@
 					<p class="text-s text-gold-light" aria-live="off">{nextClock}</p>
 				{/if}
 				<p class="text-xs text-mist">
-					Play chips only (D-1): buy-ins, re-entries, add-ons, bounties and prizes are play chips
-					and have no cash value.
+					Play chips only: buy-ins, re-entries, add-ons, bounties and prizes are play chips and have
+					no cash value.
 				</p>
 			</div>
 

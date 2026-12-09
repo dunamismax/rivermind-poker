@@ -471,7 +471,7 @@ extension APIClient {
 public enum ClubsWords {
     public static let maxMembers = 50
     public static let playMoneyNote =
-        "Home-game clubs are invite-only and strictly play money (D-1) with live E2E voice at tables and zero club text chat (Q-4)."
+        "Home-game clubs are invite-only and play money only, with end-to-end encrypted voice at their tables and no club text chat."
     public static let leaderboardNote =
         "Standings count only hands and tournaments played at this club’s tables. Free play-chip reloads are never counted."
 
