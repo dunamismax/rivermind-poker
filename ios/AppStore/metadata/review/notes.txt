@@ -1,15 +1,19 @@
 No sign-in is needed: the app makes an anonymous guest with play chips on first launch. Chips are play money only. They can never be bought, sold or cashed out, and the app has no purchases and no ads.
 
-To play: tap “Practice vs bots” in the lobby for a heads-up hand against a labelled bot at once, or “Quick seat” for a table with other players and bots.
+To play: tap “Practice vs bots” in the lobby for a hand against a labelled bot at once, or “Play now” for a table with other players and bots. Every bot is labelled “Bot”.
+
+Signing in is optional. In the lobby, open “Your profile”: “Sign in with Apple” and “Sign in with Google” are side by side. Neither asks for a name or an email address: the server keeps only the account number Apple or Google gives it. To delete an account (or a guest) and its data, tap “Delete this account” (or “Delete this guest”) near the end of the lobby; deleting an Apple account also revokes its Sign in with Apple token.
 
 Table voice needs two people at one table. To try it:
 1. In the app, under “Start a table”, choose 2 seats and no bots, and tap “Sit down”.
-2. At the table, open the seat tools’ “Invite” and share the link to a Mac or another device; open it in a browser (Safari, Chrome or Firefox) at rivermindpoker.com and sit down.
-3. In both, tap “Join voice”, accept the 18+ note and allow the microphone. Each shows the same voice code, and each hears the other. Mute, push to talk, deafen and each player’s volume are in the voice panel.
+2. At the table, tap “Invite” and share the link to a Mac or another device; open it in a browser (Safari, Chrome or Firefox) at rivermindpoker.com and sit down.
+3. In both, tap “Join voice”, accept the 18+ note and allow the microphone. Each shows the same voice code, and each hears the other. Mute, push to talk, deafen and each player’s volume are in the voice panel. Voice keeps going in the background and with the screen locked until you leave it (the audio background mode).
 Voice’s audio uses UDP or TCP port 3478 to rivermindpoker.com. On a network that blocks it the app says voice cannot connect and the table plays on.
 
-Voice is end-to-end encrypted (SFrame, RFC 9605, under MLS, RFC 9420): the server relays audio it cannot decrypt, and nothing is recorded or stored. The voice code runs in a web view from the app’s own files; every screen is native SwiftUI.
+Voice is end-to-end encrypted (SFrame, RFC 9605, under MLS, RFC 9420): the server relays audio it cannot decrypt, and nothing is recorded or stored. Every screen is native SwiftUI. The camera usage string is there only because the WebRTC library can do video; the app never uses the camera.
 
-Safety: tap a player’s name at the table to mute, block or report them. Reports are reviewed within 7 days. Delete your guest and its data with “Delete this guest” near the end of the lobby.
+Safety: tap a player’s name at the table to mute, block or report them. Reports are reviewed within 7 days. Voice is for adults (18+), and the app is rated 18+.
+
+Notifications are off until the person turns them on in the app’s settings.
 
 Privacy: https://rivermindpoker.com/privacy · Terms: https://rivermindpoker.com/terms · Support: https://rivermindpoker.com/support

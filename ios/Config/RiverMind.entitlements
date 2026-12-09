@@ -8,6 +8,11 @@
 	<string>development</string>
 	<!-- Invite links open the app (P5D.8a): the site serves the association file naming
 	     /?invite= for D9QMP3LP8H.com.rivermindpoker.app (appSiteAssociation in web/server/app.ts). -->
+	<!-- Sign in with Apple (D-42), offered beside Google as the App Store asks (guideline 4.8). -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:rivermindpoker.com</string>

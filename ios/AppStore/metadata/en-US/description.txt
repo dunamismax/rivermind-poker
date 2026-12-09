@@ -1,7 +1,7 @@
 RiverMind Poker is free no-limit Texas hold’em for play chips, at tables of 2 to 9 seats, against people, honest bots, or both. The same tables are on rivermindpoker.com, so people in the app and people in any browser play at one table and talk to each other.
 
 PLAY IN ONE TAP
-No account, no sign-in, no email. Open the app and you are a guest with play chips. Tap Practice to play heads-up against a bot at once, at any balance, without touching your chips.
+No account, no sign-in, no email. Open the app and you are a guest with play chips. Tap Practice vs bots to play a bot at once, at any balance, without touching your chips.
 
 BOTS THAT SAY WHAT THEY ARE
 Every bot is labelled as a bot and never poses as a person. RiverMind Hard was trained offline by self-play, and every claim about how well it plays links to a published, reproducible evaluation.
@@ -13,9 +13,12 @@ FAIR DEALING
 The server shuffles every hand with the operating system’s cryptographic randomness and sends each player only their own cards. Step through any hand you played, card by card, from Your hands or from the table.
 
 PLAY WITH FRIENDS
-Start a private table and share its invite, or let quick seat find a game. Mute, block or report anyone from their seat.
+Start a private table and share its invite, or let Play now find a game. Add friends by username, join a club, and play free Sit & Go tournaments for play chips. Mute, block or report anyone from their seat.
+
+AN ACCOUNT IF YOU WANT ONE
+Sign in with Apple or Google to keep your chips, hands and stats on every iPhone, choose a username and appear on the leaderboards. Neither shares your name or email: the site keeps only an account number. Delete your account and everything in it from the lobby at any time.
 
 PLAY CHIPS ONLY, FOREVER
-Chips have no value. They can never be bought, sold or cashed out, and there is nothing to buy: no purchases, no ads and no trackers. Delete your guest and its data from the lobby whenever you like.
+Chips have no value. They can never be bought, sold or cashed out, and there is nothing to buy: no purchases, no ads and no trackers. Delete your guest or account and its data from the lobby whenever you like.
 
 RiverMind Poker is free software under the GNU GPL. Its source, its bots’ evaluations and how it works are public.

@@ -69,7 +69,7 @@
 		</section>
 
 		<section aria-labelledby="account">
-			<h3 id="account" class={heading}>Signing in with Google (optional)</h3>
+			<h3 id="account" class={heading}>Signing in with Google or Apple (optional)</h3>
 			<p>
 				You never have to sign in. If you choose to sign in with Google, your guest becomes your
 				account, so that you can play as you on any browser and in the iPhone app. Then:
@@ -97,6 +97,13 @@
 				<li>
 					While you sign in, Google’s own sign-in page is shown by Google, under Google’s privacy
 					policy. The site loads nothing from Google on its other pages.
+				</li>
+				<li>
+					In the iPhone app you may sign in with Apple instead. The app asks Apple for no name and
+					no email address, so Apple tells the site only an account number for your Apple Account.
+					The site keeps that number and a token Apple gives it, which it uses for one thing: to
+					tell Apple to end the sign-in when you delete your account. An account made with Apple
+					signs in from the app.
 				</li>
 			</ul>
 			<p>
@@ -205,8 +212,9 @@
 				</li>
 				<li>
 					The app’s guest is not your browser’s: each has its own name and chips, unless you sign in
-					to the same account in both. Signing in in the app opens Google’s page in Apple’s own
-					sign-in sheet; the app never sees your Google password.
+					to the same account in both. Signing in with Google in the app opens Google’s page in
+					Apple’s own sign-in sheet, and signing in with Apple uses Apple’s own sheet; the app never
+					sees either password.
 				</li>
 			</ul>
 		</section>
@@ -221,8 +229,8 @@
 				<li>Nothing is sold, and nothing is shared with anyone else.</li>
 				<li>
 					Chips can never be bought, so the site never asks for payment details. It never asks for
-					your real name, email address, phone number or location, and does not get them from
-					Google.
+					your real name, email address, phone number or location, and does not get them from Google
+					or Apple.
 				</li>
 			</ul>
 		</section>
@@ -234,9 +242,10 @@
 				<a class="text-gold-light" href={resolve('/profile')}>Your profile</a> (in the app, “Delete this
 				guest” or “Delete this account” in the lobby) deletes it and everything it has, for good: its
 				name and username, chips and their history, its hands, its tournament finishes, mutes, blocks
-				and reports, its friends, and its link to your Google account. In the hands of the others who
-				played with it, its seat shows as “Former guest”, so they can still replay their own hands. Signing
-				in with the same Google account afterwards makes a new, empty account.
+				and reports, its friends, and its link to your Google or Apple account (and, for Apple, tells
+				Apple to end the sign-in). In the hands of the others who played with it, its seat shows as “Former
+				guest”, so they can still replay their own hands. Signing in with the same Google or Apple account
+				afterwards makes a new, empty account.
 			</p>
 		</section>
 

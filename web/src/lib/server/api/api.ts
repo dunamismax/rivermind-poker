@@ -92,6 +92,7 @@ import {
 } from './signin.ts';
 import {
 	AppSignInRequest,
+	AppleSignInRequest,
 	DeleteGuestRequest,
 	TournamentRegisterRequest,
 	PROTOCOL_VERSION,
@@ -1136,6 +1137,41 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		});
 	};
 
+	/** The app signs in with Apple (D-42): Apple's identity token, checked here, with its own session cookie. */
+	const appleSignIn: Route = async (request, _params, info) => {
+		const from = `signin:${networkOf(address(request, info))}`;
+		if (!limiters.http.allow(from)) {
+			throw new HttpError(429, TOO_MANY, {
+				'retry-after': String(Math.max(1, Math.round(limiters.http.retryAfter(from))))
+			});
+		}
+		const asked = await body(request, AppleSignInRequest);
+		if (!signIn.appleOffered) throw new HttpError(404, 'Sign in with Apple is not offered here.');
+		if (asked.nonce.length < 16)
+			throw new HttpError(400, 'nonce is a random string of 16 or more characters.');
+		let done: Awaited<ReturnType<SignIn['apple']>>;
+		try {
+			done = await signIn.apple(asked.identity_token, asked.authorization_code, asked.nonce);
+		} catch (error) {
+			if (!(error instanceof SignInFailed)) throw error;
+			console.warn(`A sign-in with Apple failed: ${error.message}`);
+			throw new HttpError(400, 'Signing in with Apple did not work. Try again.');
+		}
+		const current = await site.sessionPlayer(cookies(request).get(COOKIE_NAME));
+		const { player, outcome } = await signIn.resolve(
+			done.identity,
+			current?.player ?? null,
+			done.token
+		);
+		site.counts.add('signed_in', clientKind(request.headers.get(CLIENT_HEADER)));
+		logSignIn(outcome);
+		const secure = cookieIsSecure(new URL(request.url), request.headers.get('host'));
+		return json(await accountResponse(player), 200, {
+			'set-cookie': sessionCookie(signedSession(player), secure),
+			'cache-control': 'no-store'
+		});
+	};
+
 	/**
 	 * A new session for a player who just signed in: issued now, or, right after they signed
 	 * out everywhere in this same second, at the first second their sessions count again.
@@ -2055,6 +2091,7 @@ export function createApi(site: Site, options: ApiOptions = {}): ApiHandler {
 		{ pattern: /^\/api\/auth\/google\/start$/, methods: { GET: googleStart } },
 		{ pattern: /^\/api\/auth\/google\/callback$/, methods: { GET: googleCallback } },
 		{ pattern: /^\/api\/auth\/app$/, methods: { POST: appSignIn } },
+		{ pattern: /^\/api\/auth\/apple$/, methods: { POST: appleSignIn } },
 		{ pattern: /^\/api\/wallet$/, methods: { GET: wallet } },
 		{ pattern: /^\/api\/wallet\/reload$/, methods: { POST: reload } },
 		{ pattern: /^\/api\/hands$/, methods: { GET: handList } },

@@ -4,7 +4,8 @@ import SwiftUI
 
 /// Your profile (P11.1), as the site's `ProfilePage.svelte` has it: who the app plays as,
 /// signing in with Google in Apple's sign-in sheet (`WebAuthenticationSession`, no SDK of
-/// Google's), the username, and signing out. Deleting stays in the lobby (P5D.11).
+/// Google's) or with Apple (D-42, Apple's own button and sheet, asking for no name or email),
+/// the username, and signing out. Deleting stays in the lobby (P5D.11).
 struct ProfileView: View {
     let lobby: LobbyModel
     let table: TableConnection
@@ -12,6 +13,9 @@ struct ProfileView: View {
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(AppPush.self) private var push: AppPush?
     @Environment(PlayerNotesStore.self) private var notes: PlayerNotesStore?
+    @Environment(\.colorScheme) private var colorScheme
+    /// The nonce of the Apple sign-in under way, whose hash went in Apple's request.
+    @State private var appleNonce = ""
 
     init(lobby: LobbyModel, table: TableConnection) {
         self.lobby = lobby
@@ -43,7 +47,7 @@ struct ProfileView: View {
                             .accessibilityIdentifier("profile.name")
                     }
                     if account.signedIn {
-                        Label("Signed in with Google", systemImage: "person.crop.circle.badge.checkmark")
+                        Label("Signed in with \(model.providerName)", systemImage: "person.crop.circle.badge.checkmark")
                         if let since = account.since {
                             LabeledContent("Account since") {
                                 Text(Date(timeIntervalSince1970: since), format: .dateTime.year().month().day())
@@ -68,7 +72,7 @@ struct ProfileView: View {
                 if let results = model.tournamentHistory?.results, !results.isEmpty {
                     TournamentHistorySection(results: results, identifierPrefix: "profile.tournaments")
                 }
-                if !account.signedIn, model.offered {
+                if !account.signedIn, model.offered || model.appleOffered {
                     signInSection
                 }
                 if account.signedIn {
@@ -108,30 +112,62 @@ struct ProfileView: View {
 
     private var signInSection: some View {
         Section {
-            Button {
-                Task {
-                    let signedIn = await model.signIn { url in
-                        try await webAuthenticationSession.authenticate(
-                            using: url,
-                            callback: .customScheme(AppSignIn.callbackScheme),
-                            preferredBrowserSession: .shared,
-                            additionalHeaderFields: [:])
+            if model.appleOffered {
+                SignInWithAppleButton(.signIn) { request in
+                    let nonce = AppleSignIn.randomNonce()
+                    appleNonce = nonce
+                    // No name and no email: Apple tells the site an account number alone.
+                    request.requestedScopes = []
+                    request.nonce = AppleSignIn.hash(nonce)
+                } onCompletion: { result in
+                    let nonce = appleNonce
+                    let credential = result.flatMap { authorization -> Result<AppleSignIn.Credential, any Error> in
+                        guard let apple = authorization.credential as? ASAuthorizationAppleIDCredential,
+                              let token = apple.identityToken.flatMap({ String(data: $0, encoding: .utf8) })
+                        else { return .failure(ASAuthorizationError(.invalidResponse)) }
+                        return .success(AppleSignIn.Credential(
+                            identityToken: token,
+                            authorizationCode: apple.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }))
                     }
-                    if signedIn {
-                        await notes?.sync(signedIn: true)
-                        await lobby.accountChanged(leaving: table)
-                        await model.load()
+                    Task {
+                        if await model.finishAppleSignIn(credential, nonce: nonce) {
+                            await notes?.sync(signedIn: true)
+                            await lobby.accountChanged(leaving: table)
+                            await model.load()
+                        }
                     }
                 }
-            } label: {
-                Label("Sign in with Google", systemImage: "person.badge.key")
+                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .frame(height: 44)
+                .disabled(model.busy)
+                .accessibilityIdentifier("profile.signInApple")
             }
-            .accessibilityIdentifier("profile.signIn")
+            if model.offered {
+                Button {
+                    Task {
+                        let signedIn = await model.signIn { url in
+                            try await webAuthenticationSession.authenticate(
+                                using: url,
+                                callback: .customScheme(AppSignIn.callbackScheme),
+                                preferredBrowserSession: .shared,
+                                additionalHeaderFields: [:])
+                        }
+                        if signedIn {
+                            await notes?.sync(signedIn: true)
+                            await lobby.accountChanged(leaving: table)
+                            await model.load()
+                        }
+                    }
+                } label: {
+                    Label("Sign in with Google", systemImage: "person.badge.key")
+                }
+                .accessibilityIdentifier("profile.signIn")
+            }
         } header: {
             Text("Sign in")
         } footer: {
             Text(
-                "Optional. Keep this guest’s chips, hands and stats as your account’s, play as you on any device, and choose a username. The site asks Google only for an account number: never your email address, name or picture. Signing in where another guest already plays leaves that guest as it is; nothing is merged and no chips move."
+                "Optional. Keep this guest’s chips, hands and stats as your account’s, play as you on other devices, and choose a username. The site asks Apple and Google only for an account number: never your email address, name or picture. An account made with Apple signs in from the app. Signing in where another guest already plays leaves that guest as it is; nothing is merged and no chips move."
             )
         }
     }

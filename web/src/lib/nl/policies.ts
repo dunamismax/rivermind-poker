@@ -3,7 +3,7 @@
 // they describe (`policies.spec.ts`).
 
 /** When the privacy policy and the terms last changed. */
-export const POLICIES_UPDATED = '5 December 2026';
+export const POLICIES_UPDATED = '9 December 2026';
 
 /** How long the session cookie lasts after the last visit, in days (`SESSION_SECONDS`). */
 export const SESSION_DAYS = 180;

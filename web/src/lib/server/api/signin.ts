@@ -16,6 +16,10 @@
  * redeems that code with the secret at `POST /api/auth/app`, with its own
  * session cookie, so its guest is the one upgraded. A code works once, within
  * two minutes, and only with the secret of the app that began the sign-in.
+ *
+ * Sign in with Apple (D-42) is the app's alone and needs no browser: the app signs in
+ * with Apple's own sheet and posts the identity token, the authorization code and the
+ * nonce to `POST /api/auth/apple` with its session cookie (`apple.ts`).
  */
 import type { PlayerRecord } from './players.ts';
 import { safeReturn, seal, unseal, type Provider } from './accounts.ts';
@@ -31,6 +35,7 @@ import {
 	type Identity
 } from './google.ts';
 import type { Site } from './site.ts';
+import { nonceHash, redeemAppleCode, verifyAppleToken } from './apple.ts';
 
 export const SIGN_IN_COOKIE = 'rm_signin';
 export const SIGN_IN_COOKIE_PATH = '/api/auth/google';
@@ -67,13 +72,48 @@ export class SignIn {
 	readonly site: Site;
 	private readonly fetch: Fetch;
 	private readonly keys: KeySet | null;
+	private readonly appleKeys: KeySet | null;
 	/** Hand-off codes already redeemed, until they expire. */
 	private readonly redeemed = new Map<string, number>();
+	/** Apple nonces already used, until their tokens could no longer be accepted. */
+	private readonly appleNonces = new Map<string, number>();
 
 	constructor(site: Site, fetch: Fetch = (input, init) => globalThis.fetch(input, init)) {
 		this.site = site;
 		this.fetch = fetch;
 		this.keys = site.google ? new KeySet(site.google.jwksUrl, fetch, site.clock) : null;
+		this.appleKeys = site.apple ? new KeySet(site.apple.jwksUrl, fetch, site.clock) : null;
+	}
+
+	/** Whether the app may sign in with Apple here (D-42). */
+	get appleOffered(): boolean {
+		return this.site.apple !== null;
+	}
+
+	/**
+	 * Check a sign-in with Apple from the app: its identity token, made for the SHA-256 of
+	 * `nonce`, which may be used once. Returns whom it names and, when Apple gives one for
+	 * the authorization code, the refresh token that revokes it when the account is deleted.
+	 */
+	async apple(
+		identityToken: string,
+		code: string | null,
+		nonce: string
+	): Promise<{ identity: Finished['identity']; token: string | null }> {
+		const config = this.site.apple;
+		if (!config || !this.appleKeys) {
+			throw new SignInFailed('unavailable', 'Sign in with Apple is not offered here.');
+		}
+		const now = this.site.clock();
+		for (const [key, until] of this.appleNonces) if (until < now) this.appleNonces.delete(key);
+		const used = nonceHash(nonce);
+		if (this.appleNonces.has(used))
+			throw new SignInFailed('expired', 'That sign-in was already used.');
+		const identity = await verifyAppleToken(config, this.appleKeys, identityToken, nonce, now);
+		// Apple's identity tokens live ten minutes; keep the nonce a little longer.
+		this.appleNonces.set(used, now + 900);
+		const token = code ? await redeemAppleCode(config, this.fetch, code, now) : null;
+		return { identity: { ...identity, provider: 'apple' }, token };
 	}
 
 	get offered(): boolean {
@@ -160,7 +200,8 @@ export class SignIn {
 	 */
 	async resolve(
 		identity: Finished['identity'],
-		current: PlayerRecord | null
+		current: PlayerRecord | null,
+		token: string | null = null
 	): Promise<{ player: PlayerRecord; outcome: SignInOutcome }> {
 		const { provider, subject } = identity;
 		const accounts = this.site.accounts;
@@ -168,16 +209,19 @@ export class SignIn {
 			const known = await accounts.find(provider, subject);
 			if (known) {
 				const player = await this.site.player(known);
-				if (player) return { player, outcome: 'returning' };
+				if (player) {
+					await accounts.keepToken(provider, subject, token);
+					return { player, outcome: 'returning' };
+				}
 			}
 			if (current && !(await accounts.of(current.playerId))) {
-				if (await accounts.link(current.playerId, provider, subject)) {
+				if (await accounts.link(current.playerId, provider, subject, token)) {
 					return { player: current, outcome: 'upgraded' };
 				}
 				continue; // Linked meanwhile, by another sign-in: look again.
 			}
 			const made = await this.site.players.create();
-			if (await accounts.link(made.playerId, provider, subject)) {
+			if (await accounts.link(made.playerId, provider, subject, token)) {
 				await this.site.wallet.visit(made.playerId, this.site.clock());
 				return { player: made, outcome: 'new' };
 			}

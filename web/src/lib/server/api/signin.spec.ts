@@ -4,11 +4,18 @@ import { describe, expect, it } from 'vitest';
 import { safeReturn, seal, unseal, usernameChangeAt, usernameProblem } from './accounts.ts';
 import { googleFromEnv } from './google.ts';
 import { signInSuite } from './signin.testing.ts';
+import { appleSuite } from './apple.testing.ts';
+import { appleFromEnv } from './apple.ts';
+import { generateKeyPairSync } from 'node:crypto';
 
 const SECRET = Buffer.from('test-secret-test-secret-test-sec');
 
 describe('accounts and sign-in, in memory', () => {
 	signInSuite(async () => ({}));
+});
+
+describe('Sign in with Apple, in memory', () => {
+	appleSuite(async () => ({}));
 });
 
 describe('usernames', () => {
@@ -100,5 +107,25 @@ describe('the Google client from the environment', () => {
 			authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
 			issuers: ['https://accounts.google.com', 'accounts.google.com']
 		});
+	});
+});
+
+describe('the Apple client from the environment', () => {
+	it('is off without its values, refuses some of them, and reads the key as PEM or base64', () => {
+		expect(appleFromEnv({})).toBeNull();
+		expect(() => appleFromEnv({ RIVERMIND_APPLE_CLIENT_ID: 'com.rivermindpoker.app' })).toThrow();
+		const pem = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+			.privateKey.export({ format: 'pem', type: 'pkcs8' })
+			.toString();
+		const base = {
+			RIVERMIND_APPLE_CLIENT_ID: 'com.rivermindpoker.app',
+			RIVERMIND_APPLE_TEAM_ID: 'TEAM123456',
+			RIVERMIND_APPLE_KEY_ID: 'KEY1234567'
+		};
+		for (const key of [pem, pem.replaceAll('\n', '\\n'), Buffer.from(pem).toString('base64')]) {
+			const config = appleFromEnv({ ...base, RIVERMIND_APPLE_PRIVATE_KEY: key });
+			expect(config?.key.asymmetricKeyType).toBe('ec');
+			expect(config?.tokenUrl).toBe('https://appleid.apple.com/auth/token');
+		}
 	});
 });

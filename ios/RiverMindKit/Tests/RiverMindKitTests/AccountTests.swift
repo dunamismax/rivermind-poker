@@ -91,6 +91,45 @@ private let signedAccount = #"""
         #expect(!server.requests.contains { $0.url?.path() == "/api/auth/app" })
     }
 
+    /// Sign in with Apple (D-42): the nonce's hash goes to Apple, the raw nonce and Apple's
+    /// answer to the site with the guest's cookie, and the account's cookie is kept.
+    @Test func signsInWithAppleAndKeepsTheAccountsCookie() async throws {
+        let offered = guestAccount.replacingOccurrences(of: #"["google"]"#, with: #"["google","apple"]"#)
+        let signed = signedAccount.replacingOccurrences(of: #""provider":"google""#, with: #""provider":"apple""#)
+        let server = FakeServer([
+            "GET /api/account": [.init(body: Data(offered.utf8))],
+            "POST /api/auth/apple": [
+                .init(headers: ["Set-Cookie": "rm_session=apple-cookie; HttpOnly; Path=/"], body: Data(signed.utf8))
+            ],
+        ])
+        let store = MemorySessionStore("guest-cookie")
+        let model = AccountModel(client: APIClient(server: local, session: store, transport: server.transport))
+        await model.load()
+        #expect(model.appleOffered && model.offered)
+
+        let nonce = AppleSignIn.randomNonce()
+        let hashed = AppleSignIn.hash(nonce)
+        #expect(hashed.count == 64 && hashed == hashed.lowercased())
+        let credential = AppleSignIn.Credential(identityToken: "header.claims.sig", authorizationCode: "one-time")
+        #expect(await model.finishAppleSignIn(.success(credential), nonce: nonce))
+        #expect(model.signedIn && model.providerName == "Apple")
+        #expect(store.load() == "apple-cookie")
+        let sent = try #require(server.requests.last)
+        #expect(sent.value(forHTTPHeaderField: "Cookie") == "rm_session=guest-cookie")
+        let body = try JSONDecoder().decode(AppleSignInRequest.self, from: try #require(sent.httpBody))
+        #expect(body == AppleSignInRequest(identityToken: "header.claims.sig", authorizationCode: "one-time", nonce: nonce))
+
+        // A closed sheet sends nothing and says so.
+        let before = server.requests.count
+        #expect(!(await model.finishAppleSignIn(.failure(CancellationError()), nonce: nonce)))
+        #expect(model.error == AppSignIn.message(for: "cancelled"))
+        #expect(server.requests.count == before)
+    }
+
+    @Test func hashesTheNonceAsApplesRequestCarriesIt() {
+        #expect(AppleSignIn.hash("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
     @Test func choosesAUsernameAndShowsTheServersReason() async throws {
         let chosen = #"""
             {"name":"Ace_High","signed_in":true,"provider":"google","since":1,"username":"Ace_High",

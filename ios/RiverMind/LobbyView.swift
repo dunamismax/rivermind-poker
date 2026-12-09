@@ -277,10 +277,10 @@ struct LobbyView: View {
             ContentUnavailableView {
                 Label("Update RiverMind Poker", systemImage: "arrow.down.app")
             } description: {
-                Text("This version of the app is too old for the tables. Update it from TestFlight to keep playing.")
+                Text("This version of the app is too old for the tables. Update it from the App Store to keep playing.")
             } actions: {
                 if let update = UpdateLink.url {
-                    Link("Open TestFlight", destination: update)
+                    Link("Open the App Store", destination: update)
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Try again") { Task { await model.load() } }
@@ -615,7 +615,7 @@ struct PoliciesSection: View {
                 .accessibilityIdentifier("lobby\(page.path.replacingOccurrences(of: "/", with: "."))")
             }
         } footer: {
-            Text("Play as a guest or sign in with Google. No ads and no trackers. Chips are for play only, forever.")
+            Text("Play as a guest or sign in with Apple or Google. No ads and no trackers. Chips are for play only, forever.")
         }
     }
 
@@ -1138,7 +1138,7 @@ struct OpenInviteSection: View {
 struct DeleteGuestSection: View {
     let model: LobbyModel
     let table: TableConnection
-    /// An account (P11.1) is deleted the same way, with its username and its link to Google.
+    /// An account (P11.1) is deleted the same way, with its username and its link to Apple or Google.
     var account = false
     /// Push notifications (P11.5): this phone is forgotten before the guest goes.
     @Environment(AppPush.self) private var push: AppPush?
@@ -1153,7 +1153,7 @@ struct DeleteGuestSection: View {
         } footer: {
             Text(
                 account
-                    ? "Removes its username, chips, hands, mutes, blocks, reports and link to your Google account for good. In other players’ hands its seat shows as “Former guest”."
+                    ? "Removes its username, chips, hands, mutes, blocks, reports and link to your Apple or Google account for good. In other players’ hands its seat shows as “Former guest”."
                     : "Removes its name, chips, hands, mutes, blocks and reports for good. In other players’ hands its seat shows as “Former guest”."
             )
         }
@@ -1179,11 +1179,11 @@ struct DeleteGuestSection: View {
     }
 }
 
-/// Where the update screen sends a build the server no longer serves: the app's page in
-/// TestFlight, where iOS 1.0 ships (D-34, P5D.17; no public App Store release). The id is
+/// Where the update screen sends a build the server no longer serves: the app's page on
+/// the App Store, where it is published since D-42 (TestFlight before it, D-34). The id is
 /// the app's in App Store Connect.
 enum UpdateLink {
-    static let url = URL(string: "itms-beta://beta.itunes.apple.com/v1/app/6840760635")
+    static let url = URL(string: "itms-apps://apps.apple.com/app/id6840760635")
 }
 
 #if DEBUG

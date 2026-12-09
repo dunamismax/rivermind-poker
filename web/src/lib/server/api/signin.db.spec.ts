@@ -6,6 +6,7 @@ import { createDatabase, createPool, type Database } from '../db/index.ts';
 import { migrate } from '../db/migrate.ts';
 import { resetDatabase, testDatabaseUrl } from '../db/testing.ts';
 import { harness, signInSuite } from './signin.testing.ts';
+import { appleSuite } from './apple.testing.ts';
 
 const url = testDatabaseUrl();
 
@@ -33,6 +34,8 @@ describe.skipIf(!url)('accounts and sign-in, on PostgreSQL', () => {
 
 	signInSuite(async () => ({ db }));
 
+	appleSuite(async () => ({ db }));
+
 	it('keeps only the provider’s account number, and refuses a second account per player', async () => {
 		const { Browser, site } = harness({ db });
 		const browser = new Browser();
@@ -44,7 +47,8 @@ describe.skipIf(!url)('accounts and sign-in, on PostgreSQL', () => {
 			'created_at',
 			'player_id',
 			'provider',
-			'subject'
+			'subject',
+			'token'
 		]);
 		expect(rows.rows[0]).toMatchObject({
 			provider: 'google',

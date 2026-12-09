@@ -1346,8 +1346,9 @@ public struct ConfigResponse: Codable, Sendable, Hashable {
     /// The oldest build of the iPhone app (its `CFBundleVersion`) this server still
     /// serves (P5D.11). An older build asks to be updated instead of playing. Pages ignore it.
     public var oldestAppBuild: Int?
-    /// The sign-in providers this server offers (P11.1): `google`, or none where no
-    /// client is configured. Guests play without signing in either way.
+    /// The sign-in providers this server offers (P11.1): `google`, and `apple` for the
+    /// iPhone app (D-42), or none where no client is configured. Pages offer Google alone.
+    /// Guests play without signing in either way.
     public var signIn: [SignInProvider]?
     /// Play-chip buy-ins a Sit-and-Go may have, 0 (free) first (P11.6).
     public var tournamentBuyIns: [Int]?
@@ -1447,10 +1448,12 @@ public struct SignInProvider: RawRepresentable, Codable, Sendable, Hashable, Cus
     public var description: String { rawValue }
 
     public static let google = SignInProvider(rawValue: "google")
+    public static let apple = SignInProvider(rawValue: "apple")
 
     /// The values this build knows, in the protocol's order.
     public static let known: [SignInProvider] = [
         .google,
+        .apple,
     ]
 
     /// Whether this build knows the value.
@@ -5773,6 +5776,47 @@ public struct AppSignInRequest: Codable, Sendable, Hashable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(code, forKey: .code)
         try container.encode(verifier, forKey: .verifier)
+    }
+}
+
+/// `POST /api/auth/apple`: the app signs in with Apple (D-42) with what Apple's sheet gave
+/// it, asking for no name or email. `nonce` is the random string whose SHA-256 (hex) the
+/// app put in its request to Apple; it is good for one sign-in. The answer sets the session
+/// cookie of the account, and is the account, as `POST /api/auth/app`'s does.
+public struct AppleSignInRequest: Codable, Sendable, Hashable {
+    public var identityToken: String
+    /// The one-time authorization code, redeemed to revoke the sign-in if the account is deleted.
+    public var authorizationCode: String?
+    public var nonce: String
+
+    public init(
+        identityToken: String,
+        authorizationCode: String? = nil,
+        nonce: String
+    ) {
+        self.identityToken = identityToken
+        self.authorizationCode = authorizationCode
+        self.nonce = nonce
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case identityToken = "identity_token"
+        case authorizationCode = "authorization_code"
+        case nonce
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        identityToken = try container.decode(String.self, forKey: .identityToken)
+        authorizationCode = try container.decodeIfPresent(String.self, forKey: .authorizationCode)
+        nonce = try container.decode(String.self, forKey: .nonce)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(identityToken, forKey: .identityToken)
+        if let authorizationCode { try container.encode(authorizationCode, forKey: .authorizationCode) } else { try container.encodeNil(forKey: .authorizationCode) }
+        try container.encode(nonce, forKey: .nonce)
     }
 }
 

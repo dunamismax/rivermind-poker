@@ -30,7 +30,8 @@ import {
 	type AccountStore
 } from './accounts.ts';
 import { publicRef, readSession, type Secret } from './auth.ts';
-import type { GoogleConfig } from './google.ts';
+import type { Fetch, GoogleConfig } from './google.ts';
+import { revokeAppleToken, type AppleConfig } from './apple.ts';
 import { ClientCounts } from './clients.ts';
 import { DatabaseClubs, MemoryClubs, type ClubStore } from './clubs.ts';
 import { DatabaseDrillProgress, MemoryDrillProgress, type DrillProgressStore } from './drills.ts';
@@ -234,6 +235,10 @@ export interface SiteOptions {
 	accounts?: AccountStore;
 	/** The Google client people sign in with (P11.1); without one the site offers no sign-in. */
 	google?: GoogleConfig | null;
+	/** The app's Sign in with Apple (D-42); without it the app offers only Google. */
+	apple?: AppleConfig | null;
+	/** How the site reaches Apple to revoke a deleted account's sign-in (tests replace it). */
+	fetch?: Fetch;
 	wallet?: Wallet;
 	safety?: SafetyStore;
 	hands?: HandArchive;
@@ -271,6 +276,8 @@ export class Site {
 	readonly players: PlayerStore;
 	readonly accounts: AccountStore;
 	readonly google: GoogleConfig | null;
+	readonly apple: AppleConfig | null;
+	private readonly fetch: Fetch;
 	readonly wallet: Wallet;
 	readonly safety: SafetyStore;
 	readonly hands: HandArchive;
@@ -349,6 +356,8 @@ export class Site {
 		);
 		this.accounts = options.accounts ?? (db ? new DatabaseAccounts(db) : new MemoryAccounts(clock));
 		this.google = options.google ?? null;
+		this.apple = options.apple ?? null;
+		this.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 		this.wallet = options.wallet ?? (db ? new DatabaseWallet(db) : new MemoryWallet(clock));
 		this.safety =
 			options.safety ??
@@ -483,8 +492,11 @@ export class Site {
 	}
 
 	/** The sign-in providers this server offers (P11.1), as `GET /api/config` lists them. */
-	signInProviders(): 'google'[] {
-		return this.google ? ['google'] : [];
+	signInProviders(): ('google' | 'apple')[] {
+		const offered: ('google' | 'apple')[] = [];
+		if (this.google) offered.push('google');
+		if (this.apple) offered.push('apple');
+		return offered;
 	}
 
 	/**
@@ -661,9 +673,26 @@ export class Site {
 	 */
 	async markDeleted(playerId: string): Promise<void> {
 		await this.players.markDeleted(playerId);
+		const held = await this.accounts.token(playerId);
 		// An account's identity can sign in afresh at once, as someone new (P11.1).
 		await this.accounts.unlink(playerId);
+		if (held?.provider === 'apple') await this.revokeApple(held.token);
 		this.known.delete(playerId);
+	}
+
+	/**
+	 * Revoke a deleted Apple account's sign-in, as Apple asks (D-42). A failure is logged and
+	 * leaves the deletion done: the account and its link are gone either way.
+	 */
+	private async revokeApple(token: string): Promise<void> {
+		if (!this.apple) return;
+		try {
+			await revokeAppleToken(this.apple, this.fetch, token, this.clock());
+		} catch (error) {
+			console.warn(
+				`Revoking a deleted account's Apple sign-in failed: ${error instanceof Error ? error.message : 'error'}`
+			);
+		}
 	}
 
 	/**

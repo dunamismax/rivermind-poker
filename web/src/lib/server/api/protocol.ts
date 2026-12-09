@@ -57,6 +57,12 @@ export const AppSignInRequest = object({
 	verifier: str({ maxLength: 128 })
 });
 
+export const AppleSignInRequest = object({
+	identity_token: str({ maxLength: 8000 }),
+	authorization_code: nullable(str({ maxLength: 2000 })),
+	nonce: str({ maxLength: 128 })
+});
+
 export const NewTableRequest = object({
 	seats: optional(int({ ge: 2, le: 9 }), 6),
 	bots: optional(nullable(str()), 'heuristic' as string | null),
@@ -215,6 +221,7 @@ export type Checks = [
 	Check<Same<Infer<typeof FriendRequest>, Filled<p.FriendRequest>>>,
 	Check<Same<Infer<typeof FriendInviteRequest>, Filled<p.FriendInviteRequest>>>,
 	Check<Same<Infer<typeof AppSignInRequest>, Filled<p.AppSignInRequest>>>,
+	Check<Same<Infer<typeof AppleSignInRequest>, Filled<p.AppleSignInRequest>>>,
 	Check<Same<Infer<typeof NewTableRequest>, Filled<p.NewTableRequest>>>,
 	Check<Same<Infer<typeof NewTournamentRequest>, Filled<p.NewTournamentRequest>>>,
 	Check<Same<Infer<typeof TournamentRegisterRequest>, Filled<p.TournamentRegisterRequest>>>,

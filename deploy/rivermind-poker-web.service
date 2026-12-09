@@ -86,6 +86,10 @@ EnvironmentFile=-/etc/web-apps/rivermind_poker/google.env
 # .p8's PEM in base64 on one line). Optional too: without it the app offers none.
 EnvironmentFile=-/etc/web-apps/rivermind_poker/push.env
 EnvironmentFile=-/etc/web-apps/rivermind_poker/apns.env
+# Sign in with Apple for the app (D-42): RIVERMIND_APPLE_CLIENT_ID (the bundle id), _TEAM_ID,
+# _KEY_ID and _PRIVATE_KEY (the Sign in with Apple key's .p8, PEM in base64 on one line), in
+# root-only apple.env. Optional: without it the app offers Google alone.
+EnvironmentFile=-/etc/web-apps/rivermind_poker/apple.env
 # The secret that signs session cookies, made by the first table server, so
 # every guest stays signed in. It stays root-only where it is; systemd hands
 # this service a read-only copy that the dynamic user can read.

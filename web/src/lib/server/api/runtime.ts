@@ -55,6 +55,11 @@
  *                              /api/auth/google/callback; without them the site offers no
  *                              sign-in and guests play as always. google.ts names the
  *                              variables that point it at another provider, for tests.
+ *   RIVERMIND_APPLE_CLIENT_ID, RIVERMIND_APPLE_TEAM_ID, RIVERMIND_APPLE_KEY_ID and
+ *   RIVERMIND_APPLE_PRIVATE_KEY
+ *                              Sign in with Apple for the iPhone app (D-42, apple.env on the
+ *                              host): the bundle id, the team and its Sign in with Apple key,
+ *                              which revokes a deleted account's sign-in. All four or none.
  *   RIVERMIND_VAPID_PUBLIC_KEY, RIVERMIND_VAPID_PRIVATE_KEY, RIVERMIND_VAPID_SUBJECT
  *                              Web Push's keys (P11.5, push.env on the host); without them
  *                              no browser is offered notifications.
@@ -72,6 +77,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { googleFromEnv } from './google.ts';
+import { appleFromEnv } from './apple.ts';
 import { ApnsSender, apnsConfigFrom, WebPushSender } from './push.ts';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -914,6 +920,12 @@ export function createRuntime(env: Env = process.env): Runtime {
 	console.log(
 		google ? 'Sign in with Google is offered' : 'No Google client: sign-in is not offered'
 	);
+	const apple = appleFromEnv(env);
+	console.log(
+		apple
+			? 'Sign in with Apple is offered to the app'
+			: 'No Apple key: the app offers no Sign in with Apple'
+	);
 	const push = pushFromEnv(env);
 	console.log(
 		push.web ? 'Web Push notifications are offered' : 'No VAPID keys: Web Push is not offered'
@@ -926,6 +938,7 @@ export function createRuntime(env: Env = process.env): Runtime {
 		secret,
 		db,
 		google,
+		apple,
 		trained,
 		practiceStack: numberFrom(env, 'RIVERMIND_PRACTICE_STACK', 1)
 	});

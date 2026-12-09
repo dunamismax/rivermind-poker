@@ -79,6 +79,35 @@ public enum AppSignIn {
     }
 }
 
+/// Signing in with Apple from the app (D-42): Apple's own sheet, no browser and no SDK.
+///
+/// The app asks Apple for no scope (no name, no email), with the SHA-256 (hex) of a fresh
+/// random nonce in the request. Apple gives back an identity token naming the person by an
+/// account number, and a one-time authorization code. The app posts both, with the raw
+/// nonce, to `POST /api/auth/apple` with its own session cookie, so its guest is the one
+/// upgraded, as with Google. The site checks the token and keeps the code's refresh token
+/// to revoke the sign-in if the account is deleted.
+public enum AppleSignIn {
+    /// What Apple's sheet gave back: the identity token and the authorization code.
+    public struct Credential: Sendable, Equatable {
+        public let identityToken: String
+        public let authorizationCode: String?
+
+        public init(identityToken: String, authorizationCode: String?) {
+            self.identityToken = identityToken
+            self.authorizationCode = authorizationCode
+        }
+    }
+
+    /// 32 random bytes from the system's generator, base64url: a nonce for one sign-in.
+    public static func randomNonce() -> String { AppSignIn.randomVerifier() }
+
+    /// The SHA-256 of a nonce in lowercase hex, as the request to Apple carries it.
+    public static func hash(_ nonce: String) -> String {
+        SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 extension APIClient {
     /// `GET /api/account`: who this app plays as, a guest or an account (P11.1).
     public func account() async throws -> AccountResponse {
@@ -104,6 +133,16 @@ extension APIClient {
     public func finishSignIn(code: String, verifier: String) async throws -> AccountResponse {
         try await send(
             "POST", "/api/auth/app", body: AppSignInRequest(code: code, verifier: verifier), renew: false)
+    }
+
+    /// `POST /api/auth/apple`: sign in with what Apple's sheet gave back and the raw nonce
+    /// (D-42). The answer sets the account's session cookie, which the client keeps.
+    public func signInWithApple(_ credential: AppleSignIn.Credential, nonce: String) async throws -> AccountResponse {
+        try await send(
+            "POST", "/api/auth/apple",
+            body: AppleSignInRequest(
+                identityToken: credential.identityToken, authorizationCode: credential.authorizationCode, nonce: nonce),
+            renew: false)
     }
 }
 
@@ -139,6 +178,10 @@ public final class AccountModel {
 
     /// Whether this server offers signing in with Google.
     public var offered: Bool { account?.signIn.contains(.google) ?? false }
+    /// Whether this server offers signing in with Apple (D-42).
+    public var appleOffered: Bool { account?.signIn.contains(.apple) ?? false }
+    /// How the account signs in, for the profile: "Google" or "Apple".
+    public var providerName: String { account?.provider == .apple ? "Apple" : "Google" }
     public var signedIn: Bool { account?.signedIn ?? false }
 
     public func load() async {
@@ -187,6 +230,36 @@ public final class AccountModel {
         } catch {
             // The person closed the sheet, or the network failed.
             self.error = (error as? APIError)?.localizedDescription ?? AppSignIn.message(for: "cancelled")
+        }
+        return false
+    }
+
+    /// Finish a sign-in with Apple (D-42) with what Apple's sheet returned for a request that
+    /// carried `AppleSignIn.hash(nonce)`. True when the app now plays as an account, as
+    /// `signIn(using:)` says.
+    public func finishAppleSignIn(_ result: Result<AppleSignIn.Credential, any Error>, nonce: String) async -> Bool {
+        busy = true
+        error = nil
+        notice = nil
+        defer { busy = false }
+        guard case let .success(credential) = result else {
+            // The person closed Apple's sheet, or it failed: they play on as before.
+            error = AppSignIn.message(for: "cancelled")
+            return false
+        }
+        do {
+            let before = account?.name
+            let account = try await client.signInWithApple(credential, nonce: nonce)
+            self.account = account
+            chosen = account.username ?? ""
+            notice = before == account.name
+                ? "You are signed in. This guest is now your account, on every iPhone you sign in on."
+                : "You are signed in, and play as \(account.name) on this iPhone."
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            self.error = (error as? APIError)?.localizedDescription ?? "Signing in with Apple did not work. Try again in a moment."
         }
         return false
     }

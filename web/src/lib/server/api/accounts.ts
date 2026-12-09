@@ -1,5 +1,5 @@
 /**
- * Accounts (P11.1): a guest who signs in with Google keeps playing as the same
+ * Accounts (P11.1): a guest who signs in with Google (or, in the app, Apple: D-42) keeps playing as the same
  * player, now reachable from any device that signs in with that Google account.
  *
  * An account is a link from a provider's account number (Google's `sub`) to one
@@ -22,7 +22,7 @@ import { playerAccounts, players } from '../db/schema.ts';
 import { sameText, type Secret } from './auth.ts';
 import { handleAllowed } from './safety.ts';
 
-export const PROVIDERS = ['google'] as const;
+export const PROVIDERS = ['google', 'apple'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export const USERNAME_MIN = 3;
@@ -142,7 +142,16 @@ export interface AccountStore {
 	 * Make `playerId` the account of an identity. False, and nothing changed, when the
 	 * identity already has an account or the player already is one.
 	 */
-	link(playerId: string, provider: Provider, subject: string): Promise<boolean>;
+	link(
+		playerId: string,
+		provider: Provider,
+		subject: string,
+		token?: string | null
+	): Promise<boolean>;
+	/** Keep a newer refresh token for an account (Apple's, D-42); no change for none. */
+	keepToken(provider: Provider, subject: string, token: string | null): Promise<void>;
+	/** The account's provider and refresh token, read before it is deleted to revoke the sign-in. */
+	token(playerId: string): Promise<{ provider: Provider; token: string } | null>;
 	/** The account a player is, or null for a guest. */
 	of(playerId: string): Promise<Account | null>;
 	/** Forget a player's account, as deleting them does: the identity can sign in afresh. */
@@ -151,7 +160,7 @@ export interface AccountStore {
 
 export class MemoryAccounts implements AccountStore {
 	private readonly bySubject = new Map<string, string>();
-	private readonly byPlayer = new Map<string, Account & { key: string }>();
+	private readonly byPlayer = new Map<string, Account & { key: string; token: string | null }>();
 	private readonly clock: () => number;
 
 	constructor(clock: () => number) {
@@ -162,12 +171,28 @@ export class MemoryAccounts implements AccountStore {
 		return this.bySubject.get(`${provider}:${subject}`) ?? null;
 	}
 
-	async link(playerId: string, provider: Provider, subject: string): Promise<boolean> {
+	async link(
+		playerId: string,
+		provider: Provider,
+		subject: string,
+		token: string | null = null
+	): Promise<boolean> {
 		const key = `${provider}:${subject}`;
 		if (this.bySubject.has(key) || this.byPlayer.has(playerId)) return false;
 		this.bySubject.set(key, playerId);
-		this.byPlayer.set(playerId, { provider, since: this.clock(), key });
+		this.byPlayer.set(playerId, { provider, since: this.clock(), key, token });
 		return true;
+	}
+
+	async keepToken(provider: Provider, subject: string, token: string | null): Promise<void> {
+		const playerId = this.bySubject.get(`${provider}:${subject}`);
+		const account = playerId ? this.byPlayer.get(playerId) : undefined;
+		if (account && token) account.token = token;
+	}
+
+	async token(playerId: string): Promise<{ provider: Provider; token: string } | null> {
+		const account = this.byPlayer.get(playerId);
+		return account?.token ? { provider: account.provider, token: account.token } : null;
 	}
 
 	async of(playerId: string): Promise<Account | null> {
@@ -205,13 +230,35 @@ export class DatabaseAccounts implements AccountStore {
 		return rows[0]?.playerId ?? null;
 	}
 
-	async link(playerId: string, provider: Provider, subject: string): Promise<boolean> {
+	async link(
+		playerId: string,
+		provider: Provider,
+		subject: string,
+		token: string | null = null
+	): Promise<boolean> {
 		const made = await this.db
 			.insert(playerAccounts)
-			.values({ provider, subject, playerId })
+			.values({ provider, subject, playerId, token })
 			.onConflictDoNothing()
 			.returning({ playerId: playerAccounts.playerId });
 		return made.length > 0;
+	}
+
+	async keepToken(provider: Provider, subject: string, token: string | null): Promise<void> {
+		if (!token) return;
+		await this.db
+			.update(playerAccounts)
+			.set({ token })
+			.where(and(eq(playerAccounts.provider, provider), eq(playerAccounts.subject, subject)));
+	}
+
+	async token(playerId: string): Promise<{ provider: Provider; token: string } | null> {
+		const rows = await this.db
+			.select({ provider: playerAccounts.provider, token: playerAccounts.token })
+			.from(playerAccounts)
+			.where(eq(playerAccounts.playerId, playerId));
+		const row = rows[0];
+		return row?.token ? { provider: row.provider, token: row.token } : null;
 	}
 
 	async of(playerId: string): Promise<Account | null> {

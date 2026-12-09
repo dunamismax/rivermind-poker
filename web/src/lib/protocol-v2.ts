@@ -280,8 +280,9 @@ export interface ConfigResponse {
 	 */
 	oldest_app_build?: number;
 	/**
-	 * The sign-in providers this server offers (P11.1): `google`, or none where no
-	 * client is configured. Guests play without signing in either way.
+	 * The sign-in providers this server offers (P11.1): `google`, and `apple` for the
+	 * iPhone app (D-42), or none where no client is configured. Pages offer Google alone.
+	 * Guests play without signing in either way.
 	 */
 	sign_in?: SignInProvider[];
 	/** Play-chip buy-ins a Sit-and-Go may have, 0 (free) first (P11.6). */
@@ -293,7 +294,7 @@ export interface ConfigResponse {
 }
 
 /** A way to sign in (P11.1). */
-export type SignInProvider = 'google';
+export type SignInProvider = 'google' | 'apple';
 
 /**
  * A hand's deal, committed and opened (P7.9, `src/lib/deal.ts`): each leaf is the
@@ -1186,6 +1187,19 @@ export interface SignOutRequest {
 export interface AppSignInRequest {
 	code: string;
 	verifier: string;
+}
+
+/**
+ * `POST /api/auth/apple`: the app signs in with Apple (D-42) with what Apple's sheet gave
+ * it, asking for no name or email. `nonce` is the random string whose SHA-256 (hex) the
+ * app put in its request to Apple; it is good for one sign-in. The answer sets the session
+ * cookie of the account, and is the account, as `POST /api/auth/app`'s does.
+ */
+export interface AppleSignInRequest {
+	identity_token: string;
+	/** The one-time authorization code, redeemed to revoke the sign-in if the account is deleted. */
+	authorization_code: string | null;
+	nonce: string;
 }
 
 export interface SitInMessage {

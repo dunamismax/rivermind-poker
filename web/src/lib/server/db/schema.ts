@@ -150,14 +150,17 @@ export const players = pgTable(
  * A player's account (P11.1): the provider's account number for a person who signed
  * in, linked to the one player they are. Only the number is kept, never an email
  * address or a name. A player has at most one account, and an account one player.
+ * An Apple account (D-42) also keeps the refresh token that revokes its sign-in when the
+ * account is deleted, as Apple asks; it is null for Google and wherever Apple gave none.
  */
 export const playerAccounts = pgTable(
 	'player_accounts',
 	{
-		provider: varchar('provider', { length: 16 }).$type<'google'>().notNull(),
+		provider: varchar('provider', { length: 16 }).$type<'google' | 'apple'>().notNull(),
 		subject: varchar('subject', { length: 255 }).notNull(),
 		playerId: varchar('player_id', { length: 64 }).notNull(),
-		createdAt: now('created_at')
+		createdAt: now('created_at'),
+		token: text('token')
 	},
 	(t) => [
 		primaryKey({ name: 'pk_player_accounts', columns: [t.provider, t.subject] }),
@@ -167,7 +170,7 @@ export const playerAccounts = pgTable(
 			columns: [t.playerId],
 			foreignColumns: [players.id]
 		}).onDelete('cascade'),
-		check('ck_player_accounts_provider', sql`provider IN ('google')`)
+		check('ck_player_accounts_provider', sql`provider IN ('google', 'apple')`)
 	]
 );
 

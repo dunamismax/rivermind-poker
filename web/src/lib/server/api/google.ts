@@ -109,7 +109,7 @@ interface Jwk extends globalThis.JsonWebKey {
 	use?: string;
 }
 
-/** Google's signing keys, fetched when a token names one not yet known and kept an hour. */
+/** A provider's signing keys (Google's, or Apple's: apple.ts), fetched when a token names one not yet known and kept an hour. */
 export class KeySet {
 	private keys = new Map<string, Jwk>();
 	private fetchedAt = -Infinity;
@@ -134,7 +134,7 @@ export class KeySet {
 	private async refresh(): Promise<void> {
 		this.fetchedAt = this.clock();
 		const response = await this.fetch(this.url, { signal: AbortSignal.timeout(10_000) });
-		if (!response.ok) throw new SignInFailed('provider', `Google's keys: ${response.status}`);
+		if (!response.ok) throw new SignInFailed('provider', `signing keys: ${response.status}`);
 		const body = (await response.json()) as { keys?: Jwk[] };
 		this.keys = new Map((body.keys ?? []).filter((k) => k.kid).map((k) => [k.kid!, k]));
 	}
@@ -155,7 +155,7 @@ export interface Identity {
 
 /** Check an ID token and return whom it names, or throw {@link SignInFailed}. */
 export async function verifyIdToken(
-	config: GoogleConfig,
+	config: Pick<GoogleConfig, 'clientId' | 'issuers'>,
 	keys: KeySet,
 	token: string,
 	nonce: string,

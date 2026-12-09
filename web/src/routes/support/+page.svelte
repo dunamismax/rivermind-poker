@@ -41,7 +41,8 @@
 					private window, cleared cookies or the iPhone app each start a guest of their own, with
 					its own chips. There is no way to move chips between guests. To play as one player
 					everywhere, sign in with Google from your profile in each browser and in the app; your
-					guest becomes your account the first time.
+					guest becomes your account the first time. An account made with Apple, in the app, signs
+					in from the app.
 				</dd>
 				<dt>Voice says it cannot connect.</dt>
 				<dd>
