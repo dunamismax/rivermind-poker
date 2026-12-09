@@ -2691,129 +2691,148 @@
 				!compact && (review ? 'phone:row-4' : 'phone:row-3')
 			]}
 		>
-			{#if view.you.sitting_out || view.you.sitting_out_next}
-				<button type="button" class="ui-btn small green" onclick={() => connection.sitIn()}>
-					I’m back
-				</button>
-			{:else}
-				<button type="button" class="ui-btn small" onclick={() => connection.sitOut()}>
-					<span>Sit out<span class="pocket:sr-only side:sr-only">&#32;next hand</span></span>
-				</button>
-				{#if isCashTable && !me.leaving}
-					<label
-						class={[
-							'ui-btn small sit-out-next-bb flex cursor-pointer items-center gap-2 px-3',
-							view.you.sit_out_next_bb && 'outline-2 outline-gold text-gold-light'
-						]}
-						data-sit-out-next-bb={view.you.sit_out_next_bb ? 'true' : 'false'}
-					>
-						<input
-							type="checkbox"
-							class="size-8 accent-gold"
-							checked={Boolean(view.you.sit_out_next_bb)}
-							disabled={!connection.connected}
-							onchange={(e) => connection.sitOutNextBb(e.currentTarget.checked)}
-						/>
-						<span><span class="side:sr-only">Sit out&#32;</span>Next BB</span>
-					</label>
+			<!-- The buttons themselves. Everywhere but an upright phone the row is no box of its own
+			     and they are the tools' own items, wrapping as they did. On an upright phone
+			     (`pocket:`) they are one row that scrolls sideways: at a cash table they wrapped to a
+			     second row, which the waiting strip covered. A scrolling box cuts what it holds at
+			     its edge, and a button draws its edge and shadow outside its box, so the row is
+			     padded by them and takes the padding back from its own height. A phone held
+			     sideways (`side:`) has the same row in its column, where a second row stood half
+			     cut at the foot of the tools' 76px; there the padding is the edge alone, since the
+			     tools' own box would cut anything drawn above it. -->
+			<div
+				class="tool-row [display:contents] pocket:flex pocket:min-w-0 pocket:flex-[1_1_100%] pocket:items-center pocket:justify-center-safe pocket:gap-3 pocket:overflow-x-auto pocket:px-px pocket:py-2 pocket:-my-2 pocket:[scrollbar-width:none] pocket:*:shrink-0 side:flex side:min-w-0 side:flex-[1_1_100%] side:items-center side:justify-center-safe side:gap-2 side:overflow-x-auto side:p-px side:[scrollbar-width:none] side:*:shrink-0"
+			>
+				{#if view.you.sitting_out || view.you.sitting_out_next}
+					<button type="button" class="ui-btn small green" onclick={() => connection.sitIn()}>
+						I’m back
+					</button>
+				{:else}
+					<button type="button" class="ui-btn small" onclick={() => connection.sitOut()}>
+						<span>Sit out<span class="pocket:sr-only side:sr-only">&#32;next hand</span></span>
+					</button>
+					{#if isCashTable && !me.leaving}
+						<label
+							class={[
+								'ui-btn small sit-out-next-bb flex cursor-pointer items-center gap-2 px-3',
+								view.you.sit_out_next_bb && 'outline-2 outline-gold text-gold-light'
+							]}
+							data-sit-out-next-bb={view.you.sit_out_next_bb ? 'true' : 'false'}
+						>
+							<input
+								type="checkbox"
+								class="size-8 accent-gold"
+								checked={Boolean(view.you.sit_out_next_bb)}
+								disabled={!connection.connected}
+								onchange={(e) => connection.sitOutNextBb(e.currentTarget.checked)}
+							/>
+							<span class="side:sr-only">Sit out next BB</span><span
+								class="hidden side:inline"
+								aria-hidden="true"
+							>
+								Next BB
+							</span>
+						</label>
+					{/if}
 				{/if}
-			{/if}
-			{#if view.practice && opponents.length > 1}
+				{#if view.practice && opponents.length > 1}
+					<button
+						type="button"
+						class="ui-btn small"
+						aria-expanded={choosing}
+						aria-controls="opponents"
+						onclick={() => (choosing = !choosing)}
+					>
+						Opponent
+					</button>
+					{#if arriving}
+						<span class={note} role="status">{arriving.label} sits down after this hand</span>
+					{/if}
+					{#if opponentError}<span class="text-s text-red-light" role="alert">
+							{opponentError}
+						</span>{/if}
+				{/if}
 				<button
 					type="button"
 					class="ui-btn small"
-					aria-expanded={choosing}
-					aria-controls="opponents"
-					onclick={() => (choosing = !choosing)}
+					aria-expanded={reacting}
+					aria-controls="reactions"
+					onclick={() => (reacting = !reacting)}
 				>
-					Opponent
+					React
 				</button>
-				{#if arriving}
-					<span class={note} role="status">{arriving.label} sits down after this hand</span>
-				{/if}
-				{#if opponentError}<span class="text-s text-red-light" role="alert">
-						{opponentError}
-					</span>{/if}
-				{#if choosing}
-					<div
-						id="opponents"
-						class="opponents order-last flex flex-[1_1_100%] flex-wrap justify-center gap-3 tall:justify-start phone:justify-center"
-						role="group"
-						aria-label="Practice opponent"
-					>
-						{#each opponents as option (option.kind)}
-							<button
-								type="button"
-								class="ui-btn small"
-								aria-pressed={option.kind === (asked ?? opponent)}
-								disabled={!connection.connected || option.kind === (asked ?? opponent)}
-								onclick={() => playAgainst(option.kind)}
-							>
-								{option.label}
-							</button>
-						{/each}
-					</div>
-				{/if}
-			{/if}
-			<button
-				type="button"
-				class="ui-btn small"
-				aria-expanded={reacting}
-				aria-controls="reactions"
-				onclick={() => (reacting = !reacting)}
-			>
-				React
-			</button>
-			<!-- React stands beside the first button, and the rebuy after them: where the row is
+				<!-- React stands beside the first button, and the rebuy after them: where the row is
 			     too narrow for all three, the amount and its button wrap together. The rows a
 			     button opens come last, whatever opened them. -->
-			{#if rebuyRoom > 0 && !me.leaving && isCashTable}
-				<form
-					class="rebuy flex items-center gap-3"
-					onsubmit={(e) => {
-						e.preventDefault();
-						connection.rebuy(Math.floor(rebuyAmount));
-					}}
-				>
-					<label>
-						<span class="sr-only">Rebuy amount</span>
-						<input
-							class="ui-field w-60 text-right phone:min-h-20 phone:w-42"
-							type="number"
-							inputmode="numeric"
-							min="1"
-							max={Math.max(1, maxRebuy)}
-							step="1"
-							bind:value={rebuyAmount}
-						/>
-					</label>
-					<button
-						type="submit"
-						class="ui-btn small"
-						disabled={maxRebuy <= 0 || !connection.connected}
+				{#if rebuyRoom > 0 && !me.leaving && isCashTable}
+					<form
+						class="rebuy flex items-center gap-3"
+						onsubmit={(e) => {
+							e.preventDefault();
+							connection.rebuy(Math.floor(rebuyAmount));
+						}}
 					>
-						Rebuy
+						<label>
+							<span class="sr-only">Rebuy amount</span>
+							<input
+								class="ui-field w-60 text-right phone:min-h-20 phone:w-42"
+								type="number"
+								inputmode="numeric"
+								min="1"
+								max={Math.max(1, maxRebuy)}
+								step="1"
+								bind:value={rebuyAmount}
+							/>
+						</label>
+						<button
+							type="submit"
+							class="ui-btn small"
+							disabled={maxRebuy <= 0 || !connection.connected}
+						>
+							Rebuy
+						</button>
+					</form>
+				{/if}
+				{#if isCashTable && !me.leaving}
+					<button
+						type="button"
+						class={[
+							'ui-btn small auto-rebuy-open',
+							autoRebuyTag && 'outline-2 outline-gold text-gold-light'
+						]}
+						aria-expanded={autoRebuyOpen}
+						aria-controls="auto-rebuy-panel"
+						data-auto-rebuy-mode={view.you.auto_rebuy?.mode ?? 'off'}
+						onclick={toggleAutoRebuy}
+					>
+						Auto-top-up{#if autoRebuyTag}
+							· {autoRebuyTag}{/if}
 					</button>
-				</form>
-			{/if}
-			{#if isCashTable && !me.leaving}
-				<button
-					type="button"
-					class={[
-						'ui-btn small auto-rebuy-open',
-						autoRebuyTag && 'outline-2 outline-gold text-gold-light'
-					]}
-					aria-expanded={autoRebuyOpen}
-					aria-controls="auto-rebuy-panel"
-					data-auto-rebuy-mode={view.you.auto_rebuy?.mode ?? 'off'}
-					onclick={toggleAutoRebuy}
+				{/if}
+				{#if pendingRebuyText(view)}
+					<span class={note}>{pendingRebuyText(view)}</span>
+				{/if}
+			</div>
+			<!-- The rows a button opens, each the tools' full width, under the buttons. -->
+			{#if view.practice && opponents.length > 1 && choosing}
+				<div
+					id="opponents"
+					class="opponents order-last flex flex-[1_1_100%] flex-wrap justify-center gap-3 tall:justify-start phone:justify-center"
+					role="group"
+					aria-label="Practice opponent"
 				>
-					Auto-top-up{#if autoRebuyTag}
-						· {autoRebuyTag}{/if}
-				</button>
-			{/if}
-			{#if pendingRebuyText(view)}
-				<span class={note}>{pendingRebuyText(view)}</span>
+					{#each opponents as option (option.kind)}
+						<button
+							type="button"
+							class="ui-btn small"
+							aria-pressed={option.kind === (asked ?? opponent)}
+							disabled={!connection.connected || option.kind === (asked ?? opponent)}
+							onclick={() => playAgainst(option.kind)}
+						>
+							{option.label}
+						</button>
+					{/each}
+				</div>
 			{/if}
 			{#if isCashTable && !me.leaving && autoRebuyOpen}
 				<form
@@ -2877,7 +2896,7 @@
 			{#if reacting}
 				<div
 					id="reactions"
-					class="reactions order-last flex flex-[1_1_100%] flex-wrap justify-center gap-3 tall:justify-start phone:justify-center pocket:flex-nowrap pocket:justify-start pocket:overflow-x-auto"
+					class="reactions order-last flex flex-[1_1_100%] flex-wrap justify-center gap-3 tall:justify-start phone:justify-center pocket:flex-nowrap pocket:justify-start pocket:overflow-x-auto pocket:px-px pocket:py-2 pocket:-my-2 pocket:[scrollbar-width:none]"
 					role="group"
 					aria-label="Reactions"
 				>

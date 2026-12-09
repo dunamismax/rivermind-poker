@@ -4,9 +4,10 @@
 
 # RiverMind Poker
 
-**Free no-limit Texas hold’em against honest poker bots and anonymous people,
-for play money only. Nothing to install, no sign-up, and chips that can never
-be bought, sold or cashed out.**
+**Free no-limit Texas hold’em against honest poker bots and other people, for
+play money only: cash tables, tournaments, home games and a built-in strategy
+trainer. Nothing to install, no sign-up needed, and chips that can never be
+bought, sold or cashed out.**
 
 ## [Play at rivermindpoker.com &rarr;](https://rivermindpoker.com)
 
@@ -15,14 +16,14 @@ be bought, sold or cashed out.**
 [The bots](https://rivermindpoker.com/bots) &middot;
 [Fair dealing](https://rivermindpoker.com/fairness)
 
-Free &middot; Open source &middot; No sign-up &middot; Play money only &middot; No ads or third-party trackers
+Free &middot; Open source &middot; No sign-up needed &middot; Play money only &middot; No ads or third-party trackers
 
 [![Test](https://github.com/dunamismax/rivermind-poker/actions/workflows/test.yml/badge.svg)](https://github.com/dunamismax/rivermind-poker/actions/workflows/test.yml)
 
 <br>
 
 <a href="https://rivermindpoker.com">
-  <img src="docs/screenshots/table.png" alt="A six-seat RiverMind Poker table on the flop: five labelled bots still in the hand, the board showing a queen, a five and an ace, the player holding ace-king, and Check and Bet buttons beside the hand log." width="900">
+  <img src="docs/screenshots/table.png" alt="A six-seat RiverMind Poker table on the flop: five labelled bots still in the hand, the board showing an eight, a two and an ace, the player holding ace-eight for two pair, and bet sizes, Check and Bet beside the seat tools and the hand log." width="900">
 </a>
 
 </div>
@@ -30,35 +31,52 @@ Free &middot; Open source &middot; No sign-up &middot; Play money only &middot; 
 ## The game
 
 **[rivermindpoker.com](https://rivermindpoker.com) is no-limit Texas hold’em
-at tables of 2 to 9 seats**, in a desktop or phone browser. You sit down as an
-anonymous guest with a wallet of play chips and play against other people,
-labelled bots, or both.
+at tables of 2 to 9 seats**, in a desktop or phone browser. You sit down at
+once as an anonymous guest with a wallet of play chips and play against other
+people, labelled bots, or both.
 
-- **Play in one click.** “Practice vs bots” deals a heads-up hand at once, at
-  any balance, without touching your wallet. “Start a table” lets you choose
-  the seats, the bots, the blinds and the buy-in.
+- **Play in one click.** “Practice vs bots” deals a hand at once at 2, 6 or 9
+  seats and 20 to 200 big blinds deep, at any balance, without touching your
+  wallet. “Start a table” lets you choose the seats, the bots, the blinds, the
+  antes and the buy-in.
 - **Find a game, or bring your own.** The lobby lists open tables, with quick
-  seat and waitlists. A private table is not listed: you send its invite link,
-  and bots keep the seats warm until your friends come.
+  seat, filters and waitlists, and you can play up to four tables at once. A
+  private table is not listed: you send its invite link, bots keep the seats
+  warm until your friends come, and as host you can pause the game, add or
+  remove bots, and offer Run It Twice and rabbit hunting.
+- **Tournaments.** Sit & Gos and multi-table tournaments for play chips, with
+  an always-visible clock and standings, knockout bounties, late registration,
+  re-entry and add-ons, scheduled starts, and bots that play the bubble by ICM.
 - **Talk at the table.** People seated together can join live table voice. It
   is end-to-end encrypted, so the site relays sound it cannot hear, and
   nothing is recorded or stored.
-- **Review and train on any hand you played.** Step through finished hands
-  action by action, from “Your hands” or from the table without leaving your
-  seat, next to your stats (hands, net chips, VPIP, PFR and big blinds won per
-  100). In practice and replay, the built-in **Strategy Trainer** offers
-  blueprint coaching (“What would Hard do?”), focused spot drills, and
-  “Play it again from here” against Hard or `RiverMind Lifelike` (never active
-  at competitive tables).
+- **Review every hand you played.** Step through finished hands action by
+  action, from “Your hands” or from the table without leaving your seat.
+  Filter, bookmark, tag and annotate them, export them as hand histories, or
+  paste in a hand played elsewhere.
+- **See where your chips go.** Your stats and a graph of what play won, split
+  into showdown and non-showdown winnings and all-in EV, ten leak metrics and
+  a leak finder that links each leak to a drill. Leaderboards rank signed-in
+  players by what play won them, never by free chips.
+- **Train.** In practice and replay, the **Strategy Trainer** coaches each
+  decision (“What would Hard do?”), with a 13 × 13 range matrix, ten drill
+  packs with spaced repetition, and “Play it again from here” against Hard or
+  `RiverMind Lifelike`. It is never active at competitive tables.
 - **Bots that say what they are.** Every bot is labelled, and every claim
   about how well one plays links to a published, reproducible evaluation.
 - **Fair dealing.** The server owns the deck and shuffles it with the
   operating system’s cryptographic randomness. Your browser is sent your own
-  cards and the board, never anyone else’s.
+  cards and the board, never anyone else’s, and every hand’s deal can be
+  checked afterwards against a commitment shown at the table.
+- **Friends and clubs, if you want them.** Signing in with Google is optional.
+  It adds a username, friends you can invite to your table, and invite-only
+  home-game clubs with their own tables, tournaments and season standings.
 - **Safe by default.** No free-text chat, only preset reactions, and you can
-  mute, block or report anyone at your table.
+  mute, block or report anyone at your table. Private notes and colour tags on
+  other players are yours alone.
 - **Made to be comfortable.** Keyboard shortcuts (`F` folds, `C` checks or
   calls, `R` raises, `1` to `5` pick a bet size), acting ahead of your turn,
+  amounts in chips or big blinds, four felts, two- or four-colour decks,
   settings for motion and sound, automated WCAG 2.2 AA accessibility checks,
   and tables that survive a reload, a dropped connection and a server restart,
   mid-hand included.
@@ -67,21 +85,35 @@ labelled bots, or both.
   <tr>
     <td width="50%">
       <a href="https://rivermindpoker.com">
-        <img src="docs/screenshots/lobby.png" alt="The lobby: Start a table, Play with a friend and Practice vs bots, the guest's play chips, and a list of open tables with Sit down and Watch buttons.">
+        <img src="docs/screenshots/lobby.png" alt="The lobby: Start a table, Play with a friend and Practice vs bots with its seats and stack depth, the guest's play chips and daily bonus, the tournaments, and the list of open tables.">
       </a>
-      <p align="center"><sub>The lobby: practice in one click, or pick a table</sub></p>
+      <p align="center"><sub>The lobby: practice in one click, or pick a table or a tournament</sub></p>
     </td>
     <td width="50%">
       <a href="https://rivermindpoker.com/hands">
-        <img src="docs/screenshots/replay.png" alt="Your hands: the guest's stats, and a finished hand opened at its result with the board, the hands shown at showdown and First, Back, Next and Last buttons.">
+        <img src="docs/screenshots/replay.png" alt="Your hands: the guest's stats, and a finished hand opened at its result with the board, the winning pair of jacks, and buttons to step through it street by street or decision by decision.">
       </a>
-      <p align="center"><sub>Your stats, and every hand you played, step by step</sub></p>
+      <p align="center"><sub>Every hand you played, step by step</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <a href="https://rivermindpoker.com/stats">
+        <img src="docs/screenshots/stats.png" alt="Your analytics: all-in EV, showdown and non-showdown winnings, a graph of what play won over twelve hands, ten leak metrics and the leak finder.">
+      </a>
+      <p align="center"><sub>Your results, your graph and your leaks</sub></p>
+    </td>
+    <td width="50%">
+      <a href="https://rivermindpoker.com">
+        <img src="docs/screenshots/tournament.png" alt="A twelve-player knockout tournament at its first hand: the level, the clock, the average stack and the player's place in the bar, and a bounty under every seat.">
+      </a>
+      <p align="center"><sub>Tournaments, with knockout bounties</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <a href="https://rivermindpoker.com/bots">
-        <img src="docs/screenshots/bots.png" alt="The bots page: how each bot plays, how RiverMind Hard was trained, and a table of its measured results with 95% intervals.">
+        <img src="docs/screenshots/bots.png" alt="The bots page: how RiverMind Hard's heads-up champion was measured, and a table of its results against each opponent with 95% intervals.">
       </a>
       <p align="center"><sub>The bots, with the measurements behind each claim</sub></p>
     </td>
@@ -96,16 +128,19 @@ labelled bots, or both.
 
 ## On the iPhone
 
-RiverMind Poker is also a native iPhone app, written in Swift and SwiftUI. It
-is one more client of the same server, so people in the app and people in any
-browser share every table, invite and voice room. It has no purchases, no ads
-and no third-party SDKs. Version 1.0.0 (build 14) is distributed through
-TestFlight only (no public App Store submission, D-34); [docs/ios.md](docs/ios.md)
-is its design.
+RiverMind Poker is also a native iPhone and iPad app, written in Swift and
+SwiftUI. It is one more client of the same server, so people in the app and
+people in any browser share every table, tournament, invite and voice room.
+Its table voice is native and end-to-end encrypted like the site’s, and goes
+on with the screen locked; an optional Live Activity shows your turn on the lock
+screen.
+It has no purchases, no ads and no third-party SDKs. Version 1.0.0 (build 23)
+is distributed through TestFlight only (no public App Store submission, D-34);
+[docs/ios.md](docs/ios.md) is its design.
 
 <table>
   <tr>
-    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-lobby.png" alt="The iPhone app's lobby: Start a table, Play with a friend, Practice vs bots and the guest's play chips."></a></td>
+    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-lobby.png" alt="The iPhone app's lobby: Start a table, Play with a friend, and Practice vs bots with its seats and stack depth."></a></td>
     <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-table.png" alt="A six-seat table in the iPhone app before the flop, with the player's cards, the pot and Fold, Call and Raise buttons."></a></td>
     <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-replay.png" alt="A finished hand in the iPhone app: its result, the board, each seat's outcome and the written hand history."></a></td>
     <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-fairness.png" alt="The iPhone app's rules and fair dealing screen, explaining how the cards are dealt."></a></td>
@@ -168,38 +203,49 @@ design, the card abstraction, training and evaluation.
 - **Bots are honest.** They are always labelled, never pose as people, and their strength claims come from published evaluations.
 - **The server decides.** It owns the deck, turn order, validation and payouts. Each browser sees only its own seat’s cards.
 - **Fair dealing.** Live tables shuffle with the operating system’s cryptographic randomness. Seeded generators are only for tests, training and evaluation. The site’s [fairness page](https://rivermindpoker.com/fairness) explains how dealing works.
-- **Guests, not accounts.** Players stay anonymous with a signed session cookie until at least 1.0.
+- **Guests first, accounts optional.** Anyone can play at once as an anonymous guest with a signed session cookie. Signing in with Google is optional, and only adds a username, friends, clubs and a place on the leaderboards.
 - **Voice the site cannot hear.** Table voice is end-to-end encrypted with no unencrypted fallback, and nothing is recorded, transcribed or stored.
 - **Self-hosted, with no third-party tracking.** No ads, no analytics services and no trackers.
+- **Measured, not assumed.** Engines and bots are checked against their references byte for byte, and every evaluation can be reproduced from its recorded inputs.
 
 ### What it is not
 
 - Not real-money gambling, and never will be.
-- No sign-in or user accounts before 1.0.
-- No free-text chat in 1.0, only preset reactions.
+- No account needed: signing in is optional, and a guest can always play.
+- No free-text chat, at tables or in clubs, only preset reactions.
 - No bot that pretends to be a person, and no strength claim without an evaluation behind it.
 
 ## Status and roadmap
 
-**Version 1.0.0 is live, with active post-1.0 bot R&D and a four-bot lineup (D-35).**
-The site at [rivermindpoker.com](https://rivermindpoker.com) and the native iPhone app
-(version 1.0.0, build 14 on TestFlight; no public App Store submission, D-34) run on the
-single clean 2D look (D-18, D-36) and serve coherent **RiverMind Easy**, coherent
-**RiverMind Medium**, **RiverMind Hard** (with heads-up real-time river search and
-in-memory safe session adaptation), **`RiverMind Lifelike`** (with six named cardroom
-personas), and the practice/replay **Strategy Trainer**.
+**Version 1.0.0 was released on 2026-12-03, and the site has kept growing
+since.** [rivermindpoker.com](https://rivermindpoker.com) and the native app
+(version 1.0.0, build 23 on TestFlight; no public App Store submission, D-34)
+run on one clean 2D look (D-18, D-36) and serve four trained bots, **RiverMind
+Easy**, **Medium**, **Hard** and **`RiverMind Lifelike`**, at 2 to 9 seats.
+Since 1.0 the site has gained optional accounts, leaderboards and analytics,
+friends and clubs, tournaments, home-game controls, multi-tabling, the hand
+history studio and the Strategy Trainer, and Hard now searches in real time
+heads-up and at nine seats.
 
-[BUILD.md](BUILD.md) tracks the active remaining bot training, multiway search promotion,
-and playtest work alongside the optional post-1.0 backlog, and
-[docs/roadmap.md](docs/roadmap.md) explains the architecture and phase order.
+[BUILD.md](BUILD.md) tracks what is left: the owner’s checks on real phones, a
+structured playtest, and the remaining bot research. [docs/roadmap.md](docs/roadmap.md)
+explains the architecture and the order of the phases, and
+[docs/rivermind-ai-technical-report.md](docs/rivermind-ai-technical-report.md)
+describes the AI in full.
 
 | Phase | What | Status |
 | --- | --- | --- |
-| 0–7 | Engine, SvelteKit/Node/PostgreSQL stack, E2E table voice, clean 2D look, native iOS TestFlight app, stats/settings/a11y/invites, hardening and `v1.0.0` release | Done (`v1.0.0` released 2026-12-03; iOS TestFlight-only, D-34) |
-| 8 | Table & iOS Essentials (rescoped, D-37): voluntary mucking (`P8.1`, Show/Muck in Web & iOS) and background native iOS E2E voice (`P8.2`) | Active (`P8.1` voluntary mucking, `P8.2` background native iOS voice) |
-| 9 | Pinnacle Hard & rebuilt blueprints (resumed, D-35/D-37): Rust core/trainer/mmap (`P9.3`), HU river search (`P9.12`), safe session adaptation (`P9.15`), potential-aware EMD & 200 bb v2 abstractions (`P9.13`), multiway depth-limited search (`P9.14`), ReBeL value network (`P9.6`), open research write-up (`P9.10`) | Active: `P9.1`–`P9.3c`, `P9.11`, `P9.12`, `P9.15` done; `P9.13` v2 runs, `P9.14` gate, `P9.6` & `P9.10` remaining |
-| 10 | Coherent Easy & Medium (`P10.2`), CC-BY-4.0 PHH human prior (`P10.1`), `RiverMind Lifelike` via `piKL` with cardroom personas (`P10.3`/`P10.4`), Strategy Trainer (`P10.6`), structured poker-player playtest loop (`P10.5`) | Active: `P10.1`, `P10.2`, `P10.3` core, `P10.4`, `P10.6` live; `P10.3` v2 re-eval & `P10.5` playtest iteration remaining |
-| 11 | Accounts (Google Auth), custom usernames, play-chip reloads, leaderboards, rich stats/graphs, friends & invites, push notifications, and play-money Sit-and-Go / MTT tournaments (`P11.1`–`P11.6`, D-37) | In progress: sign-in, reloads, leaderboards, stats, friends and Sit & Go tournaments are live; push notifications and multi-table tournaments to come (strictly D-1 play money only, Q-6 zero tracking) |
+| 0–7 | Engine, the SvelteKit, Node and PostgreSQL stack, end-to-end encrypted table voice, the clean 2D look, the native iPhone app, stats, settings, accessibility, invites, hardening and the `v1.0.0` release | Done (`v1.0.0`, 2026-12-03; the app on TestFlight only, D-34) |
+| 8 | Table and app essentials (D-37): voluntary mucking (Show or Muck), and native end-to-end encrypted voice in the app that goes on in the background | Built and live; background voice awaits the owner’s check on a real phone |
+| 9 | Pinnacle Hard and rebuilt blueprints (D-35): the Rust core, trainer and memory-mapped serving, heads-up river and turn search on a learned value network, safe session adaptation, the v2 abstractions and blueprints at 2, 6 and 9 seats, multiway search, and the technical report | Live: every v2 champion, heads-up turn and river search, nine-seat multiway search. Left: publishing the report outside the repository, and the head-to-head exit checks the six- and nine-seat models have not passed without the owner’s waiver |
+| 10 | Coherent Easy and Medium, a human prior from CC-BY-4.0 hand histories, `RiverMind Lifelike` with six cardroom personas, and the Strategy Trainer | Live; a structured playtest with poker players is left |
+| 11 | Optional Google accounts, usernames, play-chip reloads, leaderboards, stats and graphs, friends and invites, push notifications, and Sit & Go and multi-table tournaments (D-37; play money only, no tracking) | Live; sign-in in the app and push notifications await the owner’s check on a real phone |
+| 12 | Bug fixes, security hardening and operations: bounded resources, rate limits, structured logs and metrics | Done (2026-12-06) |
+| 13 | Table ergonomics, feel and multi-tabling: big-blind amounts, street-aware bet sizes, smarter pre-actions, sounds, felts and decks, sit out next big blind, auto-top-up, antes and 200 big blind tables | Done (2026-12-07) |
+| 14 | Home games, player notes and clubs: host controls, Run It Twice, rabbit hunting, private notes and tags, invite-only clubs | Done (2026-12-07) |
+| 15 | The hand history studio, deep leak analytics, and coaching on an exact postflop solver | Done (2026-12-07) |
+| 16 | The complete tournament experience (clock, bounties, lobby, late registration, re-entry, scheduled tournaments) and Live Activities in the app | Done (2026-12-07) |
+| 17 | All bots served from the Rust core, tournament play by ICM, and multi-street search | Done (2026-12-08) |
 
 ## How it works
 
@@ -209,10 +255,10 @@ and playtest work alongside the optional post-1.0 backlog, and
 | Styling | Tailwind CSS 4 on the site’s own theme, one look drawn in CSS and SVG |
 | Table server and API | TypeScript in the same Node server, with the `/ws` WebSocket on the same port |
 | Game engine | A TypeScript engine kept byte-identical to the Rust reference engine by differential tests |
-| Bots | Trained and evaluated offline in Rust, exported as serving bundles that Node reads and checks against the registry |
+| Bots | Trained and evaluated offline in Rust and served by the same Rust core, as a native addon to the Node server that maps each serving bundle from disk and checks it against the registry |
 | Database | PostgreSQL 18 with Drizzle ORM migrations |
 | Table voice | SFrame (RFC 9605) under MLS (RFC 9420) keys, relayed by a mediasoup service that cannot decrypt it |
-| iPhone app | Swift and SwiftUI on the same protocol, API and voice signalling as a browser |
+| iPhone app | Swift and SwiftUI on the same protocol, API and voice signalling as a browser, with native WebRTC voice |
 | Hosting | The owner’s server, with Caddy for HTTPS and systemd services |
 
 Hands follow the written [no-limit rules](docs/rules.md). The engines are pure:
@@ -225,13 +271,13 @@ can be replayed exactly. Table voice is described in
 ## Play locally
 
 The browser game is the no-limit game from the live site. Build the SvelteKit
-client once, with Node and pnpm as in
+client and the bots’ Rust addon once, with Node, pnpm and Rust as in
 [CONTRIBUTING.md](CONTRIBUTING.md#sveltekit-client), and start the Node server,
 which serves the pages, the API and the tables.
 
 ```sh
 cd web
-pnpm install --frozen-lockfile && pnpm build
+pnpm install --frozen-lockfile && pnpm build && pnpm native
 PORT=8000 ORIGIN=http://127.0.0.1:8000 RIVERMIND_API=1 pnpm start
 ```
 
@@ -253,13 +299,13 @@ rivermind-poker/
 ├── web/                    The site: SvelteKit app, its Node server and the TypeScript serving code
 │   ├── src/lib/nl/         The lobby and no-limit table UI
 │   ├── src/lib/engine/     Browser-safe cards and hand evaluator
-│   ├── src/lib/server/     Server-only code: engine, bots, tables, API, voice, Drizzle schema
+│   ├── src/lib/server/     Server-only code: engine, bot serving, tables, tournaments, API, voice, Drizzle schema
 │   ├── src/lib/voice/      Table voice in the browser: SFrame, the MLS group, signalling
 │   ├── server/             The Node server: SvelteKit's handler plus the /ws WebSocket
 │   ├── drizzle/            SQL migrations
 │   └── e2e/                Playwright tests
-├── crates/                 The Rust core: the reference engine, card tables, training, search, evaluation, bundles
-├── ios/                    The iPhone app: SwiftUI screens and the RiverMindKit package
+├── crates/                 The Rust core: the reference engine, card tables, training, search, evaluation, bundles, the Node addon
+├── ios/                    The iPhone app: SwiftUI screens, the RiverMindKit package, native voice and MLS
 ├── deploy/                 systemd units, the Caddy site, database setup and the update script
 ├── docs/                   Rules, bots, design, voice, the app, roadmap, evaluations and build history
 └── artifacts/              Generated card tables, checkpoints and bundles (ignored by Git)
@@ -299,6 +345,6 @@ Bug reports and ideas are welcome as issues on [GitHub](https://github.com/dunam
 
 RiverMind started with a copy of Keith Lee’s Pluribus-inspired repository, which builds on the Poker AI implementation by Leon Fedden, Colin Manko and contributors. These projects implement published research ideas independently. The hand evaluator derives from Will Drevo’s Deuces. [Starting source](https://github.com/keithlee96/pluribus-poker-AI/tree/73fb394b26623c897459ffa3e66d7a5cb47e9962) · [Original Poker AI project](https://github.com/fedden/poker_ai) · [Deuces](https://github.com/worldveil/deuces)
 
-On November 18, 2026, RiverMind introduced its own packaging, command-line entry point and training fixes. RiverMind Poker uses the same GNU General Public License, version 3 or later. The original project’s license file added an indemnification section to that license; it is kept, word for word, as a separate notice. The evaluator retains its MIT notice, the SFrame test vectors copied from RFC 9605 carry the IETF Trust’s, the MLS test-vector runners adapted from ts-mls carry its MIT notice, the voice code’s word list, BIP-39’s English one, carries python-mnemonic’s, and table voice’s noise suppression, RNNoise in WebAssembly through web-noise-suppressor, carries the MIT, Apache 2.0 and BSD notices of its three parts. The prototype's own code was removed at P7.6; its notice stays for what descends from it. The packages the site's pages and the app's voice page bundle (Svelte, mediasoup-client, ts-mls and what they import) are listed with their MIT and ISC notices in a file each client build writes and checks, served at `/third-party-notices.txt` and carried in the app; the server's own packages run only on the host and are not distributed. [GPL license](LICENSE) · [Poker AI additional terms](licenses/Poker-AI-additional-terms.txt) · [Deuces notice](licenses/Deuces.txt) · [RFC 9605 notice](licenses/RFC9605.txt) · [ts-mls notice](licenses/ts-mls.txt) · [python-mnemonic notice](licenses/python-mnemonic.txt) · [noise suppression notices](licenses/web-noise-suppressor.txt) · [bundled packages' notices](licenses/browser-packages.txt)
+On November 18, 2026, RiverMind introduced its own packaging, command-line entry point and training fixes. RiverMind Poker uses the same GNU General Public License, version 3 or later. The original project’s license file added an indemnification section to that license; it is kept, word for word, as a separate notice. The evaluator retains its MIT notice, the SFrame test vectors copied from RFC 9605 carry the IETF Trust’s, the MLS test-vector runners adapted from ts-mls carry its MIT notice, the voice code’s word list, BIP-39’s English one, carries python-mnemonic’s, and table voice’s noise suppression, RNNoise in WebAssembly through web-noise-suppressor, carries the MIT, Apache 2.0 and BSD notices of its three parts. The prototype's own code was removed at P7.6; its notice stays for what descends from it. The packages the site's pages and the app's voice page bundle (Svelte, mediasoup-client, ts-mls and what they import) are listed with their MIT and ISC notices in a file each client build writes and checks, served at `/third-party-notices.txt` and carried in the app; the server's own packages run only on the host and are not distributed. [GPL license](LICENSE) · [Poker AI additional terms](licenses/Poker-AI-additional-terms.txt) · [Deuces notice](licenses/Deuces.txt) · [RFC 9605 notice](licenses/RFC9605.txt) · [ts-mls notice](licenses/ts-mls.txt) · [python-mnemonic notice](licenses/python-mnemonic.txt) · [noise suppression notices](licenses/web-noise-suppressor.txt) · [bundled packages' notices](licenses/browser-packages.txt) · [the app's native voice notices](licenses/native-voice.txt) · [the Rust addon's crates](licenses/rust-crates.txt) · [FeltPrep solver engine notice](licenses/FeltPrep-MIT.txt) · [PHH dataset notice](licenses/PHH-dataset.txt)
 
 The site’s interface art is original to this project. Its deck is drawn after the code-drawn cards of the owner’s FeltPrep project, whose artwork is otherwise reserved; the owner contributes these card drawings to RiverMind under GPL-3.0-or-later. [Deck notice](licenses/FeltPrep-cards.txt)

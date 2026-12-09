@@ -487,7 +487,6 @@ struct NewTableSection: View {
             }
             .buttonStyle(.kit(.amber, wide: true))
             .accessibilityIdentifier("lobby.newTable")
-            .listRowBackground(Palette.deepSlate.color)
             Text(LobbyWords.setupNote)
                 .kitFont(Metrics.textS)
                 .foregroundStyle(Palette.mist.text)
@@ -499,7 +498,6 @@ struct NewTableSection: View {
             }
             .buttonStyle(.kit(wide: true))
             .accessibilityIdentifier("lobby.friend")
-            .listRowBackground(Palette.deepSlate.color)
             Text(LobbyWords.friendNote)
                 .kitFont(Metrics.textS)
                 .foregroundStyle(Palette.mist.text)
@@ -591,7 +589,6 @@ struct PracticeSection: View {
             .buttonStyle(.kit(.blue, wide: true))
             .disabled(model.busy != nil)
             .accessibilityIdentifier("lobby.practice")
-            .listRowBackground(Palette.deepSlate.color)
             Text(LobbyWords.practiceNote(stack: config.practiceStack))
                 .kitFont(Metrics.textS)
                 .foregroundStyle(Palette.mist.text)

@@ -188,7 +188,9 @@ test('always-visible tournament HUD, PKO seat bounties, /tournaments/[id] lobby,
 	await expect(hud.locator('[data-hud-clock]')).toContainText(/Next \d:\d\d/);
 	await expect(hud.locator('[data-hud-bba]')).toHaveText('BBA');
 	await expect(hud.locator('[data-hud-avg]')).toContainText(/Avg /);
-	await expect(hud.locator('[data-hud-rank]')).toContainText(/\d+ \/ 12/);
+	// Of those still in: the bots play on while the test reads, and on a slow runner one or
+	// two were out before it looked (CI's webkit-phone, 2026-12-08), so not always 12.
+	await expect(hud.locator('[data-hud-rank]')).toContainText(/\d+ \/ (?:[2-9]|1[0-2])\b/);
 	await expect(hud.locator('[data-hud-pko]')).toHaveText('PKO');
 
 	// Live per-seat PKO play-chip bounty badges appear on seats (P16.2).
@@ -216,9 +218,13 @@ test('always-visible tournament HUD, PKO seat bounties, /tournaments/[id] lobby,
 	await expect(schedule).toContainText('5-minute synchronized break after Level 4');
 	await expect(schedule).toContainText('150 BBA');
 
-	// Live chip-count leaderboard across all 12 remaining entrants with PKO bounties & Watch links.
+	// Live chip-count leaderboard across the remaining entrants (12 at the start, fewer once
+	// a bot is out) with PKO bounties & Watch links.
 	const leaderboard = detail.locator('[data-tournament-leaderboard]');
-	await expect(leaderboard.locator('[data-leaderboard-row]')).toHaveCount(12);
+	await expect(leaderboard.locator('[data-leaderboard-row]').first()).toBeVisible();
+	const remaining = await leaderboard.locator('[data-leaderboard-row]').count();
+	expect(remaining).toBeGreaterThanOrEqual(2);
+	expect(remaining).toBeLessThanOrEqual(12);
 	await expect(leaderboard).toContainText('KO 500');
 
 	// Play-chip Add-on works cleanly from the tournament lobby.

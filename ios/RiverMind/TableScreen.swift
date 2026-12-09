@@ -127,7 +127,9 @@ struct TableContent: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !wide { zone }
         }
-        .safeAreaInset(edge: .trailing, spacing: 8) {
+        // The spacing only beside a column: an inset with nothing in it still took its eight
+        // points from an upright table, which stood four points left of the screen's middle.
+        .safeAreaInset(edge: .trailing, spacing: wide ? 8 : 0) {
             if wide {
                 VStack(spacing: 0) {
                     if let multiTable, multiTable.pills.count > 1 {
@@ -1044,6 +1046,9 @@ struct TableZone: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.top, 6)
+                // Under the turn's panel they are not drawn: a row that scrolls showed a
+                // sliver of its last button past the panel's round corner.
+                .opacity(view.you.legal != nil && view.hand != nil && view.turn != nil ? 0 : 1)
                 if let legal = view.you.legal, let hand = view.hand, let turn = view.turn {
                     ActionPanelView(
                         legal: legal, hand: hand, turnSeq: turn.seq,
@@ -1110,7 +1115,7 @@ struct DockLine: View {
             let inBB = preferences.displayInBB
             ViewThatFits(in: .horizontal) {
                 preActionRow(options: options, bigBlind: bb, inBB: inBB)
-                ScrollView(.horizontal, showsIndicators: false) {
+                KitScrollRow {
                     preActionRow(options: options, bigBlind: bb, inBB: inBB)
                 }
             }
@@ -1214,7 +1219,7 @@ struct SeatTools: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             row
-            ScrollView(.horizontal, showsIndicators: false) {
+            KitScrollRow {
                 row
             }
         }

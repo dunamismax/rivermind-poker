@@ -29,7 +29,7 @@
 </script>
 
 <section
-	class="tournament-board ui-panel mt-8 px-8 pt-6 pb-8 lt-600:px-4"
+	class="tournament-board ui-panel px-8 pt-6 pb-8 lt-600:px-4"
 	aria-labelledby="tournament-board-title"
 >
 	<h2 id="tournament-board-title" class="text-l text-gold text-shadow-ink">Tournaments</h2>

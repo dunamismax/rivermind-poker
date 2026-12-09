@@ -100,6 +100,10 @@ public struct KitButtonFace<Label: View>: View {
                 color: state == .normal ? Shadows.elevation1.paint.color : .clear,
                 radius: Shadows.elevation1.radius, y: Shadows.elevation1.y)
             .contentShape(shape)
+            // In a list a row's separator starts under its first text, which for a button is
+            // its centred label: the line under “Start a table” began mid-row. It starts at
+            // the button's own edge, as under a row of text.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 }
 
@@ -132,6 +136,38 @@ extension ButtonStyle where Self == KitButtonStyle {
         -> KitButtonStyle
     {
         KitButtonStyle(kind, chosen: chosen, small: small, wide: wide)
+    }
+}
+
+// MARK: - Rows that scroll sideways
+
+/// A row that scrolls sideways where it is wider than its place. A scroll view cuts what it
+/// holds at its own frame, and the kit's buttons draw past theirs: the edge by a point, the
+/// shadow by three under it. In a scroll view exactly as tall as its buttons the top and
+/// bottom edges were cut off, and the first button's left edge with them (the table's seat
+/// tools, 2026-12-09). Here the scroll view reaches `bleed` points above and below the row,
+/// and the row is laid out as if it did not, so nothing around it moves. Sideways it keeps
+/// to its place, where a panel may cover it exactly (the turn's actions over the seat
+/// tools), with the row a point in from each end for the first and last edges.
+public struct KitScrollRow<Content: View>: View {
+    /// How far above and below the row the scroll view draws: the edge and all of `elevation1`.
+    public static var bleed: Double { 4 }
+    /// How far in from each end the row starts: a button's edge.
+    public static var edge: Double { 1 }
+
+    let content: Content
+
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    public var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            content
+                .padding(.vertical, Self.bleed)
+                .padding(.horizontal, Self.edge)
+        }
+        .padding(.vertical, -Self.bleed)
     }
 }
 

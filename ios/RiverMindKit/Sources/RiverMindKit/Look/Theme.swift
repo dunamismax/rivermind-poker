@@ -59,8 +59,8 @@ public enum DeckColors: String, CaseIterable, Sendable, Hashable, Codable {
 
     public var title: String {
         switch self {
-        case .twoColor: "2-color"
-        case .fourColor: "4-color"
+        case .twoColor: "Two-colour"
+        case .fourColor: "Four-colour"
         }
     }
 

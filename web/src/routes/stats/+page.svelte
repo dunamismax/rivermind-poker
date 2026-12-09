@@ -195,7 +195,7 @@
 
 <main class="page mx-auto grid max-w-[900px] gap-8 p-8 text-mist lt-600:p-4">
 	<section class="intro {panel}">
-		<h2 class={heading}>{ANALYTICS_TITLE}</h2>
+		<h2 class="mb-4 text-l text-gold text-shadow-ink">{ANALYTICS_TITLE}</h2>
 		<p>{ANALYTICS_NOTE}{practice ? ` ${practice}` : ''}</p>
 		<form
 			class="analytics-filters mt-5 grid grid-cols-4 gap-3 lt-600:grid-cols-2"

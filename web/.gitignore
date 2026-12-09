@@ -24,6 +24,7 @@ vite.config.ts.timestamp-*
 # Playwright
 test-results
 test-results-visual
+test-results-readme
 playwright-report
 test-results-voice
 test-results-voice-app

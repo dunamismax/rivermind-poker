@@ -159,7 +159,7 @@ struct AnalyticsView: View {
                                 .kitFont(Metrics.textXS)
                                 .foregroundStyle(Palette.mist.text)
                             if !leak.recommendedDrills.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
+                                KitScrollRow {
                                     HStack(spacing: 6) {
                                         ForEach(leak.recommendedDrills, id: \.self) { drillID in
                                             Button {

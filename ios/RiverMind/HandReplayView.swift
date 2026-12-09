@@ -207,6 +207,10 @@ struct HandReplayView: View {
                     }
                 }
                 .buttonStyle(.kit(chosen: isCurrent, small: true, wide: true))
+                // “Showdown” is twice the others' length: in a fifth of the row its label
+                // shrank beside theirs. It takes its own width and the four share the rest.
+                .fixedSize(horizontal: target.id == .showdown, vertical: false)
+                .layoutPriority(target.id == .showdown ? 1 : 0)
                 .disabled(target.stepIndex == nil)
                 .accessibilityIdentifier("replay.jump.\(target.id.rawValue)")
             }
@@ -467,18 +471,18 @@ struct HandReplayView: View {
                         .accessibilityIdentifier("replay.seatStack.\(seat.seat)")
                 }
                 HStack(spacing: 4) {
-                    if seat.kind == .bot { Tag(text: "Bot", colour: Palette.ink, ink: Palette.violetLight) }
+                    if seat.kind == .bot { Tag(text: "Bot", colour: Palette.deepSlate, ink: Palette.violetLight) }
                     if seat.you { Tag(text: "You", colour: Palette.gold, ink: Palette.ink) }
                     if let tag = seatNote?.tag {
                         Tag(text: tag.label, colour: tag.deepColor, ink: tag.ink)
                     }
-                    if detail.button == seat.seat { Tag(text: "Button", colour: Palette.ink, ink: Palette.violetLight) }
+                    if detail.button == seat.seat { Tag(text: "Button", colour: Palette.deepSlate, ink: Palette.violetLight) }
                     if seat.folded {
-                        Tag(text: "Folded", colour: Palette.ink, ink: Palette.paperShade)
+                        Tag(text: "Folded", colour: Palette.deepSlate, ink: Palette.paperShade)
                     } else if seat.allIn {
-                        Tag(text: "All-in", colour: Palette.ink, ink: Palette.paperShade)
+                        Tag(text: "All-in", colour: Palette.deepSlate, ink: Palette.paperShade)
                     } else if seat.mucked {
-                        Tag(text: "Mucked", colour: Palette.ink, ink: Palette.paperShade)
+                        Tag(text: "Mucked", colour: Palette.deepSlate, ink: Palette.paperShade)
                     }
                 }
             }

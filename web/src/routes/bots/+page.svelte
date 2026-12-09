@@ -519,8 +519,8 @@
 								? 'The strategy this site serves'
 								: 'The strategy as it will be served'}
 					</h4>
-					<div class="overflow-x-auto">
-						<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
+					<div class="ui-inset overflow-x-auto">
+						<table class="w-full border-collapse text-s ge-600:table-fixed">
 							<caption class="sr-only">
 								Results of {champion.name}, {evaluation.candidate === 'bundle'
 									? 'as served'
@@ -601,8 +601,8 @@
 							way of playing was measured on its own:
 						{/if}
 					</p>
-					<div class="mt-5 overflow-x-auto">
-						<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
+					<div class="ui-inset mt-5 overflow-x-auto">
+						<table class="w-full border-collapse text-s ge-600:table-fixed">
 							<caption class="sr-only">Results of {champion.name} with real-time search</caption>
 							<thead class="text-gold-light">
 								<tr>
@@ -728,8 +728,8 @@
 					<p class="mt-5">
 						It sits strictly between RiverMind Easy and RiverMind Hard in duplicate matches:
 					</p>
-					<div class="mt-5 overflow-x-auto">
-						<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
+					<div class="ui-inset mt-5 overflow-x-auto">
+						<table class="w-full border-collapse text-s ge-600:table-fixed">
 							<caption class="sr-only">
 								Results of RiverMind Medium made from {champion.name}
 							</caption>
@@ -801,8 +801,8 @@
 				<p class={i > 0 ? 'mt-5' : ''}>{paragraph}</p>
 			{/each}
 			<h4 class="mt-8 mb-3 text-paper">Published evaluation (τ = 0.50, 100 bb)</h4>
-			<div class="overflow-x-auto">
-				<table class="ui-inset w-full border-collapse text-s ge-600:table-fixed">
+			<div class="ui-inset overflow-x-auto">
+				<table class="w-full border-collapse text-s ge-600:table-fixed">
 					<caption class="sr-only">Results of RiverMind Lifelike at τ = 0.50, 100 bb</caption>
 					<thead class="text-gold-light">
 						<tr>

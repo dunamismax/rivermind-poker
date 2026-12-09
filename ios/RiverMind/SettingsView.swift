@@ -68,7 +68,7 @@ struct SettingsView: View {
                     Text("Felt")
                 }
                 Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    KitScrollRow {
                         HStack(spacing: 10) {
                             Button {
                                 preferences.avatarIndex = nil

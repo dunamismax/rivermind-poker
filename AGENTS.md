@@ -226,9 +226,10 @@ deploy/                          systemd units (web, voice), Caddy site, setup-d
                                  (fix-forward deploy with release candidates), smoke.sh (the site's smoke check),
                                  ci-status.mjs (has CI passed a commit?; its tests are ci-status.test.mjs)
 docs/                            rules, bots, design, roadmap, ios, voice, evaluations/, build-history
-  screenshots/                   the README's screenshots: the site's are captures of e2e/visual/server.ts in Chromium
-                                 at 1.5 device pixels (the table at 1440 x 900, the rest at 1280 x 1050), the app's
-                                 half-size copies of ios/AppStore/screenshots; remake them after a change to the look
+  screenshots/                   the README's screenshots: the site's are written by `pnpm readme:shots`
+                                 (web/e2e/visual/readme.shots.ts: the seeded test sites in Chromium at 1.5 device
+                                 pixels, the tables at 1440 x 790, the pages at 1280 x 1050), the app's are half-size
+                                 copies of ios/AppStore/screenshots; remake them after a change to the look
 artifacts/                       ignored: tables/, blueprints/, bundles/, fuzz/, rm06/
 ```
 
@@ -329,7 +330,7 @@ pnpm e2e:live   # against https://rivermindpoker.com (or LIVE_URL)
 
 The journey tests (`journey.e2e.ts`) share one database-backed server and empty `RIVERMIND_TEST_DATABASE_URL` when the run starts, so never run `pnpm e2e` beside `pnpm test` with that variable set; without it they are skipped locally, and the session's gate must include them.
 
-`pnpm visual` and `pnpm visual:compare` capture fixed scenes and compare two commits pixel for pixel; run them for any change to styles or markup ([CONTRIBUTING.md](CONTRIBUTING.md#comparing-screenshots-p4b2)).
+`pnpm visual` and `pnpm visual:compare` capture fixed scenes and compare two commits pixel for pixel; run them for any change to styles or markup ([CONTRIBUTING.md](CONTRIBUTING.md#comparing-screenshots-p4b2)). `pnpm readme:shots` retakes the README's pictures of the site into `docs/screenshots/` from the same seeded site (and the tournament's from `e2e/seeded-server.ts`, whose clock runs); look at each before committing it.
 
 `pnpm voice:check` runs SFrame's test vectors and a WebRTC call through the encoded-transform worker in all three browsers, on a page it builds and serves itself under the site's CSP (P4C.2), and puts people in each browser in a table's voice room on the voice service, which it starts from the source on 127.0.0.1:4392 (P4C.4; `VOICE_REMOTE=1` starts none and uses whatever answers there, such as ubuntu-vm's through an SSH tunnel). CI runs it; run it in the session's gate before pushing a change under `web/src/lib/voice/` or `web/voice/`, on a Mac, because CI's Linux WebKit cannot run the call. It has its own `test-results-voice-check`. `scripts/voice-check-linux.sh` runs the same checks in Playwright's Linux browsers in Docker, as CI will, without a push: use it for a change to the checks themselves or to how audio is judged, since the Linux engines differ ([CONTRIBUTING.md](CONTRIBUTING.md#frame-encryption-p4c2)).
 

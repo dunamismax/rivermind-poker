@@ -114,7 +114,7 @@ struct HandsView: View {
     }
 
     private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        KitScrollRow {
             HStack(spacing: 8) {
                 let count = model.filters.activeCount
                 Button {
@@ -239,7 +239,7 @@ struct HandFiltersSheet: View {
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("hands.filter.tag")
 
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    KitScrollRow {
                         HStack(spacing: 6) {
                             ForEach(HandStudio.presetTags, id: \.self) { preset in
                                 let active = draft.tag.caseInsensitiveCompare(preset) == .orderedSame
@@ -694,7 +694,7 @@ struct BookmarkEditorSheet: View {
                         .accessibilityIdentifier("bookmark.addTag")
                     }
                     if !tags.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        KitScrollRow {
                             HStack(spacing: 6) {
                                 ForEach(tags, id: \.self) { tag in
                                     Button {
