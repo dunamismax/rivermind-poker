@@ -22,6 +22,13 @@
 		SIMPLE_BOTS
 	} from '#lib/nl/content.ts';
 	import { winRate } from '#lib/nl/faces.ts';
+	import {
+		LIFELIKE_EVAL,
+		LIFELIKE_EVAL_SEED,
+		LIFELIKE_HUMAN_LIKENESS,
+		LIFELIKE_SESSION_READS,
+		lifelikeNllCut
+	} from '#lib/nl/lifelike-eval.ts';
 
 	const REPOSITORY = `${SOURCE}/docs`;
 	const OPPONENTS: Record<string, string> = {
@@ -396,6 +403,22 @@
 				: row.opponent === 'hard'
 					? `RiverMind Hard${row.name ? ` (${row.name})` : ''}`
 					: (OPPONENTS[row.opponent] ?? row.opponent);
+
+	/** RiverMind Lifelike's published matchups (`lifelike-eval.ts`), each with the name the page gives its opponent. */
+	const LIFELIKE_OPPONENTS: Record<string, string> = {
+		...OPPONENTS,
+		medium: 'RiverMind Medium'
+	};
+	const lifelike = LIFELIKE_EVAL.map((format) => ({
+		...format,
+		rows: format.results.map((row) => ({
+			...row,
+			name:
+				row.opponent === 'hard'
+					? `RiverMind Hard’s model alone (${format.model})`
+					: (LIFELIKE_OPPONENTS[row.opponent] ?? row.opponent)
+		}))
+	}));
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
@@ -801,80 +824,73 @@
 				<p class={i > 0 ? 'mt-5' : ''}>{paragraph}</p>
 			{/each}
 			<h4 class="mt-8 mb-3 text-paper">Published evaluation (τ = 0.50, 100 bb)</h4>
-			<div class="ui-inset overflow-x-auto">
-				<table class="w-full border-collapse text-s ge-600:table-fixed">
-					<caption class="sr-only">Results of RiverMind Lifelike at τ = 0.50, 100 bb</caption>
-					<thead class="text-gold-light">
-						<tr>
-							<th scope="col" class={cell}>Format &amp; opponent</th>
-							<th scope="col" class="{wide} {narrow}">Hands</th>
-							<th scope="col" class="{number} {middle}">Won per 100</th>
-							<th scope="col" class="{interval} {broad}">95% interval</th>
-						</tr>
-					</thead>
-					<tbody>
-						<tr class="text-paper">
-							<th scope="row" class="{cell} font-[400]">
-								Heads-up vs RiverMind Easy
-								<span class="block text-haze">100 bb</span>
-							</th>
-							<td class={wide}>3,000</td>
-							<td class={number}>+83.7</td>
-							<td class={interval}>+38.4 to +129.1</td>
-						</tr>
-						<tr>
-							<th scope="row" class="{cell} font-[400]">
-								Heads-up vs Calling bot
-								<span class="block text-haze">100 bb</span>
-							</th>
-							<td class={wide}>3,000</td>
-							<td class={number}>+215.5</td>
-							<td class={interval}>+133.1 to +297.9</td>
-						</tr>
-						<tr>
-							<th scope="row" class="{cell} font-[400]">
-								Heads-up vs Shove probe (with session reads)
-								<span class="block text-haze">100 bb</span>
-							</th>
-							<td class={wide}>3,000</td>
-							<td class={number}>+305.3</td>
-							<td class={interval}>+139.4 to +471.2</td>
-						</tr>
-						<tr class="text-paper">
-							<th scope="row" class="{cell} font-[400]">
-								6-max vs RiverMind Easy
-								<span class="block text-haze">100 bb</span>
-							</th>
-							<td class={wide}>3,600</td>
-							<td class={number}>+37.9</td>
-							<td class={interval}>+12.1 to +63.7</td>
-						</tr>
-						<tr>
-							<th scope="row" class="{cell} font-[400]">
-								6-max vs Calling bot
-								<span class="block text-haze">100 bb</span>
-							</th>
-							<td class={wide}>3,600</td>
-							<td class={number}>+411.8</td>
-							<td class={interval}>+175.0 to +648.6</td>
-						</tr>
-						<tr>
-							<th scope="row" class="{cell} font-[400]">
-								9-max vs Calling bot
-								<span class="block text-haze">100 bb</span>
-							</th>
-							<td class={wide}>3,600</td>
-							<td class={number}>+916.4</td>
-							<td class={interval}>+640.2 to +1192.6</td>
-						</tr>
-					</tbody>
-				</table>
-			</div>
+			<p>
+				Lifelike was measured on the models this site serves, in duplicate matches as RiverMind Hard
+				was: every deal is played once from each seat against a table of one opponent, at blinds of
+				50 and 100 with 100 big blinds each.
+			</p>
+			{#each lifelike as format (format.format)}
+				<h5 class="mt-6 mb-3 text-paper-shade">
+					{format.title}, on <code>{format.model}</code>
+				</h5>
+				<div class="ui-inset overflow-x-auto" data-lifelike={format.format}>
+					<table class="w-full border-collapse text-s ge-600:table-fixed">
+						<caption class="sr-only">
+							Results of RiverMind Lifelike at τ = 0.50, {format.title}, 100 bb
+						</caption>
+						<thead class="text-gold-light">
+							<tr>
+								<th scope="col" class={cell}>Against, and stacks</th>
+								<th scope="col" class="{wide} {narrow}">Hands</th>
+								<th scope="col" class="{number} {middle}">Won per 100</th>
+								<th scope="col" class="{interval} {broad}">95% interval</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each format.rows as row (row.opponent)}
+								<tr class={row.opponent === 'heuristic' ? 'text-paper' : ''}>
+									<th scope="row" class="{cell} font-[400]">
+										{row.name}
+										<span class="block text-haze">100 bb</span>
+									</th>
+									<td class={wide}>{row.hands.toLocaleString('en-US')}</td>
+									<td class={number}>{winRate(row.bb_per_100)}</td>
+									<td class={interval}>{winRate(row.ci95[0])} to {winRate(row.ci95[1])}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				<p class="mt-3 text-s text-haze">
+					{format.deals.toLocaleString('en-US')} deals a matchup, each played from {format.seats ===
+					2
+						? 'both seats'
+						: `all ${format.seats} seats against ${format.seats - 1} copies of its opponent`}
+					({(format.deals * format.seats).toLocaleString('en-US')} hands), seed {LIFELIKE_EVAL_SEED}.
+				</p>
+			{/each}
+			<p class="mt-5">
+				“RiverMind Hard’s model alone” is the model Lifelike is built on, playing by itself: no
+				real-time search and no session reads. The RiverMind Hard you meet at heads-up and seven- to
+				nine-seat tables also searches, and was not the opponent here. These numbers, like the
+				others on this page, say how it does against these bots and nothing about how it does
+				against you.
+			</p>
+			<p class="mt-5">
+				With its session reads on, heads-up against the Shove probe, it won
+				{winRate(LIFELIKE_SESSION_READS.bb_per_100)} big blinds per 100 hands over
+				{LIFELIKE_SESSION_READS.hands.toLocaleString('en-US')} hands (95% interval
+				{winRate(LIFELIKE_SESSION_READS.ci95[0])} to {winRate(LIFELIKE_SESSION_READS.ci95[1])}).
+			</p>
 			<p class="mt-3 text-s text-haze">
-				On strictly held-out PHH human decisions (19,619 decisions across 5 unseen players), τ =
-				0.50 cuts negative log-likelihood by 64.4% over the pure blueprint (1.95 → 0.70 nats, 81.1%
-				top-1 accuracy, 0.00% deep open-shoves across 2, 6 and 9 seats) with 0.00 bb/100 Phase-2
-				loss on the adversarial trap-switcher test.
+				On held-out human decisions ({LIFELIKE_HUMAN_LIKENESS.decisions.toLocaleString('en-US')}
+				decisions by {LIFELIKE_HUMAN_LIKENESS.players} players no prior saw), τ = 0.50 cuts the negative
+				log-likelihood by {lifelikeNllCut().toFixed(1)}% against the blueprints alone ({LIFELIKE_HUMAN_LIKENESS.blueprint_nll.toFixed(
+					2
+				)} → {LIFELIKE_HUMAN_LIKENESS.nll.toFixed(2)} nats) and names the action the person took {LIFELIKE_HUMAN_LIKENESS.top1_pct.toFixed(
+					1
+				)}% of the time, with no deep open-shoves at 2, 6 or 9 seats and no loss in the second phase
+				of the trap-switcher test.
 				<a class="text-gold-light" href="{SOURCE}/{LIFELIKE_REPORT_PATH}" rel="noreferrer external">
 					The full Lifelike report
 				</a>

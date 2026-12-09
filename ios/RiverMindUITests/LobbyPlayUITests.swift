@@ -70,16 +70,47 @@ final class LobbyPlayUITests: XCTestCase {
         leaveTheTable(app)
     }
 
-    /// P6A.1: “Start a table” is the lobby's first button, practice under it. P6.7a: “Play
-    /// with a friend” opens the same form made private, and the table offers its link at once.
-    func testStartATableComesFirstAndAFriendTableOffersItsLink() throws {
+    /// “Play now” is the lobby's first button: one tap to a seat at a real table, with the
+    /// wallet's chips, at an open table or a new one with bots.
+    func testPlayNowIsOneTapToASeat() throws {
         let app = try launch()
-        let start = app.buttons["lobby.newTable"]
+        let play = app.buttons["lobby.playNow"]
+        XCTAssertTrue(play.waitForExistence(timeout: UIWait.sheet))
+        XCTAssertTrue(play.isHittable)
+        play.tap()
+
+        XCTAssertTrue(element(app, "table.screen").waitForExistence(timeout: UIWait.screen))
+        let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Your seat: "))
+            .firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: UIWait.screen))
+        // A table for the wallet's chips, not practice.
+        XCTAssertFalse(element(app, "table.stakes").label.hasSuffix("practice chips"), element(app, "table.stakes").label)
+        leaveTheTable(app)
+    }
+
+    /// The two one-tap buttons come first, then the screens for practice and tournaments,
+    /// then “Start a table” (P6A.1), all on the first screen. P6.7a: “Play with a friend”
+    /// opens the same form made private, and the table offers its link at once.
+    func testTheOneTapButtonsComeFirstAndAFriendTableOffersItsLink() throws {
+        let app = try launch()
+        let play = app.buttons["lobby.playNow"]
         let practice = app.buttons["lobby.practice"]
+        let more = element(app, "lobby.practiceMore")
+        let start = app.buttons["lobby.newTable"]
+        XCTAssertTrue(play.waitForExistence(timeout: UIWait.sheet))
+        XCTAssertTrue(practice.exists && more.exists && start.exists)
+        XCTAssertLessThan(play.frame.minY, practice.frame.minY)
+        XCTAssertLessThan(practice.frame.minY, more.frame.minY)
+        XCTAssertLessThan(more.frame.minY, start.frame.minY)
+        XCTAssertTrue(play.isHittable && practice.isHittable && start.isHittable, "all on the first screen")
+
+        // The practice choices have a screen of their own, with Easy at the chosen table.
+        more.tap()
+        XCTAssertTrue(element(app, "practice.ready").waitForExistence(timeout: UIWait.sheet))
+        XCTAssertTrue(app.buttons["lobby.practice.easy"].waitForExistence(timeout: UIWait.sheet))
+        XCTAssertTrue(element(app, "lobby.practice.seats").exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(start.waitForExistence(timeout: UIWait.sheet))
-        XCTAssertTrue(practice.exists)
-        XCTAssertLessThan(start.frame.minY, practice.frame.minY)
-        XCTAssertTrue(start.isHittable && practice.isHittable, "both on the first screen")
 
         let friend = app.buttons["lobby.friend"]
         reveal(friend, in: app)

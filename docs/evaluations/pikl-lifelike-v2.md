@@ -16,6 +16,7 @@ Method, metrics and the original v1 report are in [pikl-lifelike-pareto.md](pikl
 | 9-max | `9max-o1-e50-s0` over `6max-s1-s0-3600m` | native `9max-s2-s0-12000m` ([audit](9max-s2-s0-12000m-audit.md)) |
 | Raw JSON | [`pikl-lifelike-v1-control.json`](pikl-lifelike-v1-control.json) | [`pikl-lifelike-v2.json`](pikl-lifelike-v2.json) |
 | High-sample LBR (`tau = 0.50`) | [`pikl-lifelike-lbr-3k.json`](pikl-lifelike-lbr-3k.json) | [`pikl-lifelike-lbr-3k.json`](pikl-lifelike-lbr-3k.json) |
+| High-sample 100 bb matrix (`tau = 0.50`, section 3a) | | [`pikl-lifelike-v2-100bb.json`](pikl-lifelike-v2-100bb.json) |
 
 - Same prior (`artifacts/human-data/prior-v1/pi-human-v1.json`), held-out PHH split (`N = 19,619`, 5 unseen pros), seed `20261203`, and matrix sizes as the v1 control (`--pareto-deals 1000 --lbr-deals-hu 600 --lbr-deals-six 300 --matrix-hu 1500 --matrix-six 600 --matrix-nine 400`, `--threads 3` at `nice -n 19`: `460.3 s`).
 - **High-sample `tau = 0.50` LBR (`--lbr-only`):** `3,000` HU deals (`6,000` hands) and `1,500` 6-max deals (`9,000` hands) for both v1 and v2 on the exact same post-fix `pikl.rs` binary (`232.4 s` v1, `266.3 s` v2).
@@ -99,6 +100,30 @@ Heads-up 1,500 deals (3,000 hands) and 6-max 600 deals (3,600 hands) per cell; f
 | 9-max | 200 bb | +117.8 → +117.0 | +77.9 → **+130.9** | +49.0 → +16.3 | +965.8 → +21.2 | +961.5 → +909.0 |
 
 Lifelike beats Easy, Medium, Calling Station and Shover at 100 and 200 bb across 6-max and native 9-max (9-max 100 bb: `+83.0` vs Easy, `+53.5` vs Medium, `+474.3` vs Shover; 200 bb: `+117.0` vs Easy, `+130.9` vs Medium, `+909.0` vs Shover) and plays its own blueprint to a draw at every format and depth (every interval holds 0). Two honest 9-max caveats on native `9max-s2-s0-12000m` (`400` deals / `3,600` hands per cell, D-7): (1) against eight `CallingStation`s who all limp into 9-way pots, `9max-s2`'s merged graph relies on preflop iso-shoves that `pi_human` suppresses, trimming the Calling Station win rate to `+11.1 / +31.8 / +21.2` (CI > 0 at 100 bb, `−12.8..+34.9` at 40 bb, `−14.6..+57.0` at 200 bb) versus `9max-o1`'s `+267.9 / +916.4 / +965.8`; (2) at 40 bb 9-max, all five cells sit inside wide 400-deal intervals (`+17.7` vs Easy, `−3.5` vs Medium, `+71.2` vs Shover).
+
+## 3a. High-sample 100 bb matrix (`tau = 0.50`): the numbers the site publishes
+
+Section 3's cells are 3,000 to 3,600 hands each, which leaves intervals of about ±90 bb/100 heads-up: the lobby quoted heads-up against Easy as `+76.0` (`−14.5 to +166.5`), an interval that holds zero. On 2026-12-09 the 100 bb row of each format was played again on a larger sample with `pikl-eval --matrix-only --matrix-depths 100` (same binary logic, same seed `20261203`, same v2 bundles; `100.1 s` on 3 threads at `nice -n 19`). A cell's deals are section 3's first deals and more, so this run extends that one: `--matrix-hu 1500` reproduces section 3's five heads-up cells to the digit (checked before the long run). Raw JSON: [`pikl-lifelike-v2-100bb.json`](pikl-lifelike-v2-100bb.json).
+
+```sh
+nice -n 19 crates/target/release/pikl-eval --matrix-only --matrix-depths 100 \
+  --hu artifacts/models/hu-m2-s0-3500m/bundle --six artifacts/models/6max-s2-s0-6000m/bundle \
+  --nine artifacts/models/9max-s2-s0-12000m/bundle --threads 3 \
+  --matrix-hu 50000 --matrix-six 20000 --matrix-nine 20000 --out docs/evaluations/pikl-lifelike-v2-100bb.json
+```
+
+All values in **bb/100 (95% interval)**, static (no session reads), duplicate and seat-rotated:
+
+| Format | Deals / hands | vs Easy | vs Medium | vs Hard (own blueprint, no search) | vs Calling Station | vs Shover |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| HU | 50,000 / 100,000 | +108.18 (+93.53 to +122.83) | +73.27 (+61.08 to +85.45) | +15.26 (+5.20 to +25.31) | +209.01 (+194.82 to +223.19) | +50.80 (+31.04 to +70.56) |
+| 6-max | 20,000 / 120,000 | +82.38 (+72.60 to +92.16) | +42.88 (+35.11 to +50.65) | +3.85 (−0.67 to +8.37) | +555.15 (+515.10 to +595.21) | +359.50 (+316.37 to +402.62) |
+| 9-max | 20,000 / 180,000 | +78.39 (+70.06 to +86.71) | +53.19 (+46.57 to +59.81) | +7.05 (+3.19 to +10.91) | +55.44 (+48.38 to +62.51) | +386.71 (+344.32 to +429.10) |
+
+- **Every interval against Easy, Medium, the Calling Station and the Shover is above zero at all three formats.** These are the cells the site publishes: the lobby's line and the table on `/bots` both read `web/src/lib/nl/lifelike-eval.ts`, and `lifelike-eval.spec.ts` holds that file to this JSON.
+- **Against its own blueprint Lifelike is ahead heads-up and at nine seats** (`+15.26 (+5.20 to +25.31)`, `+7.05 (+3.19 to +10.91)`) and even at six (`+3.85 (−0.67 to +8.37)`). Section 3's "plays its own blueprint to a draw" was what 3,000 hands could show. "Hard" here is the bare blueprint (`BlueprintPolicy`, `MultiwayPolicy`), not the Hard the site serves: heads-up that one adds real-time turn and river search (`+15.25` over the same blueprint, [hu-m2-s0-3500m-turn-search-r500-32k-10k.md](hu-m2-s0-3500m-turn-search-r500-32k-10k.md)) and at seven to nine seats multiway search (`+12.8`). Lifelike was not played against either searching Hard, so nothing here ranks it against them.
+- **The nine-seat Calling Station caveat of section 3 stands**, on a tighter interval: `+55.44 (+48.38 to +62.51)`, far below the `+916.4` the retired `9max-o1-e50-s0` scored there.
+- **Why the site's numbers changed.** Until 2026-12-09 `/bots` still showed the first report's cells on the v1 champions (`+83.7` heads-up against Easy, `+916.4` at nine seats against the Calling Station), and the lobby's nine-seat cells were an earlier run's on `9max-o1-e50-s0`. Both now come from this table.
 
 ## 4. `bet-audit` and the 6-max cardroom table (`tau = 0.50`)
 

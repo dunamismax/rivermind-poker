@@ -7,6 +7,7 @@ import {
 	leaveTable,
 	noOverflow,
 	seated,
+	showLobbyTab,
 	test as defaultTest,
 	withCsp
 } from './fixtures.ts';
@@ -39,10 +40,11 @@ defaultTest(
 
 		// 1. Multi-format practice: 6 seats at 200 BB deep stack
 		await page.goto('/');
+		await showLobbyTab(page, 'Practice');
 		await expect(page.getByLabel('Practice seats')).toBeVisible();
 		await page.getByLabel('Practice seats').selectOption('6');
 		await page.getByLabel('Practice stack depth').selectOption('200');
-		await page.getByRole('button', { name: 'Practice vs bots' }).click();
+		await page.getByRole('button', { name: 'Practice vs RiverMind Easy' }).click();
 
 		await expect(seated(page)).toBeVisible({ timeout: 15_000 });
 		await expect(page.getByText('Practice', { exact: true })).toBeVisible();
@@ -52,6 +54,11 @@ defaultTest(
 
 		// Leave back to lobby and check all 10 drills + SM-2 progress
 		await leaveTable(page);
+		// The browser comes back to the tab its guest chose.
+		await expect(page.getByRole('tab', { name: 'Practice' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
 		await expect(page.getByRole('button', { name: /Strategy drills \(10\)/ })).toBeVisible();
 		await page.getByRole('button', { name: /Strategy drills \(10\)/ }).click();
 

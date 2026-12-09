@@ -39,15 +39,25 @@ public enum Faces {
         "\(value >= 0 ? "+" : "−")\(toFixed(abs(value), 1))"
     }
 
-    /// One sentence on a trained bot's published evaluation: its result against
-    /// RiverMind Easy (D-7).
+    /// A trained bot's published evaluation in a sentence or two (D-7): its result against
+    /// RiverMind Easy, and, where it was also measured against RiverMind Hard, that result
+    /// too. That opponent was Hard's model playing alone, and the sentence says so.
     public static func championLine(_ champion: BotChampion) -> String {
-        guard let easy = champion.results.first(where: { $0.opponent == "heuristic" }) ?? champion.results.first
-        else { return "" }
+        let easyIndex = champion.results.firstIndex(where: { $0.opponent == "heuristic" })
+            ?? (champion.results.isEmpty ? nil : 0)
+        guard let easyIndex else { return "" }
+        let easy = champion.results[easyIndex]
         let low = easy.ci95.first ?? .nan
         let high = easy.ci95.count > 1 ? easy.ci95[1] : .nan
-        return "Over \(ConfigResponse.chips(easy.hands)) hands it won \(winRate(easy.bbPer100)) big blinds "
+        let first = "Over \(ConfigResponse.chips(easy.hands)) hands it won \(winRate(easy.bbPer100)) big blinds "
             + "per 100 hands against \(easy.label) (95% interval \(winRate(low)) to \(winRate(high)))."
+        guard let hardIndex = champion.results.firstIndex(where: { $0.opponent == "hard" }), hardIndex != easyIndex
+        else { return first }
+        let hard = champion.results[hardIndex]
+        let hardLow = hard.ci95.first ?? .nan
+        let hardHigh = hard.ci95.count > 1 ? hard.ci95[1] : .nan
+        return "\(first) Against \(hard.label)’s model alone it \(hard.bbPer100 >= 0 ? "won" : "lost") "
+            + "\(toFixed(abs(hard.bbPer100), 1)) (\(winRate(hardLow)) to \(winRate(hardHigh)))."
     }
 
     /// The table sizes a trained bot plays, as its note says them: "Two seats only." or "2 to 6 seats."

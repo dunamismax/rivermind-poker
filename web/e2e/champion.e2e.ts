@@ -7,6 +7,7 @@ import {
 	noOverflow,
 	playUntil,
 	seated,
+	showLobbyTab,
 	test
 } from './fixtures.ts';
 
@@ -59,7 +60,8 @@ test('a guest practises against RiverMind Hard and changes opponents between han
 	// One click still starts practice against RiverMind Easy.
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
 	const before = await balance(page);
-	// The trained bot is offered beside it, with its measured result and a link to how it was measured.
+	// The trained bot is offered in the Practice tab, with its measured result and a link to how it was measured.
+	await showLobbyTab(page, 'Practice');
 	const trained = page.getByRole('group', { name: 'RiverMind Hard' });
 	await expect(trained).toContainText(
 		'Over 40,000 hands it won +58.8 big blinds per 100 hands against RiverMind Easy (95% interval +50.1 to +67.5).'
@@ -121,6 +123,7 @@ test('a guest practises against RiverMind Medium, offered before Hard with its o
 	};
 	const hasLifelike = config.bots.some((b) => b.kind === 'lifelike');
 	await page.goto('/');
+	await showLobbyTab(page, 'Practice');
 	const groups = page.locator('.trained');
 	await expect(groups).toHaveCount(hasLifelike ? 3 : 2);
 	await expect(groups.first()).toHaveAttribute('aria-label', 'RiverMind Medium');
@@ -273,8 +276,17 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 	await expect(lifelike).toContainText(/Bot badge/);
 	await expect(lifelike.getByRole('link', { name: 'The full Lifelike report' })).toHaveAttribute(
 		'href',
-		/docs\/evaluations\/pikl-lifelike-pareto\.md$/
+		/docs\/evaluations\/pikl-lifelike-v2\.md$/
 	);
+	// Its matchups are the report's, on the models the site serves: one table a format, each
+	// against Easy, Medium, Hard's model alone, the Calling bot and the Shove probe.
+	for (const format of ['hu', '6max', '9max']) {
+		const rows = lifelike.locator(`[data-lifelike="${format}"] tbody tr`);
+		await expect(rows).toHaveCount(5);
+		await expect(rows.first()).toContainText('RiverMind Easy');
+		await expect(rows.first()).toContainText(/\+\d+\.\d to \+\d+\.\d/);
+	}
+	await expect(lifelike.getByRole('row', { name: /RiverMind Hard’s model alone/ })).toHaveCount(3);
 	await noOverflow(page);
 	await page.getByRole('link', { name: 'Play', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();
@@ -296,6 +308,7 @@ test('a guest plays RiverMind Lifelike in practice and at a 6-seat cardroom tabl
 	);
 
 	await page.goto('/');
+	await showLobbyTab(page, 'Practice');
 	const group = page.getByRole('group', { name: 'RiverMind Lifelike' });
 	await expect(group).toBeVisible();
 	await expect(group).toContainText(/cardroom personas/);

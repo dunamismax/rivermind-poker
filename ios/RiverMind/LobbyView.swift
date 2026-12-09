@@ -325,7 +325,10 @@ struct LobbyList: View {
     var body: some View {
         List {
             // What answers something the guest just did comes first: open tables, a table that
-            // closed, an error, an invite they opened. Then the owner's order (P6A.1).
+            // closed, an error, an invite they opened. Then the order is how soon it deals a
+            // hand (2026-12-09, changing P6A.1's): the two buttons that each deal one in a tap,
+            // the two ways to play that have a screen of their own, a table of one's own, the
+            // wallet and the open tables.
             if let multiTable, !multiTable.pills.isEmpty {
                 Section("Open tables (\(multiTable.pills.count)/\(MultiTableSession.maxTables))") {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -365,8 +368,9 @@ struct LobbyList: View {
             if model.invite != nil {
                 InviteSection(model: model, table: table)
             }
+            PlayNowSection(model: model, table: table, config: config)
+            MoreWaysSection(model: model, table: table, config: config)
             NewTableSection(model: model, creating: $creating)
-            PracticeSection(model: model, table: table, config: config)
             WalletSection(model: model, guest: guest)
             TablesSection(model: model, table: table, config: config)
             OpenInviteSection(model: model)
@@ -391,12 +395,6 @@ struct LobbyList: View {
                     Label("Your stats", systemImage: "chart.xyaxis.line")
                 }
                 .accessibilityIdentifier("lobby.analytics")
-                NavigationLink {
-                    TournamentsView(lobby: model, table: table, config: config)
-                } label: {
-                    Label("Sit & Go tournaments", systemImage: "flag.checkered")
-                }
-                .accessibilityIdentifier("lobby.tournaments")
                 NavigationLink {
                     LeaderboardView(lobby: model)
                 } label: {
@@ -428,7 +426,7 @@ struct LobbyList: View {
                 }
                 .accessibilityIdentifier("lobby.fairness")
             } footer: {
-                Text("Sign in or choose a username, step through any hand you played, play a Sit & Go, see your stats, the leaderboards and your friends, how each bot was measured, and how the cards are dealt.")
+                Text("Sign in or choose a username, step through any hand you played, see your stats, the leaderboards and your friends, how each bot was measured, and how the cards are dealt.")
             }
             Section {
                 Text(model.server.origin.host() ?? model.server.origin.absoluteString)
@@ -470,10 +468,101 @@ struct LobbyList: View {
     }
 }
 
+// MARK: - Play now
+
+/// The lobby's first and largest buttons, each a hand in one tap, as the site's lobby has
+/// them: “Play now” at a real table with the wallet's chips, and “Practice vs bots”,
+/// heads-up against RiverMind Easy with practice chips whatever the practice screen chose.
+struct PlayNowSection: View {
+    let model: LobbyModel
+    let table: TableConnection
+    let config: ConfigResponse
+
+    var body: some View {
+        Section {
+            Button {
+                Task { await model.playNow(on: table) }
+            } label: {
+                Text(model.busy == .playNow ? "Finding a seat…" : "Play now").kitFont(Metrics.textL)
+            }
+            .buttonStyle(.kit(.amber, wide: true))
+            .disabled(model.busy != nil)
+            .accessibilityIdentifier("lobby.playNow")
+            Text(LobbyWords.playNowNote)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
+            Button {
+                Task { await model.startPractice(on: table) }
+            } label: {
+                Text(model.busy == .practice(bot: nil) ? "Dealing…" : "Practice vs bots").kitFont(Metrics.textL)
+            }
+            .buttonStyle(.kit(.blue, wide: true))
+            .disabled(model.busy != nil)
+            .accessibilityIdentifier("lobby.practice")
+            Text(LobbyWords.practiceNote(stack: config.practiceStack))
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
+        }
+    }
+}
+
+// MARK: - Practice and tournaments, each on a screen of its own
+
+/// The two ways to play that take a screen: the practice choices (table size, stacks,
+/// the trained bots and the drills) and the tournaments. The site keeps them behind tabs;
+/// a phone pushes a screen.
+struct MoreWaysSection: View {
+    let model: LobbyModel
+    let table: TableConnection
+    let config: ConfigResponse
+
+    var body: some View {
+        Section {
+            NavigationLink {
+                PracticeView(model: model, table: table, config: config)
+            } label: {
+                Label("Practice: bots, stacks and drills", systemImage: "graduationcap")
+            }
+            .accessibilityIdentifier("lobby.practiceMore")
+            NavigationLink {
+                TournamentsView(lobby: model, table: table, config: config)
+            } label: {
+                Label("Sit & Go and tournaments", systemImage: "flag.checkered")
+            }
+            .accessibilityIdentifier("lobby.tournaments")
+        }
+    }
+}
+
+/// The practice choices on their own screen: the lobby's second button is the one-tap hand.
+struct PracticeView: View {
+    let model: LobbyModel
+    let table: TableConnection
+    let config: ConfigResponse
+
+    var body: some View {
+        List {
+            if let error = model.error {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Palette.redLight.color)
+                        .accessibilityIdentifier("practice.error")
+                }
+            }
+            PracticeSection(model: model, table: table, config: config)
+        }
+        .navigationTitle("Practice")
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .kitPage()
+        .accessibilityIdentifier("practice.ready")
+    }
+}
+
 // MARK: - Start a table
 
-/// The lobby's first and largest button, “Start a table” (P6A.1), and “Play with a friend”,
-/// the same form made private (P6.7a), as the site's lobby has them.
+/// “Start a table” (P6A.1) and “Play with a friend”, the same form made private (P6.7a),
+/// as the site's cash tables have them at their head.
 struct NewTableSection: View {
     let model: LobbyModel
     @Binding var creating: Bool
@@ -483,7 +572,7 @@ struct NewTableSection: View {
             Button {
                 creating = true
             } label: {
-                Text("Start a table").kitFont(Metrics.textL)
+                Text("Start a table")
             }
             .buttonStyle(.kit(.amber, wide: true))
             .accessibilityIdentifier("lobby.newTable")
@@ -541,9 +630,10 @@ struct PoliciesSection: View {
 
 // MARK: - Practice
 
-/// One-click practice at any balance (P6.0b, P15.3): selectable 2/6/9 seats and
-/// 20/40/100/200 BB stack depths, each trained bot with its published evaluation (D-7, P5.7a),
-/// and all 10 strategy drill packs with persistent SM-2 mastery tracking.
+/// The practice choices (P6.0b, P15.3), on the practice screen: selectable 2/6/9 seats and
+/// 20/40/100/200 BB stack depths, RiverMind Easy and each trained bot with its published
+/// evaluation (D-7, P5.7a), and all 10 strategy drill packs with persistent SM-2 mastery
+/// tracking. Practice chips at any balance.
 struct PracticeSection: View {
     @Bindable var model: LobbyModel
     let table: TableConnection
@@ -561,6 +651,9 @@ struct PracticeSection: View {
 
     var body: some View {
         Section {
+            Text(LobbyWords.practiceSetupNote)
+                .kitFont(Metrics.textS)
+                .foregroundStyle(Palette.mist.text)
             Picker("Seats", selection: $model.practiceSeats) {
                 ForEach(PracticeFormat.seatCounts, id: \.self) { n in
                     Text("\(n)-max").tag(n)
@@ -583,15 +676,12 @@ struct PracticeSection: View {
                         seats: model.practiceSeats, stackBB: model.practiceStackBB, on: table)
                 }
             } label: {
-                Text(model.busy == .practice(bot: nil) ? "Dealing…" : "Practice vs bots (\(model.practiceSeats)-max · \(model.practiceStackBB) BB)")
-                    .kitFont(Metrics.textL)
+                Text(model.busy == .practice(bot: nil) ? "Dealing…" : "Practice vs RiverMind Easy (\(model.practiceSeats)-max · \(model.practiceStackBB) BB)")
+                    .multilineTextAlignment(.center)
             }
             .buttonStyle(.kit(.blue, wide: true))
             .disabled(model.busy != nil)
-            .accessibilityIdentifier("lobby.practice")
-            Text(LobbyWords.practiceNote(stack: config.practiceStack))
-                .kitFont(Metrics.textS)
-                .foregroundStyle(Palette.mist.text)
+            .accessibilityIdentifier("lobby.practice.easy")
             ForEach(botsForSeats) { bot in
                 TrainedBotRow(model: model, table: table, bot: bot)
             }
@@ -651,8 +741,6 @@ struct PracticeSection: View {
                 }
                 .accessibilityIdentifier("lobby.drills")
             }
-        } header: {
-            Text("Practice")
         }
         .task {
             await model.refreshDrillProgress()
@@ -772,7 +860,7 @@ struct TablesSection: View {
             } label: {
                 Text(model.busy == .quickSeat ? "Finding a seat…" : "Quick seat")
             }
-            .buttonStyle(.kit(.amber, wide: true))
+            .buttonStyle(.kit(wide: true))
             .disabled(model.busy != nil)
             .accessibilityIdentifier("lobby.quickSeat")
             Text("Quick seat joins the busiest table that fits your filters, or starts one with bots. Bots give up their seats to people.")
@@ -781,7 +869,7 @@ struct TablesSection: View {
             Filters(model: model, config: config)
             if let tables = model.tables {
                 if tables.isEmpty {
-                    Text("No tables match. Quick seat starts one, or set up your own below.")
+                    Text("No tables match. Quick seat starts one, or set up your own above.")
                         .kitFont(Metrics.textS)
                         .foregroundStyle(Palette.mist.text)
                         .accessibilityIdentifier("lobby.noTables")

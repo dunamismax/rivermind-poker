@@ -6,7 +6,10 @@ import {
 	inviteShort,
 	inviteShortWeb,
 	tableDetail,
-	WALLET_RELOAD_HINT
+	WALLET_RELOAD_HINT,
+	LOBBY_TABS,
+	lobbyTab,
+	lobbyTabKey
 } from './lobby.ts';
 
 const table = {
@@ -44,5 +47,31 @@ describe('inviteShort', () => {
 		expect(buyInLabel(40, 100, commas)).toBe('4,000 (40 big blinds)');
 		expect(tableDetail(table, commas)).toBe('Blinds 500/1,000 · buy-in 4,000 to 10,000');
 		expect(inviteLine(table, commas)).toBe('Ann’s table: blinds 500/1,000, 1 person seated.');
+	});
+});
+
+describe('the lobby’s tabs', () => {
+	it('open on the cash tables, and on the tab a browser kept', () => {
+		expect(LOBBY_TABS.map((tab) => tab.label)).toEqual(['Cash tables', 'Practice', 'Tournaments']);
+		expect(lobbyTab(null)).toBe('cash');
+		expect(lobbyTab(undefined)).toBe('cash');
+		expect(lobbyTab('')).toBe('cash');
+		expect(lobbyTab('practice')).toBe('practice');
+		expect(lobbyTab('tournaments')).toBe('tournaments');
+		// A tab this build does not have, as a later build's value read by an older page.
+		expect(lobbyTab('clubs')).toBe('cash');
+	});
+
+	it('move with a tab list’s keys, round the ends', () => {
+		expect(lobbyTabKey('cash', 'ArrowRight')).toBe('practice');
+		expect(lobbyTabKey('practice', 'ArrowRight')).toBe('tournaments');
+		expect(lobbyTabKey('tournaments', 'ArrowRight')).toBe('cash');
+		expect(lobbyTabKey('cash', 'ArrowLeft')).toBe('tournaments');
+		expect(lobbyTabKey('tournaments', 'ArrowLeft')).toBe('practice');
+		expect(lobbyTabKey('practice', 'Home')).toBe('cash');
+		expect(lobbyTabKey('practice', 'End')).toBe('tournaments');
+		for (const key of ['Enter', ' ', 'Tab', 'ArrowDown', 'a']) {
+			expect(lobbyTabKey('practice', key)).toBeNull();
+		}
 	});
 });

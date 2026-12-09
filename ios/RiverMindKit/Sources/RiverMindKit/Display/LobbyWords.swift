@@ -51,6 +51,15 @@ public enum LobbyWords {
             + "practice chips. Your wallet is not touched, and you get a fresh stack whenever you run out."
     }
 
+    /// The note under "Play now", the lobby's first button: one click to a seat at a real
+    /// table, with the wallet's play chips.
+    public static let playNowNote =
+        "Seats you at the busiest open table with your play chips, or starts one with bots. Bots give up their seats to people."
+
+    /// The note at the head of the practice choices, under the one-click practice above them.
+    public static let practiceSetupNote =
+        "Choose the table and the stacks, then your opponent. Practice chips only: your wallet is never touched."
+
     /// The note under "Start a table" (P6A.1).
     public static let setupNote = "Choose the seats, the bots, the blinds and the buy-in."
 

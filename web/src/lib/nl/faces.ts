@@ -27,14 +27,26 @@ export function winRate(value: number): string {
 	return `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(1)}`;
 }
 
-/** One sentence on a trained bot's published evaluation: its result against RiverMind Easy (D-7). */
+/**
+ * A trained bot's published evaluation in a sentence or two (D-7): its result against
+ * RiverMind Easy, and, where it was also measured against RiverMind Hard, that result
+ * too. Two bots can win the same from Easy and be far apart from each other, so the
+ * second sentence is what tells Medium, Hard and Lifelike apart. That opponent was
+ * Hard's model playing alone, without the search it adds at some tables, and the
+ * sentence says so.
+ */
 export function championLine(champion: BotChampion): string {
 	const easy = champion.results.find((r) => r.opponent === 'heuristic') ?? champion.results[0];
 	if (!easy) return '';
 	const [low, high] = easy.ci95;
-	return (
+	const first =
 		`Over ${easy.hands.toLocaleString('en-US')} hands it won ${winRate(easy.bb_per_100)} big blinds ` +
-		`per 100 hands against ${easy.label} (95% interval ${winRate(low)} to ${winRate(high)}).`
+		`per 100 hands against ${easy.label} (95% interval ${winRate(low)} to ${winRate(high)}).`;
+	const hard = champion.results.find((r) => r.opponent === 'hard');
+	if (!hard || hard === easy) return first;
+	return (
+		`${first} Against ${hard.label}’s model alone it ${hard.bb_per_100 >= 0 ? 'won' : 'lost'} ` +
+		`${Math.abs(hard.bb_per_100).toFixed(1)} (${winRate(hard.ci95[0])} to ${winRate(hard.ci95[1])}).`
 	);
 }
 

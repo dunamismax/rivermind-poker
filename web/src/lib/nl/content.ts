@@ -80,8 +80,13 @@ export const LIFELIKE_ABOUT: readonly string[] = [
 	'Within a single table session, Lifelike keeps strictly in-memory public table reads (such as repeated open-shoves, VPIP, PFR and shown showdowns — never hidden cards, never saved to the database and never shared across tables) to adjust like a sharp regular while staying safely bounded against traps.'
 ];
 
-/** Path in the repository to `RiverMind Lifelike`'s published Pareto, persona and session-read evaluation (D-7). */
-export const LIFELIKE_REPORT_PATH = 'docs/evaluations/pikl-lifelike-pareto.md';
+/**
+ * Path in the repository to `RiverMind Lifelike`'s published evaluation on the champions the
+ * site serves (D-7): its matchups, Pareto sweep, personas and session reads. The lobby, /bots
+ * and the app all link this one; the first report, on the models before them, is
+ * `pikl-lifelike-pareto.md`.
+ */
+export const LIFELIKE_REPORT_PATH = 'docs/evaluations/pikl-lifelike-v2.md';
 
 /** Path in the repository to coherent `RiverMind Easy` and `RiverMind Medium`'s published evaluation (P10.2, D-7). */
 export const EASY_MEDIUM_REPORT_PATH = 'docs/evaluations/easy-medium-v2.md';

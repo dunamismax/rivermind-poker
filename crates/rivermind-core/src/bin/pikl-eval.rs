@@ -13,6 +13,16 @@
 //!   --threads 3 \
 //!   --out artifacts/pikl-eval/summary.json
 //! ```
+//!
+//! `--matrix-only` plays the operating-point matrix alone, for a larger sample of the
+//! matchups the site publishes: a format with 0 deals is left out, and
+//! `--matrix-depths 100` keeps it to the named stacks. Its deals are the full run's
+//! first deals and more (same seeds), so a longer run extends a shorter one.
+//! ```sh
+//! nice -n 19 crates/target/release/pikl-eval --matrix-only --matrix-depths 100 \
+//!   --hu <bundle> --six <bundle> --nine <bundle> --threads 3 \
+//!   --matrix-hu 20000 --matrix-six 4000 --matrix-nine 2000 --out <report.json>
+//! ```
 
 use std::collections::BTreeMap;
 use std::env;
@@ -1348,6 +1358,67 @@ fn measure_opener_and_nit_reads(
     (op_static, op_adapt, nit_static, nit_adapt)
 }
 
+/// The operating-point matrix: `Lifelike` at `op_tau` against each opponent, at each
+/// format's deals (0 leaves a format out) and each stack depth. A cell's seed depends on
+/// its seats and stack alone, so more deals extend the same match.
+#[allow(clippy::too_many_arguments)]
+fn run_operating_matrix(
+    formats: &[(&str, usize, usize)],
+    depths: &[i64],
+    seed: u64,
+    threads: usize,
+    hu: &ServingBundle,
+    six: &ServingBundle,
+    nine: &NineModel,
+    prior: &HumanPriorModel,
+    op_tau: f64,
+) -> Vec<MatrixCell> {
+    let mut operating_matrix = Vec::new();
+    let op_cfg = PiklConfig::with_tau(op_tau);
+    let opps = [OppKind::Easy, OppKind::Medium, OppKind::Hard, OppKind::CallingStation, OppKind::Shover];
+    for &(fmt_name, seats, deals) in formats {
+        if deals == 0 {
+            continue;
+        }
+        for &stack_bb in depths {
+            for &opp in &opps {
+                let res = run_duplicate_match(
+                    seats,
+                    stack_bb,
+                    deals,
+                    seed + 1000 + (seats as u64 * 100) + stack_bb as u64,
+                    threads,
+                    hu,
+                    six,
+                    Some(nine),
+                    prior,
+                    op_cfg.clone(),
+                    opp,
+                );
+                eprintln!(
+                    "  {:4} {:3}bb vs {:15}: {:+7.2} ({:+.2} to {:+.2}) [{} deals / {} hands]",
+                    fmt_name,
+                    stack_bb,
+                    opp.name(),
+                    res.bb_per_100,
+                    res.ci_low,
+                    res.ci_high,
+                    res.deals,
+                    res.hands
+                );
+                operating_matrix.push(MatrixCell {
+                    format: fmt_name.into(),
+                    seats,
+                    stack_bb,
+                    opponent: opp.name().into(),
+                    result: res,
+                });
+            }
+        }
+    }
+    operating_matrix
+}
+
 // ---------------------------------------------------------------------------
 // Main CLI
 // ---------------------------------------------------------------------------
@@ -1378,6 +1449,8 @@ fn run() -> Result<(), String> {
     let mut op_tau: f64 = RECOMMENDED_TAU;
     let mut diagnose = false;
     let mut lbr_only = false;
+    let mut matrix_only = false;
+    let mut matrix_depths: Vec<i64> = vec![40, 100, 200];
 
     let mut i = 0;
     while i < args.len() {
@@ -1453,6 +1526,20 @@ fn run() -> Result<(), String> {
             "--lbr-only" => {
                 lbr_only = true;
             }
+            "--matrix-only" => {
+                matrix_only = true;
+            }
+            "--matrix-depths" => {
+                i += 1;
+                matrix_depths = args
+                    .get(i)
+                    .ok_or("missing --matrix-depths")?
+                    .split(',')
+                    .map(|d| d.trim().parse::<i64>().ok().filter(|bb| *bb > 0))
+                    .collect::<Option<Vec<i64>>>()
+                    .filter(|depths| !depths.is_empty())
+                    .ok_or("bad --matrix-depths")?;
+            }
             flag => return Err(format!("unknown flag: {flag}")),
         }
         i += 1;
@@ -1495,6 +1582,49 @@ fn run() -> Result<(), String> {
             six_bundle: six_path.display().to_string(),
             hu_lbr,
             six_lbr,
+            seconds: round2(t0.elapsed().as_secs_f64()),
+        };
+        let json = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize: {e}"))?;
+        if let Some(out) = out_path {
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
+            }
+            fs::write(&out, &json).map_err(|e| format!("write {}: {e}", out.display()))?;
+        }
+        println!("{json}");
+        return Ok(());
+    }
+
+    if matrix_only {
+        let t0 = Instant::now();
+        let operating_matrix = run_operating_matrix(
+            &[("hu", 2, matrix_deals_hu), ("6max", 6, matrix_deals_six), ("9max", 9, matrix_deals_nine)],
+            &matrix_depths,
+            seed,
+            threads,
+            &hu,
+            &six,
+            &nine,
+            &prior,
+            op_tau,
+        );
+        #[derive(Serialize)]
+        struct MatrixOnlyReport {
+            tau: f64,
+            seed: u64,
+            hu_bundle: String,
+            six_bundle: String,
+            nine_bundle: String,
+            operating_matrix: Vec<MatrixCell>,
+            seconds: f64,
+        }
+        let rep = MatrixOnlyReport {
+            tau: op_tau,
+            seed,
+            hu_bundle: hu_path.display().to_string(),
+            six_bundle: six_path.display().to_string(),
+            nine_bundle: nine_path.display().to_string(),
+            operating_matrix,
             seconds: round2(t0.elapsed().as_secs_f64()),
         };
         let json = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize: {e}"))?;
@@ -1829,50 +1959,17 @@ fn run() -> Result<(), String> {
 
     // 2. Full duplicate match matrix at chosen operating point `op_tau` (2/6/9 seats x 40/100/200 bb).
     eprintln!("\n=== [2/5] Operating-point matrix (tau={op_tau:.2}) across 2/6/9 seats x 40/100/200 bb ===");
-    let mut operating_matrix = Vec::new();
-    let op_cfg = PiklConfig::with_tau(op_tau);
-    let opps = [OppKind::Easy, OppKind::Medium, OppKind::Hard, OppKind::CallingStation, OppKind::Shover];
-    let formats =
-        [("hu", 2usize, matrix_deals_hu), ("6max", 6usize, matrix_deals_six), ("9max", 9usize, matrix_deals_nine)];
-    let depths = [40i64, 100, 200];
-
-    for (fmt_name, seats, deals) in formats {
-        for &stack_bb in &depths {
-            for &opp in &opps {
-                let res = run_duplicate_match(
-                    seats,
-                    stack_bb,
-                    deals,
-                    seed + 1000 + (seats as u64 * 100) + stack_bb as u64,
-                    threads,
-                    &hu,
-                    &six,
-                    Some(&nine),
-                    &prior,
-                    op_cfg.clone(),
-                    opp,
-                );
-                eprintln!(
-                    "  {:4} {:3}bb vs {:15}: {:+7.2} ({:+.2} to {:+.2}) [{} deals / {} hands]",
-                    fmt_name,
-                    stack_bb,
-                    opp.name(),
-                    res.bb_per_100,
-                    res.ci_low,
-                    res.ci_high,
-                    res.deals,
-                    res.hands
-                );
-                operating_matrix.push(MatrixCell {
-                    format: fmt_name.into(),
-                    seats,
-                    stack_bb,
-                    opponent: opp.name().into(),
-                    result: res,
-                });
-            }
-        }
-    }
+    let operating_matrix = run_operating_matrix(
+        &[("hu", 2, matrix_deals_hu), ("6max", 6, matrix_deals_six), ("9max", 9, matrix_deals_nine)],
+        &[40, 100, 200],
+        seed,
+        threads,
+        &hu,
+        &six,
+        &nine,
+        &prior,
+        op_tau,
+    );
 
     // 3. Cardroom 6-max mixed-persona table + per-archetype differentiation & strength.
     eprintln!("\n=== [3/5] Per-archetype differentiation & strength (tau={op_tau:.2}) ===");

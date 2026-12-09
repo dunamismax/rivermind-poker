@@ -27,7 +27,7 @@ test('each content page arrives whole, with its metadata and social card', async
 		// (relative, as SvelteKit writes them).
 		expect(html).toMatch(/<a [^>]*href="\.\/"/);
 		expect(html).toContain('href="./learn"');
-		expect(html).not.toContain('%rivermind.head%');
+		expect(html).not.toContain('%rivermind.');
 	}
 	const card = await request.get('/social-card.png');
 	expect(card.headers()['content-type']).toBe('image/png');
@@ -53,10 +53,18 @@ test('the lobby’s own head names it for link previews, and an invite’s stays
 	expect(html).toContain('<title>Free no-limit hold’em · RiverMind Poker</title>');
 	expect(html).toContain(`<link rel="canonical" href="${SITE_URL}/"`);
 	expect(lobby.headers()['x-robots-tag']).toBeUndefined();
+	// The lobby renders in the browser alone: a reader with no script gets what the site
+	// is and links to the pages that read without it, and no page is left with the
+	// template's placeholder in it.
+	expect(html).toContain('<noscript><h1>RiverMind Poker</h1>');
+	expect(html).toContain('<li><a href="/learn">How to play</a></li>');
+	expect(html).not.toContain('%rivermind.');
 
 	const invite = await request.get('/?invite=secret-code');
 	expect(invite.headers()['x-robots-tag']).toBe('noindex');
 	const shared = await invite.text();
+	expect(shared).not.toContain('<noscript>');
+	expect(shared).not.toContain('%rivermind.');
 	expect(shared).toContain('<meta name="robots" content="noindex"');
 	expect(shared).toContain('og:title');
 	expect(shared).not.toContain('secret-code');
@@ -71,7 +79,9 @@ test('the lobby’s own head names it for link previews, and an invite’s stays
 	]) {
 		const response = await request.get(path);
 		expect(response.headers()['x-robots-tag'], path).toBe('noindex');
-		expect(await response.text(), path).toContain('<meta name="robots" content="noindex"');
+		const text = await response.text();
+		expect(text, path).toContain('<meta name="robots" content="noindex"');
+		expect(text, path).not.toContain('%rivermind.');
 	}
 });
 

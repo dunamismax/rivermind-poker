@@ -90,7 +90,7 @@ public enum ContentWords {
     ]
 
     /// Path in the repository to `RiverMind Lifelike`'s published Pareto, persona and session-read evaluation (D-7).
-    public static let lifelikeReportPath = "docs/evaluations/pikl-lifelike-pareto.md"
+    public static let lifelikeReportPath = "docs/evaluations/pikl-lifelike-v2.md"
 
     /// Path in the repository to coherent `RiverMind Easy` and `RiverMind Medium`'s published evaluation (P10.2, D-7).
     public static let easyMediumReportPath = "docs/evaluations/easy-medium-v2.md"

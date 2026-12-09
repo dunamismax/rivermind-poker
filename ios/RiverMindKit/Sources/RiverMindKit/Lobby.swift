@@ -57,6 +57,7 @@ public final class LobbyModel {
     public enum Busy: Sendable, Hashable {
         case practice(bot: String?)
         case setup
+        case playNow
         case quickSeat
         case table(String)
         case newTable
@@ -178,6 +179,15 @@ public final class LobbyModel {
         while !Task.isCancelled {
             await refreshTables()
             try? await Task.sleep(for: .seconds(seconds))
+        }
+    }
+
+    /// “Play now”, the lobby's first button: the busiest open table of any size and any
+    /// blinds, or a new one with bots, whatever the list's filters say.
+    public func playNow(on table: TableConnection) async {
+        await run(.playNow) {
+            let seat = try await self.client.quickSeat(QuickSeatRequest())
+            self.arrive(seat, on: table)
         }
     }
 

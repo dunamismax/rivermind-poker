@@ -90,7 +90,7 @@
 		<h2 id="tables-title" class="text-l text-gold text-shadow-ink">Tables</h2>
 		<button
 			type="button"
-			class="ui-btn amber quick min-h-24 px-9 lt-460:px-5"
+			class="ui-btn quick min-h-24 px-9 lt-460:px-5"
 			disabled={busy !== null}
 			onclick={() =>
 				run('quick', () => connection.quickSeat({ seats, big_blind: bigBlind, buy_in: null }))}

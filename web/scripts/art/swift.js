@@ -200,7 +200,9 @@ export function renderTokens(palette = readPalette()) {
 	const disabled = btn(
 		'.ui-btn:disabled,\n.ui-btn.gold:disabled,\n.ui-btn.red:disabled,\n.ui-btn.blue:disabled,\n.ui-btn.amber:disabled,\n.ui-btn.green:disabled'
 	);
-	const chosen = btn(".ui-btn.choice[aria-pressed='true'],\ninput:checked + .ui-btn.choice");
+	const chosen = btn(
+		".ui-btn.choice[aria-pressed='true'],\n.ui-btn.choice[aria-selected='true'],\ninput:checked + .ui-btn.choice"
+	);
 	const colours = ([bg, down, fg, edge]) =>
 		`ButtonColours(face: ${bg}, down: ${down}, label: ${fg}, edge: ${edge})`;
 	lines.push(

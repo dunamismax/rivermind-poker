@@ -294,7 +294,8 @@
 	font-size: var(--text-s);
 }
 
-/* A choice that turns gold when it is the one chosen. Background and foreground
+/* A choice that turns gold when it is the one chosen: a radio's face, a pressed
+   button, or the tab that shows. Background and foreground
    flip polarity together without a 120 ms background fade that would briefly
    leave white text over gold. */
 .ui-btn.choice {
@@ -303,6 +304,7 @@
 		filter 0.12s var(--ease-out);
 }
 .ui-btn.choice[aria-pressed='true'],
+.ui-btn.choice[aria-selected='true'],
 input:checked + .ui-btn.choice {
 	--btn-bg: var(--color-gold);
 	--btn-down: var(--color-gold);

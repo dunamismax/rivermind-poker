@@ -75,6 +75,14 @@ test('every page has no serious or critical issue', async ({ page }) => {
 	await page.getByRole('button', { name: 'Start a table', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Sit down' })).toBeVisible();
 	await expectClean(page, 'the new-table form');
+	// The lobby's other two tabs: the practice choices and the tournaments.
+	await page.getByRole('tab', { name: 'Practice', exact: true }).click();
+	await expect(page.getByLabel('Practice seats')).toBeVisible();
+	await expectClean(page, 'the practice tab');
+	await page.getByRole('tab', { name: 'Tournaments', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Tournaments' })).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	await expectClean(page, 'the tournaments tab');
 	await page.goto('/?invite=no-such-invite-00');
 	await expect(page.getByRole('region', { name: 'Invite closed' })).toBeVisible();
 	// Playwright's Firefox crashed this page under axe every time (2026-11-29), as it does the

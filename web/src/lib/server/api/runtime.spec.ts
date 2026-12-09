@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LIFELIKE_EVAL } from '../../nl/lifelike-eval.ts';
 import type * as p from '../../protocol-v2.ts';
 import { COHERENT_MEDIUM_EVALUATED, REGISTRY, type Champion } from '../bots/champions.ts';
 import { NATURAL_BOT_PACE, NATURAL_HAND_PAUSE } from '../table/pace.ts';
@@ -166,26 +167,35 @@ describe('the runtime of a started server', () => {
 
 		const hu = REGISTRY.champions.find((c) => c.seats === 2)!;
 		const six = REGISTRY.champions.find((c) => c.seats === 6)!;
-		expect(describeLifelike(hu, [2])).toMatchObject({
-			report: 'docs/evaluations/pikl-lifelike-v2.md',
-			results: expect.arrayContaining([
-				expect.objectContaining({ opponent: 'heuristic', bb_per_100: 76.0 }),
-				expect.objectContaining({ opponent: 'hard', bb_per_100: -16.89 })
-			])
-		});
-		expect(describeLifelike(six, [3, 4, 5, 6])).toMatchObject({
-			report: 'docs/evaluations/pikl-lifelike-v2.md',
-			results: expect.arrayContaining([
-				expect.objectContaining({ opponent: 'heuristic', bb_per_100: 79.19 }),
-				expect.objectContaining({ opponent: 'hard', bb_per_100: 16.01 })
-			])
-		});
-		expect(describeLifelike(nine!, [7, 8, 9])).toMatchObject({
-			report: 'docs/evaluations/pikl-lifelike-v2.md',
-			results: expect.arrayContaining([
-				expect.objectContaining({ opponent: 'heuristic', bb_per_100: 67.06 }),
-				expect.objectContaining({ opponent: 'hard', bb_per_100: 15.98 })
-			])
-		});
+		// Lifelike's numbers are the published report's for the champion's own format
+		// (lifelike-eval.ts, which its spec holds to docs/evaluations), never a copy kept here.
+		for (const [champion, seats] of [
+			[hu, [2]],
+			[six, [3, 4, 5, 6]],
+			[nine!, [7, 8, 9]]
+		] as const) {
+			const described = describeLifelike(champion, seats);
+			const published = LIFELIKE_EVAL.find((f) => f.seats === champion.seats)!;
+			expect(published.model).toBe(champion.name);
+			expect(described.report).toBe('docs/evaluations/pikl-lifelike-v2.md');
+			expect(described.seats).toEqual(seats);
+			expect(described.results.map((r) => r.opponent)).toEqual([
+				'heuristic',
+				'calling_station',
+				'medium',
+				'hard'
+			]);
+			for (const row of described.results) {
+				const cell = published.results.find((r) => r.opponent === row.opponent)!;
+				expect([row.hands, row.bb_per_100, row.ci95]).toEqual([
+					cell.hands,
+					cell.bb_per_100,
+					[...cell.ci95]
+				]);
+				expect(row.label).toMatch(/\S/);
+			}
+			// Easy's interval is clear of zero at every format, which the lobby's line states.
+			expect(described.results[0].ci95[0]).toBeGreaterThan(0);
+		}
 	});
 });

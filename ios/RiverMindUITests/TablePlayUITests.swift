@@ -340,6 +340,11 @@ final class TablePlayUITests: XCTestCase {
     func testPracticeCoachAndStrategyDrill() throws {
         let app = launch(server: try environment("RIVERMIND_SERVER"))
         app.toLobby()
+        // The drills are on the practice screen, behind the lobby's row for it.
+        let more = element(app, "lobby.practiceMore")
+        XCTAssertTrue(scrollTo(app, more), "the practice row is missing")
+        more.tap()
+        XCTAssertTrue(element(app, "practice.ready").waitForExistence(timeout: UIWait.sheet))
         let drills = app.buttons["lobby.drills"]
         let drillsDisclosure = drills.exists ? drills : element(app, "lobby.drills")
         XCTAssertTrue(scrollTo(app, drillsDisclosure), "Strategy drills disclosure is missing")

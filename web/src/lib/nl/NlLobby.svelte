@@ -26,11 +26,18 @@
 		INVITE_CLOSED_NOTE,
 		inviteLine,
 		inviteShortWeb,
+		LOBBY_TAB_KEY,
+		LOBBY_TABS,
+		lobbyTab,
+		lobbyTabKey,
+		PLAY_NOW_NOTE,
+		PRACTICE_SETUP_NOTE,
 		practiceNote,
 		PRIVATE_NOTE,
 		SETUP_NOTE,
 		trainedNote,
-		WALLET_RELOAD_HINT
+		WALLET_RELOAD_HINT,
+		type LobbyTab
 	} from './lobby.ts';
 	import {
 		affordableBuyInsForDepth,
@@ -146,6 +153,44 @@
 	let setupOpen = $state(false);
 	let starting = $state(false);
 	let error = $state('');
+	/** The table server could not be reached for what it offers: said under the first buttons, whatever tab shows. */
+	let loadError = $state('');
+
+	// The three ways to play are tabs under the two one-click buttons (2026-12-09): the
+	// lobby had grown to four screens on a phone, with the open tables three screens down.
+	// A browser remembers the tab its guest last chose.
+	let tab = $state<LobbyTab>('cash');
+	function chooseTab(next: LobbyTab) {
+		tab = next;
+		try {
+			localStorage.setItem(LOBBY_TAB_KEY, next);
+		} catch {
+			// A browser that keeps nothing still changes tabs.
+		}
+	}
+	/** A tab list's keys: the arrows, Home and End move to a tab and show it. */
+	function tabKey(event: KeyboardEvent) {
+		const next = lobbyTabKey(tab, event.key);
+		if (next === null) return;
+		event.preventDefault();
+		chooseTab(next);
+		document.getElementById(`lobby-tab-${next}`)?.focus();
+	}
+
+	// Play now: one click to a seat at a real table, any size and any blinds the wallet covers.
+	let seating = $state(false);
+	let playError = $state('');
+	async function playNow() {
+		seating = true;
+		playError = '';
+		try {
+			await connection.quickSeat({ seats: null, big_blind: null, buy_in: null });
+		} catch (e) {
+			playError = `Could not find a seat: ${e instanceof Error ? e.message : String(e)}`;
+		} finally {
+			seating = false;
+		}
+	}
 
 	const legend = 'mb-4 block px-1 text-gold text-shadow-ink';
 	const fieldLabel = 'field-label mb-4 block text-gold text-shadow-ink';
@@ -187,23 +232,35 @@
 		}
 	}
 
-	// Practice (P6.0b, P15.3): one click to a practice hand against RiverMind Easy
-	// (default 2 seats, 100 BB) or 6/9-seat and 20/40/100/200 BB deep stacks, with
-	// practice chips, whatever the wallet holds.
-	async function practice(bot: string | null = null) {
+	// Practice (P6.0b, P15.3): with practice chips, whatever the wallet holds. The lobby's
+	// second button is one click to a heads-up hand against RiverMind Easy at 100 BB,
+	// whatever the Practice tab has chosen; the tab's own buttons play its 2/6/9 seats and
+	// 20/40/100/200 BB stacks against the opponent picked there.
+	async function practice(bot: string | null = null, chosen = true) {
 		practising = true;
 		practiceError = '';
+		playError = '';
 		try {
-			await connection.practice(bot, {
-				...(practiceSeats !== 2 ? { seats: practiceSeats } : {}),
-				...(practiceStackChosen || practiceStackBb !== 100 ? { stack_bb: practiceStackBb } : {})
-			});
+			await connection.practice(
+				bot,
+				chosen
+					? {
+							...(practiceSeats !== 2 ? { seats: practiceSeats } : {}),
+							...(practiceStackChosen || practiceStackBb !== 100
+								? { stack_bb: practiceStackBb }
+								: {})
+						}
+					: {}
+			);
 		} catch (e) {
-			practiceError = `Could not start practice: ${e instanceof Error ? e.message : String(e)}`;
+			const text = `Could not start practice: ${e instanceof Error ? e.message : String(e)}`;
+			if (chosen) practiceError = text;
+			else playError = text;
 		} finally {
 			practising = false;
 		}
 	}
+	const practiceNow = () => practice(null, false);
 
 	async function startDrill(drill: AllDrillId, supportedSeats: readonly PracticeSeatCount[]) {
 		practising = true;
@@ -240,13 +297,18 @@
 	});
 
 	onMount(() => {
+		try {
+			tab = lobbyTab(localStorage.getItem(LOBBY_TAB_KEY));
+		} catch {
+			// A browser that keeps nothing opens on the cash tables.
+		}
 		fetchConfig()
 			.then((value) => {
 				config = value;
 				if (!value.bots.some((b) => b.kind === bots)) bots = value.bots[0]?.kind ?? bots;
 			})
 			.catch((e: unknown) => {
-				error = `Could not reach the table server: ${e instanceof Error ? e.message : String(e)}`;
+				loadError = `Could not reach the table server: ${e instanceof Error ? e.message : String(e)}`;
 			});
 		if (invite) {
 			fetchInvite(invite)
@@ -325,12 +387,14 @@
 </script>
 
 <!--
-	The order is what a guest came to do (P6A.1): start a table, then practise, then the open
-	tables. On one column that is the page's order from the top, under the title; on two the
-	title, the wallet and the links stand at the left and the three in that order at the right.
-	The right column spans a last `1fr` row, so its height never pulls the wallet away from
-	the title. Whatever answers what the guest just did (an invite they opened, a table that
-	closed) stands above all three.
+	The order is how soon it deals a hand (2026-12-09, changing P6A.1's): two buttons that
+	each deal one in a click, "Play now" at a real table and "Practice vs bots" with practice
+	chips, then the three ways to play as tabs, the cash tables first with "Start a table" at
+	their head. On one column that is the page's order from the top, under the title; on two
+	the title, the wallet and the links stand at the left and the rest at the right. The right
+	column spans a last `1fr` row, so its height never pulls the wallet away from the title.
+	Whatever answers what the guest just did (an invite they opened, a table that closed)
+	stands above it all.
 -->
 <div
 	class="lobby mt-[4vh] grid items-start gap-x-16 gap-y-8 ge-800:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] ge-800:grid-rows-[auto_auto_1fr] lt-800:mt-4"
@@ -406,464 +470,562 @@
 			<section class="invite-closed ui-panel grid gap-5 px-6 pt-5 pb-6" aria-label="Invite closed">
 				<p class="error text-red-light" role="alert">{inviteError}</p>
 				<p class="text-s text-mist">{INVITE_CLOSED_NOTE}</p>
-				<button type="button" class="ui-btn blue" disabled={practising} onclick={() => practice()}>
+				<button type="button" class="ui-btn blue" disabled={practising} onclick={practiceNow}>
 					{practising ? 'Dealing…' : 'Practice now'}
 				</button>
 			</section>
 		{/if}
 
-		<section class="setup ui-panel grid gap-4 px-7 py-6" aria-labelledby="setup-title">
-			<h2 id="setup-title" class="sr-only">Start a table</h2>
-			<!-- The page's first and largest control. The form opens under it, so that practice
-			     stays on the first screen of a phone, as the app's row opens its form. -->
+		<!-- The page's first and largest controls: each deals a hand in one click. -->
+		<section class="quick-play ui-panel grid gap-4 px-7 py-6" aria-labelledby="play-title">
+			<h2 id="play-title" class="sr-only">Play now</h2>
 			<button
 				type="button"
-				class="ui-btn amber setup-open min-h-32 w-full text-l"
-				aria-expanded={setupOpen}
-				aria-controls="setup-form"
-				onclick={() => (setupOpen = !setupOpen)}
+				class="ui-btn amber play-now min-h-32 w-full text-l"
+				disabled={seating || practising}
+				onclick={playNow}
 			>
-				Start a table
+				{seating ? 'Finding a seat…' : 'Play now'}
 			</button>
-			<p class="note text-s text-mist">{SETUP_NOTE}</p>
-			<!-- A clear way to a table for friends (P6.7a): the same form, made private. -->
+			<p class="note text-s text-mist">{PLAY_NOW_NOTE}</p>
 			<button
 				type="button"
-				class="ui-btn friend-open w-full"
-				aria-controls="setup-form"
-				onclick={() => {
-					privateTable = true;
-					setupOpen = true;
-				}}
+				class="ui-btn blue practice-start min-h-28 w-full text-l"
+				disabled={practising || seating}
+				onclick={practiceNow}
 			>
-				Play with a friend
+				{practising ? 'Dealing…' : 'Practice vs bots'}
 			</button>
-			<p class="note text-s text-mist">{FRIEND_NOTE}</p>
-			<form id="setup-form" class="mt-5 grid gap-9" hidden={!setupOpen} onsubmit={start}>
-				<fieldset class="min-w-0">
-					<legend class={legend}>Seats</legend>
-					<div
-						class="choices seats grid grid-cols-[repeat(8,1fr)] gap-3 lt-460:grid-cols-[repeat(4,1fr)]"
+			<p class="note text-s text-mist">{practiceNote(config?.practice_stack)}</p>
+			{#if playError}<p class="error text-red-light" role="alert">{playError}</p>{/if}
+			{#if loadError}<p class="error text-red-light" role="alert">{loadError}</p>{/if}
+		</section>
+
+		<!-- Everything else, a tab at a time. Only the tab that shows is in the page, so only
+		     its lists are kept fresh. -->
+		<div
+			class="lobby-tabs grid grid-cols-[repeat(3,1fr)] gap-3"
+			role="tablist"
+			aria-label="Ways to play"
+		>
+			{#each LOBBY_TABS as item (item.id)}
+				<button
+					type="button"
+					role="tab"
+					id="lobby-tab-{item.id}"
+					class="ui-btn choice min-w-0 px-2 whitespace-normal lt-460:text-s"
+					aria-selected={tab === item.id}
+					aria-controls={tab === item.id ? `lobby-panel-${item.id}` : undefined}
+					tabindex={tab === item.id ? 0 : -1}
+					onclick={() => chooseTab(item.id)}
+					onkeydown={tabKey}
+				>
+					{item.label}
+				</button>
+			{/each}
+		</div>
+
+		{#if tab === 'cash'}
+			<div
+				id="lobby-panel-cash"
+				class="grid min-w-0 content-start gap-8"
+				role="tabpanel"
+				aria-labelledby="lobby-tab-cash"
+			>
+				<section class="setup ui-panel grid gap-4 px-7 py-6" aria-labelledby="setup-title">
+					<h2 id="setup-title" class="sr-only">Start a table</h2>
+					<!-- The form opens under its button, so that the open tables stay near the top of
+			     the tab, as the app's row opens its form. -->
+					<button
+						type="button"
+						class="ui-btn amber setup-open w-full"
+						aria-expanded={setupOpen}
+						aria-controls="setup-form"
+						onclick={() => (setupOpen = !setupOpen)}
 					>
-						{#each config?.seat_counts ?? [2, 3, 4, 5, 6, 7, 8, 9] as count (count)}
-							<label class="pick relative block">
-								<input type="radio" class={radio} name="seats" value={count} bind:group={seats} />
-								<span class="ui-btn choice w-full cursor-pointer">{count}</span>
-							</label>
-						{/each}
-					</div>
-				</fieldset>
-				<fieldset class="min-w-0">
-					<legend class={legend}>Opponents</legend>
-					<div class="choices bots grid gap-4">
-						{#each offered as bot (bot.kind)}
-							<label class="pick bot group relative block">
-								<input type="radio" class={radio} name="bots" value={bot.kind} bind:group={bots} />
-								<span class={opponent}>
-									<span
-										class="sprite avatar {avatarClass({ kind: 'bot', bot: bot.kind, name: '' })}"
-										aria-hidden="true"
-									></span>
-									<span class="text grid gap-2 leading-[1.15]">
-										<span class="name">{bot.label}</span>
-										{#if botNote(bot)}<span class={opponentNote}>
-												{botNote(bot)}
-											</span>{/if}
+						Start a table
+					</button>
+					<p class="note text-s text-mist">{SETUP_NOTE}</p>
+					<!-- A clear way to a table for friends (P6.7a): the same form, made private. -->
+					<button
+						type="button"
+						class="ui-btn friend-open w-full"
+						aria-controls="setup-form"
+						onclick={() => {
+							privateTable = true;
+							setupOpen = true;
+						}}
+					>
+						Play with a friend
+					</button>
+					<p class="note text-s text-mist">{FRIEND_NOTE}</p>
+					<form id="setup-form" class="mt-5 grid gap-9" hidden={!setupOpen} onsubmit={start}>
+						<fieldset class="min-w-0">
+							<legend class={legend}>Seats</legend>
+							<div
+								class="choices seats grid grid-cols-[repeat(8,1fr)] gap-3 lt-460:grid-cols-[repeat(4,1fr)]"
+							>
+								{#each config?.seat_counts ?? [2, 3, 4, 5, 6, 7, 8, 9] as count (count)}
+									<label class="pick relative block">
+										<input
+											type="radio"
+											class={radio}
+											name="seats"
+											value={count}
+											bind:group={seats}
+										/>
+										<span class="ui-btn choice w-full cursor-pointer">{count}</span>
+									</label>
+								{/each}
+							</div>
+						</fieldset>
+						<fieldset class="min-w-0">
+							<legend class={legend}>Opponents</legend>
+							<div class="choices bots grid gap-4">
+								{#each offered as bot (bot.kind)}
+									<label class="pick bot group relative block">
+										<input
+											type="radio"
+											class={radio}
+											name="bots"
+											value={bot.kind}
+											bind:group={bots}
+										/>
+										<span class={opponent}>
+											<span
+												class="sprite avatar {avatarClass({
+													kind: 'bot',
+													bot: bot.kind,
+													name: ''
+												})}"
+												aria-hidden="true"
+											></span>
+											<span class="text grid gap-2 leading-[1.15]">
+												<span class="name">{bot.label}</span>
+												{#if botNote(bot)}<span class={opponentNote}>
+														{botNote(bot)}
+													</span>{/if}
+											</span>
+										</span>
+									</label>
+								{/each}
+								<label class="pick bot group relative block">
+									<input type="radio" class={radio} name="bots" value="none" bind:group={bots} />
+									<span class={opponent}>
+										<span
+											class="sprite avatar {seatAvatarClass(
+												{ kind: 'human', bot: null, name: 'You' },
+												preferences.avatar
+											)}"
+											aria-hidden="true"
+										></span>
+										<span class="text grid gap-2 leading-[1.15]">
+											<span class="name">No bots</span>
+											<span class={opponentNote}>Seats wait for people.</span>
+										</span>
 									</span>
-								</span>
-							</label>
-						{/each}
-						<label class="pick bot group relative block">
-							<input type="radio" class={radio} name="bots" value="none" bind:group={bots} />
-							<span class={opponent}>
-								<span
-									class="sprite avatar {seatAvatarClass(
-										{ kind: 'human', bot: null, name: 'You' },
-										preferences.avatar
-									)}"
-									aria-hidden="true"
-								></span>
-								<span class="text grid gap-2 leading-[1.15]">
-									<span class="name">No bots</span>
-									<span class={opponentNote}>Seats wait for people.</span>
-								</span>
-							</span>
-						</label>
-					</div>
-					<p class="field-note mt-3 text-s text-haze">
-						Bots give up their seats when people want them.
-					</p>
-				</fieldset>
-				<label class="private flex cursor-pointer items-start gap-5 text-paper-shade">
-					<input type="checkbox" class="mt-1 size-10 accent-gold" bind:checked={privateTable} />
-					<span>
-						Private table
-						<span class="note block text-s text-mist">{PRIVATE_NOTE}</span>
-					</span>
-				</label>
-				<div class="stakes grid grid-cols-[1fr_1.6fr] gap-6 lt-460:grid-cols-[1fr]">
-					{#if !privateTable || !useCustomBlinds}
-						<label>
-							<span class={fieldLabel}>Blinds</span>
-							<select class="ui-field w-full" bind:value={bigBlind}>
-								{#each config?.stakes ?? [] as stakes (stakes.big_blind)}
-									<option value={stakes.big_blind}>
-										{chips(stakes.small_blind)}/{chips(stakes.big_blind)}
-									</option>
-								{/each}
-							</select>
-						</label>
-					{/if}
-					<label class={privateTable && useCustomBlinds ? 'col-span-full' : ''}>
-						<span class={fieldLabel}>Buy-in</span>
-						<select class="ui-field w-full" bind:value={buyInBlinds}>
-							{#each buyInChoices as blinds (blinds)}
-								<option value={blinds} disabled={!affordable.includes(blinds)}>
-									{buyInLabel(blinds, effectiveBigBlind, chips)}
-								</option>
-							{/each}
-						</select>
-					</label>
-				</div>
-				<div class="depth-ante grid grid-cols-2 gap-6 lt-460:grid-cols-1">
-					<label>
-						<span class={fieldLabel}>Stack depth</span>
-						<select class="ui-field w-full" aria-label="Stack depth" bind:value={maxBuyInBb}>
-							{#each depthChoices as depth (depth)}
-								<option value={depth}>
-									{depth === 100
-										? '40–100 BB (Standard)'
-										: depth === 200
-											? '40–200 BB (Deep)'
-											: `40–${depth} BB`}
-								</option>
-							{/each}
-						</select>
-					</label>
-					{#if !privateTable || !useCustomBlinds}
-						<label>
-							<span class={fieldLabel}>Ante</span>
-							<select class="ui-field w-full" aria-label="Ante" bind:value={ante}>
-								{#each anteChoices as value (value)}
-									<option {value}>{anteOptionLabel(value, effectiveBigBlind, chips)}</option>
-								{/each}
-							</select>
-						</label>
-					{/if}
-				</div>
-				{#if privateTable}
-					<fieldset
-						class="private-setup ui-inset grid min-w-0 gap-5 p-5"
-						aria-label="Private home-game settings"
-					>
-						<legend class="px-1 text-gold text-shadow-ink">Home game settings</legend>
-						<label class="grid gap-2">
-							<span class="text-s text-paper-shade">Custom table name</span>
-							<input
-								type="text"
-								class="ui-field w-full"
-								maxlength={MAX_TABLE_NAME_LENGTH}
-								placeholder="Optional (e.g. Friday Night Poker)"
-								bind:value={customName}
-							/>
-						</label>
-						<label class="flex cursor-pointer items-center gap-3 text-s text-paper-shade">
-							<input type="checkbox" class="size-8 accent-gold" bind:checked={useCustomBlinds} />
-							<span>Custom blinds &amp; ante</span>
-						</label>
-						{#if useCustomBlinds}
-							<div class="grid grid-cols-3 gap-3 lt-460:grid-cols-1">
-								<label class="grid gap-1">
-									<span class="text-xs text-paper-shade">Small blind</span>
-									<input
-										type="number"
-										class="ui-field w-full"
-										min="1"
-										max={effectiveBigBlind}
-										step="1"
-										bind:value={customSmallBlind}
-									/>
-								</label>
-								<label class="grid gap-1">
-									<span class="text-xs text-paper-shade">Big blind</span>
-									<input
-										type="number"
-										class="ui-field w-full"
-										min="2"
-										max="10000"
-										step="1"
-										bind:value={customBigBlind}
-									/>
-								</label>
-								<label class="grid gap-1">
-									<span class="text-xs text-paper-shade">Custom ante</span>
-									<input
-										type="number"
-										class="ui-field w-full"
-										min="0"
-										max={effectiveBigBlind}
-										step="1"
-										bind:value={customAnte}
-									/>
 								</label>
 							</div>
-						{/if}
-						<div class="grid grid-cols-2 gap-4 lt-460:grid-cols-1">
-							<label class="grid gap-1">
-								<span class="text-xs text-paper-shade">Action clock</span>
-								<select
-									class="ui-field w-full"
-									aria-label="Action clock"
-									bind:value={actionSeconds}
-								>
-									{#each PRIVATE_ACTION_SECONDS as sec (sec)}
-										<option value={sec}>{sec}s{sec === 20 ? ' (default)' : ''}</option>
-									{/each}
-								</select>
-							</label>
-							<label class="grid gap-1">
-								<span class="text-xs text-paper-shade">Time bank</span>
-								<select class="ui-field w-full" aria-label="Time bank" bind:value={timeBankSeconds}>
-									{#each PRIVATE_TIME_BANK_SECONDS as sec (sec)}
-										<option value={sec}>
-											{sec === 0 ? 'Off (0s)' : `${sec}s${sec === 30 ? ' (default)' : ''}`}
+							<p class="field-note mt-3 text-s text-haze">
+								Bots give up their seats when people want them.
+							</p>
+						</fieldset>
+						<label class="private flex cursor-pointer items-start gap-5 text-paper-shade">
+							<input type="checkbox" class="mt-1 size-10 accent-gold" bind:checked={privateTable} />
+							<span>
+								Private table
+								<span class="note block text-s text-mist">{PRIVATE_NOTE}</span>
+							</span>
+						</label>
+						<div class="stakes grid grid-cols-[1fr_1.6fr] gap-6 lt-460:grid-cols-[1fr]">
+							{#if !privateTable || !useCustomBlinds}
+								<label>
+									<span class={fieldLabel}>Blinds</span>
+									<select class="ui-field w-full" bind:value={bigBlind}>
+										{#each config?.stakes ?? [] as stakes (stakes.big_blind)}
+											<option value={stakes.big_blind}>
+												{chips(stakes.small_blind)}/{chips(stakes.big_blind)}
+											</option>
+										{/each}
+									</select>
+								</label>
+							{/if}
+							<label class={privateTable && useCustomBlinds ? 'col-span-full' : ''}>
+								<span class={fieldLabel}>Buy-in</span>
+								<select class="ui-field w-full" bind:value={buyInBlinds}>
+									{#each buyInChoices as blinds (blinds)}
+										<option value={blinds} disabled={!affordable.includes(blinds)}>
+											{buyInLabel(blinds, effectiveBigBlind, chips)}
 										</option>
 									{/each}
 								</select>
 							</label>
 						</div>
-						<div class="grid gap-3 border-t border-deep-slate pt-3">
-							<label class="flex cursor-pointer items-center gap-3 text-s text-paper-shade">
-								<input
-									type="checkbox"
-									class="size-8 accent-gold"
-									checked={useSeatMix}
-									onchange={(e) => toggleSeatMix(e.currentTarget.checked)}
-								/>
-								<span>Customize bots per seat</span>
-							</label>
-							{#if useSeatMix}
-								<div class="grid grid-cols-2 gap-3 lt-460:grid-cols-1">
-									<div
-										class="flex items-center justify-between rounded-[6px] border border-deep-slate bg-ink px-3 py-2 text-xs text-gold-light"
-									>
-										<span>Seat 1</span>
-										<span>You (Host)</span>
-									</div>
-									{#each seatMixRows as chosenBot, idx (idx)}
-										<label class="grid gap-1">
-											<span class="text-xs text-paper-shade">Seat {idx + 2}</span>
-											<select
-												class="ui-field w-full text-s"
-												aria-label="Seat {idx + 2} bot"
-												value={chosenBot ?? ''}
-												onchange={(e) => {
-													const val = e.currentTarget.value || null;
-													seatMix = seatMix.map((item, i) => (i === idx + 1 ? val : item));
-												}}
-											>
-												<option value="">Open seat</option>
-												{#each offered as bot (bot.kind)}
-													<option value={bot.kind}>{bot.label}</option>
-												{/each}
-											</select>
-										</label>
+						<div class="depth-ante grid grid-cols-2 gap-6 lt-460:grid-cols-1">
+							<label>
+								<span class={fieldLabel}>Stack depth</span>
+								<select class="ui-field w-full" aria-label="Stack depth" bind:value={maxBuyInBb}>
+									{#each depthChoices as depth (depth)}
+										<option value={depth}>
+											{depth === 100
+												? '40–100 BB (Standard)'
+												: depth === 200
+													? '40–200 BB (Deep)'
+													: `40–${depth} BB`}
+										</option>
 									{/each}
-								</div>
+								</select>
+							</label>
+							{#if !privateTable || !useCustomBlinds}
+								<label>
+									<span class={fieldLabel}>Ante</span>
+									<select class="ui-field w-full" aria-label="Ante" bind:value={ante}>
+										{#each anteChoices as value (value)}
+											<option {value}>{anteOptionLabel(value, effectiveBigBlind, chips)}</option>
+										{/each}
+									</select>
+								</label>
 							{/if}
 						</div>
-						<div
-							class="house-rules grid gap-3 border-t border-deep-slate pt-3"
-							role="group"
-							aria-label="Private house rules"
+						{#if privateTable}
+							<fieldset
+								class="private-setup ui-inset grid min-w-0 gap-5 p-5"
+								aria-label="Private home-game settings"
+							>
+								<legend class="px-1 text-gold text-shadow-ink">Home game settings</legend>
+								<label class="grid gap-2">
+									<span class="text-s text-paper-shade">Custom table name</span>
+									<input
+										type="text"
+										class="ui-field w-full"
+										maxlength={MAX_TABLE_NAME_LENGTH}
+										placeholder="Optional (e.g. Friday Night Poker)"
+										bind:value={customName}
+									/>
+								</label>
+								<label class="flex cursor-pointer items-center gap-3 text-s text-paper-shade">
+									<input
+										type="checkbox"
+										class="size-8 accent-gold"
+										bind:checked={useCustomBlinds}
+									/>
+									<span>Custom blinds &amp; ante</span>
+								</label>
+								{#if useCustomBlinds}
+									<div class="grid grid-cols-3 gap-3 lt-460:grid-cols-1">
+										<label class="grid gap-1">
+											<span class="text-xs text-paper-shade">Small blind</span>
+											<input
+												type="number"
+												class="ui-field w-full"
+												min="1"
+												max={effectiveBigBlind}
+												step="1"
+												bind:value={customSmallBlind}
+											/>
+										</label>
+										<label class="grid gap-1">
+											<span class="text-xs text-paper-shade">Big blind</span>
+											<input
+												type="number"
+												class="ui-field w-full"
+												min="2"
+												max="10000"
+												step="1"
+												bind:value={customBigBlind}
+											/>
+										</label>
+										<label class="grid gap-1">
+											<span class="text-xs text-paper-shade">Custom ante</span>
+											<input
+												type="number"
+												class="ui-field w-full"
+												min="0"
+												max={effectiveBigBlind}
+												step="1"
+												bind:value={customAnte}
+											/>
+										</label>
+									</div>
+								{/if}
+								<div class="grid grid-cols-2 gap-4 lt-460:grid-cols-1">
+									<label class="grid gap-1">
+										<span class="text-xs text-paper-shade">Action clock</span>
+										<select
+											class="ui-field w-full"
+											aria-label="Action clock"
+											bind:value={actionSeconds}
+										>
+											{#each PRIVATE_ACTION_SECONDS as sec (sec)}
+												<option value={sec}>{sec}s{sec === 20 ? ' (default)' : ''}</option>
+											{/each}
+										</select>
+									</label>
+									<label class="grid gap-1">
+										<span class="text-xs text-paper-shade">Time bank</span>
+										<select
+											class="ui-field w-full"
+											aria-label="Time bank"
+											bind:value={timeBankSeconds}
+										>
+											{#each PRIVATE_TIME_BANK_SECONDS as sec (sec)}
+												<option value={sec}>
+													{sec === 0 ? 'Off (0s)' : `${sec}s${sec === 30 ? ' (default)' : ''}`}
+												</option>
+											{/each}
+										</select>
+									</label>
+								</div>
+								<div class="grid gap-3 border-t border-deep-slate pt-3">
+									<label class="flex cursor-pointer items-center gap-3 text-s text-paper-shade">
+										<input
+											type="checkbox"
+											class="size-8 accent-gold"
+											checked={useSeatMix}
+											onchange={(e) => toggleSeatMix(e.currentTarget.checked)}
+										/>
+										<span>Customize bots per seat</span>
+									</label>
+									{#if useSeatMix}
+										<div class="grid grid-cols-2 gap-3 lt-460:grid-cols-1">
+											<div
+												class="flex items-center justify-between rounded-[6px] border border-deep-slate bg-ink px-3 py-2 text-xs text-gold-light"
+											>
+												<span>Seat 1</span>
+												<span>You (Host)</span>
+											</div>
+											{#each seatMixRows as chosenBot, idx (idx)}
+												<label class="grid gap-1">
+													<span class="text-xs text-paper-shade">Seat {idx + 2}</span>
+													<select
+														class="ui-field w-full text-s"
+														aria-label="Seat {idx + 2} bot"
+														value={chosenBot ?? ''}
+														onchange={(e) => {
+															const val = e.currentTarget.value || null;
+															seatMix = seatMix.map((item, i) => (i === idx + 1 ? val : item));
+														}}
+													>
+														<option value="">Open seat</option>
+														{#each offered as bot (bot.kind)}
+															<option value={bot.kind}>{bot.label}</option>
+														{/each}
+													</select>
+												</label>
+											{/each}
+										</div>
+									{/if}
+								</div>
+								<div
+									class="house-rules grid gap-3 border-t border-deep-slate pt-3"
+									role="group"
+									aria-label="Private house rules"
+								>
+									<span class="text-xs text-gold-light">
+										Opt-in house rules (private tables only)
+									</span>
+									<label class="flex cursor-pointer items-start gap-3 text-s text-paper-shade">
+										<input
+											type="checkbox"
+											class="mt-1 size-8 accent-gold"
+											bind:checked={allowRunItTwice}
+										/>
+										<span>
+											Run It Twice
+											<span class="block text-xs text-mist">
+												Unanimous two-board all-in runouts (excluded from public leaderboards).
+											</span>
+										</span>
+									</label>
+									<label class="flex cursor-pointer items-start gap-3 text-s text-paper-shade">
+										<input
+											type="checkbox"
+											class="mt-1 size-8 accent-gold"
+											bind:checked={allowRabbitHunt}
+										/>
+										<span>
+											Rabbit Hunting
+											<span class="block text-xs text-mist">
+												Reveal the next board street after an uncontested fold (pot unchanged).
+											</span>
+										</span>
+									</label>
+								</div>
+							</fieldset>
+						{/if}
+						{#if !affordable.length}
+							<p class="short text-mist" role="status">
+								Not enough play chips for these blinds. Pick lower blinds, or claim a free daily
+								bonus or reload in the wallet panel.
+							</p>
+						{/if}
+						<button
+							type="submit"
+							class="ui-btn amber start min-h-32 text-l"
+							disabled={starting || !config || !affordable.length}
 						>
-							<span class="text-xs text-gold-light">Opt-in house rules (private tables only)</span>
-							<label class="flex cursor-pointer items-start gap-3 text-s text-paper-shade">
-								<input
-									type="checkbox"
-									class="mt-1 size-8 accent-gold"
-									bind:checked={allowRunItTwice}
-								/>
-								<span>
-									Run It Twice
-									<span class="block text-xs text-mist">
-										Unanimous two-board all-in runouts (excluded from public leaderboards).
-									</span>
-								</span>
-							</label>
-							<label class="flex cursor-pointer items-start gap-3 text-s text-paper-shade">
-								<input
-									type="checkbox"
-									class="mt-1 size-8 accent-gold"
-									bind:checked={allowRabbitHunt}
-								/>
-								<span>
-									Rabbit Hunting
-									<span class="block text-xs text-mist">
-										Reveal the next board street after an uncontested fold (pot unchanged).
-									</span>
-								</span>
-							</label>
-						</div>
-					</fieldset>
-				{/if}
-				{#if !affordable.length}
-					<p class="short text-mist" role="status">
-						Not enough play chips for these blinds. Pick lower blinds, or claim a free daily bonus
-						or reload in the wallet panel.
-					</p>
-				{/if}
-				<button
-					type="submit"
-					class="ui-btn amber start min-h-32 text-l"
-					disabled={starting || !config || !affordable.length}
-				>
-					{starting ? 'Dealing…' : 'Sit down'}
-				</button>
-			</form>
-			{#if error}<p class="error mt-5 text-red-light" role="alert">{error}</p>{/if}
-		</section>
+							{starting ? 'Dealing…' : 'Sit down'}
+						</button>
+					</form>
+					{#if error}<p class="error mt-5 text-red-light" role="alert">{error}</p>{/if}
+				</section>
 
-		<section class="practice ui-panel grid gap-4 px-7 py-6" aria-labelledby="practice-title">
-			<h3 id="practice-title" class="sr-only">Practice</h3>
-			<button
-				type="button"
-				class="ui-btn blue practice-start min-h-28 w-full text-l"
-				disabled={practising}
-				onclick={() => practice()}
-			>
-				{practising ? 'Dealing…' : 'Practice vs bots'}
-			</button>
-			<div
-				class="practice-format grid grid-cols-2 gap-3"
-				role="group"
-				aria-label="Practice table format"
-			>
-				<label class="grid min-w-0 gap-1">
-					<span class="text-xs text-paper-shade">Practice seats</span>
-					<select
-						class="ui-field min-w-0 w-full text-s"
-						name="practice_seats"
-						aria-label="Practice seats"
-						bind:value={practiceSeats}
-					>
-						{#each PRACTICE_SEAT_COUNTS as count (count)}
-							<option value={count}>
-								{count === 2 ? '2 seats (Heads-up)' : `${count} seats`}
-							</option>
-						{/each}
-					</select>
-				</label>
-				<label class="grid min-w-0 gap-1">
-					<span class="text-xs text-paper-shade">Stack depth</span>
-					<select
-						class="ui-field min-w-0 w-full text-s"
-						name="practice_stack_bb"
-						aria-label="Practice stack depth"
-						bind:value={practiceStackBb}
-						onchange={() => (practiceStackChosen = true)}
-					>
-						{#each PRACTICE_STACK_BBS as depth (depth)}
-							<option value={depth}>{depth} BB</option>
-						{/each}
-					</select>
-				</label>
+				<LobbyTables {connection} {config} {balance} />
 			</div>
-			<p class="note text-s text-mist">{practiceNote(config?.practice_stack)}</p>
-			{#each trained as bot (bot.kind)}
-				<div class="trained ui-inset grid gap-4 px-5 py-4" role="group" aria-label={bot.label}>
-					<div class="flex items-start gap-5">
-						<span
-							class="sprite avatar {avatarClass({ kind: 'bot', bot: bot.kind, name: '' })}"
-							aria-hidden="true"
-						></span>
-						<p class="note text-s text-mist">
-							<strong class="text-gold text-shadow-ink">{bot.label}</strong>
-							{trainedNote(bot.kind)}
-							{bot.champion ? championLine(bot.champion) : ''}
-							<a class="text-gold-light" href={resolve('/bots')}>How it was measured</a>
-						</p>
+		{:else if tab === 'practice'}
+			<div
+				id="lobby-panel-practice"
+				class="grid min-w-0 content-start gap-8"
+				role="tabpanel"
+				aria-labelledby="lobby-tab-practice"
+			>
+				<section class="practice ui-panel grid gap-4 px-7 py-6" aria-labelledby="practice-title">
+					<h2 id="practice-title" class="sr-only">Practice</h2>
+					<p class="note text-s text-mist">{PRACTICE_SETUP_NOTE}</p>
+					<div
+						class="practice-format grid grid-cols-2 gap-3"
+						role="group"
+						aria-label="Practice table format"
+					>
+						<label class="grid min-w-0 gap-1">
+							<span class="text-xs text-paper-shade">Practice seats</span>
+							<select
+								class="ui-field min-w-0 w-full text-s"
+								name="practice_seats"
+								aria-label="Practice seats"
+								bind:value={practiceSeats}
+							>
+								{#each PRACTICE_SEAT_COUNTS as count (count)}
+									<option value={count}>
+										{count === 2 ? '2 seats (Heads-up)' : `${count} seats`}
+									</option>
+								{/each}
+							</select>
+						</label>
+						<label class="grid min-w-0 gap-1">
+							<span class="text-xs text-paper-shade">Stack depth</span>
+							<select
+								class="ui-field min-w-0 w-full text-s"
+								name="practice_stack_bb"
+								aria-label="Practice stack depth"
+								bind:value={practiceStackBb}
+								onchange={() => (practiceStackChosen = true)}
+							>
+								{#each PRACTICE_STACK_BBS as depth (depth)}
+									<option value={depth}>{depth} BB</option>
+								{/each}
+							</select>
+						</label>
 					</div>
-					<!-- The label wraps where it must: in a wide system font (DejaVu Sans on Linux)
-					     "Practice vs RiverMind Medium" is wider than a 375px phone leaves it. -->
 					<button
 						type="button"
-						class="ui-btn blue practice-trained w-full whitespace-normal text-center"
+						class="ui-btn blue practice-easy w-full whitespace-normal text-center"
 						disabled={practising}
-						onclick={() => practice(bot.kind)}
+						onclick={() => practice()}
 					>
-						Practice vs {bot.label}
+						{practising ? 'Dealing…' : 'Practice vs RiverMind Easy'}
 					</button>
-				</div>
-			{/each}
-			<button
-				type="button"
-				class="ui-btn small drills-open w-full"
-				aria-expanded={drillsOpen}
-				aria-controls="practice-drills"
-				onclick={toggleDrills}
-			>
-				Strategy drills ({ALL_DRILLS.length})
-			</button>
-			{#if drillsOpen}
-				<div
-					id="practice-drills"
-					class="drills ui-inset grid gap-3 px-5 py-4"
-					role="group"
-					aria-label="Focused strategy drills"
-				>
-					<div class="flex flex-wrap items-baseline justify-between gap-2 text-s text-mist">
-						<p>
-							Practise focused spots with live Coach mode on — practice chips only, never touching
-							your wallet.
-						</p>
-						{#if drillProgress}
-							<span class="drill-mastery-summary text-xs text-gold-light">
-								{drillProgress.summary.mastered_count}/{ALL_DRILLS.length} mastered · {drillProgress
-									.summary.due_count} due · avg {drillProgress.summary.average_mastery}%
-							</span>
-						{/if}
-					</div>
-					{#each ALL_DRILLS as item (item.id)}
-						{@const prog = drillProgressMap.get(item.id)}
-						{@const badge = prog ? masteryStatus(prog) : null}
-						<button
-							type="button"
-							class="ui-btn small blue w-full justify-between gap-3 text-left whitespace-normal"
-							data-drill={item.id}
-							disabled={practising}
-							onclick={() => startDrill(item.id, item.supported_seats)}
-						>
-							<span class="grid min-w-0 gap-0.5">
-								<span class="flex flex-wrap items-center gap-2">
-									<span class="text-gold-light">{item.title}</span>
-									<span class="text-xs text-paper-shade text-shadow-none">
-										{item.supported_seats.join('/')}p · {item.default_stack_bb} BB
-									</span>
-								</span>
-								<span class="text-xs text-mist text-shadow-none">{item.summary}</span>
-							</span>
-							{#if prog && badge}
-								<span class="grid shrink-0 justify-items-end gap-0.5 text-shadow-none">
-									<span class={['rounded-[4px] border px-2 py-0.5 text-xs', badge.tone]}>
-										{badge.label}
-									</span>
-									<span class="text-xs text-paper-shade">
-										{Math.round(prog.mastery_score)}%
-										{#if prog.streak > 0}· {prog.streak} streak{/if}
-									</span>
-								</span>
-							{/if}
-						</button>
+					{#each trained as bot (bot.kind)}
+						<div class="trained ui-inset grid gap-4 px-5 py-4" role="group" aria-label={bot.label}>
+							<div class="flex items-start gap-5">
+								<span
+									class="sprite avatar {avatarClass({ kind: 'bot', bot: bot.kind, name: '' })}"
+									aria-hidden="true"
+								></span>
+								<p class="note text-s text-mist">
+									<strong class="text-gold text-shadow-ink">{bot.label}</strong>
+									{trainedNote(bot.kind)}
+									{bot.champion ? championLine(bot.champion) : ''}
+									<a class="text-gold-light" href={resolve('/bots')}>How it was measured</a>
+								</p>
+							</div>
+							<!-- The label wraps where it must: in a wide system font (DejaVu Sans on Linux)
+					     "Practice vs RiverMind Medium" is wider than a 375px phone leaves it. -->
+							<button
+								type="button"
+								class="ui-btn blue practice-trained w-full whitespace-normal text-center"
+								disabled={practising}
+								onclick={() => practice(bot.kind)}
+							>
+								Practice vs {bot.label}
+							</button>
+						</div>
 					{/each}
-				</div>
-			{/if}
-			{#if practiceError}<p class="error text-red-light" role="alert">{practiceError}</p>{/if}
-		</section>
-
-		<NlTournaments {connection} {config} {balance} />
-
-		<LobbyTables {connection} {config} {balance} />
+					<button
+						type="button"
+						class="ui-btn small drills-open w-full"
+						aria-expanded={drillsOpen}
+						aria-controls="practice-drills"
+						onclick={toggleDrills}
+					>
+						Strategy drills ({ALL_DRILLS.length})
+					</button>
+					{#if drillsOpen}
+						<div
+							id="practice-drills"
+							class="drills ui-inset grid gap-3 px-5 py-4"
+							role="group"
+							aria-label="Focused strategy drills"
+						>
+							<div class="flex flex-wrap items-baseline justify-between gap-2 text-s text-mist">
+								<p>
+									Practise focused spots with live Coach mode on — practice chips only, never
+									touching your wallet.
+								</p>
+								{#if drillProgress}
+									<span class="drill-mastery-summary text-xs text-gold-light">
+										{drillProgress.summary.mastered_count}/{ALL_DRILLS.length} mastered · {drillProgress
+											.summary.due_count} due · avg {drillProgress.summary.average_mastery}%
+									</span>
+								{/if}
+							</div>
+							{#each ALL_DRILLS as item (item.id)}
+								{@const prog = drillProgressMap.get(item.id)}
+								{@const badge = prog ? masteryStatus(prog) : null}
+								<button
+									type="button"
+									class="ui-btn small blue w-full justify-between gap-3 text-left whitespace-normal"
+									data-drill={item.id}
+									disabled={practising}
+									onclick={() => startDrill(item.id, item.supported_seats)}
+								>
+									<span class="grid min-w-0 gap-0.5">
+										<span class="flex flex-wrap items-center gap-2">
+											<span class="text-gold-light">{item.title}</span>
+											<span class="text-xs text-paper-shade text-shadow-none">
+												{item.supported_seats.join('/')}p · {item.default_stack_bb} BB
+											</span>
+										</span>
+										<span class="text-xs text-mist text-shadow-none">{item.summary}</span>
+									</span>
+									{#if prog && badge}
+										<span class="grid shrink-0 justify-items-end gap-0.5 text-shadow-none">
+											<span class={['rounded-[4px] border px-2 py-0.5 text-xs', badge.tone]}>
+												{badge.label}
+											</span>
+											<span class="text-xs text-paper-shade">
+												{Math.round(prog.mastery_score)}%
+												{#if prog.streak > 0}· {prog.streak} streak{/if}
+											</span>
+										</span>
+									{/if}
+								</button>
+							{/each}
+						</div>
+					{/if}
+					{#if practiceError}<p class="error text-red-light" role="alert">{practiceError}</p>{/if}
+				</section>
+			</div>
+		{:else}
+			<div
+				id="lobby-panel-tournaments"
+				class="grid min-w-0 content-start gap-8"
+				role="tabpanel"
+				aria-labelledby="lobby-tab-tournaments"
+			>
+				<NlTournaments {connection} {config} {balance} />
+			</div>
+		{/if}
 	</div>
 
 	<div class="more grid content-start gap-8 ge-800:col-start-1 ge-800:row-start-2">

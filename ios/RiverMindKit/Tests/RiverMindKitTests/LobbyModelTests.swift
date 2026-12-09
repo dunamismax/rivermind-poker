@@ -107,6 +107,24 @@ private func body(_ request: URLRequest) -> [String: Any] {
         #expect(sent["seats"] as? Int == 2 && sent["big_blind"] as? Int == 100)
     }
 
+    @Test func playNowAsksForAnyTableWhateverTheFiltersSay() async throws {
+        let server = FakeServer([
+            "POST /api/quick-seat": (200, #"{"table_id":"t7","seat":0,"seated":true,"hold":null}"#),
+            "GET /api/tables": (200, #"{"tables":[]}"#),
+            "GET /api/wallet": (200, #"{"balance":10000,"notice":"Play money only.","entries":[]}"#),
+        ])
+        let client = APIClient(server: local, transport: server.transport)
+        let model = LobbyModel(client: client)
+        let (table, sockets) = followed(client)
+        model.filters = TableFilters(seats: 9, bigBlind: 1000)
+        await model.playNow(on: table)
+        #expect(model.error == nil && model.busy == nil)
+        #expect(table.tableID == "t7" && sockets.all.count == 1)
+        let quick = try #require(server.requests.first { $0.url!.path() == "/api/quick-seat" })
+        let sent = body(quick)
+        #expect(sent["seats"] == nil && sent["big_blind"] == nil)
+    }
+
     @Test func aRefusalIsShownInWordsAndTheTableIsNotFollowed() async throws {
         let server = FakeServer([
             "POST /api/tables/t1/seat": (409, #"{"detail":"You need at least 4,000 play chips to sit here."}"#),

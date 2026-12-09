@@ -175,6 +175,7 @@ test('the README’s screenshots', async ({ browser }) => {
 		});
 		const lobby = await entrant.newPage();
 		await lobby.goto('/');
+		await lobby.getByRole('tab', { name: 'Tournaments', exact: true }).click();
 		const section = lobby.getByRole('region', { name: 'Tournaments' });
 		await section.getByRole('button', { name: 'New tournament' }).click();
 		await section.getByLabel('Kind').selectOption('mtt');

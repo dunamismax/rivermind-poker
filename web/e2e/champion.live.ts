@@ -5,6 +5,7 @@ import {
 	noOverflow,
 	playUntil,
 	seated,
+	showLobbyTab,
 	withCsp as test
 } from './fixtures.ts';
 
@@ -40,6 +41,7 @@ test('a guest practises against RiverMind Hard, changes to RiverMind Easy and re
 	expect(hard!.champion!.name).toMatch(/\S/);
 
 	await page.goto('/');
+	await showLobbyTab(page, 'Practice');
 	const trained = page.getByRole('group', { name: 'RiverMind Hard' });
 	await expect(trained).toContainText(
 		/it won \+\d+\.\d big blinds per 100 hands against RiverMind Easy/

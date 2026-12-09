@@ -135,6 +135,17 @@ final class AccessibilityUITests: XCTestCase {
         audit(app, "lobby, its end")
         for _ in 0..<8 { app.swipeDown() }
 
+        // The practice choices have a screen of their own, behind the lobby's row for them.
+        let practice = element(app, "lobby.practiceMore")
+        reveal(practice, in: app)
+        practice.tap()
+        if element(app, "practice.ready").waitForExistence(timeout: UIWait.screen) {
+            audit(app, "practice")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        } else {
+            XCTFail("practice did not open")
+        }
+
         let hands = app.buttons["lobby.hands"]
         reveal(hands, in: app)
         hands.tap()

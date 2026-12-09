@@ -1,0 +1,220 @@
+{
+  "tau": 0.5,
+  "seed": 20261203,
+  "hu_bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+  "six_bundle": "artifacts/models/6max-s2-s0-6000m/bundle",
+  "nine_bundle": "artifacts/models/9max-s2-s0-12000m/bundle",
+  "operating_matrix": [
+    {
+      "format": "hu",
+      "seats": 2,
+      "stack_bb": 100,
+      "opponent": "heuristic",
+      "result": {
+        "deals": 50000,
+        "hands": 100000,
+        "bb_per_100": 108.18,
+        "ci_low": 93.53,
+        "ci_high": 122.83,
+        "se": 7.47
+      }
+    },
+    {
+      "format": "hu",
+      "seats": 2,
+      "stack_bb": 100,
+      "opponent": "medium",
+      "result": {
+        "deals": 50000,
+        "hands": 100000,
+        "bb_per_100": 73.27,
+        "ci_low": 61.08,
+        "ci_high": 85.45,
+        "se": 6.22
+      }
+    },
+    {
+      "format": "hu",
+      "seats": 2,
+      "stack_bb": 100,
+      "opponent": "hard",
+      "result": {
+        "deals": 50000,
+        "hands": 100000,
+        "bb_per_100": 15.26,
+        "ci_low": 5.2,
+        "ci_high": 25.31,
+        "se": 5.13
+      }
+    },
+    {
+      "format": "hu",
+      "seats": 2,
+      "stack_bb": 100,
+      "opponent": "calling_station",
+      "result": {
+        "deals": 50000,
+        "hands": 100000,
+        "bb_per_100": 209.01,
+        "ci_low": 194.82,
+        "ci_high": 223.19,
+        "se": 7.24
+      }
+    },
+    {
+      "format": "hu",
+      "seats": 2,
+      "stack_bb": 100,
+      "opponent": "shover",
+      "result": {
+        "deals": 50000,
+        "hands": 100000,
+        "bb_per_100": 50.8,
+        "ci_low": 31.04,
+        "ci_high": 70.56,
+        "se": 10.08
+      }
+    },
+    {
+      "format": "6max",
+      "seats": 6,
+      "stack_bb": 100,
+      "opponent": "heuristic",
+      "result": {
+        "deals": 20000,
+        "hands": 120000,
+        "bb_per_100": 82.38,
+        "ci_low": 72.6,
+        "ci_high": 92.16,
+        "se": 4.99
+      }
+    },
+    {
+      "format": "6max",
+      "seats": 6,
+      "stack_bb": 100,
+      "opponent": "medium",
+      "result": {
+        "deals": 20000,
+        "hands": 120000,
+        "bb_per_100": 42.88,
+        "ci_low": 35.11,
+        "ci_high": 50.65,
+        "se": 3.96
+      }
+    },
+    {
+      "format": "6max",
+      "seats": 6,
+      "stack_bb": 100,
+      "opponent": "hard",
+      "result": {
+        "deals": 20000,
+        "hands": 120000,
+        "bb_per_100": 3.85,
+        "ci_low": -0.67,
+        "ci_high": 8.37,
+        "se": 2.31
+      }
+    },
+    {
+      "format": "6max",
+      "seats": 6,
+      "stack_bb": 100,
+      "opponent": "calling_station",
+      "result": {
+        "deals": 20000,
+        "hands": 120000,
+        "bb_per_100": 555.15,
+        "ci_low": 515.1,
+        "ci_high": 595.21,
+        "se": 20.44
+      }
+    },
+    {
+      "format": "6max",
+      "seats": 6,
+      "stack_bb": 100,
+      "opponent": "shover",
+      "result": {
+        "deals": 20000,
+        "hands": 120000,
+        "bb_per_100": 359.5,
+        "ci_low": 316.37,
+        "ci_high": 402.62,
+        "se": 22.0
+      }
+    },
+    {
+      "format": "9max",
+      "seats": 9,
+      "stack_bb": 100,
+      "opponent": "heuristic",
+      "result": {
+        "deals": 20000,
+        "hands": 180000,
+        "bb_per_100": 78.39,
+        "ci_low": 70.06,
+        "ci_high": 86.71,
+        "se": 4.25
+      }
+    },
+    {
+      "format": "9max",
+      "seats": 9,
+      "stack_bb": 100,
+      "opponent": "medium",
+      "result": {
+        "deals": 20000,
+        "hands": 180000,
+        "bb_per_100": 53.19,
+        "ci_low": 46.57,
+        "ci_high": 59.81,
+        "se": 3.38
+      }
+    },
+    {
+      "format": "9max",
+      "seats": 9,
+      "stack_bb": 100,
+      "opponent": "hard",
+      "result": {
+        "deals": 20000,
+        "hands": 180000,
+        "bb_per_100": 7.05,
+        "ci_low": 3.19,
+        "ci_high": 10.91,
+        "se": 1.97
+      }
+    },
+    {
+      "format": "9max",
+      "seats": 9,
+      "stack_bb": 100,
+      "opponent": "calling_station",
+      "result": {
+        "deals": 20000,
+        "hands": 180000,
+        "bb_per_100": 55.44,
+        "ci_low": 48.38,
+        "ci_high": 62.51,
+        "se": 3.6
+      }
+    },
+    {
+      "format": "9max",
+      "seats": 9,
+      "stack_bb": 100,
+      "opponent": "shover",
+      "result": {
+        "deals": 20000,
+        "hands": 180000,
+        "bb_per_100": 386.71,
+        "ci_low": 344.32,
+        "ci_high": 429.1,
+        "se": 21.63
+      }
+    }
+  ],
+  "seconds": 100.05
+}

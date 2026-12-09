@@ -35,10 +35,11 @@ at tables of 2 to 9 seats**, in a desktop or phone browser. You sit down at
 once as an anonymous guest with a wallet of play chips and play against other
 people, labelled bots, or both.
 
-- **Play in one click.** “Practice vs bots” deals a hand at once at 2, 6 or 9
-  seats and 20 to 200 big blinds deep, at any balance, without touching your
-  wallet. “Start a table” lets you choose the seats, the bots, the blinds, the
-  antes and the buy-in.
+- **Play in one click.** “Play now” seats you at the busiest open table, or
+  starts one with bots. “Practice vs bots” deals a heads-up hand at once, at
+  any balance, without touching your wallet; the Practice tab has 2, 6 or 9
+  seats, 20 to 200 big blinds deep, and every bot. “Start a table” lets you
+  choose the seats, the bots, the blinds, the antes and the buy-in.
 - **Find a game, or bring your own.** The lobby lists open tables, with quick
   seat, filters and waitlists, and you can play up to four tables at once. A
   private table is not listed: you send its invite link, bots keep the seats
@@ -85,9 +86,9 @@ people, labelled bots, or both.
   <tr>
     <td width="50%">
       <a href="https://rivermindpoker.com">
-        <img src="docs/screenshots/lobby.png" alt="The lobby: Start a table, Play with a friend and Practice vs bots with its seats and stack depth, the guest's play chips and daily bonus, the tournaments, and the list of open tables.">
+        <img src="docs/screenshots/lobby.png" alt="The lobby: Play now and Practice vs bots, each one click to a hand; tabs for the cash tables, practice and tournaments; Start a table, Play with a friend and the list of open tables; the guest's play chips and daily bonus.">
       </a>
-      <p align="center"><sub>The lobby: practice in one click, or pick a table or a tournament</sub></p>
+      <p align="center"><sub>The lobby: a hand in one click, then the cash tables, practice and tournaments</sub></p>
     </td>
     <td width="50%">
       <a href="https://rivermindpoker.com/hands">

@@ -55,6 +55,53 @@ export function practiceNote(stack: number | undefined): string {
 	);
 }
 
+/**
+ * The note under "Play now", the lobby's first button: one click to a seat at a real
+ * table, with the wallet's play chips.
+ */
+export const PLAY_NOW_NOTE =
+	'Seats you at the busiest open table with your play chips, or starts one with bots. Bots give up their seats to people.';
+
+/** The note at the head of the practice choices, under the one-click practice above them. */
+export const PRACTICE_SETUP_NOTE =
+	'Choose the table and the stacks, then your opponent. Practice chips only: your wallet is never touched.';
+
+/** The lobby's three ways to play, each a tab under the two one-click buttons. */
+export type LobbyTab = 'cash' | 'practice' | 'tournaments';
+export const LOBBY_TABS: readonly { id: LobbyTab; label: string }[] = [
+	{ id: 'cash', label: 'Cash tables' },
+	{ id: 'practice', label: 'Practice' },
+	{ id: 'tournaments', label: 'Tournaments' }
+];
+/** Where a browser keeps the tab a guest last chose. */
+export const LOBBY_TAB_KEY = 'rivermind.lobby.tab';
+
+/** The tab a stored value names: the cash tables for none, or for one this build does not have. */
+export function lobbyTab(stored: string | null | undefined): LobbyTab {
+	return LOBBY_TABS.find((tab) => tab.id === stored)?.id ?? 'cash';
+}
+
+/** The tab an arrow, Home or End key moves to from `tab`, as a tab list's keys do; null for any other key. */
+export function lobbyTabKey(tab: LobbyTab, key: string): LobbyTab | null {
+	const at = LOBBY_TABS.findIndex((item) => item.id === tab);
+	const last = LOBBY_TABS.length - 1;
+	const to =
+		key === 'ArrowRight'
+			? at === last
+				? 0
+				: at + 1
+			: key === 'ArrowLeft'
+				? at === 0
+					? last
+					: at - 1
+				: key === 'Home'
+					? 0
+					: key === 'End'
+						? last
+						: -1;
+	return to < 0 ? null : LOBBY_TABS[to].id;
+}
+
 /** The note under "Start a table" (P6A.1). */
 export const SETUP_NOTE = 'Choose the seats, the bots, the blinds and the buy-in.';
 

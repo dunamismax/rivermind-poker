@@ -191,6 +191,8 @@ struct DisplayFixture: Decodable {
         let botsFor: [ForSeats]
         let practiceNotes: [PracticeNote]
         let walletHint: String
+        let playNowNote: String
+        let practiceSetupNote: String
         let setupNote: String
         let friendNote: String
         let privateNote: String
@@ -639,6 +641,8 @@ private func nameOf(_ names: [String?]) -> (Int) -> String {
             #expect(LobbyWords.practiceNote(stack: case_.stack) == case_.text)
         }
         #expect(LobbyWords.walletHint == lobby.walletHint)
+        #expect(LobbyWords.playNowNote == lobby.playNowNote)
+        #expect(LobbyWords.practiceSetupNote == lobby.practiceSetupNote)
         #expect(LobbyWords.setupNote == lobby.setupNote)
         #expect(LobbyWords.friendNote == lobby.friendNote)
         #expect(LobbyWords.privateNote == lobby.privateNote)

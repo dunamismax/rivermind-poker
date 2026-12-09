@@ -4,6 +4,7 @@ import {
 	leaveTable,
 	noOverflow,
 	seated,
+	showLobbyTab,
 	sitDown,
 	tableIdOf,
 	test
@@ -70,6 +71,7 @@ test('focused strategy drills launch from the lobby and replay coach launches se
 	cspViolations
 }) => {
 	await page.goto('/');
+	await showLobbyTab(page, 'Practice');
 	await expect(page.getByRole('button', { name: 'Strategy drills' })).toBeVisible();
 	await page.getByRole('button', { name: 'Strategy drills' }).click();
 	await page.getByRole('button', { name: /River bluff-catching/ }).click();

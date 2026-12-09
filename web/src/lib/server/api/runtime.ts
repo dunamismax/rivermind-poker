@@ -113,6 +113,8 @@ import {
 	nativeSearch
 } from '../bots/native.ts';
 import type { MultiwaySearchPolicy, SearchPolicy } from '../bots/search.ts';
+import { LIFELIKE_REPORT_PATH } from '../../nl/content.ts';
+import { lifelikeFormat } from '../../nl/lifelike-eval.ts';
 import type * as p from '../../protocol-v2.ts';
 import { createDatabase, createPool } from '../db/index.ts';
 import {
@@ -408,116 +410,38 @@ export function describeSearch(champion: Champion, seats?: readonly number[]): p
 	};
 }
 
-/** Published P10.3 v2 evaluation report for `RiverMind Lifelike` (`tau = 0.50`, D-7). */
-export const LIFELIKE_REPORT = 'docs/evaluations/pikl-lifelike-v2.md';
+/** Published P10.3 v2 evaluation report for `RiverMind Lifelike` (`tau = 0.50`, D-7), the one /bots and the app link. */
+export const LIFELIKE_REPORT = LIFELIKE_REPORT_PATH;
 
-const LIFELIKE_EVAL_RESULTS: Readonly<Record<number, readonly p.BotResult[]>> = {
-	2: [
-		{
-			opponent: 'heuristic',
-			label: BOT_LABELS.heuristic,
-			hands: 3_000,
-			bb_per_100: 76.0,
-			ci95: [-14.46, 166.46]
-		},
-		{
-			opponent: 'calling_station',
-			label: BOT_LABELS.calling_station,
-			hands: 3_000,
-			bb_per_100: 159.26,
-			ci95: [78.07, 240.44]
-		},
-		{
-			opponent: 'medium',
-			label: BOT_LABELS.medium,
-			hands: 3_000,
-			bb_per_100: 24.59,
-			ci95: [-51.73, 100.91]
-		},
-		{
-			opponent: 'hard',
-			label: BOT_LABELS.hard,
-			hands: 3_000,
-			bb_per_100: -16.89,
-			ci95: [-72.25, 38.46]
-		}
-	],
-	6: [
-		{
-			opponent: 'heuristic',
-			label: BOT_LABELS.heuristic,
-			hands: 3_600,
-			bb_per_100: 79.19,
-			ci95: [13.58, 144.79]
-		},
-		{
-			opponent: 'calling_station',
-			label: BOT_LABELS.calling_station,
-			hands: 3_600,
-			bb_per_100: 499.95,
-			ci95: [260.5, 739.41]
-		},
-		{
-			opponent: 'medium',
-			label: BOT_LABELS.medium,
-			hands: 3_600,
-			bb_per_100: 4.23,
-			ci95: [-35.93, 44.39]
-		},
-		{
-			opponent: 'hard',
-			label: BOT_LABELS.hard,
-			hands: 3_600,
-			bb_per_100: 16.01,
-			ci95: [-8.05, 40.06]
-		}
-	],
-	9: [
-		{
-			opponent: 'heuristic',
-			label: BOT_LABELS.heuristic,
-			hands: 3_600,
-			bb_per_100: 67.06,
-			ci95: [4.23, 129.9]
-		},
-		{
-			opponent: 'calling_station',
-			label: BOT_LABELS.calling_station,
-			hands: 3_600,
-			bb_per_100: 914.72,
-			ci95: [638.4, 1191.04]
-		},
-		{
-			opponent: 'medium',
-			label: BOT_LABELS.medium,
-			hands: 3_600,
-			bb_per_100: 47.42,
-			ci95: [0.17, 94.67]
-		},
-		{
-			opponent: 'hard',
-			label: BOT_LABELS.hard,
-			hands: 3_600,
-			bb_per_100: 15.98,
-			ci95: [-15.52, 47.49]
-		}
-	]
-};
+/** The opponents a Lifelike's description names, as the lobby and the app list them. */
+const LIFELIKE_OPPONENTS = ['heuristic', 'calling_station', 'medium', 'hard'] as const;
 
 /**
  * `RiverMind Lifelike` (`piKL`, `tau = 0.50`, P10.3/P10.4) as `GET /api/config`
- * describes it: its published 100 bb v2 evaluation from `docs/evaluations/pikl-lifelike-v2.md`.
+ * describes it: its published 100 bb evaluation at the champion's table size
+ * (`lifelike-eval.ts`, held to the report's files by its spec). Its `hard` opponent
+ * is the champion's own model playing alone, without search.
  */
 export function describeLifelike(champion: Champion, seats?: readonly number[]): p.BotChampion {
-	const results = LIFELIKE_EVAL_RESULTS[champion.seats] ?? LIFELIKE_EVAL_RESULTS[2];
+	const { results } = lifelikeFormat(champion.seats);
 	return {
 		...(seats ? { seats: [...seats] } : {}),
-		report: LIFELIKE_REPORT,
+		report: LIFELIKE_REPORT_PATH,
 		name: `pikl-${champion.name}`,
 		promoted: '2026-12-04',
 		iterations: champion.iterations,
 		stack_bb: 100,
-		results: results.map((r) => ({ ...r, ci95: [...r.ci95] }))
+		results: LIFELIKE_OPPONENTS.flatMap((kind) =>
+			results
+				.filter((r) => r.opponent === kind)
+				.map((r) => ({
+					opponent: r.opponent,
+					label: BOT_LABELS[r.opponent],
+					hands: r.hands,
+					bb_per_100: r.bb_per_100,
+					ci95: [...r.ci95]
+				}))
+		)
 	};
 }
 

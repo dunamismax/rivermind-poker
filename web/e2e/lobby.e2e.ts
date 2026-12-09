@@ -6,6 +6,7 @@ import {
 	newTableForm,
 	openNewTableForm,
 	noOverflow,
+	playNowButton,
 	playUntil,
 	playUntilHand,
 	row,
@@ -119,22 +120,28 @@ test('waits in line for a full table', async ({ page, browser, cspViolations }) 
 	expect(cspViolations).toEqual([]);
 });
 
-test('puts Start a table first, practice under it, then the open tables', async ({
+test('deals a hand in one click from the top, with the ways to play in three tabs under it', async ({
 	page,
 	cspViolations
 }) => {
 	await page.goto('/');
-	const start = startButton(page);
+	const play = playNowButton(page);
 	const practice = page.getByRole('button', { name: 'Practice vs bots' });
+	const tabs = page.getByRole('tablist', { name: 'Ways to play' });
+	const start = startButton(page);
 	const tables = page.getByRole('heading', { name: 'Tables', exact: true });
 	await expect(tables).toBeVisible();
 	const top = async (locator: typeof start) => (await locator.boundingBox())!.y;
-	// The owner's order (P6A.1), at a desktop's width and a phone's.
-	expect(await top(start)).toBeLessThan(await top(practice));
-	expect(await top(practice)).toBeLessThan(await top(tables));
-	// Both are on the first screen, a phone's included: the form waits behind its button.
-	const box = (await practice.boundingBox())!;
+	// The order is how soon it deals a hand, at a desktop's width and a phone's: the two
+	// one-click buttons, the tabs, and the cash tables with "Start a table" at their head.
+	expect(await top(play)).toBeLessThan(await top(practice));
+	expect(await top(practice)).toBeLessThan(await top(tabs));
+	expect(await top(tabs)).toBeLessThan(await top(start));
+	expect(await top(start)).toBeLessThan(await top(tables));
+	// Both buttons and the tabs are on the first screen, a phone's included.
+	const box = (await tabs.boundingBox())!;
 	expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+	// The form for a table of one's own waits behind its button (P6A.1).
 	const sit = newTableForm(page).getByRole('button', { name: 'Sit down' });
 	await expect(start).toHaveAttribute('aria-expanded', 'false');
 	await expect(sit).toBeHidden();
@@ -145,6 +152,64 @@ test('puts Start a table first, practice under it, then the open tables', async 
 	).not.toBeChecked();
 	await start.click();
 	await expect(sit).toBeHidden();
+
+	// One tab shows at a time, and the one-click buttons stay above whichever does.
+	const tab = (name: string) => page.getByRole('tab', { name, exact: true });
+	const panel = page.getByRole('tabpanel');
+	await expect(tab('Cash tables')).toHaveAttribute('aria-selected', 'true');
+	await expect(panel).toHaveCount(1);
+	await expect(panel).toHaveAccessibleName('Cash tables');
+	await tab('Practice').click();
+	await expect(panel).toHaveAccessibleName('Practice');
+	await expect(page.getByLabel('Practice seats')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Practice vs RiverMind Easy' })).toBeVisible();
+	await expect(tables).toHaveCount(0);
+	await expect(start).toHaveCount(0);
+	await expect(play).toBeVisible();
+	await expect(practice).toBeVisible();
+	await noOverflow(page);
+	// A tab list's keys: the arrows move to a tab and show it, round the ends.
+	await tab('Practice').focus();
+	await page.keyboard.press('ArrowRight');
+	await expect(tab('Tournaments')).toBeFocused();
+	await expect(panel).toHaveAccessibleName('Tournaments');
+	await expect(page.getByRole('region', { name: 'Tournaments' })).toBeVisible();
+	await noOverflow(page);
+	await page.keyboard.press('ArrowRight');
+	await expect(tab('Cash tables')).toBeFocused();
+	await expect(tables).toBeVisible();
+	await page.keyboard.press('End');
+	await expect(tab('Tournaments')).toHaveAttribute('aria-selected', 'true');
+	// The browser comes back to the tab its guest chose.
+	await page.reload();
+	await expect(tab('Tournaments')).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByRole('region', { name: 'Tournaments' })).toBeVisible();
+	await page.keyboard.press('Home');
+	await tab('Cash tables').click();
+	await expect(tables).toBeVisible();
+	expect(cspViolations).toEqual([]);
+});
+
+test('Play now seats a guest at a table in one click', async ({ page, cspViolations }) => {
+	await page.goto('/');
+	const wallet = page.getByRole('status').filter({ hasText: 'Your play chips' });
+	await expect(wallet).toContainText('20,000');
+	await playNowButton(page).click();
+	// A table for the wallet's chips, never practice: a new one with bots, or the busiest
+	// open one, where the seat is the guest's at once or as soon as the bot in it has
+	// finished its hand (the test server keeps other tests' tables open).
+	await expect(page.getByRole('region', { name: 'Table', exact: true })).toBeVisible();
+	const held = page.getByRole('group', { name: 'Take a seat' });
+	await expect(seated(page).or(held)).toBeVisible();
+	await expect(page.getByText('Practice', { exact: true })).toHaveCount(0);
+	if (await held.isVisible()) {
+		await expect(held).toContainText(/is yours when the bot there finishes this hand/);
+		await held.getByRole('button', { name: 'Give up the seat' }).click();
+		await page.getByRole('button', { name: 'Lobby' }).click();
+	} else {
+		await leaveTable(page);
+	}
+	await expect(playNowButton(page)).toBeVisible();
 	expect(cspViolations).toEqual([]);
 });
 

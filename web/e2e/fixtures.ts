@@ -34,18 +34,40 @@ export const test = withCsp.extend<object, { server: TableServer }>({
 
 export { expect };
 
+/**
+ * The lobby's first button, one click to a seat at a real table: the lobby is showing,
+ * whichever of its tabs is.
+ */
+export function playNowButton(page: Page) {
+	return page.getByRole('button', { name: 'Play now', exact: true });
+}
+
+export type LobbyTabName = 'Cash tables' | 'Practice' | 'Tournaments';
+
+/**
+ * Show one of the lobby's three tabs. Only the tab that shows is in the page, and a
+ * browser comes back to the one its guest last chose, so a test asks for the tab it needs.
+ */
+export async function showLobbyTab(page: Page, name: LobbyTabName): Promise<void> {
+	const tab = page.getByRole('tab', { name, exact: true });
+	await expect(tab).toBeVisible();
+	if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
+	await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
 /** The lobby's form for starting a table (the table list has its own buttons). */
 export function newTableForm(page: Page) {
 	return page.getByRole('region', { name: 'Start a table' });
 }
 
-/** The lobby's first button, which opens the form under it (P6A.1): the lobby is showing. */
+/** The button at the head of the cash tables, which opens the form under it (P6A.1). */
 export function startButton(page: Page) {
 	return newTableForm(page).getByRole('button', { name: 'Start a table', exact: true });
 }
 
 /** Open the lobby's form for a new table, if it is not open, and return it. */
 export async function openNewTableForm(page: Page) {
+	await showLobbyTab(page, 'Cash tables');
 	const button = startButton(page);
 	if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
 	await expect(startButton(page)).toBeVisible();
@@ -107,7 +129,7 @@ export async function handNumber(page: Page): Promise<number> {
 export async function leaveTable(page: Page): Promise<void> {
 	await page.getByRole('button', { name: /Leave table/ }).click();
 	const dialog = page.getByRole('alertdialog', { name: 'Leave table' });
-	const lobby = startButton(page);
+	const lobby = playNowButton(page);
 	await expect(dialog.or(lobby)).toBeVisible();
 	if (await dialog.isVisible()) {
 		await dialog.getByRole('button', { name: /^(Leave anyway|Forfeit and leave)$/ }).click();

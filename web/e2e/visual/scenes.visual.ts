@@ -186,6 +186,15 @@ CONFIGS.forEach(({ size, density }, run) => {
 			// The form for a table of one's own, opened under its button (P6A.1).
 			await openNewTableForm(page);
 			await shoot(page, file('lobby-form'));
+			// The other two ways to play, each behind its tab.
+			await page.getByRole('tab', { name: 'Practice', exact: true }).click();
+			await expect(page.getByLabel('Practice seats')).toBeVisible();
+			await shoot(page, file('lobby-practice'));
+			await page.getByRole('tab', { name: 'Tournaments', exact: true }).click();
+			await expect(page.getByRole('region', { name: 'Tournaments' })).toBeVisible();
+			await shoot(page, file('lobby-tournaments'));
+			await page.getByRole('tab', { name: 'Cash tables', exact: true }).click();
+			await expect(page.locator('li[data-table]')).toHaveCount(1);
 
 			// Watching their table: the seats, the offer of a seat, and the menu for a person.
 			await page.locator('li[data-table]').getByRole('button', { name: 'Watch' }).click();

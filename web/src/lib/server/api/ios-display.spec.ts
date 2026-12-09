@@ -47,6 +47,8 @@ import {
 	inviteLink,
 	inviteShort,
 	pips,
+	PLAY_NOW_NOTE,
+	PRACTICE_SETUP_NOTE,
 	practiceBots,
 	practiceNote,
 	PRIVATE_NOTE,
@@ -848,6 +850,84 @@ function faceCases(rng: Random) {
 					ci95: [-9.95, 4.95]
 				}
 			]
+		},
+		// Measured against RiverMind Hard too: a Medium that lost to it, a Lifelike that won,
+		// a result of exactly nothing, and Hard as the only matchup.
+		{
+			...CHAMPION,
+			results: [
+				{
+					opponent: 'heuristic',
+					label: 'RiverMind Easy',
+					hands: 12_000,
+					bb_per_100: 81.89,
+					ci95: [57.97, 105.81]
+				},
+				{
+					opponent: 'calling_station',
+					label: 'Calling bot',
+					hands: 12_000,
+					bb_per_100: 310.19,
+					ci95: [287.79, 332.59]
+				},
+				{
+					opponent: 'hard',
+					label: 'RiverMind Hard',
+					hands: 12_000,
+					bb_per_100: -68.54,
+					ci95: [-93.43, -43.65]
+				}
+			]
+		},
+		{
+			...CHAMPION,
+			results: [
+				{
+					opponent: 'hard',
+					label: 'RiverMind Hard',
+					hands: 100_000,
+					bb_per_100: 15.26,
+					ci95: [5.2, 25.31]
+				},
+				{
+					opponent: 'heuristic',
+					label: 'RiverMind Easy',
+					hands: 100_000,
+					bb_per_100: 108.18,
+					ci95: [93.53, 122.83]
+				}
+			]
+		},
+		{
+			...CHAMPION,
+			results: [
+				{
+					opponent: 'heuristic',
+					label: 'RiverMind Easy',
+					hands: 3_600,
+					bb_per_100: 0.05,
+					ci95: [-0.05, 0.15]
+				},
+				{
+					opponent: 'hard',
+					label: 'RiverMind Hard',
+					hands: 3_600,
+					bb_per_100: 0,
+					ci95: [-0.25, 0.25]
+				}
+			]
+		},
+		{
+			...CHAMPION,
+			results: [
+				{
+					opponent: 'hard',
+					label: 'RiverMind Hard',
+					hands: 3_600,
+					bb_per_100: -2.675,
+					ci95: [-9.95, 4.95]
+				}
+			]
 		}
 	];
 	const seatLists = [
@@ -1000,6 +1080,8 @@ function lobbyCases(rng: Random) {
 			text: practiceNote(stack ?? undefined)
 		})),
 		walletHint: WALLET_HINT,
+		playNowNote: PLAY_NOW_NOTE,
+		practiceSetupNote: PRACTICE_SETUP_NOTE,
 		setupNote: SETUP_NOTE,
 		friendNote: FRIEND_NOTE,
 		privateNote: PRIVATE_NOTE,

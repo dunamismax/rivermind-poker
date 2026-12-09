@@ -1,4 +1,4 @@
-import { expect, noOverflow, startButton, stranger, test } from './fixtures.ts';
+import { expect, noOverflow, playNowButton, showLobbyTab, stranger, test } from './fixtures.ts';
 
 // Tournaments from the lobby (P11.6, P12.2): Sit & Go and multi-table tournaments,
 // forfeit confirmation on Leave, Escape focus return, spectator join dock guard, and
@@ -12,6 +12,7 @@ test('a guest makes a Sit & Go, starts it with bots, follows its level and gets 
 	await page.goto('/');
 	const wallet = page.getByRole('status').filter({ hasText: 'Your play chips' });
 	await expect(wallet).toContainText('20,000');
+	await showLobbyTab(page, 'Tournaments');
 	const section = page.getByRole('region', { name: 'Tournaments' });
 	await expect(section).toContainText('The buy-in and prizes are play chips.');
 	await section.getByRole('button', { name: 'New tournament' }).click();
@@ -45,6 +46,7 @@ test('a guest makes a Sit & Go, starts it with bots, follows its level and gets 
 	const watcher = await stranger(browser);
 	try {
 		await watcher.goto('/');
+		await showLobbyTab(watcher, 'Tournaments');
 		const watcherSection = watcher.getByRole('region', { name: 'Tournaments' });
 		await watcherSection.getByRole('button', { name: 'Watch' }).first().click();
 		const watchDock = watcher.getByRole('group', { name: 'Watching tournament' });
@@ -66,7 +68,7 @@ test('a guest makes a Sit & Go, starts it with bots, follows its level and gets 
 
 	await table.getByRole('button', { name: /Leave table/ }).click();
 	await confirm.getByRole('button', { name: 'Forfeit and leave' }).click();
-	await expect(startButton(page)).toBeVisible();
+	await expect(playNowButton(page)).toBeVisible();
 	await noOverflow(page);
 	expect(cspViolations).toEqual([]);
 });
@@ -75,6 +77,7 @@ test('unregistering before the start gives the buy-in back', async ({ page }) =>
 	await page.goto('/');
 	const wallet = page.getByRole('status').filter({ hasText: 'Your play chips' });
 	await expect(wallet).toContainText('20,000');
+	await showLobbyTab(page, 'Tournaments');
 	const section = page.getByRole('region', { name: 'Tournaments' });
 	await section.getByRole('button', { name: 'New tournament' }).click();
 	await section.getByLabel('Buy-in').selectOption({ label: '5,000 chips' });
@@ -98,6 +101,7 @@ test('a guest makes a multi-table tournament, starts it with bots and is taken t
 	cspViolations
 }) => {
 	await page.goto('/');
+	await showLobbyTab(page, 'Tournaments');
 	const section = page.getByRole('region', { name: 'Tournaments' });
 	await section.getByRole('button', { name: 'New tournament' }).click();
 	await section.getByLabel('Kind').selectOption('mtt');
@@ -128,6 +132,7 @@ test('a private multi-table tournament displays and copies its invite link', asy
 	cspViolations
 }) => {
 	await page.goto('/');
+	await showLobbyTab(page, 'Tournaments');
 	const section = page.getByRole('region', { name: 'Tournaments' });
 	await section.getByRole('button', { name: 'New tournament' }).click();
 	await section.getByLabel('Kind').selectOption('mtt');
@@ -152,6 +157,7 @@ test('always-visible tournament HUD, PKO seat bounties, /tournaments/[id] lobby,
 }) => {
 	test.setTimeout(90_000);
 	await page.goto('/');
+	await showLobbyTab(page, 'Tournaments');
 	const section = page.getByRole('region', { name: 'Tournaments' });
 	await section.getByRole('button', { name: 'New tournament' }).click();
 	await section.getByLabel('Kind').selectOption('mtt');
@@ -268,6 +274,7 @@ test('scheduled play-money MTTs list recurring events and structure presets conf
 	cspViolations
 }) => {
 	await page.goto('/');
+	await showLobbyTab(page, 'Tournaments');
 	const section = page.getByRole('region', { name: 'Tournaments' });
 
 	// Scheduled recurring play-money MTTs section displays countdowns & lets hosts schedule/remove.

@@ -1,4 +1,5 @@
-// What the server writes into a page's head (P6.7), at app.html's `%rivermind.head%`.
+// What the server writes into a page's head (P6.7), at app.html's `%rivermind.head%`, and
+// into the lobby's body for a reader with no script, at `%rivermind.body%`.
 import {
 	fullTitle,
 	headHtml,
@@ -6,11 +7,39 @@ import {
 	PRIVATE_PATHS,
 	PUBLIC_PAGES,
 	publicPage,
-	SITE_NAME
+	SITE_NAME,
+	type PublicPage
 } from '../nl/pages.ts';
 
 /** Where app.html leaves room for the head the server writes. */
 export const HEAD = '%rivermind.head%';
+/** Where app.html leaves room, after the app, for what the server writes for a reader with no script. */
+export const BODY = '%rivermind.body%';
+
+const escape = (text: string) =>
+	text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * What the lobby says to a reader that runs no script: a crawler that does not render,
+ * a text browser, a person with scripts off. The lobby renders in the browser alone, so
+ * without this its body was empty: now it says what the site is and links the pages that
+ * do read without script. Plain elements only, since the stylesheet comes with the script
+ * and the policy allows no inline style. Nothing for any other page, or for an invite.
+ */
+export function serverBody(url: URL): string {
+	if (url.pathname !== '/' || unlisted(url)) return '';
+	const lobby = publicPage('/');
+	const pages: readonly PublicPage[] = PUBLIC_PAGES;
+	const links = pages
+		.filter((page) => page.path !== '/')
+		.map((page) => `<li><a href="${page.path}">${escape(page.link ?? page.title)}</a></li>`)
+		.join('');
+	return (
+		`<noscript><h1>${escape(SITE_NAME)}</h1><p>${escape(lobby.description)}</p>` +
+		'<p>The tables need JavaScript: turn it on to play. These pages read without it:</p>' +
+		`<ul>${links}</ul></noscript>`
+	);
+}
 
 /**
  * Whether a request is for a page no search engine should keep: a guest's own pages,
