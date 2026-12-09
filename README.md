@@ -141,8 +141,8 @@ is distributed through TestFlight only (no public App Store submission, D-34);
 <table>
   <tr>
     <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-lobby.png" alt="The iPhone app's lobby: Start a table, Play with a friend, and Practice vs bots with its seats and stack depth."></a></td>
-    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-table.png" alt="A six-seat table in the iPhone app before the flop, with the player's cards, the pot and Fold, Call and Raise buttons."></a></td>
-    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-replay.png" alt="A finished hand in the iPhone app: its result, the board, each seat's outcome and the written hand history."></a></td>
+    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-table.png" alt="A six-seat table in the iPhone app before the flop, with labelled bots, the player's cards, the pot, bet sizes and Fold, Call and Raise buttons."></a></td>
+    <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-replay.png" alt="A finished hand in the iPhone app: buttons to step through it street by street, the coach's verdict on each street, its result, the board and each seat's outcome."></a></td>
     <td width="25%"><a href="docs/ios.md"><img src="docs/screenshots/iphone-fairness.png" alt="The iPhone app's rules and fair dealing screen, explaining how the cards are dealt."></a></td>
   </tr>
   <tr>
