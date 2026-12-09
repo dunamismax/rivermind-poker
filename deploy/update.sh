@@ -389,7 +389,21 @@ activate)
         b=$(systemctl show -P "$1" "$2.service")
         if [[ $b =~ ^[0-9]+$ ]]; then echo "$((b >> 20)) MiB"; else echo "$b"; fi
     }
-    echo "memory: candidate peak $(mib MemoryPeak "$candidate_unit"); live $(mib MemoryCurrent "$UNIT"), peak $(mib MemoryPeak "$UNIT")"
+    # A unit is charged for the page cache it is first to read, and the server
+    # hashes every bundle file as it starts. After a night of backups the host
+    # has dropped the bundle pages nobody played, so the candidate reads them
+    # back and its peak grows by up to the bundles' 3 GiB (1,281 MiB on
+    # 2026-12-09, 389 MiB the day before, on the same server code). The split
+    # says which it is: "its own" is the process, "page cache" is not.
+    held() {
+        local group
+        group=$(systemctl show -P ControlGroup "$2.service")
+        # A unit that is not running has no group, and the path would be the host's.
+        [[ -n $group ]] || { printf '?'; return; }
+        awk -v key="$1" '$1 == key { printf "%d MiB", $2 / 1048576; found = 1 }
+            END { if (!found) printf "?" }' "/sys/fs/cgroup$group/memory.stat" 2>/dev/null || printf '?'
+    }
+    echo "memory: candidate peak $(mib MemoryPeak "$candidate_unit") ($(held anon "$candidate_unit") its own, $(held file "$candidate_unit") page cache); live $(mib MemoryCurrent "$UNIT"), peak $(mib MemoryPeak "$UNIT")"
     stop_candidate
     echo "candidate on port $candidate_port passed"
 
