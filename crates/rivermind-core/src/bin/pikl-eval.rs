@@ -23,6 +23,16 @@
 //!   --hu <bundle> --six <bundle> --nine <bundle> --threads 3 \
 //!   --matrix-hu 20000 --matrix-six 4000 --matrix-nine 2000 --out <report.json>
 //! ```
+//!
+//! `--versus-search` plays `Lifelike` heads-up at 100 bb against the same bundle searching
+//! its turn and river in real time with a PBS value network (`--value-net`), which is how
+//! RiverMind Hard is served heads-up: the bot `blueprint evaluate --level turn-search`
+//! builds, with no time limit. Its deals are the matrix's heads-up 100 bb deals (same
+//! seed), so the result pairs with the matrix's cell against the bare blueprint.
+//! ```sh
+//! nice -n 19 crates/target/release/pikl-eval --versus-search --hu <bundle> \
+//!   --value-net <bundle's value-net.json> --search-deals 10000 --threads 3 --out <report.json>
+//! ```
 
 use std::collections::BTreeMap;
 use std::env;
@@ -36,7 +46,7 @@ use serde::Serialize;
 
 use rivermind_core::bundle::ServingBundle;
 use rivermind_core::cards::{Card, DECK_SIZE, cards};
-use rivermind_core::duplicate::{deck_for, seed_int};
+use rivermind_core::duplicate::{Models, candidate_for_with_value_net, deck_for, seed_int};
 use rivermind_core::human_prior::{
     Archetype, EvalMetrics, HumanAction, HumanPriorModel, MacroAccumulator, MacroProfile, NUM_ACTIONS, classify_action,
     is_held_out_player, js_divergence, score_predictions,
@@ -433,6 +443,30 @@ fn run_duplicate_match(
     cand_cfg: PiklConfig,
     opp_kind: OppKind,
 ) -> CiStats {
+    run_duplicate_match_against(seats, stack_bb, deals, seed, threads, hu, six, nine, prior, cand_cfg, || {
+        make_opponent(opp_kind, seats, hu, six, nine)
+    })
+}
+
+/// [`run_duplicate_match`] against whatever `opponent` makes: one bot a seat a thread, so a
+/// bot that keeps a hand's state (a searching one) is never shared.
+#[allow(clippy::too_many_arguments)]
+fn run_duplicate_match_against<'a, F>(
+    seats: usize,
+    stack_bb: i64,
+    deals: usize,
+    seed: u64,
+    threads: usize,
+    hu: &'a ServingBundle,
+    six: &'a ServingBundle,
+    nine: Option<&'a NineModel>,
+    prior: &'a HumanPriorModel,
+    cand_cfg: PiklConfig,
+    opponent: F,
+) -> CiStats
+where
+    F: Fn() -> Box<dyn Bot + 'a> + Sync,
+{
     let cfg = HandConfig::new(50, 100, 0).unwrap();
     let stack = stack_bb * cfg.big_blind;
     let next = AtomicUsize::new(0);
@@ -443,8 +477,7 @@ fn run_duplicate_match(
         for _ in 0..n_threads {
             scope.spawn(|| {
                 let mut cand = make_lifelike(seats, hu, six, nine, prior, cand_cfg.clone());
-                let mut opps: Vec<Box<dyn Bot + '_>> =
-                    (0..seats).map(|_| make_opponent(opp_kind, seats, hu, six, nine)).collect();
+                let mut opps: Vec<Box<dyn Bot + '_>> = (0..seats).map(|_| opponent()).collect();
                 let stacks = vec![Some(stack); seats];
 
                 loop {
@@ -1451,6 +1484,9 @@ fn run() -> Result<(), String> {
     let mut lbr_only = false;
     let mut matrix_only = false;
     let mut matrix_depths: Vec<i64> = vec![40, 100, 200];
+    let mut versus_search = false;
+    let mut value_net_path: Option<PathBuf> = None;
+    let mut search_deals: usize = 10_000;
 
     let mut i = 0;
     while i < args.len() {
@@ -1529,6 +1565,18 @@ fn run() -> Result<(), String> {
             "--matrix-only" => {
                 matrix_only = true;
             }
+            "--versus-search" => {
+                versus_search = true;
+            }
+            "--value-net" => {
+                i += 1;
+                value_net_path = Some(PathBuf::from(args.get(i).ok_or("missing --value-net")?));
+            }
+            "--search-deals" => {
+                i += 1;
+                search_deals =
+                    args.get(i).ok_or("missing --search-deals")?.parse().map_err(|_| "bad --search-deals")?;
+            }
             "--matrix-depths" => {
                 i += 1;
                 matrix_depths = args
@@ -1582,6 +1630,68 @@ fn run() -> Result<(), String> {
             six_bundle: six_path.display().to_string(),
             hu_lbr,
             six_lbr,
+            seconds: round2(t0.elapsed().as_secs_f64()),
+        };
+        let json = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize: {e}"))?;
+        if let Some(out) = out_path {
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
+            }
+            fs::write(&out, &json).map_err(|e| format!("write {}: {e}", out.display()))?;
+        }
+        println!("{json}");
+        return Ok(());
+    }
+
+    if versus_search {
+        let net =
+            value_net_path.as_deref().ok_or("--versus-search needs --value-net, the bundle's PBS value network")?;
+        // The bot the promotion gate measured as RiverMind Hard heads-up (`blueprint evaluate
+        // --level turn-search --value-net`), with no time limit.
+        let spec = candidate_for_with_value_net(&hu_path, Some("turn-search"), Some(net))?;
+        let mut models = Models::default();
+        models.load(&spec)?;
+        eprintln!("Lifelike (tau={op_tau:.2}, no session reads) vs {} at 100 bb: {search_deals} deals...", spec.text());
+        let t0 = Instant::now();
+        let seats = 2usize;
+        let stack_bb = 100i64;
+        let result = run_duplicate_match_against(
+            seats,
+            stack_bb,
+            search_deals,
+            // The matrix's heads-up 100 bb seed: the same decks as its cell against the bare blueprint.
+            seed + 1000 + (seats as u64 * 100) + stack_bb as u64,
+            threads,
+            &hu,
+            &six,
+            Some(&nine),
+            &prior,
+            PiklConfig::with_tau(op_tau),
+            || models.bot(&spec).expect("the searching bot opens"),
+        );
+        eprintln!(
+            "  hu   100bb vs turn-search    : {:+7.2} ({:+.2} to {:+.2}) [{} deals / {} hands]",
+            result.bb_per_100, result.ci_low, result.ci_high, result.deals, result.hands
+        );
+        #[derive(Serialize)]
+        struct VersusSearchReport {
+            tau: f64,
+            seed: u64,
+            hu_bundle: String,
+            value_net: String,
+            opponent: String,
+            stack_bb: i64,
+            lifelike_vs_search: CiStats,
+            seconds: f64,
+        }
+        let rep = VersusSearchReport {
+            tau: op_tau,
+            seed,
+            hu_bundle: hu_path.display().to_string(),
+            value_net: net.display().to_string(),
+            opponent: spec.text(),
+            stack_bb,
+            lifelike_vs_search: result,
             seconds: round2(t0.elapsed().as_secs_f64()),
         };
         let json = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize: {e}"))?;
