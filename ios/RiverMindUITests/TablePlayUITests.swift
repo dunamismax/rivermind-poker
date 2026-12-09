@@ -110,7 +110,14 @@ final class TablePlayUITests: XCTestCase {
     private func expectInLog(_ app: XCUIApplication, _ format: String, _ value: String) {
         app.buttons["table.logButton"].tap()
         let line = app.staticTexts.matching(NSPredicate(format: format, value)).firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: UIWait.screen), "no log line \(format) \(value)")
+        // The log lists the newest line first and builds its rows as they scroll in: a line
+        // from the end of the last hand can be a screen down once the next one is under way.
+        var found = line.waitForExistence(timeout: UIWait.sheet)
+        for _ in 0..<6 where !found {
+            app.swipeUp()
+            found = line.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(found, "no log line \(format) \(value)")
         app.buttons["Close"].firstMatch.tap()
     }
 
@@ -198,9 +205,22 @@ final class TablePlayUITests: XCTestCase {
         let confirm = app.buttons["rebuy.confirm"]
         tapTool(app, "table.rebuy", opening: confirm)
         confirm.tap()
-        // During a hand the chips come after it, and the seat tools say so until then.
-        if !app.staticTexts["table.pendingRebuy"].waitForExistence(timeout: 3) {
-            expectInLog(app, "label CONTAINS %@", " adds ")
+        // During a hand the chips come after it, and the seat tools say so until then. On the
+        // guest's turn the action panel covers the tools, and the log says “adds” only once
+        // the hand is over, so the hand is played on until one of the two shows: left to wait
+        // at a turn, the guest ran out of time and the hand outlasted the wait (CI at 06a7c35
+        // on iOS 26.5, and here under load on 2026-12-09).
+        let pending = app.staticTexts["table.pendingRebuy"]
+        if !pending.waitForExistence(timeout: 3) {
+            let hand = element(app, "table.hand")
+            let dealt = hand.label
+            var noted = false
+            play(app, frames: &frames, timeout: 120) { _ in
+                if pending.exists { noted = true }
+                // The label is “Hand #2, flop”: another number is another hand.
+                return noted || hand.label.prefix(while: { $0 != "," }) != dealt.prefix(while: { $0 != "," })
+            }
+            if !noted { expectInLog(app, "label CONTAINS %@", " adds ") }
         }
 
         // Sitting out, and back.

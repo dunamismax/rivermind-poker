@@ -455,8 +455,9 @@ struct LobbyList: View {
             await model.refreshWallet()
             await model.refreshTables()
         }
-        .task { await model.refreshWallet() }
-        // The list is read again every few seconds while the lobby shows, as a page's is.
+        // The wallet and the list are read again every few seconds while the lobby shows, as
+        // a page's are.
+        .task { await model.watchWallet() }
         .task { await model.watchTables() }
         // The guide, the rankings and the rules (P5D.8a), and the privacy policy, terms and
         // support (P5D.15), in Safari's view. A sheet on a

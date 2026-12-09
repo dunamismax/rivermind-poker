@@ -55,15 +55,17 @@ final class LobbyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
         app.launchToLobby()
+        // The guest's row is under the lobby's first screen, and a list builds its rows as
+        // they scroll in.
         let guest = app.staticTexts["lobby.guest"]
-        XCTAssertTrue(guest.waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.reveal(guest), "lobby.guest is not on screen")
         let first = guest.label
         // The guest's handle and balance, such as "Keen Marten 47, 20,000 chips".
         XCTAssertTrue(first.hasSuffix(" chips") && first.count > ", 0 chips".count, first)
 
         app.terminate()
         app.launchToLobby()
-        XCTAssertTrue(app.staticTexts["lobby.guest"].waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.reveal(app.staticTexts["lobby.guest"]), "lobby.guest is not on screen")
         XCTAssertEqual(app.staticTexts["lobby.guest"].label, first)
     }
 
@@ -74,7 +76,7 @@ final class LobbyUITests: XCTestCase {
         app.launchEnvironment["RIVERMIND_SERVER"] = try server()
         app.launchToLobby()
         let guest = app.staticTexts["lobby.guest"]
-        XCTAssertTrue(guest.waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.reveal(guest), "lobby.guest is not on screen")
         let first = guest.label
 
         // The button is at the end of the lobby, and asks again before it deletes.
@@ -87,7 +89,8 @@ final class LobbyUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(app.descendants(matching: .any)["lobby.deleted"].waitForExistence(timeout: UIWait.screen))
         app.buttons["Play as a new guest"].tap()
-        XCTAssertTrue(app.staticTexts["lobby.guest"].waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.descendants(matching: .any)["lobby.ready"].waitForExistence(timeout: UIWait.screen))
+        XCTAssertTrue(app.reveal(app.staticTexts["lobby.guest"]), "lobby.guest is not on screen")
         XCTAssertNotEqual(app.staticTexts["lobby.guest"].label, first)
     }
 

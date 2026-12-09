@@ -147,6 +147,17 @@ public final class LobbyModel {
         balance = wallet.balance
     }
 
+    /// Reads the wallet every `seconds` until the task is cancelled, as a page does while its
+    /// lobby shows (`+page.svelte`, every 3 seconds): leaving a table mid-hand cashes out only
+    /// when that hand ends, a moment after the lobby is back, and until the app read the
+    /// wallet again its “Sit down” and “Join the waitlist” stayed off for chips it already had.
+    public func watchWallet(every seconds: Double = 3) async {
+        while !Task.isCancelled {
+            await refreshWallet()
+            try? await Task.sleep(for: .seconds(seconds))
+        }
+    }
+
     /// `POST /api/wallet/reload`: claims the daily bonus or a bust reload (P11.2).
     public func claimReload(_ kind: ReloadKind) async {
         guard busy == nil else { return }

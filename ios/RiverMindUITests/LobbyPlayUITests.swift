@@ -163,6 +163,12 @@ final class LobbyPlayUITests: XCTestCase {
         let join = app.buttons["lobby.table.\(table).waitlist"]
         reveal(join, in: app, swipes: 20)
         XCTAssertEqual(element(app, "lobby.table.\(table).seats").label, "2 people")
+        // The button is off while the wallet is short of the table's buy-in. An earlier test's
+        // table pays its chips back only when the hand it was left in ends, and the lobby
+        // reads the wallet every few seconds: wait for them.
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: join)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 120), .completed, "Join the waitlist stayed off")
+        reveal(join, in: app, swipes: 20)
         join.tap()
         let state = app.staticTexts["lobby.table.\(table).state"]
         expect(state, "label == %@", "Number 1 in line")

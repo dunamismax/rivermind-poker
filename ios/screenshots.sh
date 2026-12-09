@@ -31,9 +31,10 @@ shoot() {
 	xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
 		--cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
 	# Each run starts from a fresh install and a fresh site: no guest, no table to rejoin,
-	# and the first table deals from the first seed.
+	# and the first table deals from the first seed. The practice stack is the live site's,
+	# which the lobby's note names (the seeded site's own 300 is for the tests that bust).
 	xcrun simctl uninstall "$udid" com.rivermindpoker.app 2>/dev/null || true
-	(cd "$root/web" && exec env PORT="$port" SEED=10 node e2e/seeded-server.ts) >"$logs/screenshots-site.log" 2>&1 &
+	(cd "$root/web" && exec env PORT="$port" SEED=10 PRACTICE_STACK=10000 node e2e/seeded-server.ts) >"$logs/screenshots-site.log" 2>&1 &
 	site=$!
 	for _ in $(seq 1 120); do curl -sf -o /dev/null "http://127.0.0.1:$port/healthz" && break; sleep 0.5; done
 	mkdir -p "$into"
