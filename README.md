@@ -136,7 +136,9 @@ Its table voice is native and end-to-end encrypted like the site’s, and goes
 on with the screen locked; an optional Live Activity shows your turn on the lock
 screen.
 It has no purchases, no ads and no third-party SDKs. Version 1.0.0 (build 25)
-is in App Review as “RiverMind Poker: Hold’em”, to be released as an unlisted App Store app reached by its link (D-43);
+was rejected in App Review only because a simulated-gambling app must come from an
+organization's developer account; it returns once the owner's is one (D-44), to be
+released as an unlisted App Store app reached by its link (D-43);
 [docs/ios.md](docs/ios.md) is its design.
 
 <table>
@@ -220,7 +222,8 @@ design, the card abstraction, training and evaluation.
 
 **Version 1.0.0 was released on 2026-12-03, and the site has kept growing
 since.** [rivermindpoker.com](https://rivermindpoker.com) and the native app
-(version 1.0.0, build 25, in App Review as an unlisted App Store app, D-43)
+(version 1.0.0, build 25, on TestFlight; the unlisted App Store release waits for an
+organization developer account, D-43 and D-44)
 run on one clean 2D look (D-18, D-36) and serve four trained bots, **RiverMind
 Easy**, **Medium**, **Hard** and **`RiverMind Lifelike`**, at 2 to 9 seats.
 Since 1.0 the site has gained optional accounts, leaderboards and analytics,
