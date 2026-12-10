@@ -8,8 +8,11 @@ import {
 	LIFELIKE_EVAL_SEED,
 	LIFELIKE_FULL_FILE,
 	LIFELIKE_HUMAN_LIKENESS,
+	LIFELIKE_SEARCH_FILE,
 	LIFELIKE_SESSION_READS,
 	LIFELIKE_TAU,
+	LIFELIKE_VS_SEARCH,
+	holdsZero,
 	lifelikeFormat,
 	lifelikeNllCut
 } from './lifelike-eval.ts';
@@ -43,6 +46,15 @@ interface MatrixReport {
 	six_bundle: string;
 	nine_bundle: string;
 	operating_matrix: Cell[];
+}
+interface SearchReport {
+	tau: number;
+	seed: number;
+	hu_bundle: string;
+	value_net: string;
+	opponent: string;
+	stack_bb: number;
+	lifelike_vs_search: Stats;
 }
 interface FullReport {
 	seed: number;
@@ -129,10 +141,55 @@ describe("RiverMind Lifelike's published numbers", () => {
 		});
 	});
 
+	it('give the match against the searching RiverMind Hard as its own file has it', () => {
+		const match = read(LIFELIKE_SEARCH_FILE) as SearchReport;
+		const { model, level, deals, hands, bb_per_100, ci95 } = LIFELIKE_VS_SEARCH;
+		expect(match.tau).toBe(LIFELIKE_TAU);
+		expect(match.seed).toBe(LIFELIKE_EVAL_SEED);
+		expect(match.stack_bb).toBe(100);
+		const bundle = `artifacts/models/${model}/bundle`;
+		expect(match.hu_bundle).toBe(bundle);
+		expect(match.opponent).toBe(`${level}:${bundle}`);
+		expect({
+			deals: match.lifelike_vs_search.deals,
+			hands: match.lifelike_vs_search.hands,
+			bb_per_100: match.lifelike_vs_search.bb_per_100,
+			ci95: [match.lifelike_vs_search.ci_low, match.lifelike_vs_search.ci_high]
+		}).toEqual({ deals, hands, bb_per_100, ci95: [...ci95] });
+		// The same deals as the heads-up matchup against the model alone, which it stands beside.
+		const alone = lifelikeFormat(2);
+		expect(alone.model).toBe(model);
+		expect(alone.deals).toBe(deals);
+		// It is the level the site serves RiverMind Hard at, with the value network it serves.
+		const champion = (
+			registry as {
+				champions: {
+					seats: number;
+					name: string;
+					levels?: { search?: { level: string; value_net?: { file: string } } };
+				}[];
+			}
+		).champions.find((c) => c.seats === 2);
+		expect(champion?.name).toBe(model);
+		expect(champion?.levels?.search?.level).toBe(level);
+		expect(match.value_net).toBe(
+			`artifacts/models/${model}/${champion?.levels?.search?.value_net?.file}`
+		);
+	});
+
+	it('say an interval holds zero only when it does', () => {
+		expect(holdsZero([-2.53, 17.35])).toBe(true);
+		expect(holdsZero([5.2, 25.31])).toBe(false);
+		expect(holdsZero([-25.31, -5.2])).toBe(false);
+		expect(holdsZero(LIFELIKE_VS_SEARCH.ci95)).toBe(true);
+	});
+
 	it('are in the report the site links, which names the file they come from', () => {
 		expect(existsSync(join(root, LIFELIKE_REPORT_PATH))).toBe(true);
 		const report = readFileSync(join(root, LIFELIKE_REPORT_PATH), 'utf8');
 		expect(report).toContain(LIFELIKE_EVAL_FILE.replace('docs/evaluations/', ''));
+		expect(report).toContain(LIFELIKE_SEARCH_FILE.replace('docs/evaluations/', ''));
+		expect(report).toContain(LIFELIKE_VS_SEARCH.bb_per_100.toFixed(2));
 		for (const f of LIFELIKE_EVAL) {
 			for (const r of f.results) expect(report).toContain(r.bb_per_100.toFixed(2));
 		}

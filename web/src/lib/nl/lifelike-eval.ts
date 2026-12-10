@@ -7,6 +7,7 @@
 // models the site no longer served.
 //
 // After a new run: write the report's files, then copy its cells here and run the spec.
+// The match against the searching RiverMind Hard has a file of its own (LIFELIKE_SEARCH_FILE).
 
 /** Who `RiverMind Lifelike` played in a matchup of its 100 bb operating-point matrix. */
 export type LifelikeOpponent = 'heuristic' | 'medium' | 'hard' | 'calling_station' | 'shover';
@@ -87,6 +88,30 @@ export const LIFELIKE_EVAL: readonly LifelikeFormat[] = [
 		]
 	}
 ];
+
+/** The heads-up match against RiverMind Hard as the site serves it (`pikl-eval --versus-search`). */
+export const LIFELIKE_SEARCH_FILE = 'docs/evaluations/pikl-lifelike-v2-vs-search.json';
+
+/**
+ * `RiverMind Lifelike` at tau 0.50 and 100 bb against the heads-up champion playing at its
+ * search level, on the deals of the heads-up matchup against that model alone. A positive
+ * number is Lifelike's win.
+ */
+export const LIFELIKE_VS_SEARCH = {
+	/** The heads-up champion, which both bots are built on. */
+	model: 'hu-m2-s0-3500m',
+	/** The champion's search level in the registry, which is how RiverMind Hard plays it. */
+	level: 'turn-search',
+	deals: 50_000,
+	hands: 100_000,
+	bb_per_100: 7.41,
+	ci95: [-2.53, 17.35]
+} as const;
+
+/** Whether a result's 95% interval holds zero: the match then shows neither side to be ahead. */
+export function holdsZero(ci95: readonly [number, number]): boolean {
+	return ci95[0] <= 0 && ci95[1] >= 0;
+}
 
 /** The format measured at tables of `seats` seats: the next one up, as the bots are served. */
 export function lifelikeFormat(seats: number): LifelikeFormat {

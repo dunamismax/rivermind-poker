@@ -27,6 +27,8 @@
 		LIFELIKE_EVAL_SEED,
 		LIFELIKE_HUMAN_LIKENESS,
 		LIFELIKE_SESSION_READS,
+		LIFELIKE_VS_SEARCH,
+		holdsZero,
 		lifelikeNllCut
 	} from '#lib/nl/lifelike-eval.ts';
 
@@ -409,16 +411,36 @@
 		...OPPONENTS,
 		medium: 'RiverMind Medium'
 	};
+	// Heads-up, RiverMind Hard as the site serves it stands under its model alone: the same
+	// deals, with Hard searching the hand's later streets.
 	const lifelike = LIFELIKE_EVAL.map((format) => ({
 		...format,
-		rows: format.results.map((row) => ({
-			...row,
-			name:
-				row.opponent === 'hard'
-					? `RiverMind Hard’s model alone (${format.model})`
-					: (LIFELIKE_OPPONENTS[row.opponent] ?? row.opponent)
-		}))
+		rows: format.results.flatMap((row) => {
+			const shown = {
+				opponent: row.opponent as string,
+				hands: row.hands,
+				bb_per_100: row.bb_per_100,
+				ci95: row.ci95,
+				name:
+					row.opponent === 'hard'
+						? `RiverMind Hard’s model alone (${format.model})`
+						: (LIFELIKE_OPPONENTS[row.opponent] ?? row.opponent)
+			};
+			return row.opponent === 'hard' && format.model === LIFELIKE_VS_SEARCH.model
+				? [
+						shown,
+						{
+							opponent: 'hard-search',
+							hands: LIFELIKE_VS_SEARCH.hands,
+							bb_per_100: LIFELIKE_VS_SEARCH.bb_per_100,
+							ci95: LIFELIKE_VS_SEARCH.ci95,
+							name: `RiverMind Hard as it plays here, searching (${format.model})`
+						}
+					]
+				: [shown];
+		})
 	}));
+	const searchEven = holdsZero(LIFELIKE_VS_SEARCH.ci95);
 
 	const heading = 'mt-10 mb-3 text-m text-gold-light';
 	const list = 'list-disc pl-10 [&>li+li]:mt-3';
@@ -871,10 +893,20 @@
 			{/each}
 			<p class="mt-5">
 				“RiverMind Hard’s model alone” is the model Lifelike is built on, playing by itself: no
-				real-time search and no session reads. The RiverMind Hard you meet at heads-up and seven- to
-				nine-seat tables also searches, and was not the opponent here. These numbers, like the
-				others on this page, say how it does against these bots and nothing about how it does
-				against you.
+				real-time search and no session reads. The RiverMind Hard you meet heads-up also searches
+				the turn and river, and Lifelike played it too, on the same
+				{LIFELIKE_VS_SEARCH.deals.toLocaleString('en-US')} deals: it
+				{LIFELIKE_VS_SEARCH.bb_per_100 < 0 ? 'lost' : 'won'}
+				{Math.abs(LIFELIKE_VS_SEARCH.bb_per_100).toFixed(1)} big blinds per 100 hands (95% interval {winRate(
+					LIFELIKE_VS_SEARCH.ci95[0]
+				)} to {winRate(LIFELIKE_VS_SEARCH.ci95[1])}){#if searchEven}. That interval holds zero, so
+					the match does not show either bot to be the stronger heads-up{/if}. Hard searched with no
+				time limit there, as in its own evaluation, and Lifelike played without its session reads.
+				At seven- to nine-seat tables Hard searches too, and that Hard was not the opponent here.
+			</p>
+			<p class="mt-5">
+				These numbers, like the others on this page, say how it does against these bots and nothing
+				about how it does against you.
 			</p>
 			<p class="mt-5">
 				With its session reads on, heads-up against the Shove probe, it won

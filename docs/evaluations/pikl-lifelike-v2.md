@@ -17,6 +17,7 @@ Method, metrics and the original v1 report are in [pikl-lifelike-pareto.md](pikl
 | Raw JSON | [`pikl-lifelike-v1-control.json`](pikl-lifelike-v1-control.json) | [`pikl-lifelike-v2.json`](pikl-lifelike-v2.json) |
 | High-sample LBR (`tau = 0.50`) | [`pikl-lifelike-lbr-3k.json`](pikl-lifelike-lbr-3k.json) | [`pikl-lifelike-lbr-3k.json`](pikl-lifelike-lbr-3k.json) |
 | High-sample 100 bb matrix (`tau = 0.50`, section 3a) | | [`pikl-lifelike-v2-100bb.json`](pikl-lifelike-v2-100bb.json) |
+| Heads-up against the searching RiverMind Hard (`tau = 0.50`, section 3b) | | [`pikl-lifelike-v2-vs-search.json`](pikl-lifelike-v2-vs-search.json) |
 
 - Same prior (`artifacts/human-data/prior-v1/pi-human-v1.json`), held-out PHH split (`N = 19,619`, 5 unseen pros), seed `20261203`, and matrix sizes as the v1 control (`--pareto-deals 1000 --lbr-deals-hu 600 --lbr-deals-six 300 --matrix-hu 1500 --matrix-six 600 --matrix-nine 400`, `--threads 3` at `nice -n 19`: `460.3 s`).
 - **High-sample `tau = 0.50` LBR (`--lbr-only`):** `3,000` HU deals (`6,000` hands) and `1,500` 6-max deals (`9,000` hands) for both v1 and v2 on the exact same post-fix `pikl.rs` binary (`232.4 s` v1, `266.3 s` v2).
@@ -121,9 +122,33 @@ All values in **bb/100 (95% interval)**, static (no session reads), duplicate an
 | 9-max | 20,000 / 180,000 | +78.39 (+70.06 to +86.71) | +53.19 (+46.57 to +59.81) | +7.05 (+3.19 to +10.91) | +55.44 (+48.38 to +62.51) | +386.71 (+344.32 to +429.10) |
 
 - **Every interval against Easy, Medium, the Calling Station and the Shover is above zero at all three formats.** These are the cells the site publishes: the lobby's line and the table on `/bots` both read `web/src/lib/nl/lifelike-eval.ts`, and `lifelike-eval.spec.ts` holds that file to this JSON.
-- **Against its own blueprint Lifelike is ahead heads-up and at nine seats** (`+15.26 (+5.20 to +25.31)`, `+7.05 (+3.19 to +10.91)`) and even at six (`+3.85 (−0.67 to +8.37)`). Section 3's "plays its own blueprint to a draw" was what 3,000 hands could show. "Hard" here is the bare blueprint (`BlueprintPolicy`, `MultiwayPolicy`), not the Hard the site serves: heads-up that one adds real-time turn and river search (`+15.25` over the same blueprint, [hu-m2-s0-3500m-turn-search-r500-32k-10k.md](hu-m2-s0-3500m-turn-search-r500-32k-10k.md)) and at seven to nine seats multiway search (`+12.8`). Lifelike was not played against either searching Hard, so nothing here ranks it against them.
+- **Against its own blueprint Lifelike is ahead heads-up and at nine seats** (`+15.26 (+5.20 to +25.31)`, `+7.05 (+3.19 to +10.91)`) and even at six (`+3.85 (−0.67 to +8.37)`). Section 3's "plays its own blueprint to a draw" was what 3,000 hands could show. "Hard" here is the bare blueprint (`BlueprintPolicy`, `MultiwayPolicy`), not the Hard the site serves: heads-up that one adds real-time turn and river search (`+15.25` over the same blueprint, [hu-m2-s0-3500m-turn-search-r500-32k-10k.md](hu-m2-s0-3500m-turn-search-r500-32k-10k.md)) and at seven to nine seats multiway search (`+12.8`). Section 3b plays Lifelike against the heads-up searching Hard; it was not played against the nine-seat one.
 - **The nine-seat Calling Station caveat of section 3 stands**, on a tighter interval: `+55.44 (+48.38 to +62.51)`, far below the `+916.4` the retired `9max-o1-e50-s0` scored there.
 - **Why the site's numbers changed.** Until 2026-12-09 `/bots` still showed the first report's cells on the v1 champions (`+83.7` heads-up against Easy, `+916.4` at nine seats against the Calling Station), and the lobby's nine-seat cells were an earlier run's on `9max-o1-e50-s0`. Both now come from this table.
+
+## 3b. Heads-up against RiverMind Hard as the site serves it (`tau = 0.50`, 100 bb)
+
+Section 3a left one question open: heads-up, Lifelike is `+15.26` over the bare blueprint, and the RiverMind Hard the site serves is `+15.25` over that same blueprint ([its report](hu-m2-s0-3500m-turn-search-r500-32k-10k.md)), but the two had never met. On 2026-12-09 they did, with `pikl-eval --versus-search` (new): Lifelike at `tau = 0.50`, static, against `hu-m2-s0-3500m` playing at its `turn-search` level with the served river PBS value network (`value-net.json`, SHA-256 `8819df19…b4ca29f`, the registry's), which is the bot `blueprint evaluate --level turn-search --value-net` builds. The deals are section 3a's heads-up 100 bb deals (seed `20261203`, the same decks as the cell against the bare blueprint), each played from both seats.
+
+```sh
+nice -n 19 crates/target/release/pikl-eval --versus-search \
+  --hu artifacts/models/hu-m2-s0-3500m/bundle --six artifacts/models/6max-s2-s0-6000m/bundle \
+  --nine artifacts/models/9max-s2-s0-12000m/bundle \
+  --value-net artifacts/models/hu-m2-s0-3500m/value-net.json \
+  --search-deals 50000 --threads 6 --out docs/evaluations/pikl-lifelike-v2-vs-search.json
+```
+
+| Lifelike (`tau = 0.50`, static) against | Deals / hands | bb/100 (95% interval) |
+| --- | ---: | ---: |
+| `hu-m2-s0-3500m` alone (section 3a) | 50,000 / 100,000 | +15.26 (+5.20 to +25.31) |
+| **`hu-m2-s0-3500m` at `turn-search` with the value network: RiverMind Hard as served** | 50,000 / 100,000 | **+7.41 (−2.53 to +17.35)** |
+
+- **Neither bot is shown to be the stronger heads-up.** Lifelike is ahead by `+7.41 bb/100` (standard error `5.07`) over 100,000 hands, and the interval holds zero. At 95% the match rules out the searching Hard beating Lifelike by more than about `2.5 bb/100`, and Lifelike beating it by more than about `17`.
+- **Search takes back about half of what Lifelike wins from the bare blueprint** (`+15.26 → +7.41` on the same decks). The two intervals overlap, so that difference is itself within the noise of two 100,000-hand matches.
+- **What this does not measure.** Lifelike played without its session reads (as in sections 3 and 3a), and Hard searched with no time limit, as in its own evaluation; the site gives its search a limit and falls back to the blueprint past it. It is one depth (100 bb) and one format: six-seat Hard has no search level (D-39), and the nine-seat `multiway-search` Hard was not played. It says nothing of exploitability, where the searching Hard's LBR is `+21.13` (`−4.79 to +47.05`, 10,000 deals) and Lifelike's `+62.34` (`+16.34 to +108.33`, 3,000 deals; section 2).
+- **Cost:** `11,667 s` on 6 threads at `nice -n 19` on a busy machine. The run keeps no checkpoint.
+
+The site publishes this row under the heads-up table on `/bots`, from `LIFELIKE_VS_SEARCH` in `web/src/lib/nl/lifelike-eval.ts`, which `lifelike-eval.spec.ts` holds to the JSON.
 
 ## 4. `bet-audit` and the 6-max cardroom table (`tau = 0.50`)
 

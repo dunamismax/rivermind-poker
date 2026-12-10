@@ -279,14 +279,21 @@ test('the bots page shows the published evaluation', async ({ page, cspViolation
 		/docs\/evaluations\/pikl-lifelike-v2\.md$/
 	);
 	// Its matchups are the report's, on the models the site serves: one table a format, each
-	// against Easy, Medium, Hard's model alone, the Calling bot and the Shove probe.
+	// against Easy, Medium, Hard's model alone, the Calling bot and the Shove probe, and
+	// heads-up also against RiverMind Hard as it is served, searching.
 	for (const format of ['hu', '6max', '9max']) {
 		const rows = lifelike.locator(`[data-lifelike="${format}"] tbody tr`);
-		await expect(rows).toHaveCount(5);
+		await expect(rows).toHaveCount(format === 'hu' ? 6 : 5);
 		await expect(rows.first()).toContainText('RiverMind Easy');
 		await expect(rows.first()).toContainText(/\+\d+\.\d to \+\d+\.\d/);
 	}
 	await expect(lifelike.getByRole('row', { name: /RiverMind Hard’s model alone/ })).toHaveCount(3);
+	const searching = lifelike.getByRole('row', {
+		name: /RiverMind Hard as it plays here, searching/
+	});
+	await expect(searching).toHaveCount(1);
+	await expect(searching).toContainText(/[+−]\d+\.\d to [+−]\d+\.\d/);
+	await expect(lifelike).toContainText(/does not show either bot to be\s+the stronger heads-up/);
 	await noOverflow(page);
 	await page.getByRole('link', { name: 'Play', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Practice vs bots' })).toBeVisible();

@@ -1,0 +1,17 @@
+{
+  "tau": 0.5,
+  "seed": 20261203,
+  "hu_bundle": "artifacts/models/hu-m2-s0-3500m/bundle",
+  "value_net": "artifacts/models/hu-m2-s0-3500m/value-net.json",
+  "opponent": "turn-search:artifacts/models/hu-m2-s0-3500m/bundle",
+  "stack_bb": 100,
+  "lifelike_vs_search": {
+    "deals": 50000,
+    "hands": 100000,
+    "bb_per_100": 7.41,
+    "ci_low": -2.53,
+    "ci_high": 17.35,
+    "se": 5.07
+  },
+  "seconds": 11667.35
+}
