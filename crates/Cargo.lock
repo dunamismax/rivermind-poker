@@ -75,16 +75,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "feltprep-engine"
-version = "1.0.0"
-source = "git+https://github.com/dunamismax/feltprep?rev=1773ef6afc0a93603e6e6d0ad8ecfeb61070863d#1773ef6afc0a93603e6e6d0ad8ecfeb61070863d"
-dependencies = [
- "serde",
- "serde_json",
- "toml 0.8.23",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -233,9 +223,9 @@ dependencies = [
 name = "rivermind-core"
 version = "0.1.0"
 dependencies = [
- "feltprep-engine",
  "libc",
  "memmap2",
+ "rivermind-solver",
  "serde",
  "serde_json",
  "sha2",
@@ -248,6 +238,15 @@ version = "0.1.0"
 dependencies = [
  "memmap2",
  "rivermind-core",
+]
+
+[[package]]
+name = "rivermind-solver"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]

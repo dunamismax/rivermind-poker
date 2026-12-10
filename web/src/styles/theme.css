@@ -64,7 +64,7 @@
 	/* A role of its own: the turn clock and the voice meter's middle. */
 	--color-warn: #e8923a;
 
-	/* The deck (P5C.3, FeltPrep's colours): warm white with a thin edge, and one
+	/* The deck (P5C.3): warm white with a thin edge, and one
 	   colour per suit, so a card never depends on telling red from black. */
 	--color-card: #fffdf7;
 	--color-card-edge: #bdb7a6;

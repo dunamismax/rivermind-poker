@@ -69,7 +69,7 @@ export interface ServerOptions {
 	now?: () => number;
 	/** Whether pages offer table voice (`GET /api/voice`, P4C.6). */
 	voiceOffered?: boolean;
-	/** Optional override for the native `feltprep-engine` coach solver & parser (P15.3). */
+	/** Optional override for the native `rivermind-solver` coach solver & parser (P15.3). */
 	coachSolver?: NativeCoachSolver | null;
 }
 

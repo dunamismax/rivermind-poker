@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Interactive 13x13 postflop range-matrix heatmap (P15.3):
-	// displays feltprep-engine solver frequencies, EV (BB & chips) and equity per
+	// displays rivermind-solver frequencies, EV (BB & chips) and equity per
 	// hand class using palette-only Tailwind classes (zero inline styles, WCAG 2.2 AA
 	// contrast, responsive down to 375px phones with zero horizontal overflow).
 	import { formatProb } from './coach.ts';

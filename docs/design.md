@@ -44,7 +44,7 @@ Check any change to styles or markup with `pnpm visual` against captures of the 
 
 ## Tokens
 
-Each palette name has a role: gold is the accent, felt is the table, `green-light` a win, `red-light` a loss, ink the darkest ground and paper the main text. `warn` is the turn clock under 30% and the voice meter's middle. The deck's colours (P5C.3) are tokens of their own: `card` (`#fffdf7`) with its `card-edge`, the three backs' colours, and one colour per suit, FeltPrep's: clubs green `#19703a`, diamonds blue `#1a58ad`, hearts red `#b4231b`, spades near black `#1a1d22`.
+Each palette name has a role: gold is the accent, felt is the table, `green-light` a win, `red-light` a loss, ink the darkest ground and paper the main text. `warn` is the turn clock under 30% and the voice meter's middle. The deck's colours (P5C.3) are tokens of their own: `card` (`#fffdf7`) with its `card-edge`, the three backs' colours, and one colour per suit: clubs green `#19703a`, diamonds blue `#1a58ad`, hearts red `#b4231b`, spades near black `#1a1d22`.
 
 | Token | Value |
 | --- | --- |
@@ -117,7 +117,7 @@ Open the preview at each device-pixel ratio before accepting a change. Never edi
 
 ## The deck
 
-The cards (P5C.3) are the code-drawn cards of the owner's FeltPrep project, redrawn on RiverMind's 71 × 95 card box: a large rank at the top left, a small pip under it and a large pip at the bottom right, in the four suit colours above on warm white with a thin edge, with FeltPrep's own pip shapes. FeltPrep sets the rank in the system's sans-serif; an SVG shown as an image takes whatever font the device has, so here each rank is drawn as round strokes instead, the same on every device, and the ten always keeps its two digits clear of the edge. The backs are FeltPrep's burgundy lattice and the same lattice in navy and green (`lattice-burgundy`, the default, `lattice-navy`, `lattice-green`), each the same after a half turn, and the empty board slot is a card's outline sunk into the felt. [`deck.js`](../web/scripts/art/deck.js) draws them, and [`card-assets.ts`](../web/src/lib/card-assets.ts) maps cards to files, lists the backs and preloads only the faces and the back in use. The drawings' provenance is in [`licenses/FeltPrep-cards.txt`](../licenses/FeltPrep-cards.txt): FeltPrep is AGPL-3.0 with its artwork reserved, and the owner, who holds both projects, contributes these drawings to RiverMind under GPL-3.0-or-later (D-18).
+The cards (P5C.3) are code-drawn on RiverMind's 71 × 95 card box: a large rank at the top left, a small pip under it and a large pip at the bottom right, in the four suit colours above on warm white with a thin edge, with custom pip shapes. An SVG shown as an image takes whatever font the device has, so each rank is drawn as round strokes instead, the same on every device, and the ten always keeps its two digits clear of the edge. The backs are a burgundy lattice and the same lattice in navy and green (`lattice-burgundy`, the default, `lattice-navy`, `lattice-green`), each the same after a half turn, and the empty board slot is a card's outline sunk into the felt. [`deck.js`](../web/scripts/art/deck.js) draws them, and [`card-assets.ts`](../web/src/lib/card-assets.ts) maps cards to files, lists the backs and preloads only the faces and the back in use. The card drawings are licensed under GPL-3.0-or-later (D-18).
 
 ## The lobby
 

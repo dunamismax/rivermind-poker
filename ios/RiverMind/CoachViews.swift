@@ -2,7 +2,7 @@ import RiverMindKit
 import SwiftUI
 
 /// Renders strategy coaching for a single decision (P8.6, P10.6, P15.3): basic-strategy
-/// principles, pot odds / equity, optional verdict with exact EV loss in BB, `feltprep-engine`
+/// principles, pot odds / equity, optional verdict with exact EV loss in BB, `rivermind-solver`
 /// exact postflop solver breakdown + interactive 13×13 range matrix, and "What RiverMind Hard
 /// plays here" with an honest D-7 evaluation link. Practice and replay ONLY.
 struct CoachCardView: View {
@@ -108,7 +108,7 @@ struct CoachCardView: View {
                         Task { await onExactSolve() }
                     } label: {
                         Label(
-                            solvingExact ? "Solving postflop spot…" : "Exact postflop solve (feltprep-engine)",
+                            solvingExact ? "Solving postflop spot…" : "Exact postflop solve (rivermind-solver)",
                             systemImage: "cpu"
                         )
                     }
@@ -248,7 +248,7 @@ struct CoachCardView: View {
     }
 }
 
-/// Exact `feltprep-engine` postflop solver breakdown (P15.3): per-action EV (chips & BB),
+/// Exact `rivermind-solver` postflop solver breakdown (P15.3): per-action EV (chips & BB),
 /// EV-loss in BB, solver frequencies, range-vs-range equity, interactive 13×13 range matrix,
 /// and honest D-7 caveats (practice & replay ONLY).
 struct CoachSolverSection: View {
@@ -644,7 +644,7 @@ struct DrillMasteryBadge: View {
 }
 
 /// Practice-only live Strategy Coach sheet (P10.6, P15.3): Hint, auto-feedback toggle,
-/// exact `feltprep-engine` postflop solver & 13×13 range matrix, local session accuracy,
+/// exact `rivermind-solver` postflop solver & 13×13 range matrix, local session accuracy,
 /// Repeat/Next Drill, and all 10 strategy drill packs with persistent SM-2 mastery indicators.
 struct CoachSheet: View {
     @Bindable var model: TableModel

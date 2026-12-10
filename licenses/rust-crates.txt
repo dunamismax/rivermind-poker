@@ -1,9 +1,9 @@
 The site's Rust addon (crates/rivermind-node, P9.3a), built into each release as
 build/native/rivermind.node, links these crates from crates.io and pinned Git:
 memmap2 and libc for the mapped bundle files, the Rust core (rivermind-core,
-this repository's own) for the searching bot, and since P15.3 feltprep-engine
-(MIT, pinned at rev 1773ef6afc0a93603e6e6d0ad8ecfeb61070863d; see also
-licenses/FeltPrep-MIT.txt) for exact post-hand postflop coaching and hand
+this repository's own) for the searching bot, and since P15.3 rivermind-solver
+(MIT, vendored in crates/rivermind-solver; see also
+licenses/postflop-MIT.txt) for exact post-hand postflop coaching and hand
 history parsing, with the crates they link. Each is offered under the MIT
 license, alone or at the user's option beside the Apache License 2.0 or the
 Unlicense. RiverMind takes them under the MIT license, reproduced below as each
@@ -592,13 +592,13 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-feltprep-engine 1.0.0 (https://github.com/dunamismax/feltprep, rev 1773ef6afc0a93603e6e6d0ad8ecfeb61070863d)
+rivermind-solver 1.0.0 (crates/rivermind-solver, rooted at ucsandman/postflop)
 ================================================================================
 
 MIT License
 
 Copyright (c) 2026 Wes Sander
-Copyright (c) 2026 FeltPrep contributors
+Copyright (c) 2026 Stephen Sawyer
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

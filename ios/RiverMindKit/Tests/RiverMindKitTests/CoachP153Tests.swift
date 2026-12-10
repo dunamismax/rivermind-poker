@@ -3,12 +3,12 @@ import Testing
 
 @testable import RiverMindKit
 
-/// Unit tests for P15.3 `feltprep-engine` exact postflop solver coaching, 13×13 range matrix,
+/// Unit tests for P15.3 `rivermind-solver` exact postflop solver coaching, 13×13 range matrix,
 /// 10 strategy drill packs + SM-2 progress, 2/6/9-seat & 20–200 BB practice/setup, Automated
 /// Leak Finder, and ephemeral PokerStars/PHH hand import (Q-18).
 @MainActor
 struct CoachP153Tests {
-    @Test func decodesDeepCoachAdviceWithFeltprepSolverAndRangeMatrix() async throws {
+    @Test func decodesDeepCoachAdviceWithSolverAndRangeMatrix() async throws {
         let server = try #require(Server(origin: "http://127.0.0.1:4320"))
         let solverBody = """
         {
@@ -50,7 +50,7 @@ struct CoachP153Tests {
             "search_seconds": 0.412
           },
           "solver": {
-            "engine": "feltprep-engine",
+            "engine": "rivermind-solver",
             "street": "flop",
             "board": ["Ks", "7d", "2c"],
             "line": "check",
@@ -111,7 +111,7 @@ struct CoachP153Tests {
               {"row": 2, "col": 1, "label": "KQo", "combo_count": 9, "reach": 0.9, "action_freqs": [0.22, 0.78], "ev_chips": 443.0, "ev_bb": 4.43, "equity": 0.74}
             ],
             "caveats": [
-              "Computed by feltprep-engine (MIT) as a bounded heads-up subgame equilibrium."
+              "Computed by rivermind-solver (MIT) as a bounded heads-up subgame equilibrium."
             ]
           },
           "solver_note": null
@@ -139,7 +139,7 @@ struct CoachP153Tests {
         #expect(advice.bot?.searched == true)
         #expect(advice.bot?.searchAction == "Bet 200")
         let solver = try #require(advice.solver)
-        #expect(solver.engine == "feltprep-engine")
+        #expect(solver.engine == "rivermind-solver")
         #expect(solver.rangeEquity == 56.4)
         #expect(solver.actions.count == 2)
         #expect(solver.hero?.handClass == "KQo")
@@ -351,7 +351,7 @@ struct CoachP153Tests {
           ],
           "solved_spot_index": null,
           "solved_spot": null,
-          "caveats": ["Computed by feltprep-engine (MIT)."]
+          "caveats": ["Computed by rivermind-solver (MIT)."]
         }
         """
 

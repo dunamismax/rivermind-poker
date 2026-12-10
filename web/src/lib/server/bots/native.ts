@@ -1,6 +1,6 @@
 // The Rust addon (P9.3a, P17.1, `crates/rivermind-node`): unified bot serving
 // (`ServedBot`), strategy coaching (`ServedCoach`), real-time HU & multiway
-// search, `RiverMind Lifelike`, `feltprep-engine` postflop solving, and
+// search, `RiverMind Lifelike`, `rivermind-solver` postflop solving, and
 // memory-mapped bundle files.
 //
 // `resolveNativePath` looks up `RIVERMIND_NATIVE` first (failing loudly if an
@@ -114,7 +114,7 @@ export interface NativeCoach {
 	coachAnalyzeHand(coach: CoachHandle, request: string): Promise<string>;
 }
 
-/** Bounded exact postflop solver and PHH/PokerStars parser via `feltprep-engine` (P15.3). */
+/** Bounded exact postflop solver and PHH/PokerStars parser via `rivermind-solver` (P15.3). */
 export interface NativeCoachSolver {
 	coachSolvePostflop(request: string): Promise<string>;
 	parseHandHistory(input: string): Promise<string>;
@@ -516,7 +516,7 @@ export function requireNativeCoach(env: NodeJS.ProcessEnv = process.env): Native
 }
 
 /**
- * The addon's `feltprep-engine` postflop solver & hand-history parser (P15.3),
+ * The addon's `rivermind-solver` postflop solver & hand-history parser (P15.3),
  * or null when no addon is available or an older addon build lacks these exports.
  */
 export function nativeCoachSolver(env: NodeJS.ProcessEnv = process.env): NativeCoachSolver | null {

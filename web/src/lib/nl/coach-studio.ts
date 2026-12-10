@@ -1,4 +1,4 @@
-// Extended strategy trainer, feltprep-engine solver breakdown, 13x13 range heatmap,
+// Extended strategy trainer, rivermind-solver breakdown, 13x13 range heatmap,
 // 10-pack SM-2 drills, Automated Leak Finder and ephemeral external hand import helpers
 // (P15.3). Kept separate from `coach.ts` so every P8.6/P10.6 constant and function held
 // by `ios-display.spec.ts` remains unchanged.
@@ -183,7 +183,7 @@ export interface ExtendedPracticeSetupRequest {
 	stack_bb?: number | null;
 }
 
-// ---- feltprep-engine postflop solver breakdown types (matching server `coach.ts` / `native.ts`) ----
+// ---- rivermind-solver postflop solver breakdown types (matching server `coach.ts` / `native.ts`) ----
 
 export interface CoachActionSummary {
 	index: number;
@@ -242,7 +242,7 @@ export interface RangeMatrixCell {
 }
 
 export interface CoachSolverBreakdown {
-	engine: 'feltprep-engine';
+	engine: 'rivermind-solver';
 	street: string;
 	board: string[];
 	line: string;
@@ -897,7 +897,7 @@ export function importedSpotToCoachAdvice(
 		solver_note:
 			solver === null
 				? (spot?.unsolvable_reason ??
-					'Select a solvable heads-up postflop spot to inspect the feltprep-engine solution.')
+					'Select a solvable heads-up postflop spot to inspect the rivermind-solver solution.')
 				: null
 	};
 }

@@ -181,7 +181,7 @@ public struct APIClient: Sendable {
         try await send("POST", "/api/practice/coach", body: PracticeCoachRequest(tableID: table, actionIndex: actionIndex))
     }
 
-    /// `POST /api/practice/coach` decoding `feltprep-engine` postflop solver EV, range matrix & live search (P15.3).
+    /// `POST /api/practice/coach` decoding `rivermind-solver` postflop solver EV, range matrix & live search (P15.3).
     public func practiceCoachDeep(table: String, actionIndex: Int? = nil, solve: Bool = true) async throws
         -> DeepCoachAdvice
     {
@@ -207,7 +207,7 @@ public struct APIClient: Sendable {
         return try await send("GET", "/api/hands/\(Self.segment(id))/coach", query: query)
     }
 
-    /// `POST /api/hands/{id}/coach`: targeted exact `feltprep-engine` postflop solve for a finished hand (P15.3).
+    /// `POST /api/hands/{id}/coach`: targeted exact `rivermind-solver` postflop solve for a finished hand (P15.3).
     public func handCoachSolve(_ id: String, actionIndex: Int? = nil, solve: Bool = true) async throws
         -> DeepHandCoachResponse
     {

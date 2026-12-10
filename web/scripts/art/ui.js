@@ -124,7 +124,7 @@ function robot(colour, c) {
 }
 
 /**
- * The RiverMind mark, on its 30 × 34 box: a gold spade (FeltPrep's, in a 100 × 100
+ * The RiverMind mark, on its 30 × 34 box: a gold spade (in a 100 × 100
  * box, placed by `transform`) with a river in the night colour running across it.
  * The icons (icons.js) draw the same shapes.
  */

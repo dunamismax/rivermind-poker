@@ -110,7 +110,7 @@ defaultTest(
 			// Ensure deterministic solver payload for UI verification even when native addon is absent in dev test server
 			if (!data.solver) {
 				data.solver = {
-					engine: 'feltprep-engine',
+					engine: 'rivermind-solver',
 					street: 'flop',
 					board: ['Jh', '7d', '2c'],
 					line: 'check',
@@ -180,7 +180,7 @@ defaultTest(
 					},
 					range_matrix: mockSolverMatrix,
 					caveats: [
-						'Computed by feltprep-engine (MIT) as a bounded heads-up subgame equilibrium.',
+						'Computed by rivermind-solver (MIT) as a bounded heads-up subgame equilibrium.',
 						'Uses only your own hole cards, visible board and public betting history (D-2).'
 					]
 				};
@@ -200,7 +200,7 @@ defaultTest(
 
 		const solverPanel = dialog.getByRole('region', { name: 'Exact postflop solver breakdown' });
 		await expect(solverPanel).toBeVisible();
-		await expect(solverPanel).toContainText('feltprep-engine');
+		await expect(solverPanel).toContainText('rivermind-solver');
 		await expect(solverPanel).toContainText('+3.20 BB');
 
 		// Open 13x13 range matrix, inspect cell tooltip/readout, verify zero inline styles
@@ -375,7 +375,7 @@ defaultTest(
 					],
 					solved_spot_index: 0,
 					solved_spot: {
-						engine: 'feltprep-engine',
+						engine: 'rivermind-solver',
 						street: 'flop',
 						board: ['Jh', '7d', '2c'],
 						line: '',
@@ -446,7 +446,7 @@ defaultTest(
 		await importSection.getByRole('button', { name: 'Parse & study' }).click();
 		await expect(importSection.locator('.imported-study')).toBeVisible();
 		await expect(importSection.locator('.replay')).toBeVisible();
-		await expect(importSection.locator('.solver-breakdown')).toContainText('feltprep-engine');
+		await expect(importSection.locator('.solver-breakdown')).toContainText('rivermind-solver');
 		await expect(importSection.locator('.matrix-cell')).toHaveCount(169);
 		await noOverflow(page);
 		await expectAccessible(page, '/hands ephemeral external hand import');

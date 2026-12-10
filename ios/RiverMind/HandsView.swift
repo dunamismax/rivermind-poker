@@ -1098,7 +1098,7 @@ extension URL: @retroactive Identifiable {
 
 /// Ephemeral PokerStars / PHH hand history import sheet (`POST /api/practice/import-hand`, Q-18):
 /// parses in memory only (never persisted to history, stats, or training data), renders a native
-/// `HandReplayView`, and runs on-demand `feltprep-engine` postflop solves on extracted study spots.
+/// `HandReplayView`, and runs on-demand `rivermind-solver` postflop solves on extracted study spots.
 struct ImportHandSheet: View {
     let client: APIClient
     @State private var rawText = ""
@@ -1112,7 +1112,7 @@ struct ImportHandSheet: View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Paste a PokerStars or PHH hand history to replay and study postflop spots with feltprep-engine. Parsed strictly in memory — never saved to hand history, stats, or bot training data.")
+                    Text("Paste a PokerStars or PHH hand history to replay and study postflop spots with rivermind-solver. Parsed strictly in memory — never saved to hand history, stats, or bot training data.")
                         .kitFont(Metrics.textS)
                         .foregroundStyle(Palette.mist.text)
                         .accessibilityIdentifier("import.notice")
@@ -1239,7 +1239,7 @@ struct ImportHandSheet: View {
                                                     Task { await parseHand(solveSpot: idx) }
                                                 } label: {
                                                     Label(
-                                                        solvingSpot == idx ? "Solving…" : result.solvedSpotIndex == idx ? "Re-solve spot" : "Solve with feltprep-engine",
+                                                        solvingSpot == idx ? "Solving…" : result.solvedSpotIndex == idx ? "Re-solve spot" : "Solve with rivermind-solver",
                                                         systemImage: "cpu"
                                                     )
                                                 }

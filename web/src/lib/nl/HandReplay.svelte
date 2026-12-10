@@ -157,7 +157,7 @@
 	// Replay coach (P8.6, P10.6, P15.1, P15.3): fetched asynchronously in the background for
 	// the full-hand verdict overview strip without blocking initial replay render, while the
 	// detailed `CoachCard` opens when the player asks "What would Hard do?" or taps a verdict
-	// pill and requests exact `feltprep-engine` postflop solving on demand for postflop spots.
+	// pill and requests exact `rivermind-solver` postflop solving on demand for postflop spots.
 	let coachCache = $state<{ hand: string; data: ExtendedHandCoachResponse } | null>(null);
 	let solvedDecisions = $state<Record<string, DeepCoachAdvice>>({});
 	let coachLoading = $state(false);

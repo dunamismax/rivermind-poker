@@ -166,7 +166,7 @@ describe('ephemeral external hand adapters (P15.3, Q-18)', () => {
 		expect(parseCardList('Jh 7d 2c')).toHaveLength(3);
 
 		const solver: CoachSolverBreakdown = {
-			engine: 'feltprep-engine',
+			engine: 'rivermind-solver',
 			street: 'flop',
 			board: ['Jh', '7d', '2c'],
 			line: '',
@@ -295,7 +295,7 @@ describe('ephemeral external hand adapters (P15.3, Q-18)', () => {
 		expect(steps.length).toBeGreaterThanOrEqual(3);
 
 		const advice = importedSpotToCoachAdvice(imported, 0);
-		expect(advice.solver?.engine).toBe('feltprep-engine');
+		expect(advice.solver?.engine).toBe('rivermind-solver');
 		expect(advice.effective_bb).toBe(97.5);
 		expect(advice.principles[0]).toContain('Q-18');
 	});

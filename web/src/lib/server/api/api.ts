@@ -735,7 +735,7 @@ export interface ApiOptions {
 	voiceOffered?: boolean;
 	/** How sign-in reaches Google (P11.1): the global `fetch` unless a test gives its own provider. */
 	fetch?: (input: string, init?: RequestInit) => Promise<Response>;
-	/** Optional override for the native `feltprep-engine` coach solver & parser (for tests, P15.3). */
+	/** Optional override for the native `rivermind-solver` coach solver & parser (for tests, P15.3). */
 	coachSolver?: NativeCoachSolver | null;
 }
 

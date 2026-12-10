@@ -297,7 +297,7 @@ pub fn coach_analyze_hand(coach: &ServedCoach, request: &str) -> Result<String, 
     }
 }
 
-/// Bounded exact post-hand postflop coaching solve via `feltprep-engine` (P15.3),
+/// Bounded exact post-hand postflop coaching solve via `rivermind-solver` (P15.3),
 /// with panics isolated from Node.
 pub fn coach_solve_postflop(request: &str) -> Result<String, String> {
     match catch_unwind(AssertUnwindSafe(|| coach_solver::solve_postflop_json(request))) {
@@ -313,7 +313,7 @@ pub fn coach_solve_postflop(request: &str) -> Result<String, String> {
     }
 }
 
-/// PHH / PokerStars hand history parser via `feltprep-engine` (P15.3),
+/// PHH / PokerStars hand history parser via `rivermind-solver` (P15.3),
 /// with panics isolated from Node.
 pub fn parse_hand_history(input: &str) -> Result<String, String> {
     match catch_unwind(AssertUnwindSafe(|| coach_solver::parse_hand_history_json(input))) {

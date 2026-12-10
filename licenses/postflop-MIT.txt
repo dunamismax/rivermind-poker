@@ -1,21 +1,18 @@
-FeltPrep solver engine (feltprep-engine, https://github.com/dunamismax/feltprep)
+Postflop solver engine (crates/rivermind-solver)
 
-Division of labor and license boundary (FeltPrep D-18 / P7.6):
-RiverMind Poker (GPL-3.0-or-later) consumes FeltPrep's pure-Rust solver engine
-crate (`feltprep-engine`, MIT License) as a pinned Git dependency for exact
-post-hand postflop analysis, Strategy Trainer auditing, and PHH/PokerStars hand
-history parsing. License flow is strictly unidirectional (MIT -> GPL-3.0-or-later):
-no RiverMind GPL-3.0-or-later code enters FeltPrep unless explicitly relicensed
-under MIT by the owner.
+RiverMind Poker (GPL-3.0-or-later) embeds a pure-Rust postflop GTO solver and
+hand-history parser (`rivermind-solver`, MIT License) for exact post-hand
+postflop analysis, Strategy Trainer auditing, and PHH/PokerStars hand history
+parsing.
 
-FeltPrep is rooted at an independent snapshot of ucsandman/postflop
+`rivermind-solver` is rooted at an independent snapshot of ucsandman/postflop
 (commit 5fc7ee3d92b823b6c58e4f58cbee7d50d5e9e6de, MIT License) and is
 distributed under the MIT License below:
 
 MIT License
 
 Copyright (c) 2026 Wes Sander
-Copyright (c) 2026 FeltPrep contributors
+Copyright (c) 2026 Stephen Sawyer
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

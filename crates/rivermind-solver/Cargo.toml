@@ -1,0 +1,15 @@
+[package]
+name = "rivermind-solver"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Pure-Rust heads-up no-limit Texas hold'em postflop GTO solver and hand-history engine"
+publish = false
+
+[features]
+parallel = []
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.149"
+toml = "=0.8.23"

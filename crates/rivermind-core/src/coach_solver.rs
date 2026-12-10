@@ -1,8 +1,8 @@
 //! Post-hand postflop coaching solver and PHH/PokerStars hand history adapter
-//! built over the MIT-licensed `feltprep-engine` crate (P15.3).
+//! built over the MIT-licensed `rivermind-solver` crate (P15.3).
 //!
-//! Strictly unidirectional license boundary (`licenses/FeltPrep-MIT.txt`):
-//! RiverMind Poker (GPL-3.0-or-later) consumes `feltprep-engine` (MIT) for:
+//! Notice in `licenses/postflop-MIT.txt`:
+//! RiverMind Poker (GPL-3.0-or-later) uses `rivermind-solver` (MIT) for:
 //! 1. Bounded exact post-hand postflop solving (`solve_postflop` / `solve_postflop_json`),
 //!    returning per-action EV (chips and big blinds), EV-loss in bb, solver frequencies,
 //!    range-vs-range equity, hero combo classification, and a 13×13 range matrix within
@@ -16,17 +16,17 @@
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use feltprep_engine::cards as fp_cards;
-use feltprep_engine::cfr::{DcfrParams, Solver, StorageMode};
-use feltprep_engine::config::{BetSizings, PlayerSizings, Sizings, SolveConfig, Street, StreetSizings, Tournament};
-use feltprep_engine::hh::{
+use rivermind_solver::cards as fp_cards;
+use rivermind_solver::cfr::{DcfrParams, Solver, StorageMode};
+use rivermind_solver::config::{BetSizings, PlayerSizings, Sizings, SolveConfig, Street, StreetSizings, Tournament};
+use rivermind_solver::hh::{
     self, AmountUnit, HandHistoryFormat, ImportedSpot, ParsedHand, PotType, PreflopAggressor, SuggestedRanges,
 };
-use feltprep_engine::nlhe::NlheGame;
-use feltprep_engine::query::{
+use rivermind_solver::nlhe::NlheGame;
+use rivermind_solver::query::{
     self, DrillGrade, HandClassification, SolutionView, grid_cell_label, match_action, tree_stats,
 };
-use feltprep_engine::solution::Solution;
+use rivermind_solver::solution::Solution;
 use serde::{Deserialize, Serialize};
 
 /// Maximum CFR iterations permitted for one coaching solve request.
@@ -434,7 +434,7 @@ fn match_hero_action(
     token: &str,
 ) -> Option<usize> {
     let tree = view.tree();
-    let feltprep_engine::tree::NodeKind::Decision { player, actions } = &tree.node(node_id).kind else {
+    let rivermind_solver::tree::NodeKind::Decision { player, actions } = &tree.node(node_id).kind else {
         return None;
     };
     if let Some(idx) = match_action(tree, node_id, *player, actions, token) {
@@ -452,7 +452,7 @@ fn match_hero_action(
     None
 }
 
-/// Runs a bounded exact postflop solve via `feltprep-engine` and returns full coaching analytics.
+/// Runs a bounded exact postflop solve via `rivermind-solver` and returns full coaching analytics.
 pub fn solve_postflop(req: &PostflopCoachRequest) -> Result<PostflopCoachResponse, String> {
     let started = Instant::now();
     let (cfg, street) = build_solve_config(req)?;
@@ -1069,7 +1069,7 @@ fn extract_pokerstars_actions(input: &str) -> Vec<ParsedActionEntry> {
     out
 }
 
-/// Parses a PHH or PokerStars hand history via `feltprep-engine` into a clean summary structure.
+/// Parses a PHH or PokerStars hand history via `rivermind-solver` into a clean summary structure.
 pub fn parse_hand_history(input: &str) -> Result<ParsedHandSummary, String> {
     let parsed = hh::parse_hand_history(input).map_err(|e| e.to_string())?;
     let actions = match parsed.format {

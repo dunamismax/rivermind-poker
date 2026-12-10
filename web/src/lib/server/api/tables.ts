@@ -2029,7 +2029,7 @@ export class Tables {
 	 * Live practice-only strategy coaching (P10.6, P15.3). Strictly refused on any wallet
 	 * or multi-human table (D-2). Uses only the viewer's `SeatView`, never opponent
 	 * hole cards or the remaining deck. Runs live HU river search when Hard searches and
-	 * optional exact postflop `feltprep-engine` solving when loaded.
+	 * optional exact postflop `rivermind-solver` solving when loaded.
 	 */
 	async coachPractice(
 		playerId: string,

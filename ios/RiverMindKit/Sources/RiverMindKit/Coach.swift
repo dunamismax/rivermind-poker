@@ -1,6 +1,6 @@
 import Foundation
 
-// Exact postflop `feltprep-engine` coaching models, 10-pack strategy drill catalog & SM-2
+// Exact postflop `rivermind-solver` coaching models, 10-pack strategy drill catalog & SM-2
 // mastery tracking, Automated Leak Finder, multi-format practice requests (2/6/9 seats,
 // 20/40/100/200 BB), and ephemeral PokerStars/PHH hand import (P15.3).
 //
@@ -95,9 +95,9 @@ struct HandCoachPostRequest: Encodable, Sendable {
     }
 }
 
-// MARK: - Exact postflop `feltprep-engine` solver breakdown
+// MARK: - Exact postflop `rivermind-solver` solver breakdown
 
-/// One solver action in a `feltprep-engine` postflop breakdown (P15.3).
+/// One solver action in a `rivermind-solver` postflop breakdown (P15.3).
 public struct CoachActionSummary: Codable, Sendable, Hashable, Identifiable {
     public var index: Int
     public var label: String
@@ -327,7 +327,7 @@ public struct RangeMatrixCell: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// Exact bounded heads-up postflop solver breakdown from `feltprep-engine` (P15.3).
+/// Exact bounded heads-up postflop solver breakdown from `rivermind-solver` (P15.3).
 public struct CoachSolverBreakdown: Codable, Sendable, Hashable {
     public var engine: String
     public var street: String
@@ -356,7 +356,7 @@ public struct CoachSolverBreakdown: Codable, Sendable, Hashable {
     public var caveats: [String]
 
     public init(
-        engine: String = "feltprep-engine",
+        engine: String = "rivermind-solver",
         street: String,
         board: [String],
         line: String = "",
@@ -575,7 +575,7 @@ public struct DeepCoachBotMix: Codable, Sendable, Hashable {
 }
 
 /// Full P15.3 coaching advice combining fundamentals, blueprint mix, live HU search,
-/// and optional `feltprep-engine` postflop solver results.
+/// and optional `rivermind-solver` postflop solver results.
 public struct DeepCoachAdvice: Codable, Sendable, Hashable {
     public var actionIndex: Int?
     public var street: Street

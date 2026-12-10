@@ -1,7 +1,7 @@
 // Interactive poker strategy coach (P8.6, P10.6, P15.3, P17.1):
 //
 // Thin typed wrapper over Rust `ServedCoach` (`crates/rivermind-core/src/coach.rs`
-// via `rivermind-node`) and `feltprep-engine` postflop solving / hand-history
+// via `rivermind-node`) and `rivermind-solver` postflop solving / hand-history
 // parsing. Analyzes a single decision from a player's `SeatView` alone (their
 // own hole cards, the visible board and public actions — NEVER another seat's
 // hidden cards or the undealt deck, D-2).
@@ -180,11 +180,11 @@ export function decisionBeforeAction(
 	return { view: seatView(current, viewerSeat), chosen: record };
 }
 
-// ---- P15.3 & P17.1: Rust ServedCoach + feltprep-engine postflop coaching ----
+// ---- P15.3 & P17.1: Rust ServedCoach + rivermind-solver postflop coaching ----
 
 /** Honest D-7 solver framing & caveats attached to every exact postflop breakdown. */
 export const SOLVER_CAVEATS: readonly string[] = [
-	'Computed by feltprep-engine (MIT) as a bounded heads-up subgame equilibrium over assumed preflop ranges and a compact postflop bet tree.',
+	'Computed by rivermind-solver (MIT) as a bounded heads-up subgame equilibrium over assumed preflop ranges and a compact postflop bet tree.',
 	'Uses only your own hole cards, the visible board and public betting history — never opponent hole cards or undealt cards (D-2).',
 	'EV and EV-loss are in big blinds relative to the solved subgame; real opponents and full-game ranges can differ (D-7).'
 ];
@@ -194,7 +194,7 @@ export const EPHEMERAL_IMPORT_NOTICE =
 	'Imported hand is parsed in memory for private Replay & Coach study only — never saved to hand history, stats, or bot training data (Q-18).';
 
 export interface CoachSolverBreakdown {
-	engine: 'feltprep-engine';
+	engine: 'rivermind-solver';
 	street: string;
 	board: string[];
 	line: string;
@@ -241,7 +241,7 @@ export interface DeepCoachAdvice extends Omit<p.CoachAdvice, 'bot' | 'verdict'> 
 }
 
 export interface AnalyzeDeepOptions extends AnalyzeOptions {
-	/** Run exact postflop feltprep-engine solve when the spot is HU postflop (default true). */
+	/** Run exact postflop rivermind-solver solve when the spot is HU postflop (default true). */
 	solve?: boolean;
 	/** Run live HU river search when Hard has search enabled (Practice Coach only). */
 	liveSearch?: boolean;
@@ -601,7 +601,7 @@ function toSolverBreakdown(
 	ipRange: string
 ): CoachSolverBreakdown {
 	return {
-		engine: 'feltprep-engine',
+		engine: 'rivermind-solver',
 		street: resp.street,
 		board: resp.board,
 		line: resp.line,
@@ -700,7 +700,7 @@ async function enrichWithPostflopSolver(
  * Strictly NEVER called on live competitive wallet/tournament tables.
  * Routes blueprint & fundamentals analysis through unified Rust `ServedCoach`,
  * with optional live HU river search (Practice Coach) and bounded exact postflop
- * `feltprep-engine` solving.
+ * `rivermind-solver` solving.
  */
 export async function analyzeDecisionDeep(
 	view: SeatView,
@@ -742,7 +742,7 @@ export async function analyzeDecisionDeep(
 		}
 	}
 
-	// 2. Bounded exact postflop solve via feltprep-engine when available.
+	// 2. Bounded exact postflop solve via rivermind-solver when available.
 	if (options.solve !== false && view.street >= FLOP) {
 		await enrichWithPostflopSolver(advice, view, options.chosen ?? null, {
 			solver: options.solver,
@@ -755,7 +755,7 @@ export async function analyzeDecisionDeep(
 
 export interface AnalyzeHandDeepOptions {
 	onlyAction?: number | null;
-	/** When true, run exact postflop feltprep-engine solving on targeted postflop HU decision(s). */
+	/** When true, run exact postflop rivermind-solver solving on targeted postflop HU decision(s). */
 	solve?: boolean;
 	solver?: NativeCoachSolver | null;
 	nativeCoach?: NativeCoach | null;
@@ -764,7 +764,7 @@ export interface AnalyzeHandDeepOptions {
 
 /**
  * Analyze a finished hand record for Replay Coach with unified Rust `ServedCoach` (P17.1)
- * and optional `feltprep-engine` postflop solver enrichment (P15.3). Strictly post-hand
+ * and optional `rivermind-solver` postflop solver enrichment (P15.3). Strictly post-hand
  * and viewer-only (D-2).
  */
 export async function analyzeHandRecordDeep(
@@ -845,7 +845,7 @@ export interface EphemeralImportedHand {
 /**
  * Parse an external PokerStars or PHH hand history strictly in memory (Q-18: never persisted
  * to `hands`, stats, or training data), returning replayable hand data, extracted postflop
- * study spots, and an optional immediate `feltprep-engine` solve of `solveSpotIndex`.
+ * study spots, and an optional immediate `rivermind-solver` solve of `solveSpotIndex`.
  */
 export async function importExternalHand(
 	text: string,

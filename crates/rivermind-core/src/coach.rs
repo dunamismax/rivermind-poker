@@ -8,7 +8,7 @@
 //! Mirrors `web/src/lib/server/bots/coach.ts` field for field (`CoachAdvice`,
 //! `CoachBotMix`, `CoachAction`, `CoachVerdict`, `CoachRating`) using the
 //! shared `Weak/Arc<ServingBundle>` memory-mapped pool (`serve.rs`), plus
-//! optional exact postflop refinement via `coach_solver` (`feltprep-engine`).
+//! optional exact postflop refinement via `coach_solver` (`rivermind-solver`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -80,7 +80,7 @@ pub struct CoachVerdict {
 }
 
 /// Strategy coaching for one decision (`protocol-v2.ts: CoachAdvice`), with
-/// optional exact `feltprep-engine` postflop refinement (`P15.3`).
+/// optional exact `rivermind-solver` postflop refinement (`P15.3`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CoachAdvice {
     pub action_index: Option<usize>,
@@ -2068,7 +2068,7 @@ mod tests {
             let _ = &mut deck2;
         }
 
-        // Full hand record analysis (strictly via seat_view) + optional exact feltprep-engine postflop solve.
+        // Full hand record analysis (strictly via seat_view) + optional exact rivermind-solver postflop solve.
         let deck: Vec<Card> = (0..52).collect();
         let mut st = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
         while !st.is_over() {
@@ -2083,7 +2083,7 @@ mod tests {
         assert!(!analysis.decisions.is_empty());
         assert!(analysis.decisions.iter().all(|d| d.verdict.is_some()));
 
-        // Postflop refinement via feltprep-engine attaches exact EV & 13x13 range matrix.
+        // Postflop refinement via rivermind-solver attaches exact EV & 13x13 range matrix.
         let mut pf = start_hand(config, &[Some(10_000), Some(10_000)], 0, &deck).unwrap();
         pf = apply(&pf, Action::CALL).unwrap();
         pf = apply(&pf, Action::CHECK).unwrap();

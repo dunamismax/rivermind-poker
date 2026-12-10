@@ -3,7 +3,7 @@
 // cards cache as immutable.
 import type { Card } from './protocol-v2.ts';
 
-/** The backs, by the names of their files; the first is the site's default: FeltPrep's lattice in three colours. */
+/** The backs, by the names of their files; the first is the site's default: a lattice pattern in three colours. */
 export const CARD_BACKS = ['lattice-burgundy', 'lattice-navy', 'lattice-green'] as const;
 export const CARD_RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as const;
 /** A card's box in card units; the page draws it at a whole number of device pixels per unit. */

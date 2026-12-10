@@ -12,7 +12,7 @@
 6. [Exploitability-Bounded Safe Session Adaptation (`P9.15`)](#6-exploitability-bounded-safe-session-adaptation-p915)
 7. [Human-Like Poker AI (`RiverMind Lifelike`, `piKL`) & Calibrated Skill Ladder (`P10.1`–`P10.3`)](#7-human-like-poker-ai-rivermind-lifelike-pikl--calibrated-skill-ladder-p101p103)
 8. [Tournament ICM & `<25 bb` Short-Stack AI (`P17.2`)](#8-tournament-icm--25-bb-short-stack-ai-p172)
-9. [Exact Postflop Coaching Boundary (`feltprep-engine`, `P15.3`) & Unified `blueprint suite` Gate (`P17.3`)](#9-exact-postflop-coaching-boundary-feltprep-engine-p153--unified-blueprint-suite-gate-p173)
+9. [Exact Postflop Coaching Boundary (`rivermind-solver`, `P15.3`) & Unified `blueprint suite` Gate (`P17.3`)](#9-exact-postflop-coaching-boundary-rivermind-solver-p153--unified-blueprint-suite-gate-p173)
 10. [Complete Outside Benchmarks & Exploitability Tables (D-7)](#10-complete-outside-benchmarks--exploitability-tables-d-7)
 11. [Honest Limitations, Overrides & Open Work](#11-honest-limitations-overrides--open-work)
 12. [Master Reproducibility Appendix](#12-master-reproducibility-appendix)
@@ -307,13 +307,13 @@ Cash-game blueprints trained at `50/100/200 bb` without antes misplay `<25 bb` a
 
 ---
 
-## 9. Exact Postflop Coaching Boundary (`feltprep-engine`, `P15.3`) & Unified `blueprint suite` Gate (`P17.3`)
+## 9. Exact Postflop Coaching Boundary (`rivermind-solver`, `P15.3`) & Unified `blueprint suite` Gate (`P17.3`)
 
-### 9.1 Unidirectional MIT → GPL-3.0-or-Later Coaching Boundary (`coach_solver.rs`, `P15.3`)
+### 9.1 MIT → GPL-3.0-or-Later Coaching Boundary (`coach_solver.rs`, `P15.3`)
 
-RiverMind Poker (`GPL-3.0-or-later`) integrates the owner's MIT-licensed exact postflop solver crate [`feltprep-engine`](https://github.com/dunamismax/feltprep) (pinned in [`crates/Cargo.toml`](../crates/Cargo.toml) at commit `1773ef6afc0a93603e6e6d0ad8ecfeb61070863d`, rooted at `ucsandman/postflop` `5fc7ee3d…`; full notice in [`licenses/FeltPrep-MIT.txt`](../licenses/FeltPrep-MIT.txt)). License flow is strictly unidirectional (`MIT → GPL-3.0-or-later`): no GPL RiverMind code flows back into FeltPrep.
+RiverMind Poker (`GPL-3.0-or-later`) integrates the MIT-licensed exact postflop solver crate `rivermind-solver` (in [`crates/rivermind-solver`](../crates/rivermind-solver), rooted at `ucsandman/postflop` `5fc7ee3d…`; full notice in [`licenses/postflop-MIT.txt`](../licenses/postflop-MIT.txt)).
 
-[`crates/rivermind-core/src/coach_solver.rs`](../crates/rivermind-core/src/coach_solver.rs) (`84cfb17`) wraps `feltprep-engine` strictly for **post-hand Replay, Practice Strategy Trainer, 10-drill SM-2 mastery, Leak Finder, and PHH/PokerStars hand import** — never live competitive tables — under hard resource ceilings: `MAX_COACH_ITERATIONS = 1,000`, `DEFAULT_COACH_TIME_LIMIT_MS = 2,500` (`MAX = 15,000`), automatic `i16` compression above `32 MiB`, `MAX_SOLVER_BYTES = 128 MiB`, and `MAX_SOLVER_NODES = 250,000`. It returns exact per-action EV (chips and bb), EV-loss in bb, solver frequencies, range-vs-range equity, hero combo classification, optional ICM-adjusted postflop EV, and a 13×13 range heatmap.
+[`crates/rivermind-core/src/coach_solver.rs`](../crates/rivermind-core/src/coach_solver.rs) (`84cfb17`) wraps `rivermind-solver` strictly for **post-hand Replay, Practice Strategy Trainer, 10-drill SM-2 mastery, Leak Finder, and PHH/PokerStars hand import** — never live competitive tables — under hard resource ceilings: `MAX_COACH_ITERATIONS = 1,000`, `DEFAULT_COACH_TIME_LIMIT_MS = 2,500` (`MAX = 15,000`), automatic `i16` compression above `32 MiB`, `MAX_SOLVER_BYTES = 128 MiB`, and `MAX_SOLVER_NODES = 250,000`. It returns exact per-action EV (chips and bb), EV-loss in bb, solver frequencies, range-vs-range equity, hero combo classification, optional ICM-adjusted postflop EV, and a 13×13 range heatmap.
 
 ### 9.2 Unified `blueprint suite` Pre-Promotion Regression Gate (`suite.rs`, `P17.3`)
 
@@ -403,7 +403,7 @@ Under **D-7**, RiverMind publishes its unsolved gaps beside its gains:
 
 ## 12. Master Reproducibility Appendix
 
-**Toolchain:** Rust `1.99` (edition `2024`, [`crates/rust-toolchain.toml`](../crates/rust-toolchain.toml), pinned crates in [`crates/Cargo.lock`](../crates/Cargo.lock), `feltprep-engine` commit `1773ef6afc0a93603e6e6d0ad8ecfeb61070863d`). All offline commands run from the repository root after `cd crates && cargo build --release && cd ..`:
+**Toolchain:** Rust `1.99` (edition `2024`, [`crates/rust-toolchain.toml`](../crates/rust-toolchain.toml), pinned crates in [`crates/Cargo.lock`](../crates/Cargo.lock), local `rivermind-solver` crate). All offline commands run from the repository root after `cd crates && cargo build --release && cd ..`:
 
 ```sh
 # 1. Core correctness, rule hands, parity & registry integrity

@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Displays strategy coaching for a single decision (P8.6, P10.6, P15.3):
 	// basic-strategy principles, pot odds / equity, sizing-aware verdict with
-	// EV-loss in BB, exact postflop `feltprep-engine` solver breakdown & interactive
+	// EV-loss in BB, exact postflop `rivermind-solver` breakdown & interactive
 	// 13x13 range heatmap (practice/replay ONLY), and "What RiverMind Hard plays here"
 	// with honest D-7 framing and links to published evaluations.
 	//

@@ -1,15 +1,13 @@
-// The site's deck (P5C.3, D-18): FeltPrep's code-drawn cards, redrawn on
-// RiverMind's 71 × 95 card box so every slot, fan and peek keeps its geometry.
-// A large rank at the top left, a small pip under it and a large pip at the
-// bottom right, in four suit colours on warm white with a thin edge; FeltPrep's
-// own pip shapes; and its burgundy lattice back, with navy and green ones drawn
-// the same way. The owner, who holds both projects, contributes these drawings
-// to RiverMind under GPL-3.0-or-later (licenses/FeltPrep-cards.txt).
+// The site's deck (P5C.3, D-18): code-drawn cards on RiverMind's 71 × 95 card
+// box so every slot, fan and peek keeps its geometry. A large rank at the top
+// left, a small pip under it and a large pip at the bottom right, in four suit
+// colours on warm white with a thin edge; custom pip shapes; and a burgundy
+// lattice back, with navy and green ones drawn the same way.
 //
-// FeltPrep sets the rank in the system's sans-serif. An SVG shown as an image
-// takes whatever font the device has, so here each rank is drawn as strokes
-// instead: the same on every device, and a ten that always keeps its two digits
-// clear of the edge. Every colour comes from the palette in theme.css.
+// An SVG shown as an image takes whatever font the device has, so each rank is
+// drawn as strokes instead: the same on every device, and a ten that always
+// keeps its two digits clear of the edge. Every colour comes from the palette
+// in theme.css.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -47,7 +45,7 @@ export function readFeltPalettes() {
 	return felts;
 }
 
-/** FeltPrep's suit shapes, each in a 100 × 100 box (SuitPip.svelte there). */
+/** Suit shapes, each in a 100 × 100 box. */
 export const PIPS = {
 	diamonds:
 		'<path d="M50 3C60 20 74 36 90 50C74 64 60 80 50 97C40 80 26 64 10 50C26 36 40 20 50 3Z"/>',
@@ -153,7 +151,7 @@ function blank(palette) {
 	return `<rect x="0.75" y="0.75" width="69.5" height="93.5" rx="6" fill="${palette.get('card')}" stroke="${palette.get('card-edge')}" stroke-width="1.5"/>`;
 }
 
-/** Where a face's parts go: FeltPrep's layout, scaled onto 71 × 95. */
+/** Where a face's parts go, scaled onto 71 × 95. */
 export const LAYOUT = {
 	rank: { x: 6, y: 6, height: 22 + STROKE },
 	small: { x: 6, y: 38, size: 15 },
@@ -163,7 +161,7 @@ export const LAYOUT = {
 export function face(rank, suit, palette) {
 	const color = palette.get(`suit-${suit}`);
 	const { rank: r, small, large } = LAYOUT;
-	// A ten is wider than the others: it starts closer to the edge, as in FeltPrep.
+	// A ten is wider than the others: it starts closer to the edge.
 	const x = rank === 10 ? 4.5 : r.x;
 	return svg(cardTitle(rank, suit), [
 		blank(palette),

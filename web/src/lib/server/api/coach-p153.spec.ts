@@ -1,4 +1,4 @@
-// P15.3 coaching upgrades: feltprep-engine postflop EV & 13x13 range matrix wiring,
+// P15.3 coaching upgrades: rivermind-solver postflop EV & 13x13 range matrix wiring,
 // graceful fallback without rivermind.node, POST /api/hands/:id/coach, live HU search
 // in Practice Coach, and strictly ephemeral external hand import (Q-18).
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -210,7 +210,7 @@ afterEach(async () => {
 	while (servers.length) await servers.pop()!.stop();
 });
 
-describe('P15.3 feltprep-engine coaching & ephemeral external hand import', () => {
+describe('P15.3 rivermind-solver coaching & ephemeral external hand import', () => {
 	it('attaches exact postflop solver EV, 13x13 range matrix, sizing-aware verdict, and D-7 caveats, and falls back gracefully when absent', async () => {
 		const deck = Array.from({ length: 52 }, (_, i) => i);
 		const swap = (pos: number, c: number) => {
@@ -237,7 +237,7 @@ describe('P15.3 feltprep-engine coaching & ephemeral external hand import', () =
 			solver: mockSolver()
 		});
 		expect(withSolver.solver).not.toBeNull();
-		expect(withSolver.solver!.engine).toBe('feltprep-engine');
+		expect(withSolver.solver!.engine).toBe('rivermind-solver');
 		expect(withSolver.solver!.range_matrix).toHaveLength(169);
 		expect(withSolver.solver!.actions).toHaveLength(2);
 		expect(withSolver.solver!.caveats).toEqual(SOLVER_CAVEATS);
@@ -271,7 +271,7 @@ describe('P15.3 feltprep-engine coaching & ephemeral external hand import', () =
 		const joined = (await ws.join(drill.table_id)) as TableMessage;
 		expect(joined.view.you.legal).not.toBeNull();
 
-		// Practice coach enriches with feltprep-engine solver breakdown
+		// Practice coach enriches with rivermind-solver breakdown
 		const hint = await guest.json<DeepCoachAdvice>('POST', '/api/practice/coach', {
 			table_id: drill.table_id
 		});
@@ -342,7 +342,7 @@ const dylibPath = resolve(
 );
 
 describe.skipIf(!existsSync(dylibPath))(
-	'Real Rust rivermind.node feltprep-engine integration (P15.3)',
+	'Real Rust rivermind.node rivermind-solver integration (P15.3)',
 	() => {
 		let tmpDir: string;
 		let addonPath: string;
@@ -375,7 +375,7 @@ describe.skipIf(!existsSync(dylibPath))(
 			expect(imported.parsed.format).toBe('phh');
 			expect(imported.spots.length).toBeGreaterThanOrEqual(3);
 			expect(imported.solved_spot).not.toBeNull();
-			expect(imported.solved_spot!.engine).toBe('feltprep-engine');
+			expect(imported.solved_spot!.engine).toBe('rivermind-solver');
 			expect(imported.solved_spot!.range_matrix).toHaveLength(169);
 			expect(imported.solved_spot!.actions.length).toBeGreaterThan(0);
 			expect(imported.solved_spot!.range_equity).not.toBeNull();

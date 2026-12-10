@@ -12,7 +12,7 @@ rust-version = "1.99"
 publish = false
 
 [workspace.dependencies]
-feltprep-engine = { git = "https://github.com/dunamismax/feltprep", rev = "1773ef6afc0a93603e6e6d0ad8ecfeb61070863d", default-features = false }
+rivermind-solver = { path = "rivermind-solver" }
 
 [profile.release]
 debug = 1
