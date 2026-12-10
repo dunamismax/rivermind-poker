@@ -1,3 +1,5 @@
+This app is intended for unlisted distribution: we have requested unlisted app distribution for it, and it should be reachable only through its direct App Store link.
+
 No sign-in is needed: the app makes an anonymous guest with play chips on first launch. Chips are play money only. They can never be bought, sold or cashed out, and the app has no purchases and no ads.
 
 To play: tap “Practice vs bots” in the lobby for a hand against a labelled bot at once, or “Play now” for a table with other players and bots. Every bot is labelled “Bot”.
